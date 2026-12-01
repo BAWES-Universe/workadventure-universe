@@ -9,7 +9,10 @@ import type { EvidenceRedis } from './ComputerEvidenceStore';
 export const TOOL_CALLS_OFF_KEY = 'bots:show-app-use:off';
 
 /** The part of the shared store this needs: the hash calls of the client the computer evidence already uses. */
-export type ToolCallsRedis = Pick<EvidenceRedis, 'hGetAll' | 'hSet' | 'hDel'>;
+export type ToolCallsRedis = Pick<EvidenceRedis, 'hSet' | 'hDel'> & {
+    /** Whether one field of the hash is there (node-redis v4: 1 or true, 0 or false). */
+    hExists(key: string, field: string): Promise<boolean | number>;
+};
 
 export interface ToolCallsSettingStore {
     /** Keeps the value Orbit gave for the bot. Resolves whether it is now kept (false: the store could not be reached, so it is tried again at the next answer). */
@@ -51,7 +54,8 @@ export class RedisToolCallsSettingStore implements ToolCallsSettingStore {
         const client = this.redis();
         if (!client) return undefined;
         try {
-            return botId in (await this.within(client.hGetAll(TOOL_CALLS_OFF_KEY)));
+            // One field, never the whole hash of every bot that is off
+            return Boolean(await this.within(client.hExists(TOOL_CALLS_OFF_KEY, botId)));
         } catch {
             return undefined;
         }

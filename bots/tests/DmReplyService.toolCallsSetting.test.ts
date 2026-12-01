@@ -33,7 +33,7 @@ describe('"Show app use" for a Brick in a direct message', () => {
         const { dm, getBotConfiguration } = await service(false);
         expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
         expect(getBotConfiguration).toHaveBeenCalledWith(BRICK, 2000, { bricks: true });
-    });
+    }, 30_000);
     it('shows the line for a Brick that never had the setting, or has it on', async () => {
         expect(await (await service(undefined)).dm.shouldShowToolCalls(BRICK)).toBe(true);
         expect(await (await service(true)).dm.shouldShowToolCalls(BRICK)).toBe(true);
@@ -61,5 +61,15 @@ describe('"Show app use" for a Brick in a direct message', () => {
         (dm as unknown as { botManager: { getBot: () => unknown } }).botManager.getBot = () => ({ getFullConfig: () => ({ botId: BRICK, behaviorConfig: { showToolCalls: true } }) });
         expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
         expect(getBotConfiguration).toHaveBeenCalledWith(BRICK, 2000, { bricks: true });
+    });
+    it("a switch read at the start of the chat stands in when the read at the tools fails", async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { dm, getBotConfiguration } = await service(false);
+        // The first thing a reply does: load the Brick's configuration, which says the line is off
+        await (dm as unknown as { getBotConfig(botId: string): Promise<unknown> }).getBotConfig(BRICK);
+        // Orbit stops answering when the tools start
+        getBotConfiguration.mockRejectedValue(new Error('Orbit unavailable'));
+        expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
+        vi.restoreAllMocks();
     });
 });

@@ -1697,7 +1697,8 @@ export abstract class BaseBehavior {
         return this.adminApiService!.getBotConfiguration(botId, 2000);
     }
 
-    private rememberToolCallsSetting(botId: string, show: boolean): void {
+    /** A value Orbit gave for the bot's "Show app use": what stands in for it when a later read fails (game #2173). */
+    protected rememberToolCallsSetting(botId: string, show: boolean): void {
         const before = this.toolCallsSettings.get(botId);
         // Most recent last, so the oldest goes first when the list is full
         this.toolCallsSettings.delete(botId);

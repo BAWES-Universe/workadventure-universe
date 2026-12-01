@@ -448,6 +448,8 @@ export class DmReplyService extends BaseBehavior {
         }
         // Forgotten while it was being read: this answer may be from before the change, so it is used this once and not kept
         if (stale) return config;
+        // What Orbit just said of the switch stands in for a later read that fails (the first reply of a chat reads it here before the tools start)
+        if (config) this.rememberToolCallsSetting(botId, config.behaviorConfig?.showToolCalls !== false);
         this.configCache.delete(botId);
         this.missingCache.delete(botId);
         if (config) {
