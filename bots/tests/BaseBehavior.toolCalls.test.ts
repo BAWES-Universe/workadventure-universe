@@ -87,11 +87,11 @@ describe('per-bot steps line in the shared response path', () => {
         await bot.reply('bot');
         expect(stepsSent(bot)).toEqual([]);
     });
-    it('no answer from Orbit at all is an outage: nothing is shown', async () => {
+    it('no answer from Orbit at all says nothing about the switch: a bot never read before shows its line (game #2173)', async () => {
         const bot = new TestBehavior();
         bot.readSetting.mockResolvedValue(null);
         await bot.reply('bot');
-        expect(stepsSent(bot)).toEqual([]);
+        expect(stepsSent(bot)).toHaveLength(2);
     });
     it('reads the switch again when tools are used, including a running bot switched off', async () => {
         const bot = new TestBehavior();
@@ -104,12 +104,56 @@ describe('per-bot steps line in the shared response path', () => {
         expect(bot.readSetting).toHaveBeenCalledTimes(2);
         expect(stepsSent(bot)).toEqual([]);
     });
-    it('a config read failure hides tools and preserves the answer', async () => {
+    it('a settings read that fails shows the line, keeps the answer and says so in the log (game #2173)', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const bot = new TestBehavior();
-        bot.readSetting.mockRejectedValue(new Error('Orbit unavailable'));
+        bot.readSetting.mockRejectedValue(new Error('timeout of 2000ms exceeded'));
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        expect(bot.send).toHaveBeenCalledWith('same-room', expect.any(String), 'Here is a new answer.', false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not read "Show app use" for bot bot (timeout of 2000ms exceeded)'));
+        warn.mockRestore();
+    });
+    it('an explicit off stays off through a settings outage', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting.mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } });
+        await bot.reply('bot');
+        bot.send.mockClear();
+        bot.readSetting.mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot');
+        bot.send.mockClear();
+        bot.readSetting.mockResolvedValueOnce(null);
         await bot.reply('bot');
         expect(stepsSent(bot)).toEqual([]);
-        expect(bot.send).toHaveBeenCalledWith('same-room', expect.any(String), 'Here is a new answer.', false);
+        vi.restoreAllMocks();
+    });
+    it('the last value is kept for each bot apart: one bot\'s off never hides another bot\'s line', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting.mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } });
+        await bot.reply('bot-off');
+        bot.send.mockClear();
+        bot.readSetting.mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot-other');
+        expect(stepsSent(bot)).toHaveLength(2);
+        vi.restoreAllMocks();
+    });
+    it('an off that was switched back on while Orbit answered is on again, and stays on through an outage', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting
+            .mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } })
+            .mockResolvedValueOnce({ behaviorConfig: { showToolCalls: true } })
+            .mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot');
+        bot.send.mockClear();
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        bot.send.mockClear();
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        vi.restoreAllMocks();
     });
     it('does not resume a canceled reply after the settings read', async () => {
         const bot = new TestBehavior();

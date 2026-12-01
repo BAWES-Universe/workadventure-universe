@@ -276,6 +276,38 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(mockExecuteToolCall).toHaveBeenCalledTimes(2);
     });
 
+    it("shows looking for an artifact from earlier in the chat as a step (game #2173)", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(calls({ id: "l1", name: "list_artifacts", args: {} }))
+            .mockImplementationOnce(says("Done."));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(chunks.find((chunk) => chunk.toolSteps && chunk.reset).toolSteps).toEqual([
+            { id: "l1", doing: "Looking for an artifact", done: "Looked for an artifact", group: "list_artifacts", kind: "search" },
+        ]);
+    });
+
+    it("starts the line for an OpenAI-style call at its first piece (id and name), though later pieces carry no id", async () => {
+        const { admin, memory } = buildMocks();
+        const events: string[] = [];
+        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockGenerateStream
+            .mockImplementationOnce(async function* () {
+                // What OpenAIProvider yields: the first delta names the call, the next ones only add arguments (the id is undefined)
+                yield { content: "", done: false, toolCalls: [{ id: "call_1", name: "generate_music", arguments: "" }] };
+                events.push("the arguments keep coming");
+                yield { content: "", done: false, toolCalls: [{ id: undefined, name: "", arguments: '{"prompt":"upbeat' }] };
+                yield { content: "", done: false, toolCalls: [{ id: undefined, name: "", arguments: ' funk"}' }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            })
+            .mockImplementationOnce(says("Here it is."));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        for await (const chunk of service.generateBotResponseStream("bot-1", 42, "make me a song", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm")) {
+            if (chunk.toolSteps) events.push(chunk.reset ? "reset" : "begun");
+        }
+        expect(events).toEqual(["begun", "the arguments keep coming", "reset"]);
+    });
+
     it("announces nothing for a call without a name, or one the line does not show", async () => {
         const { admin, memory } = buildMocks();
         mockGenerateStream

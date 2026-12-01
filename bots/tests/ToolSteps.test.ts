@@ -384,3 +384,16 @@ describe('a batch call by what its tools do (game #2131)', () => {
         ]);
     });
 });
+
+describe('looking for an artifact from earlier in the chat (game #2173)', () => {
+    it('is a step the line shows, in plain words', () => {
+        expect(showsAsStep('list_artifacts', false)).toBe(true);
+        const step = describeStep({ id: 'l1', name: 'list_artifacts', arguments: {} });
+        expect(step).toMatchObject({ id: 'l1', doing: 'Looking for an artifact', done: 'Looked for an artifact', group: 'list_artifacts', kind: 'search' });
+        const steps = new ReplySteps(0);
+        steps.start([step]);
+        steps.finish([resultOf('l1', { artifacts: [] })]);
+        steps.end(1000);
+        expect(steps.field().line).toBe('Looked for an artifact');
+    });
+});

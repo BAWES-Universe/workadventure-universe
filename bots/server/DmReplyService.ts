@@ -397,6 +397,15 @@ export class DmReplyService extends BaseBehavior {
             .map((person) => person.name || `User ${person.userId}`);
     }
 
+    /**
+     * The "Show app use" switch for a direct message is read from the bot's configuration the way the reply reads it: the live
+     * bot's, else Orbit's with Bricks asked for by name (a Brick's id is a 404 without that, which read as "no answer", game #2173),
+     * and cached briefly so a reply does not ask Orbit again for what it just loaded.
+     */
+    protected readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
+        return this.getBotConfig(botId);
+    }
+
     /** The person is in the bot's room right now, as its bubble on the map sees them: no card to come over. */
     private isInBotRoom(botId: string, uuid: string): boolean {
         const bot = this.botManager.getBot(botId);

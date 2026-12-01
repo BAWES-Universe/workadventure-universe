@@ -119,11 +119,16 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
     up: PositionMessage_Direction.UP,
 };
 
+/** How many bots' last "Show app use" value one server keeps. */
+const MAX_TOOL_CALLS_SETTINGS = 500;
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
     protected aiService: AIService | null = null;
     protected adminApiService: AdminApiService | null = null;
+    /** The last "Show app use" value Orbit gave for each bot, for a reply whose read of it fails (game #2173). */
+    private toolCallsSettings = new Map<string, boolean>();
     protected conversationStorage: ConversationStorage | null = null;
     protected responseProcessor: ResponseProcessor | null = null;
     protected metricsCollector: BotMetricsCollector | null = null;
@@ -1651,18 +1656,39 @@ export abstract class BaseBehavior {
     /**
      * "Show app use": on unless its owner turned it off. A bot that never had the setting shows it (it starts on). Read only when
      * tools are used, so Orbit edits apply without idle work or polling.
+     *
+     * Only an answer from Orbit can turn it off. A read that is slow, fails or gets no answer (game #2173) says nothing about the
+     * switch, so the last value Orbit gave for this bot stands in (an explicit off stays off through an outage), and a bot never
+     * read before shows it: a reply must not lose its line for a settings hiccup, and the hiccup is logged.
      */
     protected async shouldShowToolCalls(botId: string): Promise<boolean> {
         if (!this.adminApiService) return this.config.showToolCalls !== false;
+        let why = 'Orbit gave no answer';
         try {
-            const botConfig = await this.adminApiService.getBotConfiguration(botId, 2000);
-            // No answer at all is a settings outage, not a bot without the setting: it shows nothing
-            if (!botConfig) return false;
-            return botConfig.behaviorConfig?.showToolCalls !== false;
-        } catch {
-            // A settings outage must not interrupt the reply or expose tool details.
-            return false;
+            const botConfig = await this.readToolCallsSetting(botId);
+            if (botConfig) {
+                const show = botConfig.behaviorConfig?.showToolCalls !== false;
+                this.rememberToolCallsSetting(botId, show);
+                return show;
+            }
+        } catch (error) {
+            why = error instanceof Error ? error.message : String(error);
         }
+        const known = this.toolCallsSettings.get(botId);
+        console.warn(`[BaseBehavior] Could not read "Show app use" for bot ${botId} (${why}); using ${known === undefined ? 'on, the default' : known ? 'the last known value, on' : 'the last known value, off'}`);
+        return known ?? true;
+    }
+
+    /** One read of the bot's settings for the "Show app use" switch, bounded to 2 seconds. A direct-message bot reads from what its reply already loaded. */
+    protected readToolCallsSetting(botId: string): Promise<{ behaviorConfig?: { showToolCalls?: boolean } | null } | null> {
+        return this.adminApiService!.getBotConfiguration(botId, 2000);
+    }
+
+    private rememberToolCallsSetting(botId: string, show: boolean): void {
+        // Most recent last, so the oldest goes first when the list is full
+        this.toolCallsSettings.delete(botId);
+        this.toolCallsSettings.set(botId, show);
+        if (this.toolCallsSettings.size > MAX_TOOL_CALLS_SETTINGS) this.toolCallsSettings.delete(this.toolCallsSettings.keys().next().value!);
     }
 
     /**
