@@ -137,7 +137,7 @@ import {
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
-import { MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
+import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -4128,7 +4128,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 );
                 // An Instant App's name is ours (`instant_app_<slug>`): when a tool server has a tool of that very name, the Instant App is the one
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '')).map((tool) => tool.function.name));
+                // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
+                // When make_file is not offered here, the tool server's tool is the one, as before
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '')).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -4993,7 +4995,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (!botId || playerId === undefined) return { error: "A file can't be made in this chat." };
         if (botClient && !spaceName) return { error: 'Cannot send the file: not currently in a conversation space' };
         const memory = this.conversationMemory?.getMemory(botId, playerId);
-        const once = createHash('sha256').update(JSON.stringify(args)).digest('hex');
+        // Property order does not matter, row order does: the same request written in another order is the same file
+        const once = createHash('sha256').update(stableJson(args)).digest('hex');
         const earlier = memory?.filesMade?.get(once);
         if (earlier) return earlier;
         const making = runMakeFile(args, {
@@ -5762,6 +5765,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
 
                     case MAKE_FILE_TOOL:
+                        // A reply cut off at its length cap can end inside the file's text, and the cut arguments are mended before they are read: a file
+                        // that may be cut short is never sent as complete
+                        if (replyCutOff) {
+                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE };
+                            break;
+                        }
                         result = await this.runMakeFileToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { botClient, spaceName, botId, playerId, present }

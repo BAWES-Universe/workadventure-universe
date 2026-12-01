@@ -29,6 +29,8 @@ export type MadeFileFormat = 'md' | 'csv' | 'xlsx';
 export const MAX_MADE_FILE_BYTES = 8 * 1024 * 1024;
 /** The most cells in one sheet file, so a runaway table never stalls the bot server while the file is built. */
 export const MAX_MADE_FILE_CELLS = 250_000;
+/** Columns in one sheet: A to XFD. */
+export const MAX_SHEET_COLUMNS = 16_384;
 /** Tabs in one spreadsheet file. */
 export const MAX_MADE_FILE_TABS = 50;
 /** A sheet cell holds at most this many characters. */
@@ -56,6 +58,9 @@ const FORMATS: readonly MadeFileFormat[] = ['md', 'csv', 'xlsx'];
 /** What the model says when the file is too big, failed, or was asked for wrongly, as the mock "When it cannot" has it. */
 export const TOO_BIG_LINE =
     'That would be too big for a chat file. Say so in one plain sentence, and offer to split it into smaller files (for example one file per section or per tab) and ask if they want that. Do not make an app or a Doc instead.';
+/** The model's reply was cut off at its length cap: the file it was writing may be cut short, so nothing is made. */
+export const MAKE_FILE_CUT_OFF_MESSAGE =
+    'The reply reached its length limit, so the file could be cut short. Nothing was sent. Say so in one plain sentence, and offer to make it again in a shorter form or in smaller files.';
 export const NOT_MADE_LINE = 'The file could not be made just now. Nothing was sent. Say so in one plain sentence and offer to try again in a moment. Do not make an app or a Doc instead.';
 
 export function makeFileToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
@@ -304,8 +309,18 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
     for (let i = 0; i < raw.length; i++) {
         const table = rowsOf(raw[i].rows, `The tab "${names[i]}"`);
         if ('error' in table) return invalid(table.error);
-        cells += cellCount(table.rows);
-        if (cells > MAX_MADE_FILE_CELLS) return tooBig('The tables have more cells than one chat file takes.');
+        // A sheet is written across the whole rectangle (its rows by its widest row), empty places too: that is what is counted and bounded, so one
+        // long row with many short ones cannot make the file slow to build. A column past XFD is not one a sheet file has
+        const widest = table.rows.reduce((most, row) => Math.max(most, row.length), 0);
+        if (widest > MAX_SHEET_COLUMNS) return invalid(`A spreadsheet tab has at most ${MAX_SHEET_COLUMNS} columns, and "${names[i]}" has ${widest}. Send fewer columns.`);
+        const places = table.rows.length * widest;
+        cells += places;
+        if (cells > MAX_MADE_FILE_CELLS) {
+            // Mostly empty: the table is not too big in what it holds, it is shaped badly
+            return places > cellCount(table.rows) * 2
+                ? invalid(`"${names[i]}" is ${table.rows.length} rows by ${widest} columns (${places} places, empty ones too), which is more than one file takes. Send a table whose rows are about the same width.`)
+                : tooBig('The tables have more cells than one chat file takes.');
+        }
         if (table.rows.some((row) => row.some((cell) => typeof cell === 'string' && cell.length > MAX_SHEET_CELL_CHARS))) {
             return tooBig(`A sheet cell holds at most ${MAX_SHEET_CELL_CHARS} characters.`);
         }

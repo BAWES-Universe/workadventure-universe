@@ -9,6 +9,7 @@ import {
     MAX_MADE_FILE_BYTES,
     MAX_MADE_FILE_CELLS,
     MAX_MADE_FILE_TABS,
+    MAX_SHEET_COLUMNS,
     MAX_SHEET_CELL_CHARS,
     buildFile,
     cleanTabName,
@@ -242,6 +243,38 @@ describe('a spreadsheet file', () => {
         expect(rows.length * 3).toBeLessThan(MAX_MADE_FILE_CELLS);
         expect((await failed({ name: 'x', format: 'xlsx', rows })).reason).toBe('too_big');
     }, 60_000);
+
+    it('takes a row of 16,384 columns (A to XFD) and turns away a wider one before building anything', async () => {
+        const row = (width: number) => Array.from({ length: width }, () => 'x');
+        const ok = await built({ name: 'wide', format: 'xlsx', rows: [row(MAX_SHEET_COLUMNS)] });
+        expect(readBook(ok).Sheets.wide['!ref']).toBe('A1:XFD1');
+        const wide = await failed({ name: 'wide', format: 'xlsx', rows: [row(MAX_SHEET_COLUMNS + 1)] });
+        expect(wide.reason).toBe('invalid');
+        expect(wide.message).toMatch(/at most 16384 columns[\s\S]*has 16385/);
+        // A CSV has no such column limit
+        expect((await built({ name: 'wide', format: 'csv', rows: [row(MAX_SHEET_COLUMNS + 1)] })).format).toBe('csv');
+        // Over the limit in a later tab
+        expect((await failed({ name: 'x', format: 'xlsx', sheets: [{ name: 'a', rows: [['1']] }, { name: 'b', rows: [row(MAX_SHEET_COLUMNS + 1)] }] })).message).toContain('"b"');
+    });
+
+    it('turns away a sparse table, one long row and many short ones, at once, without writing a sheet the size of the rectangle', async () => {
+        const rows = [Array.from({ length: 16_000 }, () => 'x'), ...Array.from({ length: 15_999 }, () => ['y'])];
+        const started = Date.now();
+        const error = await failed({ name: 'sparse', format: 'xlsx', rows });
+        expect(Date.now() - started).toBeLessThan(2000);
+        expect(error.reason).toBe('invalid');
+        expect(error.message).toMatch(/16000 rows by 16000 columns \(256000000 places, empty ones too\)[\s\S]*about the same width/);
+        // The same in a tab of several
+        expect((await failed({ name: 'x', format: 'xlsx', sheets: [{ name: 'ok', rows: [['1']] }, { name: 'sparse', rows }] })).message).toContain('"sparse"');
+        // A table that is dense is still just too big, as before; one whose rectangle is within the limit is made
+        expect((await built({ name: 'ok', format: 'xlsx', rows: [Array.from({ length: 400 }, () => 'x'), ...Array.from({ length: 599 }, () => ['y'])] })).tabs).toBe(1);
+    });
+
+    it('counts the rectangle of every tab together against the limit', async () => {
+        const tab = (name: string) => ({ name, rows: Array.from({ length: 300 }, () => Array.from({ length: 500 }, () => 'x')) });
+        expect((await failed({ name: 'x', format: 'xlsx', sheets: [tab('a'), tab('b')] })).reason).toBe('too_big');
+        expect((await built({ name: 'x', format: 'xlsx', sheets: [tab('a')] })).tabs).toBe(1);
+    });
 
     it('takes a null for what it does not need as not sent, as a model often writes it', async () => {
         const one = await built({ name: 'n', format: 'xlsx', rows: [['a']], sheets: null, content: null });

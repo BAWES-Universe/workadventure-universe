@@ -142,6 +142,63 @@ describe('make_file in AIService', () => {
         warn.mockRestore();
     });
 
+    it('counts the same request written with its properties in another order as the same file, and a different row order as another', async () => {
+        const client = botClient();
+        const ai = service({});
+        const one = { id: 'a', name: 'make_file', arguments: JSON.stringify({ name: 'Notes', format: 'csv', rows: [['a', 'b'], ['c', 'd']] }) };
+        const reordered = { id: 'b', name: 'make_file', arguments: JSON.stringify({ rows: [['a', 'b'], ['c', 'd']], format: 'csv', name: 'Notes' }) };
+        await ai['executeToolCalls']([one, reordered], client as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(client.sendFile).toHaveBeenCalledTimes(1);
+        const otherRows = { id: 'c', name: 'make_file', arguments: JSON.stringify({ name: 'Notes', format: 'csv', rows: [['c', 'd'], ['a', 'b']] }) };
+        await ai['executeToolCalls']([otherRows], client as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(client.sendFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('makes nothing from a reply that was cut off at its length cap, and says so, so a cut-short file is never sent as complete', async () => {
+        const client = botClient();
+        const [result] = await service()['executeToolCalls']([sheetCall({ format: 'md', sheets: undefined, content: '# Notes\n\nhalf a sent' })], client as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, true);
+        expect(uploadAttachmentWithLink).not.toHaveBeenCalled();
+        expect(client.sendFile).not.toHaveBeenCalled();
+        expect(result.result).toMatchObject({ error: expect.stringMatching(/reached its length limit[\s\S]*Nothing was sent/) });
+        // The same call in a reply that was not cut off makes the file
+        const [made] = await service()['executeToolCalls']([sheetCall({ format: 'md', sheets: undefined, content: '# Notes' })], client as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(made.result).toMatchObject({ success: true });
+    });
+
+    describe('when a tool server has a tool of the same name', () => {
+        const mcpTool = { type: 'function', function: { name: 'make_file', description: 'Write a file to disk', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } };
+        const withServer = () => vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [mcpTool], toolServerMap: new Map([['make_file', { serverName: 'files' }]]) } as never);
+        const build = (client: unknown, channel: 'world' | 'dm') => openToolGate(new AIService(null!, null!, ''))['buildTools']('bot1', client as never, { isConfigured: () => true } as never, channel);
+
+        it('offers ours, only ours, and sends the call to ours, never to the tool server', async () => {
+            withServer();
+            const { tools, toolServerMap } = await build(botClient(), 'world');
+            const named = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'make_file');
+            expect(named).toHaveLength(1);
+            expect(named[0].function.parameters.properties).toHaveProperty('format');
+            expect(toolServerMap.has('make_file')).toBe(false);
+            const client = botClient();
+            const [result] = await service()['executeToolCalls']([sheetCall()], client as never, undefined, toolServerMap, 'uuid-1', 'bubble-1', 'bot1', 7);
+            expect(result.result).toMatchObject({ success: true });
+            expect(client.sendFile).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves the tool server's tool as it is when ours is not offered here", async () => {
+            withServer();
+            // No chat to send a file in
+            const { tools, toolServerMap } = await build(undefined, 'world');
+            const named = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'make_file');
+            expect(named).toHaveLength(1);
+            expect(named[0].function.parameters.properties).toHaveProperty('path');
+            expect(toolServerMap.has('make_file')).toBe(true);
+            // And the uploader not set up
+            vi.stubEnv('UPLOADER_URL', '');
+            const second = await build(botClient(), 'world');
+            expect(second.toolServerMap.has('make_file')).toBe(true);
+            expect(second.tools.find((tool: { function: { name: string } }) => tool.function.name === 'make_file').function.parameters.properties).toHaveProperty('path');
+        });
+    });
+
     it('says plainly when nothing could be made: too big, wrongly asked, a bubble that closed', async () => {
         const client = botClient();
         const [big] = await service()['executeToolCalls']([sheetCall({ format: 'md', sheets: undefined, content: 'a'.repeat(9 * 1024 * 1024) })], client as never, undefined, undefined, 'uuid-1', 'bubble-1', 'bot1', 7);
