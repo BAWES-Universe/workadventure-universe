@@ -2048,14 +2048,14 @@ describe('MatrixDmBridge', () => {
                 expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'three.png' })], expect.anything());
             });
 
-            it('a bare file sent long after is its own message: it does not take the words of an old one', async () => {
+            it('a later file of the same send still takes the words when its upload was slow (minutes after the first)', async () => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);
                 await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 5 * 60 * 1000, '$old'));
                 await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$late'));
                 deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
                 await bridge.checkWaiting();
-                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'two.png' })], expect.anything());
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'two.png' })], expect.anything());
             });
         });
 

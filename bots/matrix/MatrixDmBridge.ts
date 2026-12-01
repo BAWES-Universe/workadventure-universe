@@ -295,8 +295,6 @@ function captionOf(content: Record<string, any> | undefined): string | undefined
 }
 /** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
 const SEND_GROUP_KEY = 'universe.send_group';
-/** Files sent in one go reach a resting bot as separate messages seconds apart; a file this soon after one with words belongs to the same send. */
-const WAITING_SAME_SEND_MS = 60 * 1000;
 /** A waiting message the bot fails to answer goes back in line this many times before the person is asked to resend it. */
 const WAITING_MAX_ATTEMPTS = 3;
 /** A message whose chat could not be looked up (the store was down) is tried again after this long, then twice as long, up to the cap. */
@@ -2741,8 +2739,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return undefined;
         }
         if (!previous || previous.event_id === event.event_id || previous.sender !== event.sender) return undefined;
-        const before = (event.origin_server_ts ?? Date.now()) - (previous.origin_server_ts ?? 0);
-        if (before < 0 || before > WAITING_SAME_SEND_MS) return undefined;
         return ordinaryFile(previous.content) && previous.content?.[SEND_GROUP_KEY] === group ? captionOf(previous.content) : undefined;
     }
 
