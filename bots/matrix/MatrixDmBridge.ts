@@ -293,6 +293,8 @@ function captionOf(content: Record<string, any> | undefined): string | undefined
     const words = content.body.trim();
     return words !== '' && content.body !== content.filename ? content.body : undefined;
 }
+/** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
+const SEND_GROUP_KEY = 'universe.send_group';
 /** Files sent in one go reach a resting bot as separate messages seconds apart; a file this soon after one with words belongs to the same send. */
 const WAITING_SAME_SEND_MS = 60 * 1000;
 /** A waiting message the bot fails to answer goes back in line this many times before the person is asked to resend it. */
@@ -2654,6 +2656,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
+        if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = String(content[SEND_GROUP_KEY]).slice(0, 100);
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is
@@ -2721,6 +2724,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             content['org.matrix.msc3245.voice'] === undefined &&
             content['m.voice'] === undefined;
         if (!ordinaryFile(event.content) || captionOf(event.content) !== undefined) return undefined;
+        // Only a file marked as one of several sent together takes words: a file sent on its own is its own message
+        const group = event.content?.[SEND_GROUP_KEY];
+        if (typeof group !== 'string' || group === '') return undefined;
         let previous: MatrixEvent | undefined;
         try {
             const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekWaitingDm
@@ -2737,7 +2743,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!previous || previous.event_id === event.event_id || previous.sender !== event.sender) return undefined;
         const before = (event.origin_server_ts ?? Date.now()) - (previous.origin_server_ts ?? 0);
         if (before < 0 || before > WAITING_SAME_SEND_MS) return undefined;
-        return ordinaryFile(previous.content) ? captionOf(previous.content) : undefined;
+        return ordinaryFile(previous.content) && previous.content?.[SEND_GROUP_KEY] === group ? captionOf(previous.content) : undefined;
     }
 
     private dropLocalWaiting(botId: string, roomId: string): void {

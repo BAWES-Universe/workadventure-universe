@@ -1922,8 +1922,8 @@ describe('MatrixDmBridge', () => {
             const leaveBoth = async (secondAgo: number) => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);
-                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), secondAgo + 3000, '$one'));
-                await bridge.onEvent(at(picture({ body: 'two.png' }), secondAgo, '$two'));
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), secondAgo + 3000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), secondAgo, '$two'));
                 deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
                 await bridge.checkWaiting();
             };
@@ -1962,8 +1962,8 @@ describe('MatrixDmBridge', () => {
             it('an ordinary audio file after the captioned picture takes the words too; a voice note does not', async () => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);
-                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 3000, '$one'));
-                const song = at(picture({ msgtype: 'm.audio', body: 'song.mp3', info: { mimetype: 'audio/mpeg' } }), 0, '$song');
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 3000, '$one'));
+                const song = at(picture({ msgtype: 'm.audio', body: 'song.mp3', info: { mimetype: 'audio/mpeg' }, 'universe.send_group': 'g1' }), 0, '$song');
                 await bridge.onEvent(song);
                 deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
                 await bridge.checkWaiting();
@@ -1973,15 +1973,15 @@ describe('MatrixDmBridge', () => {
             it('a voice note after the captioned picture is kept as it is, without the words', async () => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);
-                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 3000, '$one'));
-                await bridge.onEvent(at(picture({ msgtype: 'm.audio', body: 'Voice message.m4a', 'org.matrix.msc3245.voice': {} }), 0, '$note'));
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 3000, '$one'));
+                await bridge.onEvent(at(picture({ msgtype: 'm.audio', body: 'Voice message.m4a', 'org.matrix.msc3245.voice': {}, 'universe.send_group': 'g1' }), 0, '$note'));
                 const kept = JSON.parse([...(bridge as any).localWaiting.get(BOT).values()][0].message);
                 expect(kept.content.body).toBe('Voice message.m4a');
                 expect(kept.content.filename).toBeUndefined();
             });
 
             it('does not take words from an older copy in the shared store when a newer message is held here', async () => {
-                const olderCaptioned = { ...at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 20000, '$old'), sender: ALICE };
+                const olderCaptioned = { ...at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 20000, '$old'), sender: ALICE };
                 const written: string[] = [];
                 deps.waiting = {
                     hasSharedStore: () => true,
@@ -1993,7 +1993,7 @@ describe('MatrixDmBridge', () => {
                 };
                 const newerText = { ...at(message('never mind that'), 5000, '$text'), sender: ALICE };
                 (bridge as any).localWaiting.set(BOT, new Map([[ROOM, { message: JSON.stringify(newerText), at: Date.now() }]]));
-                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png' }), 0, '$two'));
+                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$two'));
                 expect(JSON.parse(written[0]).content).toMatchObject({ body: 'two.png' });
                 expect(JSON.parse(written[0]).content.filename).toBeUndefined();
             });
@@ -2011,16 +2011,48 @@ describe('MatrixDmBridge', () => {
                     hasWaitingDms: vi.fn(async () => false),
                     takeWaitingDms: vi.fn(async () => []),
                 };
-                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png' }), 0, '$two'));
+                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$two'));
                 expect(rememberWaitingDm).not.toHaveBeenCalled();
                 expect((bridge as any).localWaiting.has(BOT)).toBe(false);
+            });
+
+            it('a file sent on its own right after is its own message: it takes no words from the earlier send', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 3000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png' }), 0, '$alone'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'two.png' })], expect.anything());
+            });
+
+            it('a file of ANOTHER send takes no words either', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 3000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g2' }), 0, '$other'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'two.png' })], expect.anything());
+            });
+
+            it('three files of one send: the last still has the words', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 6000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 3000, '$two'));
+                await bridge.onEvent(at(picture({ body: 'three.png', 'universe.send_group': 'g1' }), 0, '$three'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'three.png' })], expect.anything());
             });
 
             it('a bare file sent long after is its own message: it does not take the words of an old one', async () => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);
-                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 5 * 60 * 1000, '$old'));
-                await bridge.onEvent(at(picture({ body: 'two.png' }), 0, '$late'));
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', 'universe.send_group': 'g1' }), 5 * 60 * 1000, '$old'));
+                await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$late'));
                 deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
                 await bridge.checkWaiting();
                 expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'two.png' })], expect.anything());

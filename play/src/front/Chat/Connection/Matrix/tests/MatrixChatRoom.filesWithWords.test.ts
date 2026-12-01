@@ -138,6 +138,17 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(others.every((content) => content.filename === undefined)).toBe(true);
     });
 
+    it("marks every file of a send of several files with the same group, and a single file with none", async () => {
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
+        const groups = sendMessage.mock.calls.map(([, content]) => content["universe.send_group"]);
+        expect(groups[0]).toEqual(expect.any(String));
+        expect(new Set(groups).size).toBe(1);
+
+        sendMessage.mockClear();
+        await build().sendFilesWithWords(listOf(picture("a.png")), "alone");
+        expect(sendMessage.mock.calls[0][1]["universe.send_group"]).toBeUndefined();
+    });
+
     it("says which of the other files did not upload, so the composer keeps those; the words went with the first", async () => {
         uploadContent.mockImplementation((file: File) =>
             file.name === "b.png"

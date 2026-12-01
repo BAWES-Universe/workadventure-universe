@@ -99,6 +99,15 @@ type EventId = string;
 
 type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
+/** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
+const SEND_GROUP_KEY = "universe.send_group";
+
+function sendGroupId(): string {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
 {
@@ -1021,7 +1030,10 @@ export class MatrixChatRoom
         const [first, ...others] = Array.from(files);
         if (first === undefined) return [];
         const caption = words.trim();
-        const content = await this.fileContent(first, undefined, caption === "" ? undefined : caption);
+        // Files of one send carry the same mark, so a resting Brick (that keeps only the latest message of a chat) can tell
+        // the later files of THIS send from a file sent on its own a moment after
+        const group = others.length > 0 ? sendGroupId() : undefined;
+        const content = await this.fileContent(first, undefined, caption === "" ? undefined : caption, false, group);
         try {
             await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
         } catch (error) {
@@ -1029,7 +1041,7 @@ export class MatrixChatRoom
         }
         const sentOthers = await Promise.allSettled(
             others.map(async (file) => {
-                const other = await this.fileContent(file);
+                const other = await this.fileContent(file, undefined, undefined, false, group);
                 await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, other).catch((error) => {
                     // Uploaded: it is the chat's own now, with its retry like any message that was refused
                     console.error(error);
@@ -1087,7 +1099,13 @@ export class MatrixChatRoom
     }
 
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        sendGroup?: string
+    ) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
@@ -1111,6 +1129,7 @@ export class MatrixChatRoom
             content.formatted_body = caption;
             Object.assign(content, { filename: file.name });
         }
+        if (sendGroup !== undefined) Object.assign(content, { [SEND_GROUP_KEY]: sendGroup });
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
             content.body = VOICE_NOTE_NAME;
