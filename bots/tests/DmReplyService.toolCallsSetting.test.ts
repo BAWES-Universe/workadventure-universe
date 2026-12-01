@@ -50,4 +50,25 @@ describe('"Show app use" for a Brick in a direct message', () => {
         expect(await off.dm.shouldShowToolCalls(BRICK)).toBe(false);
         vi.restoreAllMocks();
     });
+    it("applies an owner's edit to the very next reply, though the bot's configuration is cached", async () => {
+        const { dm, getBotConfiguration } = await service(true);
+        expect(await dm.shouldShowToolCalls(BRICK)).toBe(true);
+        // The owner switches it off in Orbit
+        getBotConfiguration.mockImplementation(async () => ({ botId: BRICK, name: 'Guide', behaviorConfig: { showToolCalls: false }, brick: { ownerId: 'u1', isDefault: false } }));
+        expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
+    });
+    it('does not wait past 2 seconds for Orbit: the line shows, and a read that fails later is not an unhandled rejection', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { dm, getBotConfiguration } = await service(false);
+        let fail: (error: Error) => void = () => {};
+        getBotConfiguration.mockImplementation(() => new Promise((_resolve, reject) => void (fail = reject)));
+        const shown = dm.shouldShowToolCalls(BRICK);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(await shown).toBe(true);
+        fail(new Error('Orbit unavailable'));
+        await vi.advanceTimersByTimeAsync(1);
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
 });

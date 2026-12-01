@@ -92,6 +92,8 @@ const NEW_CONVERSATION_AFTER_MS = 30 * 60 * 1000;
 const CONFIG_CACHE_MS = 60 * 1000;
 /** Orbit gets this long to send a bot's settings before the lookup counts as failed (the person hears "couldn't answer"). */
 const CONFIG_TIMEOUT_MS = 10 * 1000;
+/** How long a reply waits for the "Show app use" switch before the last known value stands in (game #2173). */
+const TOOL_CALLS_SETTING_MS = 2000;
 const MAX_TRACKED_PEOPLE = 10000;
 /** A room card for a reply that only names the room in passing comes at most this often in one chat. */
 const PASSING_ROOM_CARD_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -399,11 +401,23 @@ export class DmReplyService extends BaseBehavior {
 
     /**
      * The "Show app use" switch for a direct message is read from the bot's configuration the way the reply reads it: the live
-     * bot's, else Orbit's with Bricks asked for by name (a Brick's id is a 404 without that, which read as "no answer", game #2173),
-     * and cached briefly so a reply does not ask Orbit again for what it just loaded.
+     * bot's, else Orbit's with Bricks asked for by name (a Brick's id is a 404 without that, which read as "no answer", game #2173).
+     * Asked fresh, so an owner's edit applies to the very next reply, and bounded to 2 seconds as it always was: a slower answer counts
+     * as no answer (the last known value stands in), while the read goes on and fills the cache.
      */
-    protected readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
-        return this.getBotConfig(botId);
+    protected async readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
+        const read = this.getBotConfig(botId, true);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), TOOL_CALLS_SETTING_MS);
+        });
+        try {
+            return await Promise.race([read, limit]);
+        } finally {
+            clearTimeout(timer);
+            // A read that lost the race may still fail later: nobody waits on it
+            read.catch(() => undefined);
+        }
     }
 
     /** The person is in the bot's room right now, as its bubble on the map sees them: no card to come over. */
