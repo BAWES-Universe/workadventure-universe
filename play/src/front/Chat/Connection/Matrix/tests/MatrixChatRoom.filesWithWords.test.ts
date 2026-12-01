@@ -150,10 +150,14 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(sendMessage.mock.calls.filter(([, content]) => content.body === "look")).toHaveLength(1);
     });
 
-    it("fails when the chat server refuses the message", async () => {
+    it("does not fail when the chat server refuses the message: it stays in the chat as not sent with its retry, so the box must not keep it too", async () => {
         sendMessage.mockImplementationOnce(() => Promise.reject(new Error("429")));
+        selectedChatMessageToReply.set({ id: "$question" } as never);
 
-        await expect(build().sendFilesWithWords(listOf(picture()), "look")).rejects.toThrow("429");
+        await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toBeUndefined();
+
+        expect(sendMessage).toHaveBeenCalledOnce();
+        expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
     it("replies once, to the message the box was replying to, and the next message does not reply again", async () => {
