@@ -400,24 +400,13 @@ export class DmReplyService extends BaseBehavior {
     }
 
     /**
-     * The "Show app use" switch for a direct message is read from the bot's configuration the way the reply reads it: the live
-     * bot's, else Orbit's with Bricks asked for by name (a Brick's id is a 404 without that, which read as "no answer", game #2173).
-     * Asked fresh, so an owner's edit applies to the very next reply, and bounded to 2 seconds as it always was: a slower answer counts
-     * as no answer (the last known value stands in), while the read goes on and fills the cache.
+     * The "Show app use" switch for a direct message is asked of Orbit itself, with Bricks asked for by name (a Brick's id is a 404
+     * without that, which read as "no answer", game #2173). Not from the live bot's copy or the cached configuration: those lag an
+     * owner's edit, and the switch applies at the very next reply. Bounded to 2 seconds as it always was; a slower answer counts as no
+     * answer, and the last known value stands in.
      */
-    protected async readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
-        const read = this.getBotConfig(botId, true);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const limit = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), TOOL_CALLS_SETTING_MS);
-        });
-        try {
-            return await Promise.race([read, limit]);
-        } finally {
-            clearTimeout(timer);
-            // A read that lost the race may still fail later: nobody waits on it
-            read.catch(() => undefined);
-        }
+    protected readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
+        return this.botManager.getAdminApiService().getBotConfiguration(botId, TOOL_CALLS_SETTING_MS, { bricks: true });
     }
 
     /** The person is in the bot's room right now, as its bubble on the map sees them: no card to come over. */

@@ -32,7 +32,7 @@ describe('"Show app use" for a Brick in a direct message', () => {
     it('reads the Brick by name, so an explicit off is seen', async () => {
         const { dm, getBotConfiguration } = await service(false);
         expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
-        expect(getBotConfiguration).toHaveBeenCalledWith(BRICK, expect.any(Number), { bricks: true });
+        expect(getBotConfiguration).toHaveBeenCalledWith(BRICK, 2000, { bricks: true });
     });
     it('shows the line for a Brick that never had the setting, or has it on', async () => {
         expect(await (await service(undefined)).dm.shouldShowToolCalls(BRICK)).toBe(true);
@@ -44,8 +44,7 @@ describe('"Show app use" for a Brick in a direct message', () => {
         expect(await down.dm.shouldShowToolCalls(BRICK)).toBe(true);
         const off = await service(false);
         expect(await off.dm.shouldShowToolCalls(BRICK)).toBe(false);
-        // The cached configuration may be gone and Orbit not answering: the last value stands
-        (off.dm as unknown as { configCache: Map<string, unknown> }).configCache.clear();
+        // Orbit stops answering: the last value stands
         off.getBotConfiguration.mockRejectedValue(new Error('Orbit unavailable'));
         expect(await off.dm.shouldShowToolCalls(BRICK)).toBe(false);
         vi.restoreAllMocks();
@@ -57,18 +56,10 @@ describe('"Show app use" for a Brick in a direct message', () => {
         getBotConfiguration.mockImplementation(async () => ({ botId: BRICK, name: 'Guide', behaviorConfig: { showToolCalls: false }, brick: { ownerId: 'u1', isDefault: false } }));
         expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
     });
-    it('does not wait past 2 seconds for Orbit: the line shows, and a read that fails later is not an unhandled rejection', async () => {
-        vi.useFakeTimers();
-        vi.spyOn(console, 'warn').mockImplementation(() => {});
+    it("asks Orbit itself within 2 seconds, not the live bot's copy: a spawned bot's switch edit applies at once", async () => {
         const { dm, getBotConfiguration } = await service(false);
-        let fail: (error: Error) => void = () => {};
-        getBotConfiguration.mockImplementation(() => new Promise((_resolve, reject) => void (fail = reject)));
-        const shown = dm.shouldShowToolCalls(BRICK);
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(await shown).toBe(true);
-        fail(new Error('Orbit unavailable'));
-        await vi.advanceTimersByTimeAsync(1);
-        vi.useRealTimers();
-        vi.restoreAllMocks();
+        (dm as unknown as { botManager: { getBot: () => unknown } }).botManager.getBot = () => ({ getFullConfig: () => ({ botId: BRICK, behaviorConfig: { showToolCalls: true } }) });
+        expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);
+        expect(getBotConfiguration).toHaveBeenCalledWith(BRICK, 2000, { bricks: true });
     });
 });
