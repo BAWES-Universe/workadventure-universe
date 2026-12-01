@@ -30,4 +30,15 @@ describe('the bots that have "Show app use" off, in the shared store (game #2173
         expect(await store.remember('brick', false)).toBe(false);
         expect(await store.wasOff('brick')).toBeUndefined();
     });
+    it('does not wait for a store that is up but does not answer', async () => {
+        vi.useFakeTimers();
+        const hanging = { ...fakeRedis(), hGetAll: vi.fn(() => new Promise<Record<string, string>>(() => {})), hSet: vi.fn(() => new Promise<unknown>(() => {})) };
+        const store = new RedisToolCallsSettingStore(() => hanging, 1000);
+        const known = store.wasOff('brick');
+        const kept = store.remember('brick', false);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await known).toBeUndefined();
+        expect(await kept).toBe(false);
+        vi.useRealTimers();
+    });
 });

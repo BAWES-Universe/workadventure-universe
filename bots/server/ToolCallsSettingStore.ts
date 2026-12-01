@@ -19,14 +19,28 @@ export interface ToolCallsSettingStore {
 }
 
 export class RedisToolCallsSettingStore implements ToolCallsSettingStore {
-    constructor(private redis: () => ToolCallsRedis | null) {}
+    /** `timeoutMs`: how long a call waits for the store before it counts as not reached; a store that is up but does not answer never holds a reply up. */
+    constructor(private redis: () => ToolCallsRedis | null, private timeoutMs = 1000) {}
+
+    private async within<T>(call: Promise<T>): Promise<T> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`the shared store did not answer in ${this.timeoutMs} ms`)), this.timeoutMs);
+        });
+        try {
+            return await Promise.race([call, limit]);
+        } finally {
+            clearTimeout(timer);
+            // A call that lost the race may still fail later: nobody waits on it
+            call.catch(() => undefined);
+        }
+    }
 
     async remember(botId: string, show: boolean): Promise<boolean> {
         const client = this.redis();
         if (!client) return false;
         try {
-            if (show) await client.hDel(TOOL_CALLS_OFF_KEY, botId);
-            else await client.hSet(TOOL_CALLS_OFF_KEY, botId, String(Date.now()));
+            await this.within(show ? client.hDel(TOOL_CALLS_OFF_KEY, botId) : client.hSet(TOOL_CALLS_OFF_KEY, botId, String(Date.now())));
             return true;
         } catch {
             return false;
@@ -37,7 +51,7 @@ export class RedisToolCallsSettingStore implements ToolCallsSettingStore {
         const client = this.redis();
         if (!client) return undefined;
         try {
-            return botId in (await client.hGetAll(TOOL_CALLS_OFF_KEY));
+            return botId in (await this.within(client.hGetAll(TOOL_CALLS_OFF_KEY)));
         } catch {
             return undefined;
         }
