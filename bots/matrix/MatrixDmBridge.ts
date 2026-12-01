@@ -287,6 +287,12 @@ const ROOM_LOOKUP_POLL_MS = 250;
 /** How often bots with waiting messages (only those) are checked for being back. */
 const WAITING_CHECK_MS = 5 * 60 * 1000;
 const WAITING_BODY_MAX = 4000;
+/** The words a file was sent with (Matrix v1.10: body is the caption while `filename` names the file), or undefined when it has none. */
+function captionOf(content: Record<string, any> | undefined): string | undefined {
+    if (!content || typeof content.filename !== 'string' || typeof content.body !== 'string') return undefined;
+    const words = content.body.trim();
+    return words !== '' && content.body !== content.filename ? content.body : undefined;
+}
 /** Files sent in one go reach a resting bot as separate messages seconds apart; a file this soon after one with words belongs to the same send. */
 const WAITING_SAME_SEND_MS = 60 * 1000;
 /** A waiting message the bot fails to answer goes back in line this many times before the person is asked to resend it. */
@@ -2657,6 +2663,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Only the latest message of a chat is kept, so a bare file that follows the file carrying the words (several files sent
         // together, game #2166) would drop the question: it takes the words over as its own caption.
         const carried = await this.wordsOfEarlierFile(botId, event);
+        // A purge that began during the lookup keeps nothing (nothing is awaited between here and the write below)
+        if (this.purgedBots.has(botId)) return;
         if (carried !== undefined) {
             kept.body = carried.slice(0, WAITING_BODY_MAX);
             kept.filename = String(content.filename ?? content.body ?? 'file');
@@ -2705,31 +2713,31 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * chat is a file with words from the same person a moment before. Undefined otherwise.
      */
     private async wordsOfEarlierFile(botId: string, event: MatrixEvent): Promise<string | undefined> {
-        const bare = (content: Record<string, any> | undefined): boolean =>
+        // An ordinary file (a recorded voice note never takes words over or lends them)
+        const ordinaryFile = (content: Record<string, any> | undefined): boolean =>
             !!content &&
-            ['m.image', 'm.file', 'm.video'].includes(content.msgtype) &&
+            ['m.image', 'm.file', 'm.video', 'm.audio'].includes(content.msgtype) &&
             typeof content.url === 'string' &&
-            !(typeof content.filename === 'string' && content.body && content.body !== content.filename);
-        if (!bare(event.content)) return undefined;
+            content['org.matrix.msc3245.voice'] === undefined &&
+            content['m.voice'] === undefined;
+        if (!ordinaryFile(event.content) || captionOf(event.content) !== undefined) return undefined;
         let previous: MatrixEvent | undefined;
         try {
             const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekWaitingDm
                 ? await this.deps.waiting.peekWaitingDm(botId, event.room_id)
                 : null;
-            const message = kept ?? this.localWaiting.get(botId)?.get(event.room_id)?.message;
-            previous = message ? (JSON.parse(message) as MatrixEvent) : undefined;
+            const local = this.localWaiting.get(botId)?.get(event.room_id)?.message;
+            const shared = kept ? (JSON.parse(kept) as MatrixEvent) : undefined;
+            const here = local ? (JSON.parse(local) as MatrixEvent) : undefined;
+            // The newer of the two is what the chat holds (the local copy wins a tie: it was written last, as the drain does)
+            previous = !here || (shared && (shared.origin_server_ts ?? 0) > (here.origin_server_ts ?? 0)) ? shared : here;
         } catch {
             return undefined;
         }
-        const content = previous?.content as Record<string, any> | undefined;
         if (!previous || previous.event_id === event.event_id || previous.sender !== event.sender) return undefined;
-        const at = event.origin_server_ts ?? Date.now();
-        const before = at - (previous.origin_server_ts ?? 0);
+        const before = (event.origin_server_ts ?? Date.now()) - (previous.origin_server_ts ?? 0);
         if (before < 0 || before > WAITING_SAME_SEND_MS) return undefined;
-        const words = typeof content?.body === 'string' ? content.body.trim() : '';
-        // The kept one has words of its own: a file whose body differs from its name (a caption), as readMessage reads it
-        const isCaption = !!content && ['m.image', 'm.file', 'm.video'].includes(content.msgtype) && typeof content.filename === 'string' && words !== '' && words !== content.filename;
-        return isCaption ? content!.body : undefined;
+        return ordinaryFile(previous.content) ? captionOf(previous.content) : undefined;
     }
 
     private dropLocalWaiting(botId: string, roomId: string): void {

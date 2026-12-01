@@ -1959,6 +1959,63 @@ describe('MatrixDmBridge', () => {
                 expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'two.png' })], expect.anything());
             });
 
+            it('an ordinary audio file after the captioned picture takes the words too; a voice note does not', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 3000, '$one'));
+                const song = at(picture({ msgtype: 'm.audio', body: 'song.mp3', info: { mimetype: 'audio/mpeg' } }), 0, '$song');
+                await bridge.onEvent(song);
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'song.mp3' })], expect.anything());
+            });
+
+            it('a voice note after the captioned picture is kept as it is, without the words', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 3000, '$one'));
+                await bridge.onEvent(at(picture({ msgtype: 'm.audio', body: 'Voice message.m4a', 'org.matrix.msc3245.voice': {} }), 0, '$note'));
+                const kept = JSON.parse([...(bridge as any).localWaiting.get(BOT).values()][0].message);
+                expect(kept.content.body).toBe('Voice message.m4a');
+                expect(kept.content.filename).toBeUndefined();
+            });
+
+            it('does not take words from an older copy in the shared store when a newer message is held here', async () => {
+                const olderCaptioned = { ...at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 20000, '$old'), sender: ALICE };
+                const written: string[] = [];
+                deps.waiting = {
+                    hasSharedStore: () => true,
+                    rememberWaitingDm: vi.fn(async (_b: string, _r: string, message: string) => void written.push(message)),
+                    peekWaitingDm: vi.fn(async () => JSON.stringify(olderCaptioned)),
+                    waitingDmBots: vi.fn(async () => []),
+                    hasWaitingDms: vi.fn(async () => false),
+                    takeWaitingDms: vi.fn(async () => []),
+                };
+                const newerText = { ...at(message('never mind that'), 5000, '$text'), sender: ALICE };
+                (bridge as any).localWaiting.set(BOT, new Map([[ROOM, { message: JSON.stringify(newerText), at: Date.now() }]]));
+                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png' }), 0, '$two'));
+                expect(JSON.parse(written[0]).content).toMatchObject({ body: 'two.png' });
+                expect(JSON.parse(written[0]).content.filename).toBeUndefined();
+            });
+
+            it('keeps nothing when a purge begins while the words of the earlier file are looked up', async () => {
+                const rememberWaitingDm = vi.fn(async () => undefined);
+                deps.waiting = {
+                    hasSharedStore: () => true,
+                    rememberWaitingDm,
+                    peekWaitingDm: vi.fn(async () => {
+                        (bridge as any).purgedBots.add(BOT);
+                        return null;
+                    }),
+                    waitingDmBots: vi.fn(async () => []),
+                    hasWaitingDms: vi.fn(async () => false),
+                    takeWaitingDms: vi.fn(async () => []),
+                };
+                await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png' }), 0, '$two'));
+                expect(rememberWaitingDm).not.toHaveBeenCalled();
+                expect((bridge as any).localWaiting.has(BOT)).toBe(false);
+            });
+
             it('a bare file sent long after is its own message: it does not take the words of an old one', async () => {
                 await bridge.onEvent(invite());
                 deps.getBotConfig.mockResolvedValue(resting as never);

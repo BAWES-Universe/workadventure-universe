@@ -529,6 +529,22 @@
             message = "";
         }
         composerDraftStore.clearIfUnchanged(draftRoomId, submittedDraft);
+        forgetSentDraft(submittedDraft);
+    }
+
+    /**
+     * The composer may have closed while the message went up, and saved its words as the draft of this chat on the way out:
+     * once they are sent, that saved copy must not bring them back. Only a copy that still says what was sent goes; words
+     * typed since (here or in a box opened again) stay.
+     */
+    function forgetSentDraft(sent: string) {
+        if (!keepsDraft || hasSpaceDrafts) return;
+        draftMessageService
+            .loadDraft(draftId)
+            .then((saved) => {
+                if (saved && saved.message === sent) draftMessageService.deleteDraft(draftId);
+            })
+            .catch((error) => console.error("Could not clear the sent draft:", error));
     }
 
     function unselectChatMessageToReply() {
