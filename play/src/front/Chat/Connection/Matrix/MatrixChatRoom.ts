@@ -1026,8 +1026,13 @@ export class MatrixChatRoom
             console.error(error);
         }
         await Promise.allSettled(others.map((file) => this.sendFile(file)));
-        // The reply the box was set to went with the message: the next one does not reply again (as for typed words).
-        selectedChatMessageToReply.set(null);
+        // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
+        // picked meanwhile, for the next message, stays.
+        const carried = (content["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined)?.[
+            "m.in_reply_to"
+        ]?.event_id;
+        if (carried !== undefined && get(selectedChatMessageToReply)?.id === carried)
+            selectedChatMessageToReply.set(null);
     }
 
     private async sendFile(file: File) {

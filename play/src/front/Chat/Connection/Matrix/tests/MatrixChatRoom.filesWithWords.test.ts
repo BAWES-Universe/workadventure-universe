@@ -169,6 +169,20 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
+    it("clears the reply the message carried, and only that one", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        sendMessage.mockImplementationOnce(() => {
+            // picked for the next message while this one is being sent
+            selectedChatMessageToReply.set({ id: "$other" } as never);
+            return Promise.resolve({ event_id: "$sent" });
+        });
+
+        await build().sendFilesWithWords(listOf(picture()), "this one?");
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$other" });
+    });
+
     it("keeps the reply chosen when the send fails, for the retry", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
         uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
