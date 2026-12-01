@@ -1912,6 +1912,64 @@ describe('MatrixDmBridge', () => {
             );
         });
 
+        // Several files sent together: the words ride on the first, and a resting Brick keeps only the latest message of a chat
+        describe('with more files sent in the same go, while the Brick rests', () => {
+            const at = (event: MatrixEvent, ago: number, id: string): MatrixEvent => ({
+                ...event,
+                event_id: id,
+                origin_server_ts: Date.now() - ago,
+            });
+            const leaveBoth = async (secondAgo: number) => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), secondAgo + 3000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png' }), secondAgo, '$two'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+            };
+
+            it('the later bare file keeps the words of the first, so the question is not lost', async () => {
+                await leaveBoth(0);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply).toHaveBeenCalledWith(
+                    BOT,
+                    expect.anything(),
+                    'which one is the cat?',
+                    [expect.objectContaining({ name: 'two.png' })],
+                    expect.anything()
+                );
+            });
+
+            it('works through the shared store too', async () => {
+                const store = new Map<string, string>();
+                deps.waiting = {
+                    hasSharedStore: () => true,
+                    rememberWaitingDm: vi.fn(async (_bot: string, room: string, message: string) => void store.set(room, message)),
+                    peekWaitingDm: vi.fn(async (_bot: string, room: string) => store.get(room) ?? null),
+                    waitingDmBots: vi.fn(async () => (store.size ? [BOT] : [])),
+                    hasWaitingDms: vi.fn(async () => store.size > 0),
+                    takeWaitingDms: vi.fn(async () => {
+                        const all = [...store.values()];
+                        store.clear();
+                        return all;
+                    }),
+                };
+                await leaveBoth(0);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), 'which one is the cat?', [expect.objectContaining({ name: 'two.png' })], expect.anything());
+            });
+
+            it('a bare file sent long after is its own message: it does not take the words of an old one', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png' }), 5 * 60 * 1000, '$old'));
+                await bridge.onEvent(at(picture({ body: 'two.png' }), 0, '$late'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'two.png' })], expect.anything());
+            });
+        });
+
         it('a picture from an app that sends no filename is still read: the body is its name and there are no words', async () => {
             await bridge.onEvent(invite());
             await bridge.onEvent(picture({ body: 'cat.png' }));
