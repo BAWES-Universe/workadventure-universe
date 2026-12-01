@@ -11,6 +11,7 @@ import type { AIService, InterruptionAction } from '../ai/AIService';
 import type { AIEmotionData, AIStreamChunk, ReplyLimitReached } from '../ai/types';
 import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
+import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
@@ -128,7 +129,13 @@ export abstract class BaseBehavior {
     protected aiService: AIService | null = null;
     protected adminApiService: AdminApiService | null = null;
     /** The last "Show app use" value Orbit gave for each bot, for a reply whose read of it fails (game #2173). */
-    private toolCallsSettings = new Map<string, boolean>();
+    private toolCallsSettings = new Map<string, { show: boolean; stored: boolean }>();
+    /** Where an explicit off is kept across a restart of this server (game #2173), shared by every bot: set once at start. */
+    private static toolCallsStore: ToolCallsSettingStore | undefined;
+
+    static setToolCallsSettingStore(store: ToolCallsSettingStore | undefined): void {
+        BaseBehavior.toolCallsStore = store;
+    }
     protected conversationStorage: ConversationStorage | null = null;
     protected responseProcessor: ResponseProcessor | null = null;
     protected metricsCollector: BotMetricsCollector | null = null;
@@ -1674,8 +1681,14 @@ export abstract class BaseBehavior {
         } catch (error) {
             why = error instanceof Error ? error.message : String(error);
         }
-        const known = this.toolCallsSettings.get(botId);
-        console.warn(`[BaseBehavior] Could not read "Show app use" for bot ${botId} (${why}); using ${known === undefined ? 'on, the default' : known ? 'the last known value, on' : 'the last known value, off'}`);
+        // A server that was just restarted has no value in memory: an explicit off it was told before is in the shared store
+        let known = this.toolCallsSettings.get(botId)?.show;
+        let from = 'the last known value';
+        if (known === undefined && (await BaseBehavior.toolCallsStore?.wasOff(botId)) === true) {
+            known = false;
+            from = 'the stored value from before a restart';
+        }
+        console.warn(`[BaseBehavior] Could not read "Show app use" for bot ${botId} (${why}); using ${known === undefined ? 'on, the default' : `${from}, ${known ? 'on' : 'off'}`}`);
         return known ?? true;
     }
 
@@ -1685,10 +1698,21 @@ export abstract class BaseBehavior {
     }
 
     private rememberToolCallsSetting(botId: string, show: boolean): void {
+        const before = this.toolCallsSettings.get(botId);
         // Most recent last, so the oldest goes first when the list is full
         this.toolCallsSettings.delete(botId);
-        this.toolCallsSettings.set(botId, show);
+        this.toolCallsSettings.set(botId, { show, stored: before?.show === show && before.stored });
         if (this.toolCallsSettings.size > MAX_TOOL_CALLS_SETTINGS) this.toolCallsSettings.delete(this.toolCallsSettings.keys().next().value!);
+        // Kept in the shared store once per value (and again at the next answer if it could not be reached), never held up for
+        const store = BaseBehavior.toolCallsStore;
+        if (!store || this.toolCallsSettings.get(botId)?.stored) return;
+        void store.remember(botId, show).then(
+            (kept) => {
+                const now = this.toolCallsSettings.get(botId);
+                if (kept && now?.show === show) now.stored = true;
+            },
+            () => undefined
+        );
     }
 
     /**
