@@ -1682,7 +1682,7 @@ export abstract class BaseBehavior {
             why = error instanceof Error ? error.message : String(error);
         }
         // A server that was just restarted has no value in memory: an explicit off it was told before is in the shared store
-        let known = this.toolCallsSettings.get(botId)?.show;
+        let known = this.lastToolCallsSettings().get(botId)?.show;
         let from = 'the last known value';
         if (known === undefined && (await BaseBehavior.toolCallsStore?.wasOff(botId)) === true) {
             known = false;
@@ -1697,19 +1697,25 @@ export abstract class BaseBehavior {
         return this.adminApiService!.getBotConfiguration(botId, 2000);
     }
 
+    /** The values kept so far. A behavior made without its field initializers (a test double, a prototype) gets its list on first use. */
+    private lastToolCallsSettings(): Map<string, { show: boolean; stored: boolean }> {
+        return (this.toolCallsSettings ??= new Map());
+    }
+
     /** A value Orbit gave for the bot's "Show app use": what stands in for it when a later read fails (game #2173). */
     protected rememberToolCallsSetting(botId: string, show: boolean): void {
-        const before = this.toolCallsSettings.get(botId);
+        const settings = this.lastToolCallsSettings();
+        const before = settings.get(botId);
         // Most recent last, so the oldest goes first when the list is full
-        this.toolCallsSettings.delete(botId);
-        this.toolCallsSettings.set(botId, { show, stored: before?.show === show && before.stored });
-        if (this.toolCallsSettings.size > MAX_TOOL_CALLS_SETTINGS) this.toolCallsSettings.delete(this.toolCallsSettings.keys().next().value!);
+        settings.delete(botId);
+        settings.set(botId, { show, stored: before?.show === show && before.stored });
+        if (settings.size > MAX_TOOL_CALLS_SETTINGS) settings.delete(settings.keys().next().value!);
         // Kept in the shared store once per value (and again at the next answer if it could not be reached), never held up for
         const store = BaseBehavior.toolCallsStore;
-        if (!store || this.toolCallsSettings.get(botId)?.stored) return;
+        if (!store || settings.get(botId)?.stored) return;
         void store.remember(botId, show).then(
             (kept) => {
-                const now = this.toolCallsSettings.get(botId);
+                const now = settings.get(botId);
                 if (kept && now?.show === show) now.stored = true;
             },
             () => undefined
