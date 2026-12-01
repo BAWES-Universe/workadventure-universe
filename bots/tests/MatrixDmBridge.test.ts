@@ -1873,6 +1873,52 @@ describe('MatrixDmBridge', () => {
         expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ mediaType: 'image' })], expect.anything());
     });
 
+    // Game #2166: a picture sent with words is ONE event (words in body, the picture's name in filename), and the bot reads both
+    describe('a picture sent with words', () => {
+        const picture = (content: Record<string, unknown>): MatrixEvent => ({
+            ...message('ignored'),
+            content: { msgtype: 'm.image', url: 'mxc://matrix.test/pic', info: { mimetype: 'image/png' }, ...content },
+        });
+        beforeEach(() => {
+            deps.uploadAttachment = vi.fn(async () => 'https://files.test/cat.png');
+        });
+
+        it('is answered once, with the words as the question and the picture attached under its own name', async () => {
+            await bridge.onEvent(invite());
+            await bridge.onEvent(picture({ body: 'what breed is this?', filename: 'cat.png' }));
+            expect(deps.reply).toHaveBeenCalledTimes(1);
+            expect(deps.reply).toHaveBeenCalledWith(
+                BOT,
+                expect.anything(),
+                'what breed is this?',
+                [expect.objectContaining({ mediaType: 'image', name: 'cat.png' })],
+                expect.anything()
+            );
+        });
+
+        it('is read the same when it was kept while the bot was resting', async () => {
+            await bridge.onEvent(invite());
+            deps.getBotConfig.mockResolvedValue(resting as never);
+            await bridge.onEvent(picture({ body: 'what breed is this?', filename: 'cat.png' }));
+            deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+            await bridge.checkWaiting();
+            expect(deps.reply).toHaveBeenCalledTimes(1);
+            expect(deps.reply).toHaveBeenCalledWith(
+                BOT,
+                expect.anything(),
+                'what breed is this?',
+                [expect.objectContaining({ name: 'cat.png' })],
+                expect.anything()
+            );
+        });
+
+        it('a picture from an app that sends no filename is still read: the body is its name and there are no words', async () => {
+            await bridge.onEvent(invite());
+            await bridge.onEvent(picture({ body: 'cat.png' }));
+            expect(deps.reply).toHaveBeenCalledWith(BOT, expect.anything(), '', [expect.objectContaining({ name: 'cat.png' })], expect.anything());
+        });
+    });
+
     describe('a voice note the bot can hear', () => {
         const note: MatrixEvent = {
             ...message('Voice message.m4a'),

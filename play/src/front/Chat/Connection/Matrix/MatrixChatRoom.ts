@@ -996,6 +996,23 @@ export class MatrixChatRoom
         }
     }
 
+    /**
+     * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
+     * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
+     * together, not the picture alone first. Any other files follow as their own messages.
+     * Unlike `sendFiles` it fails loudly when the first file does not go: nothing is sent then, so the composer can keep the
+     * words and the files, and sending again never doubles anything.
+     */
+    async sendFilesWithWords(files: FileList, words: string): Promise<void> {
+        const [first, ...others] = Array.from(files);
+        if (first === undefined) return;
+        const caption = words.trim();
+        await this.postFile(first, undefined, caption === "" ? undefined : caption);
+        await Promise.allSettled(others.map((file) => this.sendFile(file)));
+        // The reply the box was set to went with the message: the next one does not reply again (as for typed words).
+        selectedChatMessageToReply.set(null);
+    }
+
     private async sendFile(file: File) {
         try {
             return await this.postFile(file);
@@ -1013,7 +1030,7 @@ export class MatrixChatRoom
         await this.postFile(file, details);
     }
 
-    private async postFile(file: File, voice?: VoiceNoteDetails) {
+    private async postFile(file: File, voice?: VoiceNoteDetails, caption?: string) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
@@ -1031,6 +1048,12 @@ export class MatrixChatRoom
 
             // set more specifically later
         };
+        if (caption !== undefined) {
+            // The words travel with the file: `filename` is its name, `body` is the caption (Matrix v1.10)
+            content.body = caption;
+            content.formatted_body = caption;
+            Object.assign(content, { filename: file.name });
+        }
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
             content.body = VOICE_NOTE_NAME;
