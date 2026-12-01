@@ -138,6 +138,32 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(others.every((content) => content.filename === undefined)).toBe(true);
     });
 
+    it("says which of the other files did not upload, so the composer keeps those; the words went with the first", async () => {
+        uploadContent.mockImplementation((file: File) =>
+            file.name === "b.png"
+                ? Promise.reject(new Error("too big"))
+                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+        );
+
+        const failed = await build().sendFilesWithWords(
+            listOf(picture("a.png"), picture("b.png"), picture("c.png")),
+            "these"
+        );
+
+        expect(failed).toEqual([1]);
+        expect(sendMessage.mock.calls.map(([, content]) => content.url).sort()).toEqual([
+            "mxc://matrix.test/a.png",
+            "mxc://matrix.test/c.png",
+        ]);
+        expect(sendMessage.mock.calls.filter(([, content]) => content.body === "these")).toHaveLength(1);
+    });
+
+    it("answers no failed files when all went", async () => {
+        await expect(build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png")), "these")).resolves.toEqual(
+            []
+        );
+    });
+
     it("fails and sends NOTHING when the first file does not upload, so the box keeps the words and a retry cannot double them", async () => {
         uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
 
@@ -154,7 +180,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         sendMessage.mockImplementationOnce(() => Promise.reject(new Error("429")));
         selectedChatMessageToReply.set({ id: "$question" } as never);
 
-        await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toBeUndefined();
+        await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toEqual([]);
 
         expect(sendMessage).toHaveBeenCalledOnce();
         expect(get(selectedChatMessageToReply)).toBeNull();

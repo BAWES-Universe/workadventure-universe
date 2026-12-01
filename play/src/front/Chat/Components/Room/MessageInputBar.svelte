@@ -445,14 +445,28 @@
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
                     // When it fails nothing was sent, so the words and the files stay in the box for another try.
                     try {
-                        await destination.room.sendFilesWithWords(fileList, messageToSend);
-                        // Only what went leaves the box: a file attached while this one was going up stays
-                        const sentIds = new Set(sentFiles.map(({ id }) => id));
+                        const notUploaded = await destination.room.sendFilesWithWords(fileList, messageToSend);
+                        // Only what went leaves the box: a file attached while this one was going up stays, and so does
+                        // a later file that did not upload (the words went with the first file, so they are cleared)
+                        const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
+                        const keptIds = new Set(failedFiles.map(({ id }) => id));
+                        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
                         files = files.filter(({ id }) => !sentIds.has(id));
                         filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
                         clearComposerIfUnchanged(submittedDraft);
                         const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                         if (moment) askForNotifications(moment);
+                        if (failedFiles.length > 0) {
+                            const failure = new UploadFailure("other", undefined, "matrix-error");
+                            showUploadError(
+                                uploadFailureLine(
+                                    failedFiles.map(({ file }) => file),
+                                    [failure]
+                                ),
+                                new Map(failedFiles.map(({ id }) => [id, failure]))
+                            );
+                            reportUploadFailure([failure], failedFiles.length);
+                        }
                     } catch (error: unknown) {
                         console.error("Error sending files with words:", error);
                         const failure =

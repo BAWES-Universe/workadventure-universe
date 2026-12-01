@@ -1014,10 +1014,12 @@ export class MatrixChatRoom
      * keeps the words and the files and sending again never doubles anything. Once the upload is done the message is the
      * chat's own, like typed words: when the chat server refuses it, it stays in the chat as not sent with its retry
      * (`retrySendingEvents`), so the composer must not also keep it, or a second send would double it.
+     * Answers the places (in the list given) of the OTHER files that did not upload: the words are already sent, so only those
+     * files are kept in the composer, with the error line.
      */
-    async sendFilesWithWords(files: FileList, words: string): Promise<void> {
+    async sendFilesWithWords(files: FileList, words: string): Promise<number[]> {
         const [first, ...others] = Array.from(files);
-        if (first === undefined) return;
+        if (first === undefined) return [];
         const caption = words.trim();
         const content = await this.fileContent(first, undefined, caption === "" ? undefined : caption);
         try {
@@ -1025,7 +1027,22 @@ export class MatrixChatRoom
         } catch (error) {
             console.error(error);
         }
-        await Promise.allSettled(others.map((file) => this.sendFile(file)));
+        const sentOthers = await Promise.allSettled(
+            others.map(async (file) => {
+                const other = await this.fileContent(file);
+                await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, other).catch((error) => {
+                    // Uploaded: it is the chat's own now, with its retry like any message that was refused
+                    console.error(error);
+                });
+            })
+        );
+        const failedToUpload: number[] = [];
+        sentOthers.forEach((result, at) => {
+            if (result.status === "rejected") {
+                console.error(result.reason);
+                failedToUpload.push(at + 1);
+            }
+        });
         // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
         // picked meanwhile, for the next message, stays.
         const carried = (content["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined)?.[
@@ -1033,6 +1050,7 @@ export class MatrixChatRoom
         ]?.event_id;
         if (carried !== undefined && get(selectedChatMessageToReply)?.id === carried)
             selectedChatMessageToReply.set(null);
+        return failedToUpload;
     }
 
     private async sendFile(file: File) {
