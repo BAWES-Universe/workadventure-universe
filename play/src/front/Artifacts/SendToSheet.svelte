@@ -178,6 +178,8 @@
     let lastWho = "";
     $: if (chosen) lastWho = chosen.title;
     $: who = chosen?.title ?? lastWho;
+    // What a retry sends: the parts that failed, less a link that has since become one that would open for nobody
+    $: retryParts = failedParts.filter((part) => part !== "link" || linkChoice?.usable === true);
     $: fileLine =
         receiver === "myBrick"
             ? $LL.chat.sendTo.fileBrick({ name: request.fileName })
@@ -347,9 +349,9 @@
             <button
                 type="button"
                 class="st-btn u-cta"
-                disabled={sending || chosenGone}
+                disabled={sending || chosenGone || retryParts.length === 0}
                 data-testid="sendToRetry"
-                on:click={() => send(failedParts)}
+                on:click={() => send(retryParts)}
                 >{#if sending}<IconLoader font-size="18" class="animate-spin" />
                     {$LL.chat.sendTo.sending()}{:else}{$LL.chat.sendTo.tryAgain()}{/if}</button
             >

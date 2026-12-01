@@ -49,7 +49,7 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 
 describe("a chat made as a direct chat before the account's list of direct chats has arrived", () => {
     /** A chat with one member and no `m.direct` list yet: what the server gives for a chat that has only just been made. */
-    function build(knownDirect?: boolean): MatrixChatRoom {
+    function build(knownDirect?: boolean, members: unknown[] = []): MatrixChatRoom {
         const room = {
             roomId: "!new:matrix.test",
             name: "Empty room",
@@ -64,7 +64,7 @@ describe("a chat made as a direct chat before the account's list of direct chats
             getMyMembership: () => "join",
             getJoinedMemberCount: () => 1,
             getDMInviter: () => undefined,
-            getMembers: () => [],
+            getMembers: () => members,
             getLiveTimeline: () => ({ getTimelineSet: () => ({}) }),
             hasEncryptionStateEvent: () => false,
             isSpaceRoom: () => false,
@@ -81,6 +81,20 @@ describe("a chat made as a direct chat before the account's list of direct chats
         const room = build(true);
         expect(room.type).toBe("direct");
         expect(room.hasOutdatedType()).toBe(false);
+    });
+
+    it("becomes a group when others join it, even though it was made as a direct chat", () => {
+        // Made with no one in it yet, then three people are there: the chat server's own member count wins over how it was made
+        const members: unknown[] = [];
+        const room = build(true, members);
+        expect(room.type).toBe("direct");
+        expect(room.hasOutdatedType()).toBe(false);
+        members.push(
+            { getDMInviter: () => undefined },
+            { getDMInviter: () => undefined },
+            { getDMInviter: () => undefined }
+        );
+        expect(room.hasOutdatedType()).toBe(true);
     });
 
     it("is a group while the list is missing, when it was not made as a direct chat (the type the list later corrects)", () => {

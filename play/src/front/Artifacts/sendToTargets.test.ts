@@ -85,6 +85,28 @@ describe("the chats Send to can send to", () => {
         stop();
     });
 
+    it("moves a chat up when a new message arrives while the list is open", () => {
+        const messages = writable<unknown[]>([]);
+        const laura = room("a", "direct", "Laura", [ME, "@laura:chat.test"], 10);
+        const team = room("b", "multiple", "Team", [ME, "@x:chat.test", "@y:chat.test"], 20);
+        (laura as unknown as { messages: typeof messages }).messages = messages;
+        const entries = sendEntriesStore(
+            { directRooms: readable([laura]), rooms: readable([team]), folders: readable([]) },
+            readable(new Set())
+        );
+        let list: SendEntry[] = [];
+        const stop = entries.subscribe((value) => (list = value));
+        expect(list.map((entry) => [entry.room.id, entry.timestamp])).toEqual([
+            ["a", 10],
+            ["b", 20],
+        ]);
+        // A message comes in for Laura: the room's own last-message time moves, and its messages change
+        (laura as unknown as { lastMessageTimestamp: number }).lastMessageTimestamp = 30;
+        messages.set([{}]);
+        expect(list.find((entry) => entry.room.id === "a")?.timestamp).toBe(30);
+        stop();
+    });
+
     it("shows a chat as direct once the chat server remakes it, when it first came before the account's list of direct chats", () => {
         const rooms = writable<ChatRoom[]>([room("a", "multiple", "chat account", [ME, "@laura:chat.test"])]);
         const entries = sendEntriesStore(

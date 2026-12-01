@@ -91,10 +91,14 @@ export function sendEntriesStore(
                 };
                 folders.forEach(watchFolder);
                 for (const room of allRooms()) {
-                    // The name and the members can arrive after the chat itself
+                    // The name and the members can arrive after the chat itself, and a new message moves it up the list
                     watches.push(room.name.subscribe(emit));
-                    const members = (room as Partial<{ members: Readable<unknown> }>).members;
+                    const { members, messages } = room as Partial<{
+                        members: Readable<unknown>;
+                        messages: Readable<unknown>;
+                    }>;
                     if (members) watches.push(members.subscribe(emit));
+                    if (messages) watches.push(messages.subscribe(emit));
                 }
             } finally {
                 building = false;

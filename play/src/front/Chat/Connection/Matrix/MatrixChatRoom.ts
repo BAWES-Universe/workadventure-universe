@@ -961,10 +961,6 @@ export class MatrixChatRoom
     }
 
     private getMatrixRoomType(): "direct" | "multiple" {
-        if (this.knownDirect) {
-            return "direct";
-        }
-
         const dmInviter = this.matrixRoom.getDMInviter();
         if (dmInviter) {
             return "direct";
@@ -977,7 +973,12 @@ export class MatrixChatRoom
         }
 
         if (members.length > 2) {
+            // Confirmed people in it: a chat made as a direct chat that others have since joined is a group, whatever it was made as
             return "multiple";
+        }
+
+        if (this.knownDirect) {
+            return "direct";
         }
 
         // The list names the chat itself, so it does not matter whether the other person's membership has loaded yet

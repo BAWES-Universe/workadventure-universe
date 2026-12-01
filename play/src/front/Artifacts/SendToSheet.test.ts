@@ -54,13 +54,21 @@ vi.mock("../Chat/Components/OneList/OneListStore", async () => {
     const { readable: store } = await import("svelte/store");
     return { directRoomsWithStore: () => store([]) };
 });
-const bricks = vi.hoisted(() => ({ byChatId: new Map<string, unknown>() }));
+const bricks = vi.hoisted(() => ({
+    byChatId: new Map<string, unknown>(),
+    /** Who is listening to the list of the person's Bricks, so a test can change it while the sheet is open. */
+    listeners: new Set<(value: Map<string, unknown>) => void>(),
+}));
 vi.mock("../Chat/Bricks/MyBricksStore", async () => {
     const { readable: store } = await import("svelte/store");
     return {
         brickPicture: () => undefined,
         myBricksByChatId: {
-            subscribe: (run: (value: Map<string, unknown>) => void) => store(bricks.byChatId).subscribe(run),
+            subscribe: (run: (value: Map<string, unknown>) => void) => {
+                run(bricks.byChatId);
+                bricks.listeners.add(run);
+                return () => bricks.listeners.delete(run);
+            },
         },
         myDeletedBrickChatIds: store(new Set<string>()),
         withMyBricks: (people: unknown) => people,
@@ -111,6 +119,12 @@ const docLink = (openScope: string, extra: Record<string, unknown> = {}) => ({
     ...extra,
 });
 
+/** Changes the person's Bricks while the sheet is open. */
+function changeBricks(next: Map<string, unknown>) {
+    bricks.byChatId = next;
+    bricks.listeners.forEach((run) => run(next));
+}
+
 let view: SendToHost | undefined;
 let directList: Writable<Room[]>;
 async function show(request: Parameters<typeof openSendTo>[0], rooms: { direct?: Room[]; groups?: Room[] } = {}) {
@@ -137,6 +151,7 @@ describe("the Send to sheet", () => {
         closeSendTo();
         chatDoneToastStore.set(undefined);
         bricks.byChatId = new Map();
+        bricks.listeners.clear();
         document.body.innerHTML = "";
         vi.clearAllMocks();
     });
@@ -384,6 +399,52 @@ describe("the Send to sheet", () => {
         await settle();
         expect(q("sendToSend")).toBeNull();
         expect(q("sendToList")).not.toBeNull();
+    });
+
+    it("does not send a link on a retry once it has become one that would open for nobody", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        bricks.byChatId = new Map([[MY_BRICK, { id: "nudge", name: "Nudge Brick", characterTextureId: null }]]);
+        const nudge = room("r1", "direct", "raw", [ME, MY_BRICK]);
+        nudge.sendFileOrThrow.mockRejectedValueOnce(new Error("offline"));
+        nudge.sendMessageConfirmed.mockRejectedValueOnce(new Error("offline"));
+        await show(request(docLink("me")), { direct: [nudge] });
+        rowFor("Nudge Brick")?.click();
+        await settle();
+        (q("sendToLink") as HTMLButtonElement).click();
+        await settle();
+        (q("sendToSend") as HTMLButtonElement).click();
+        await settle();
+        expect(q("sendToFailed")?.textContent).toBe("Could not send. Nothing was sent. Try again.");
+
+        // The Brick is no longer the person's own: a link only they could open would open for nobody
+        changeBricks(new Map());
+        await settle();
+        (q("sendToRetry") as HTMLButtonElement).click();
+        await settle();
+        expect(nudge.sendFileOrThrow).toHaveBeenCalledTimes(2);
+        expect(nudge.sendMessageConfirmed).toHaveBeenCalledTimes(1);
+    });
+
+    it("has nothing to try again when only a link failed and it has become one that would open for nobody", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        bricks.byChatId = new Map([[MY_BRICK, { id: "nudge", name: "Nudge Brick", characterTextureId: null }]]);
+        const nudge = room("r1", "direct", "raw", [ME, MY_BRICK]);
+        nudge.sendMessageConfirmed.mockRejectedValueOnce(new Error("offline"));
+        await show(request(docLink("me")), { direct: [nudge] });
+        rowFor("Nudge Brick")?.click();
+        await settle();
+        (q("sendToLink") as HTMLButtonElement).click();
+        await settle();
+        (q("sendToFile") as HTMLButtonElement).click();
+        await settle();
+        (q("sendToSend") as HTMLButtonElement).click();
+        await settle();
+        expect(q("sendToFailed")).not.toBeNull();
+
+        changeBricks(new Map());
+        await settle();
+        expect((q("sendToRetry") as HTMLButtonElement).disabled).toBe(true);
+        expect(nudge.sendMessageConfirmed).toHaveBeenCalledTimes(1);
     });
 
     it("says which part went when only one did, and Try again sends only the other", async () => {
