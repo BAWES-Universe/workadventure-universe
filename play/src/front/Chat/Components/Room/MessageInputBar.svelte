@@ -554,10 +554,7 @@
     function forgetSentDraft(sent: string) {
         if (!keepsDraft || hasSpaceDrafts) return;
         draftMessageService
-            .loadDraft(draftId)
-            .then((saved) => {
-                if (saved && saved.message === sent) draftMessageService.deleteDraft(draftId);
-            })
+            .deleteDraftIfMessage(draftId, sent)
             .catch((error) => console.error("Could not clear the sent draft:", error));
     }
 
