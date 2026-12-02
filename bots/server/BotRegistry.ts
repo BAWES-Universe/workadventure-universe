@@ -575,17 +575,19 @@ export class BotRegistry {
                 "if rec.content['universe.send_group'] ~= ARGV[2] or rec.sender ~= ARGV[3] then return false end " +
                 "redis.call('HDEL', KEYS[1], ARGV[1]) " +
                 "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end " +
-                // The send is marked as answered in the same step as the take: a file of it that comes right after finds the mark
-                "if ARGV[5] == '1' then redis.call('SET', KEYS[3], '1', 'EX', 86400) end return v",
+                // The send is marked as answered in the same step as the take, with the files that were answered (the last file, handed back later, is among them and is not answered again)
+                "if ARGV[5] == '1' then local ids = {tostring(rec.event_id or '')} " +
+                "local more = rec.content['universe.earlier_files'] if type(more) == 'table' then for _, file in ipairs(more) do if type(file) == 'table' and file.eventId then ids[#ids + 1] = tostring(file.eventId) end end end " +
+                "redis.call('SADD', KEYS[3], unpack(ids)) redis.call('EXPIRE', KEYS[3], 86400) end return v",
             { keys: [`${prefix}:${botId}`, prefix, `bots:matrix:dm-send-answered:${group.slice(0, 100)}`], arguments: [roomId, group, sender, botId, markAnswered ? '1' : '0'] }
         );
         return typeof taken === 'string' ? taken : null;
     }
 
-    /** Whether a send was answered with what had come (see `takeSendDm`): a file of it that comes later is answered alone, on any bot server. */
-    async sendAnswered(group: string): Promise<boolean> {
-        if (!isUp(this.redis)) return false;
-        return (await this.redis.exists(`bots:matrix:dm-send-answered:${group.slice(0, 100)}`)) === 1;
+    /** The files (event ids) of a send that was answered with what had come (see `takeSendDm`); empty when it was not. A file of it that comes later is answered alone, or not at all when it was among them. */
+    async answeredFilesOfSend(group: string): Promise<string[]> {
+        if (!isUp(this.redis)) return [];
+        return (await this.redis.sMembers(`bots:matrix:dm-send-answered:${group.slice(0, 100)}`)) ?? [];
     }
 
     /** Drop everything parked for a bot (the Brick is being deleted). */

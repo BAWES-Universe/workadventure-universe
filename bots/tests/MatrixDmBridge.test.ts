@@ -2240,7 +2240,7 @@ describe('MatrixDmBridge', () => {
             const sharedStore = () => {
                 const waiting = new Map<string, string>();
                 const parked = new Map<string, string>();
-                const answered = new Set<string>();
+                const answered = new Map<string, Set<string>>();
                 const take = (from: Map<string, string>, room: string, group: string, sender: string) => {
                     const value = from.get(room);
                     if (!value) return null;
@@ -2267,10 +2267,13 @@ describe('MatrixDmBridge', () => {
                     parkedDmBots: vi.fn(async () => (parked.size ? [BOT] : [])),
                     takeSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered?: boolean) => {
                         const taken = take(where === 'parked' ? parked : waiting, room, group, sender);
-                        if (taken && markAnswered) answered.add(group);
+                        if (taken && markAnswered) {
+                            const record = JSON.parse(taken);
+                            answered.set(group, new Set([record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId: string }) => file.eventId)]));
+                        }
                         return taken;
                     }),
-                    sendAnswered: vi.fn(async (group: string) => answered.has(group)),
+                    answeredFilesOfSend: vi.fn(async (group: string) => [...(answered.get(group) ?? [])]),
                     dropParkedDms: vi.fn(async () => parked.clear()),
                 };
             };
@@ -2654,6 +2657,22 @@ describe('MatrixDmBridge', () => {
                 letGo();
                 await Promise.all([waitRuns, newer]);
                 expect(order).toEqual(['start which one is the cat?', 'end which one is the cat?', 'start never mind', 'end never mind']);
+            });
+
+            it('a last file handed back after a refused paid step is not answered again when the wait has answered the whole send meanwhile', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                const refused = { paid: vi.fn(async () => Promise.reject(new PaidFenceError('Another server holds this event now'))), durable: true };
+                await expect(bridge.onEvent(file(2, 2), refused)).rejects.toThrow(PaidFenceError);
+                // The inbox hands the last file back only on its next scan: the wait runs out first and answers the whole send
+                await vi.advanceTimersByTimeAsync(91_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+                // The last file comes back: it was answered with the rest, so it is not answered again
+                await bridge.onEvent(file(2, 2), { paid: vi.fn(async () => undefined), durable: true });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
             });
 
             (shared ? it : it.skip)('a late file is answered alone also when ANOTHER bot server answered the send with what had come', async () => {

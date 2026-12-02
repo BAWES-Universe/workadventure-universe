@@ -263,8 +263,8 @@ export interface MatrixDmBridgeDeps {
         parkedDmBots?(): Promise<string[]>;
         /** Takes the message kept in a room in ONE step, only when it is of this send and from this person (null otherwise). `where`: parked, or kept for a resting Brick. */
         takeSendDm?(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered?: boolean): Promise<string | null>;
-        /** Whether a send was answered with what had come (set by the take that answered it, for a day): a file of it that comes later is answered alone. */
-        sendAnswered?(group: string): Promise<boolean>;
+        /** The files (event ids) of a send that was answered with what had come (set by the take that answered it, for a day); empty when it was not. */
+        answeredFilesOfSend?(group: string): Promise<string[]>;
         dropParkedDms?(botId: string): Promise<void>;
     };
 }
@@ -555,8 +555,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private localParked = new Map<string, Map<string, { message: string; at: number }>>();
     /** One timer per parked send: when nothing more has come for a while, it is answered with what came. */
     private parkTimers = new Map<string, NodeJS.Timeout>();
-    /** Sends (by their mark) that were answered with what had come, so a file that comes after is answered alone and never held again. Kept in this process only. */
-    private answeredSends = new Set<string>();
+    /** Sends (by their mark) that were answered with what had come, with the files answered: a file that comes after is answered alone and never held again, and one that was among them is not answered again. Kept in this process too. */
+    private answeredSends = new Map<string, Set<string>>();
     /** Parked sends being answered now, by bot and room: a newer message of that chat waits for it (never answered before or alongside it), and a shutdown waits for it. */
     private parkedAnswering = new Map<string, Promise<void>>();
     private draining = new Set<string>();
@@ -3044,7 +3044,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (rooms!.size === 0) places.delete(botId);
                     found.push(record);
                     // Marked in the same step as the take: a file of this send that comes at once finds the mark
-                    if (markAnswered) this.markSendAnswered(group);
+                    if (markAnswered) this.markSendAnswered(group, record);
                 }
             } catch {
                 // A copy that cannot be read is no use to anyone
@@ -3054,8 +3054,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             try {
                 const raw = await this.deps.waiting.takeSendDm(botId, roomId, group, sender, where, markAnswered);
                 if (raw) {
-                    found.push(JSON.parse(raw) as MatrixEvent);
-                    if (markAnswered) this.markSendAnswered(group);
+                    const record = JSON.parse(raw) as MatrixEvent;
+                    found.push(record);
+                    if (markAnswered) this.markSendAnswered(group, record);
                 }
             } catch (error: any) {
                 console.warn(`[MatrixDmBridge] Could not take a send kept for bot ${botId} from the shared store:`, error?.message ?? error);
@@ -3074,7 +3075,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** A file of a send of several files reaches a Brick that is awake: the send is answered ONCE, when its last file has come. The files before it wait, parked. */
     private async joinSend(botId: string, event: MatrixEvent, mark: { group: string; total: number }): Promise<'parked' | 'gone' | { event: MatrixEvent; held: boolean }> {
         // The send was answered with what had come (this file was too late): it is answered alone, never held again
-        if (await this.sendWasAnswered(mark.group)) return { event, held: false };
+        const answered = await this.answeredFilesOf(mark.group);
+        if (answered) {
+            // This very file was among the files answered (it came back after a refused step, and the wait answered the send meanwhile): it is not answered again
+            if (answered.has(event.event_id)) return 'gone';
+            return { event, held: false };
+        }
         const prepared = await this.prepareRecord(botId, event, 0, undefined, 'parked');
         if (!prepared) return 'gone';
         if (prepared.received >= mark.total) {
@@ -3137,19 +3143,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
         await this.answerParked(botId, parked);
     }
 
-    private markSendAnswered(group: string): void {
-        this.answeredSends.add(group);
-        if (this.answeredSends.size > 1000) this.answeredSends.delete(this.answeredSends.values().next().value!);
+    private markSendAnswered(group: string, record: MatrixEvent): void {
+        const ids = this.answeredSends.get(group) ?? new Set<string>();
+        if (typeof record.event_id === 'string') ids.add(record.event_id);
+        for (const file of earlierFilesOf(record.content)) if (file.eventId) ids.add(file.eventId);
+        this.answeredSends.set(group, ids);
+        if (this.answeredSends.size > 1000) this.answeredSends.delete(this.answeredSends.keys().next().value!);
     }
 
-    /** Whether the send was answered with what had come, here or at another bot server. */
-    private async sendWasAnswered(group: string): Promise<boolean> {
-        if (this.answeredSends.has(group)) return true;
-        if (!this.deps.waiting?.hasSharedStore() || !this.deps.waiting.sendAnswered) return false;
+    /** The files of the send that were answered with what had come, here or at another bot server; undefined when the send was not. */
+    private async answeredFilesOf(group: string): Promise<Set<string> | undefined> {
+        const here = this.answeredSends.get(group);
+        if (here) return here;
+        if (!this.deps.waiting?.hasSharedStore() || !this.deps.waiting.answeredFilesOfSend) return undefined;
         try {
-            return await this.deps.waiting.sendAnswered(group);
+            const ids = await this.deps.waiting.answeredFilesOfSend(group);
+            return ids.length > 0 ? new Set(ids) : undefined;
         } catch {
-            return false;
+            return undefined;
         }
     }
 

@@ -63,7 +63,10 @@ function fakeRedis(arrive: () => Promise<void>) {
                 if (record.content?.['universe.send_group'] !== group || record.sender !== sender) return false;
                 hash(hashKey).delete(room);
                 if (hash(hashKey).size === 0) set(setKey).delete(bot);
-                if (mark === '1') strings.set(opts.keys[2], '1');
+                if (mark === '1') {
+                    const ids = [record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId?: string }) => file.eventId)].filter(Boolean);
+                    for (const id of ids) set(opts.keys[2]).add(id);
+                }
                 return value;
             }
             if (script.includes('HVALS')) {
@@ -324,21 +327,22 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
             expect(await registry.peekParkedDm('b1', '!r')).toBe(record('g1'));
         });
 
-        it('marks the send as answered in the same step as the take, and only when something was taken', async () => {
+        it('marks the send as answered, with the files answered, in the same step as the take, and only when something was taken', async () => {
             const registry = registryWith(fakeRedis(async () => undefined));
-            await registry.parkSendDm('b1', '!r', record('g1'));
+            const withFiles = JSON.stringify({ event_id: '$last', sender: '@a:x', content: { 'universe.send_group': 'g1', 'universe.earlier_files': [{ eventId: '$first' }, { eventId: '$second' }] } });
+            await registry.parkSendDm('b1', '!r', withFiles);
             expect(await registry.takeSendDm('b1', '!r', 'g2', '@a:x', 'parked', true)).toBeNull();
-            expect(await registry.sendAnswered('g2')).toBe(false);
-            expect(await registry.sendAnswered('g1')).toBe(false);
-            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true)).toBe(record('g1'));
-            expect(await registry.sendAnswered('g1')).toBe(true);
+            expect(await registry.answeredFilesOfSend('g2')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('g1')).toEqual([]);
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true)).toBe(withFiles);
+            expect((await registry.answeredFilesOfSend('g1')).sort()).toEqual(['$first', '$last', '$second']);
         });
 
         it('a take that does not ask for the mark leaves the send unmarked', async () => {
             const registry = registryWith(fakeRedis(async () => undefined));
             await registry.parkSendDm('b1', '!r', record('g1'));
             await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked');
-            expect(await registry.sendAnswered('g1')).toBe(false);
+            expect(await registry.answeredFilesOfSend('g1')).toEqual([]);
         });
 
         it('drops everything parked for a bot', async () => {
