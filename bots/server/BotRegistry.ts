@@ -566,7 +566,7 @@ export class BotRegistry {
      * the read, the check and the delete run as one script, so when the last file, the wait that has passed and another bot server meet on the same send,
      * exactly one of them gets it and the others get null. A message of another send, or from someone else, is left where it is.
      */
-    async takeSendDm(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting'): Promise<string | null> {
+    async takeSendDm(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered = false): Promise<string | null> {
         if (!isUp(this.redis)) return null;
         const prefix = where === 'parked' ? 'bots:matrix:dm-parked' : 'bots:matrix:dm-waiting';
         const taken = await this.redis.eval(
@@ -574,10 +574,18 @@ export class BotRegistry {
                 "local ok, rec = pcall(cjson.decode, v) if not ok or type(rec) ~= 'table' or type(rec.content) ~= 'table' then return false end " +
                 "if rec.content['universe.send_group'] ~= ARGV[2] or rec.sender ~= ARGV[3] then return false end " +
                 "redis.call('HDEL', KEYS[1], ARGV[1]) " +
-                "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end return v",
-            { keys: [`${prefix}:${botId}`, prefix], arguments: [roomId, group, sender, botId] }
+                "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end " +
+                // The send is marked as answered in the same step as the take: a file of it that comes right after finds the mark
+                "if ARGV[5] == '1' then redis.call('SET', KEYS[3], '1', 'EX', 86400) end return v",
+            { keys: [`${prefix}:${botId}`, prefix, `bots:matrix:dm-send-answered:${group.slice(0, 100)}`], arguments: [roomId, group, sender, botId, markAnswered ? '1' : '0'] }
         );
         return typeof taken === 'string' ? taken : null;
+    }
+
+    /** Whether a send was answered with what had come (see `takeSendDm`): a file of it that comes later is answered alone, on any bot server. */
+    async sendAnswered(group: string): Promise<boolean> {
+        if (!isUp(this.redis)) return false;
+        return (await this.redis.exists(`bots:matrix:dm-send-answered:${group.slice(0, 100)}`)) === 1;
     }
 
     /** Drop everything parked for a bot (the Brick is being deleted). */

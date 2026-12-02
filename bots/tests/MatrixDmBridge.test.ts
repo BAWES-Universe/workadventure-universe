@@ -2240,6 +2240,7 @@ describe('MatrixDmBridge', () => {
             const sharedStore = () => {
                 const waiting = new Map<string, string>();
                 const parked = new Map<string, string>();
+                const answered = new Set<string>();
                 const take = (from: Map<string, string>, room: string, group: string, sender: string) => {
                     const value = from.get(room);
                     if (!value) return null;
@@ -2264,11 +2265,19 @@ describe('MatrixDmBridge', () => {
                     peekParkedDm: vi.fn(async (_b: string, room: string) => parked.get(room) ?? null),
                     parkedSends: vi.fn(async () => [...parked].map(([roomId, message]) => ({ roomId, message }))),
                     parkedDmBots: vi.fn(async () => (parked.size ? [BOT] : [])),
-                    takeSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, where: 'parked' | 'waiting') => take(where === 'parked' ? parked : waiting, room, group, sender)),
+                    takeSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered?: boolean) => {
+                        const taken = take(where === 'parked' ? parked : waiting, room, group, sender);
+                        if (taken && markAnswered) answered.add(group);
+                        return taken;
+                    }),
+                    sendAnswered: vi.fn(async (group: string) => answered.has(group)),
                     dropParkedDms: vi.fn(async () => parked.clear()),
                 };
             };
+            // The files of a send are sent one after the other: their times follow the order they were picked, whenever the test makes them
+            let sentAt = 0;
             beforeEach(() => {
+                sentAt = Date.now();
                 if (shared) deps.waiting = sharedStore();
             });
             afterEach(() => {
@@ -2282,7 +2291,7 @@ describe('MatrixDmBridge', () => {
                     'universe.send_total': total,
                 }),
                 event_id: `$${group}-f${index}`,
-                origin_server_ts: Date.now() + index,
+                origin_server_ts: sentAt + index,
             });
             const names = (call: unknown[]) => (call[3] as { name: string }[]).map((one) => one.name);
             const awake = () => deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
@@ -2510,6 +2519,156 @@ describe('MatrixDmBridge', () => {
                 await bridge.checkWaiting();
                 expect(deps.reply).toHaveBeenCalledTimes(1);
                 expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            // Opus' re-review of #2176 (head 02b48628)
+            it('two records of the same send are joined, never replaced: the Brick wakes while the send arrives and a drain hands the resting record back', async () => {
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                awake();
+                // The drain took the resting record; a later file comes live before the drain has put it back
+                const taken = (bridge as any).readWaiting(await (bridge as any).takeWaiting(BOT));
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await (bridge as any).rememberWaiting(BOT, taken[0], 0, undefined, 'parked');
+                // One record holds all three files, with the words
+                const record = await (bridge as any).peekParked(BOT, ROOM);
+                expect(record.content['universe.earlier_files'].map((one: any) => one.filename)).toEqual(['f1.png', 'f2.png']);
+                expect(record.content.filename).toBe('f3.png');
+                expect(record.content.body).toBe('which one is the cat?');
+                await (bridge as any).answerParked(BOT, record);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('the first file (with the words) arriving LAST joins the files already parked, in the order they were sent', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(2, 3));
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(1, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const call = deps.reply.mock.calls[0] as unknown[];
+                expect(call[2]).toBe('which one is the cat?');
+                expect(names(call)).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('the first file arriving last joins the files kept for a resting Brick too', async () => {
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(2, 3));
+                await bridge.onEvent(file(3, 3));
+                await bridge.onEvent(file(1, 3));
+                awake();
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('the whole send stays in the parked place while its files are fetched, and leaves it only when the answer begins', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                const seen: number[] = [];
+                const held = () => ((bridge as any).localParked.get(BOT)?.size ?? 0) + (shared ? store.parked.size : 0);
+                client.downloadMedia.mockImplementation(async () => {
+                    seen.push(held());
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                const paid = vi.fn(async () => {
+                    seen.push(held() + 100);
+                });
+                await bridge.onEvent(file(2, 2), { paid, durable: true });
+                // While fetching: kept (1 record, either place). When paid: gone
+                expect(seen.slice(0, 2)).toEqual([1, 1]);
+                expect(seen[seen.length - 1]).toBe(100);
+                expect(paid).toHaveBeenCalledTimes(1);
+            });
+
+            it('when the answer cannot be paid for, the last file is handed back and finds the whole send: answered once, with the words', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                const failing = { paid: vi.fn(async () => Promise.reject(new PaidFenceError('Another server holds this event now'))), durable: true };
+                await expect(bridge.onEvent(file(2, 2), failing)).rejects.toThrow(PaidFenceError);
+                expect(deps.reply).not.toHaveBeenCalled();
+                // The whole send is back where it was
+                const record = await (bridge as any).peekParked(BOT, ROOM);
+                expect(record.content['universe.earlier_files'].map((one: any) => one.filename)).toEqual(['f1.png']);
+                await bridge.onEvent(file(2, 2), { paid: vi.fn(async () => undefined), durable: true });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('when the wait has answered the send meanwhile, the last file does not answer it again', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                let fallback: Promise<void> | undefined;
+                client.downloadMedia.mockImplementationOnce(async () => {
+                    // While the last file is being put together, the wait runs out and answers the parked send
+                    const parked = await (bridge as any).peekParked(BOT, ROOM);
+                    fallback = (bridge as any).answerParked(BOT, parked);
+                    await fallback;
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                await bridge.onEvent(file(2, 2));
+                await fallback;
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('a send that goes back in line (an answer that fails before it begins) is in the resting place only, never also parked', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                client.downloadMedia.mockRejectedValueOnce(new Error('media busy'));
+                await bridge.onEvent(file(2, 2));
+                expect((bridge as any).localParked.size).toBe(0);
+                if (shared) {
+                    expect(store.parked.size).toBe(0);
+                    expect(store.waiting.size).toBe(1);
+                } else {
+                    expect((bridge as any).localWaiting.get(BOT)?.size).toBe(1);
+                }
+            });
+
+            it('the wait answering a send is ahead of a newer message that arrives at that moment: the newer one is answered after it, not before or alongside', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                const order: string[] = [];
+                let letGo!: () => void;
+                const gate = new Promise<void>((resolve) => (letGo = resolve));
+                deps.reply.mockImplementation(async (_b: string, _p: unknown, text: string) => {
+                    order.push(`start ${text.split('\n')[0]}`);
+                    if (text.startsWith('which one')) await gate;
+                    order.push(`end ${text.split('\n')[0]}`);
+                    return { text: 'ok', media: [] };
+                });
+                const parked = await (bridge as any).peekParked(BOT, ROOM);
+                const waitRuns = (bridge as any).answerParked(BOT, parked);
+                // The newer message arrives while the parked send is being answered (it has already been taken out)
+                const newer = bridge.onEvent({ ...message('never mind'), origin_server_ts: Date.now() + 100 });
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                expect(order).toEqual(['start which one is the cat?']);
+                letGo();
+                await Promise.all([waitRuns, newer]);
+                expect(order).toEqual(['start which one is the cat?', 'end which one is the cat?', 'start never mind', 'end never mind']);
+            });
+
+            (shared ? it : it.skip)('a late file is answered alone also when ANOTHER bot server answered the send with what had come', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                await vi.advanceTimersByTimeAsync(91_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                // This process does not know (another bot server did the answering)
+                (bridge as any).answeredSends.clear();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+                expect(names(deps.reply.mock.calls[1])).toEqual(['f3.png']);
+                expect(deps.reply.mock.calls[1][2]).toBe('');
             });
 
             it('a Brick being deleted keeps nothing parked, and no wait is left running', async () => {

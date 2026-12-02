@@ -9,6 +9,7 @@ import { BotRegistry } from '../server/BotRegistry';
 function fakeRedis(arrive: () => Promise<void>) {
     const hashes = new Map<string, Map<string, string>>();
     const sets = new Map<string, Set<string>>();
+    const strings = new Map<string, string>();
     let arrived = false;
     const once = async () => {
         if (arrived) return;
@@ -44,7 +45,7 @@ function fakeRedis(arrive: () => Promise<void>) {
         hGetAll: async (k: string) => Object.fromEntries(hash(k)),
         hKeys: async (k: string) => [...hash(k).keys()],
         hLen: async (k: string) => hash(k).size,
-        exists: async (k: string) => (hash(k).size ? 1 : 0),
+        exists: async (k: string) => (hash(k).size || strings.has(k) ? 1 : 0),
         sMembers: async (k: string) => [...set(k)],
         sIsMember: async (k: string, m: string) => set(k).has(m),
         sRem: async (k: string, m: string) => {
@@ -55,13 +56,14 @@ function fakeRedis(arrive: () => Promise<void>) {
             const [hashKey, setKey] = opts.keys;
             if (script.includes('universe.send_group')) {
                 // The take of one room's message by its send: as the script does it, in one step
-                const [room, group, sender, bot] = opts.arguments;
+                const [room, group, sender, bot, mark] = opts.arguments;
                 const value = hash(hashKey).get(room);
                 if (!value) return false;
                 const record = JSON.parse(value);
                 if (record.content?.['universe.send_group'] !== group || record.sender !== sender) return false;
                 hash(hashKey).delete(room);
                 if (hash(hashKey).size === 0) set(setKey).delete(bot);
+                if (mark === '1') strings.set(opts.keys[2], '1');
                 return value;
             }
             if (script.includes('HVALS')) {
@@ -320,6 +322,23 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
             expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'waiting')).toBe(record('g1'));
             expect(await registry.peekWaitingDm('b1', '!r')).toBeNull();
             expect(await registry.peekParkedDm('b1', '!r')).toBe(record('g1'));
+        });
+
+        it('marks the send as answered in the same step as the take, and only when something was taken', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            expect(await registry.takeSendDm('b1', '!r', 'g2', '@a:x', 'parked', true)).toBeNull();
+            expect(await registry.sendAnswered('g2')).toBe(false);
+            expect(await registry.sendAnswered('g1')).toBe(false);
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true)).toBe(record('g1'));
+            expect(await registry.sendAnswered('g1')).toBe(true);
+        });
+
+        it('a take that does not ask for the mark leaves the send unmarked', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked');
+            expect(await registry.sendAnswered('g1')).toBe(false);
         });
 
         it('drops everything parked for a bot', async () => {
