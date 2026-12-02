@@ -836,10 +836,14 @@ describe("the Apps home and the page of an App that is not connected", () => {
             await settle();
             await click("keyConnectSend");
             await click("keyConnectCancel");
+            // Opened again while the first one is still on its way: that one finishing does not close this one
+            await click("appDirectoryConnect");
+            expect(byId("keyConnectSend")).not.toBeNull();
             finish("c7");
             await settle();
             expect(onConnectedQuietly).toHaveBeenCalledWith("c7");
             expect(onConnected).not.toHaveBeenCalled();
+            expect(byId("keyConnectSend")).not.toBeNull();
         });
 
         it("says Orbit could not say what the App needs, with no form, when it sent no fields", async () => {

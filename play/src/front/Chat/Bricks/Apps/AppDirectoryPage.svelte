@@ -332,7 +332,8 @@
             void load();
         }}
         onConnected={(id, abandoned) => {
-            keySheet = false;
+            // A sheet closed meanwhile may have been opened again: only the sheet that is still the one shown is closed
+            if (!abandoned) keySheet = false;
             if (abandoned) onConnectedQuietly(id);
             else onConnected(id);
         }}
