@@ -101,6 +101,8 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
 /** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
 const SEND_GROUP_KEY = "universe.send_group";
+/** How many files the send has (the ones that uploaded): written on each file beside the send mark, so a Brick answers once, when the last has come. */
+const SEND_TOTAL_KEY = "universe.send_total";
 
 function sendGroupId(): string {
     return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -1018,7 +1020,8 @@ export class MatrixChatRoom
     /**
      * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
      * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
-     * together, not the picture alone first. Any other files follow as their own messages.
+     * together, not the picture alone first. Any other files follow as their own messages, sent right after, in the order picked, once
+     * every file has uploaded (each carries the same send mark and the number of files, so a Brick answers the whole send once).
      * Unlike `sendFiles` it fails loudly when the first file does not UPLOAD: nothing is in the chat then, so the composer
      * keeps the words and the files and sending again never doubles anything. Once the upload is done the message is the
      * chat's own, like typed words: when the chat server refuses it, it stays in the chat as not sent with its retry
@@ -1027,40 +1030,58 @@ export class MatrixChatRoom
      * files are kept in the composer, with the error line.
      */
     async sendFilesWithWords(files: FileList, words: string): Promise<number[]> {
-        const [first, ...others] = Array.from(files);
-        if (first === undefined) return [];
+        const list = Array.from(files);
+        if (list[0] === undefined) return [];
         const caption = words.trim();
-        // Files of one send carry the same mark, so a resting Brick (that keeps only the latest message of a chat) can tell
-        // the later files of THIS send from a file sent on its own a moment after
-        const group = others.length > 0 ? sendGroupId() : undefined;
-        const content = await this.fileContent(first, undefined, caption === "" ? undefined : caption, false, group);
-        try {
-            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
-        } catch (error) {
-            console.error(error);
-        }
-        const sentOthers = await Promise.allSettled(
-            others.map(async (file) => {
-                const other = await this.fileContent(file, undefined, undefined, false, group);
-                await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, other).catch((error) => {
-                    // Uploaded: it is the chat's own now, with its retry like any message that was refused
-                    console.error(error);
-                });
-            })
+        // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
+        const replyTo = get(selectedChatMessageToReply)?.id;
+        // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
+        // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
+        // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
+        const built = await Promise.allSettled(
+            list.map((file, at) =>
+                this.fileContent(file, undefined, at === 0 && caption !== "" ? caption : undefined, true)
+            )
         );
+        const first = built[0];
+        // The first file (it carries the words) must have uploaded: nothing is in the chat otherwise, so the composer keeps the words and
+        // every file, and sending again never doubles anything
+        if (first.status === "rejected") throw first.reason;
         const failedToUpload: number[] = [];
-        sentOthers.forEach((result, at) => {
-            if (result.status === "rejected") {
+        const contents: (typeof first.value)[] = [];
+        built.forEach((result, at) => {
+            if (result.status === "fulfilled") {
+                contents.push(result.value);
+            } else {
                 console.error(result.reason);
-                failedToUpload.push(at + 1);
+                failedToUpload.push(at);
             }
         });
+        if (replyTo !== undefined) {
+            for (const content of contents)
+                Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+        }
+        // Files of one send carry the same mark and their number, so the bot server can tell the files of THIS send from a file sent on its own
+        // a moment after. The number is of the files that uploaded: the ones that did not are kept in the composer
+        if (contents.length > 1) {
+            const group = sendGroupId();
+            for (const content of contents)
+                Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
+        }
+        // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
+        // that was refused: it stays in the chat, so the composer must not also keep it
+        for (const content of contents) {
+            try {
+                // The messages must go one after the other, in the order picked
+                // eslint-disable-next-line no-await-in-loop
+                await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+            } catch (error) {
+                console.error(error);
+            }
+        }
         // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
         // picked meanwhile, for the next message, stays.
-        const carried = (content["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined)?.[
-            "m.in_reply_to"
-        ]?.event_id;
-        if (carried !== undefined && get(selectedChatMessageToReply)?.id === carried)
+        if (replyTo !== undefined && get(selectedChatMessageToReply)?.id === replyTo)
             selectedChatMessageToReply.set(null);
         return failedToUpload;
     }
@@ -1099,13 +1120,7 @@ export class MatrixChatRoom
     }
 
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(
-        file: File,
-        voice?: VoiceNoteDetails,
-        caption?: string,
-        plain = false,
-        sendGroup?: string
-    ) {
+    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
@@ -1129,7 +1144,6 @@ export class MatrixChatRoom
             content.formatted_body = caption;
             Object.assign(content, { filename: file.name });
         }
-        if (sendGroup !== undefined) Object.assign(content, { [SEND_GROUP_KEY]: sendGroup });
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
             content.body = VOICE_NOTE_NAME;
