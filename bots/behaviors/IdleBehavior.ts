@@ -80,8 +80,8 @@ export class IdleBehavior extends BaseBehavior {
                     }
                     this.bot.stop();
                     
-                    // The arrival is said once per trip: later ticks at the target only keep facing it
-                    if (this.isLeading && this.leadingTarget && !this.claimArrival()) {
+                    // The arrival is said once per trip: later ticks at the target only keep facing it. While an earlier goodbye is still being made, the claim is kept for this trip (the check is first, so it is not used up)
+                    if (this.isLeading && this.leadingTarget && (this.isSendingGoodbye || !this.claimArrival())) {
                         this.facePosition(targetPos);
                         this.onBotPositionUpdated();
                         return;

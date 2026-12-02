@@ -73,3 +73,22 @@ for (const [name, make] of Object.entries(behaviors)) {
         });
     });
 }
+
+for (const [name, make] of Object.entries(behaviors)) {
+    describe(`${name} arrival message while an earlier goodbye is still being made`, () => {
+        it('keeps the new trip\'s arrival for when the earlier one is done, instead of losing it', () => {
+            const behavior = make() as any;
+            behavior.setBot(createBot() as any);
+            const said = vi.spyOn(behavior, 'sendAreaArrivalMessage').mockReturnValue(new Promise(() => undefined));
+            behavior.startLeading('person-uuid', { type: 'area', name: 'Library', position: { x: 105, y: 100 } });
+            // The goodbye of the trip before is still being made
+            behavior.isSendingGoodbye = true;
+            for (let tick = 0; tick < 5; tick++) behavior.update(16);
+            expect(said).not.toHaveBeenCalled();
+            // It finished: the new trip says its own, once
+            behavior.isSendingGoodbye = false;
+            for (let tick = 0; tick < 5; tick++) behavior.update(16);
+            expect(said).toHaveBeenCalledTimes(1);
+        });
+    });
+}
