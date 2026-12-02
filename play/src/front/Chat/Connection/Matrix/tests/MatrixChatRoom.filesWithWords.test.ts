@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "svelte/store";
+import type { Room } from "matrix-js-sdk";
+
+vi.mock("matrix-js-sdk", async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    class FakeTimelineWindow {
+        load(): Promise<void> {
+            return Promise.resolve();
+        }
+        canPaginate(): boolean {
+            return false;
+        }
+        getEvents(): unknown[] {
+            return [];
+        }
+    }
+    return { ...actual, TimelineWindow: FakeTimelineWindow };
+});
+
+vi.mock("../../../Stores/ChatStore", async () => {
+    const { writable } = await import("svelte/store");
+    return {
+        isAChatRoomIsVisible: () => true,
+        navChat: writable("chat"),
+        selectedChatMessageToReply: writable(null),
+        botsChatIds: writable([]),
+    };
+});
+vi.mock("../../../Stores/SelectRoomStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { selectedRoomStore: writable(undefined) };
+});
+vi.mock("../../../../Phaser/Game/GameManager", () => ({ gameManager: {} }));
+vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: {} }));
+vi.mock("../../../../Notification/MessageNotification", () => ({ MessageNotification: class {} }));
+vi.mock("../../../../Notification/NotificationManager", () => ({ notificationManager: {} }));
+vi.mock("../MatrixMedia", () => ({
+    holdMatrixMedia: vi.fn(),
+    changingMatrixAvatarStore: () => ({ subscribe: () => () => {} }),
+}));
+vi.mock("../MatrixSecurity", () => ({
+    matrixSecurity: { restoreRoomsMessages: () => Promise.resolve() },
+}));
+vi.mock("../MatrixChatRoomMember", () => ({ MatrixChatRoomMember: class {} }));
+vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
+vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: class {} }));
+
+import { MatrixChatRoom } from "../MatrixChatRoom";
+import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
+
+describe("MatrixChatRoom.sendFilesWithWords", () => {
+    let uploadContent: ReturnType<typeof vi.fn>;
+    let sendMessage: ReturnType<typeof vi.fn>;
+
+    function build(): MatrixChatRoom {
+        const room = {
+            roomId: "!dm:matrix.test",
+            name: "DM",
+            myUserId: "@me:matrix.test",
+            client: {
+                getAccountData: () => undefined,
+                getRoom: () => null,
+                getUserId: () => "@me:matrix.test",
+                getSafeUserId: () => "@me:matrix.test",
+                uploadContent,
+                sendMessage,
+            },
+            getUnreadNotificationCount: () => 0,
+            getMyMembership: () => "join",
+            getJoinedMemberCount: () => 2,
+            getDMInviter: () => "@you:matrix.test",
+            getMembers: () => [],
+            getLiveTimeline: () => ({ getTimelineSet: () => ({}) }),
+            hasEncryptionStateEvent: () => false,
+            isSpaceRoom: () => false,
+            getMxcAvatarUrl: () => undefined,
+            getAvatarFallbackMember: () => undefined,
+            getPendingEvents: () => [],
+            on: () => {},
+            off: () => {},
+        } as unknown as Room;
+        return new MatrixChatRoom(room, vi.fn() as never);
+    }
+
+    const picture = (name = "cat.png") => new File([new Uint8Array(64)], name, { type: "image/png" });
+    const listOf = (...files: File[]) =>
+        ({
+            ...files,
+            length: files.length,
+            item: (i: number) => files[i],
+            [Symbol.iterator]: () => files[Symbol.iterator](),
+        } as unknown as FileList);
+
+    beforeEach(() => {
+        uploadContent = vi.fn((file: File) => Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` }));
+        sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }));
+        selectedChatMessageToReply.set(null);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("sends a picture and its words as ONE message: the words are the caption, the picture's name stays in filename", async () => {
+        await build().sendFilesWithWords(listOf(picture()), "what breed is this?");
+
+        expect(uploadContent).toHaveBeenCalledOnce();
+        expect(sendMessage).toHaveBeenCalledOnce();
+        const [roomId, content] = sendMessage.mock.calls[0];
+        expect(roomId).toBe("!dm:matrix.test");
+        expect(content).toMatchObject({
+            msgtype: "m.image",
+            body: "what breed is this?",
+            filename: "cat.png",
+            url: "mxc://matrix.test/cat.png",
+        });
+    });
+
+    it("sends no separate text message beside the file", async () => {
+        await build().sendFilesWithWords(listOf(picture()), "what breed is this?");
+
+        expect(sendMessage.mock.calls.filter(([, content]) => content.msgtype === "m.text")).toEqual([]);
+    });
+
+    it("a file with no words still goes as it did: the body is its name and there is no filename field", async () => {
+        await build().sendFiles(listOf(picture()));
+
+        const content = sendMessage.mock.calls[0][1];
+        expect(content.body).toBe("cat.png");
+        expect(content.filename).toBeUndefined();
+    });
+
+    it("with several files, the first carries the words and the others go on their own, in order", async () => {
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these three");
+
+        expect(sendMessage).toHaveBeenCalledTimes(3);
+        expect(sendMessage.mock.calls[0][1]).toMatchObject({ body: "these three", filename: "a.png" });
+        const others = sendMessage.mock.calls.slice(1).map(([, content]) => content);
+        expect(others.map((content) => content.body).sort()).toEqual(["b.png", "c.png"]);
+        expect(others.every((content) => content.filename === undefined)).toBe(true);
+    });
+
+    it("marks every file of a send of several files with the same group, and a single file with none", async () => {
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
+        const groups = sendMessage.mock.calls.map(([, content]) => content["universe.send_group"]);
+        expect(groups[0]).toEqual(expect.any(String));
+        expect(new Set(groups).size).toBe(1);
+
+        sendMessage.mockClear();
+        await build().sendFilesWithWords(listOf(picture("a.png")), "alone");
+        expect(sendMessage.mock.calls[0][1]["universe.send_group"]).toBeUndefined();
+    });
+
+    it("says which of the other files did not upload, so the composer keeps those; the words went with the first", async () => {
+        uploadContent.mockImplementation((file: File) =>
+            file.name === "b.png"
+                ? Promise.reject(new Error("too big"))
+                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+        );
+
+        const failed = await build().sendFilesWithWords(
+            listOf(picture("a.png"), picture("b.png"), picture("c.png")),
+            "these"
+        );
+
+        expect(failed).toEqual([1]);
+        expect(sendMessage.mock.calls.map(([, content]) => content.url).sort()).toEqual([
+            "mxc://matrix.test/a.png",
+            "mxc://matrix.test/c.png",
+        ]);
+        expect(sendMessage.mock.calls.filter(([, content]) => content.body === "these")).toHaveLength(1);
+    });
+
+    it("answers no failed files when all went", async () => {
+        await expect(build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png")), "these")).resolves.toEqual(
+            []
+        );
+    });
+
+    it("fails and sends NOTHING when the first file does not upload, so the box keeps the words and a retry cannot double them", async () => {
+        uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+
+        await expect(build().sendFilesWithWords(listOf(picture(), picture("b.png")), "look")).rejects.toThrow(
+            "offline"
+        );
+        expect(sendMessage).not.toHaveBeenCalled();
+        // the retry sends the same words once
+        await build().sendFilesWithWords(listOf(picture(), picture("b.png")), "look");
+        expect(sendMessage.mock.calls.filter(([, content]) => content.body === "look")).toHaveLength(1);
+    });
+
+    it("does not fail when the chat server refuses the message: it stays in the chat as not sent with its retry, so the box must not keep it too", async () => {
+        sendMessage.mockImplementationOnce(() => Promise.reject(new Error("429")));
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+
+        await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toEqual([]);
+
+        expect(sendMessage).toHaveBeenCalledOnce();
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("replies once, to the message the box was replying to, and the next message does not reply again", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+
+        await build().sendFilesWithWords(listOf(picture()), "this one?");
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+        expect(get(selectedChatMessageToReply)).toBeNull();
+    });
+
+    it("clears the reply the message carried, and only that one", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        sendMessage.mockImplementationOnce(() => {
+            // picked for the next message while this one is being sent
+            selectedChatMessageToReply.set({ id: "$other" } as never);
+            return Promise.resolve({ event_id: "$sent" });
+        });
+
+        await build().sendFilesWithWords(listOf(picture()), "this one?");
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$other" });
+    });
+
+    it("keeps the reply chosen when the send fails, for the retry", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+
+        await expect(build().sendFilesWithWords(listOf(picture()), "this one?")).rejects.toThrow();
+
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$question" });
+    });
+
+    it("sends nothing for an empty list", async () => {
+        await build().sendFilesWithWords(listOf(), "words");
+
+        expect(sendMessage).not.toHaveBeenCalled();
+    });
+});

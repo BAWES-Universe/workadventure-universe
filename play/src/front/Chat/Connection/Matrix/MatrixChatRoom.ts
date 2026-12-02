@@ -99,6 +99,15 @@ type EventId = string;
 
 type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
+/** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
+const SEND_GROUP_KEY = "universe.send_group";
+
+function sendGroupId(): string {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
 {
@@ -170,7 +179,12 @@ export class MatrixChatRoom
                     get(this.name)
                 )
             );
-        }
+        },
+        /**
+         * True for a chat this page has just made as a direct chat: it is direct from the start, while the account's list
+         * of direct chats (`m.direct`) can still be on its way. Without it the chat would show as a group until that list arrives.
+         */
+        private readonly knownDirect = false
     ) {
         this.id = matrixRoom.roomId;
         this.name = writable(matrixRoom.name);
@@ -968,7 +982,12 @@ export class MatrixChatRoom
         }
 
         if (members.length > 2) {
+            // Confirmed people in it: a chat made as a direct chat that others have since joined is a group, whatever it was made as
             return "multiple";
+        }
+
+        if (this.knownDirect) {
+            return "direct";
         }
 
         // The list names the chat itself, so it does not matter whether the other person's membership has loaded yet
@@ -996,6 +1015,56 @@ export class MatrixChatRoom
         }
     }
 
+    /**
+     * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
+     * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
+     * together, not the picture alone first. Any other files follow as their own messages.
+     * Unlike `sendFiles` it fails loudly when the first file does not UPLOAD: nothing is in the chat then, so the composer
+     * keeps the words and the files and sending again never doubles anything. Once the upload is done the message is the
+     * chat's own, like typed words: when the chat server refuses it, it stays in the chat as not sent with its retry
+     * (`retrySendingEvents`), so the composer must not also keep it, or a second send would double it.
+     * Answers the places (in the list given) of the OTHER files that did not upload: the words are already sent, so only those
+     * files are kept in the composer, with the error line.
+     */
+    async sendFilesWithWords(files: FileList, words: string): Promise<number[]> {
+        const [first, ...others] = Array.from(files);
+        if (first === undefined) return [];
+        const caption = words.trim();
+        // Files of one send carry the same mark, so a resting Brick (that keeps only the latest message of a chat) can tell
+        // the later files of THIS send from a file sent on its own a moment after
+        const group = others.length > 0 ? sendGroupId() : undefined;
+        const content = await this.fileContent(first, undefined, caption === "" ? undefined : caption, false, group);
+        try {
+            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+        } catch (error) {
+            console.error(error);
+        }
+        const sentOthers = await Promise.allSettled(
+            others.map(async (file) => {
+                const other = await this.fileContent(file, undefined, undefined, false, group);
+                await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, other).catch((error) => {
+                    // Uploaded: it is the chat's own now, with its retry like any message that was refused
+                    console.error(error);
+                });
+            })
+        );
+        const failedToUpload: number[] = [];
+        sentOthers.forEach((result, at) => {
+            if (result.status === "rejected") {
+                console.error(result.reason);
+                failedToUpload.push(at + 1);
+            }
+        });
+        // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
+        // picked meanwhile, for the next message, stays.
+        const carried = (content["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined)?.[
+            "m.in_reply_to"
+        ]?.event_id;
+        if (carried !== undefined && get(selectedChatMessageToReply)?.id === carried)
+            selectedChatMessageToReply.set(null);
+        return failedToUpload;
+    }
+
     private async sendFile(file: File) {
         try {
             return await this.postFile(file);
@@ -1006,6 +1075,15 @@ export class MatrixChatRoom
     }
 
     /**
+     * Sends one file the way `sendFiles` does, but says when it did not go: "Send to…" (a document's file, or a file passed on
+     * from another chat) tells the person so instead of leaving them to find out. No reply target comes with it.
+     */
+    async sendFileOrThrow(file: File): Promise<void> {
+        // Plain: a reply picked in another chat (the composer's reply target is global) is not this file's
+        await this.postFile(file, undefined, true);
+    }
+
+    /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
      * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly: the composer keeps the note to retry.
      */
@@ -1013,7 +1091,21 @@ export class MatrixChatRoom
         await this.postFile(file, details);
     }
 
-    private async postFile(file: File, voice?: VoiceNoteDetails) {
+    private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
+        return this.matrixRoom.client.sendMessage(
+            this.matrixRoom.roomId,
+            await this.fileContent(file, voice, undefined, plain)
+        );
+    }
+
+    /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        sendGroup?: string
+    ) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
@@ -1031,6 +1123,13 @@ export class MatrixChatRoom
 
             // set more specifically later
         };
+        if (caption !== undefined) {
+            // The words travel with the file: `filename` is its name, `body` is the caption (Matrix v1.10)
+            content.body = caption;
+            content.formatted_body = caption;
+            Object.assign(content, { filename: file.name });
+        }
+        if (sendGroup !== undefined) Object.assign(content, { [SEND_GROUP_KEY]: sendGroup });
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
             content.body = VOICE_NOTE_NAME;
@@ -1048,9 +1147,8 @@ export class MatrixChatRoom
                 "org.matrix.msc3245.voice": {},
             });
         }
-        this.applyReplyContentIfReplyTo(content);
-
-        return this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
+        if (!plain) this.applyReplyContentIfReplyTo(content);
+        return content;
     }
 
     private getMessageTypeFromFile(file: File) {

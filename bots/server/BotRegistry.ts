@@ -461,6 +461,12 @@ export class BotRegistry {
             .exec();
     }
 
+    /** What is kept for a bot in one room right now, or null. Never takes it. */
+    async peekWaitingDm(botId: string, roomId: string): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        return (await this.redis.hGet(`bots:matrix:dm-waiting:${botId}`, roomId)) ?? null;
+    }
+
     /** Bots that have messages waiting for them. A bot whose messages all expired is dropped from the list. */
     async waitingDmBots(): Promise<string[]> {
         if (!isUp(this.redis)) return [];

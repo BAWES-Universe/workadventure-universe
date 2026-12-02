@@ -440,6 +440,54 @@
                 const sentFiles = files;
                 clearUploadError();
                 isUploading = true;
+                if (destination.room instanceof MatrixChatRoom && messageToSend.trim().length !== 0) {
+                    // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
+                    // Sent apart, the Brick would answer the file alone before it ever read the question.
+                    // When it fails nothing was sent, so the words and the files stay in the box for another try.
+                    try {
+                        const notUploaded = await destination.room.sendFilesWithWords(fileList, messageToSend);
+                        // Only what went leaves the box: a file attached while this one was going up stays, and so does
+                        // a later file that did not upload (the words went with the first file, so they are cleared)
+                        const failedFiles = notUploaded.map((at) => sentFiles[at]).filter((one) => one !== undefined);
+                        const keptIds = new Set(failedFiles.map(({ id }) => id));
+                        const sentIds = new Set(sentFiles.map(({ id }) => id).filter((id) => !keptIds.has(id)));
+                        files = files.filter(({ id }) => !sentIds.has(id));
+                        filesPreview = filesPreview.filter(({ id }) => !sentIds.has(id));
+                        clearComposerIfUnchanged(submittedDraft);
+                        const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
+                        if (moment) askForNotifications(moment);
+                        if (failedFiles.length > 0) {
+                            const failure = new UploadFailure("other", undefined, "matrix-error");
+                            showUploadError(
+                                uploadFailureLine(
+                                    failedFiles.map(({ file }) => file),
+                                    [failure]
+                                ),
+                                new Map(failedFiles.map(({ id }) => [id, failure]))
+                            );
+                            reportUploadFailure([failure], failedFiles.length);
+                        }
+                    } catch (error: unknown) {
+                        console.error("Error sending files with words:", error);
+                        const failure =
+                            error instanceof UploadFailure
+                                ? error
+                                : new UploadFailure("other", undefined, "matrix-error");
+                        const failures = [failure];
+                        showUploadError(
+                            uploadFailureLine(
+                                sentFiles.map(({ file }) => file),
+                                failures
+                            ),
+                            new Map(sentFiles.map(({ id }) => [id, failure]))
+                        );
+                        reportUploadFailure(failures, sentFiles.length);
+                    } finally {
+                        isUploading = false;
+                    }
+                    // The words went with the file, or stay in the box: either way none is sent on their own below.
+                    return;
+                }
                 destination.room
                     .sendFiles(fileList)
                     .then(() => {
@@ -495,6 +543,19 @@
             message = "";
         }
         composerDraftStore.clearIfUnchanged(draftRoomId, submittedDraft);
+        forgetSentDraft(submittedDraft);
+    }
+
+    /**
+     * The composer may have closed while the message went up, and saved its words as the draft of this chat on the way out:
+     * once they are sent, that saved copy must not bring them back. Only a copy that still says what was sent goes; words
+     * typed since (here or in a box opened again) stay.
+     */
+    function forgetSentDraft(sent: string) {
+        if (!keepsDraft || hasSpaceDrafts) return;
+        draftMessageService
+            .deleteDraftIfMessage(draftId, sent)
+            .catch((error) => console.error("Could not clear the sent draft:", error));
     }
 
     function unselectChatMessageToReply() {
