@@ -29,6 +29,8 @@
     export let onBack: () => void;
     /** The App is connected: its connection's id */
     export let onConnected: (appId: string) => void;
+    /** The App was connected from a key sheet that had been closed meanwhile: the lists learn it, nothing opens */
+    export let onConnectedQuietly: (appId: string) => void = () => {};
 
     $: text = $LL.chat.brick.apps.directory;
     let detail: DirectoryDetail | undefined;
@@ -82,6 +84,7 @@
                 name: app.name,
                 blurb: app.blurb,
                 connectionId: app.connectionId,
+                noSignIn: app.connect === "none",
             });
             if (gone) return;
             if (result.status === "connected") onConnected(result.appId);
@@ -166,6 +169,15 @@
                         : text.heroLineNoGroup({ count: app.actions })}</span
                 >
             </div>
+        </div>
+    {/if}
+    {#if detail && loadFailed}
+        <!-- A reading again that failed (the page held what it had): what is shown may be out of date -->
+        <p class="dp-bad" data-testid="appDirectoryReloadFailed">{text.loadAppFailed()}</p>
+        <div class="dp-pad">
+            <PageButton tall testId="appDirectoryReload" on:click={() => void load()}
+                >{$LL.chat.brick.apps.tryAgain()}</PageButton
+            >
         </div>
     {/if}
     {#if !detail}
@@ -314,9 +326,15 @@
         fields={detail.keyFields}
         guideUrl={detail.guideUrl}
         onClose={() => (keySheet = false)}
-        onConnected={(id) => {
+        onSetupNeeded={() => {
+            // Orbit says this App needs its one-time setup first: read it again, and the page asks for the setup
             keySheet = false;
-            onConnected(id);
+            void load();
+        }}
+        onConnected={(id, abandoned) => {
+            keySheet = false;
+            if (abandoned) onConnectedQuietly(id);
+            else onConnected(id);
         }}
     />
 {/if}

@@ -91,8 +91,9 @@ async function connectListed(app: Connectable): Promise<ConnectResult> {
  * already signed in there. The provider sends the window back to the game's own return page.
  */
 async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
-    const popup = window.open("", newPopupName(), "width=600,height=700");
-    if (!popup) return { status: "blocked" };
+    // An App that needs no sign-in opens no window: there is nothing a blocked pop-up could stop
+    const popup = app.noSignIn ? null : window.open("", newPopupName(), "width=600,height=700");
+    if (!popup && !app.noSignIn) return { status: "blocked" };
     let appId: string;
     try {
         const answer = (await botApiService.connectReadyMadeApp(app.key, `${window.location.origin}${RETURN_PAGE}`)) as
@@ -104,16 +105,19 @@ async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
         const signInUrl = text(answer?.redirectUrl);
         // Already signed in at the app: nothing to open
         if (!signInUrl) {
-            closeQuietly(popup);
+            if (popup) closeQuietly(popup);
             await loadMyApps(true);
             return { status: "connected", appId };
         }
+        // A sign-in page Orbit sends for an App that said it needs none cannot be opened from here (the tap is long gone)
+        if (!popup) throw new Error("A sign-in page came back for an App that needs none");
         popup.location.href = signInUrl;
     } catch (error) {
         console.warn("Could not start the sign-in", error);
-        closeQuietly(popup);
+        if (popup) closeQuietly(popup);
         return { status: "blocked" };
     }
+    if (!popup) return { status: "blocked" };
     if ((await waitForPopup(popup)) === "stopped") return { status: "stopped" };
     await loadMyApps(true);
     // A read that failed leaves the list as it was, so it cannot say whether the sign-in counted: once more, then say so

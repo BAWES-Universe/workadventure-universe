@@ -11,14 +11,41 @@
     export let label: string;
     export let nameOf: (chip: Chip) => string;
     export let onPick: (key: string) => void;
+
+    let group: HTMLDivElement | undefined;
+    // One chip is in the tab order (the picked one, or the first when none is): Tab leaves the group, the arrows move inside it
+    $: stop = chips.some((chip) => chip.key === selected) ? selected : chips[0]?.key;
+
+    /** The radio group's keys: arrows (the reading direction decides which one is "next"), Home and End; a move picks and focuses */
+    function onKey(event: KeyboardEvent) {
+        const keys = chips.map((chip) => chip.key);
+        const at = keys.indexOf(stop ?? "");
+        if (at < 0) return;
+        const rtl = group ? getComputedStyle(group).direction === "rtl" : false;
+        let to: number | undefined;
+        if (event.key === "ArrowRight") to = at + (rtl ? -1 : 1);
+        else if (event.key === "ArrowLeft") to = at + (rtl ? 1 : -1);
+        else if (event.key === "ArrowDown") to = at + 1;
+        else if (event.key === "ArrowUp") to = at - 1;
+        else if (event.key === "Home") to = 0;
+        else if (event.key === "End") to = keys.length - 1;
+        if (to === undefined) return;
+        event.preventDefault();
+        // The ends wrap round, as a native radio group does
+        const next = (to + keys.length) % keys.length;
+        onPick(keys[next]);
+        group?.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus();
+    }
 </script>
 
-<div class="ch" role="radiogroup" aria-label={label} data-testid="appsChips">
+<!-- svelte-ignore a11y-interactive-supports-focus -->
+<div class="ch" role="radiogroup" aria-label={label} data-testid="appsChips" bind:this={group} on:keydown={onKey}>
     {#each chips as chip (chip.key)}
         <button
             type="button"
             role="radio"
             aria-checked={chip.key === selected}
+            tabindex={chip.key === stop ? 0 : -1}
             class="chip"
             class:sel={chip.key === selected}
             data-testid="appsChip"

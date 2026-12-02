@@ -220,4 +220,17 @@ describe("Connect on an app (#2001)", () => {
         expect(await connectApp(ready)).toEqual({ status: "blocked" });
         expect(game.connectReadyMadeApp).not.toHaveBeenCalled();
     });
+
+    it("opens no window for an App that needs no sign-in, so a blocked pop-up cannot stop it", async () => {
+        open.mockReturnValue(null);
+        game.connectReadyMadeApp.mockResolvedValue({ id: "c9" });
+        expect(await connectApp({ ...ready, noSignIn: true })).toEqual({ status: "connected", appId: "c9" });
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it("says it could not connect, with no window, when an App that needs no sign-in is sent to one", async () => {
+        game.connectReadyMadeApp.mockResolvedValue({ id: "c9", redirectUrl: "https://example.com/sign-in" });
+        expect(await connectApp({ ...ready, noSignIn: true })).toEqual({ status: "blocked" });
+        expect(open).not.toHaveBeenCalled();
+    });
 });

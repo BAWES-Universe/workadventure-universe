@@ -1253,6 +1253,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         const told: string[] = [];
         for (const app of apps) {
+            // Someone may have joined the chat while an earlier note was on its way: nothing more goes in, the rest is given back
+            if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, matrixUserId)) break;
             try {
                 // Only a note Matrix gave an id to went out: a send held back (the Brick is being deleted, or its chats cleared) gives none
                 const sent = await out.sendText(botUserId, roomId, appReadyLine(app));
@@ -2385,8 +2387,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // A tool's sign-in expired and this person manages the bot (#1819): the game draws the Reconnect card from it
             await sendSignIn();
-            // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due
-            await this.sayReadyApps(botId, user.uuid, user.isGuest, event.room_id, botUserId, person.matrixUserId, out);
             // A reply with no words (only artifacts or files) is proved by its parts (CodeRabbit on 68379005, finding 6): the ids Matrix gave each one that got through. Only when every
             // part landed is the answer proved; one that failed, was suppressed, or gave no id leaves it unproved (a server that takes the event over then tells the person)
             // A reply WITH words is proved only by the event of its words (CodeRabbit on ea88b4c1, finding 7): a card or a file that landed never proves words that were not confirmed
@@ -2441,6 +2441,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             await proveIfWhole();
             answered = true;
+            // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due. After every part of the answer
+            // (words, cards, files) has gone, so the look-up can never delay them
+            await this.sayReadyApps(botId, user.uuid, user.isGuest, event.room_id, botUserId, person.matrixUserId, out).catch((error) =>
+                console.warn(`[MatrixDmBridge] Could not say which Apps are ready from bot ${botId}:`, error?.message ?? error)
+            );
         } catch (error: any) {
             // The fence before paid work was not confirmed: this is not an answer that failed, and no note is sent. The event goes back to the inbox as one nothing was paid for
             if (error instanceof PaidFenceError) throw error;

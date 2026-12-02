@@ -2362,6 +2362,9 @@ const chat: BaseTranslation = {
                 keyUnavailable: "Couldn't reach {app:string} just now. Try again in a moment.",
                 keyFailed: "That didn't go through. Nothing was saved.",
                 keyFieldsUnknown: "We couldn't read what {app:string} needs just now. Try again in a moment.",
+                keySetup:
+                    "{app:string} needs a one-time setup before anyone can connect it. Go back to its page to ask for it.",
+                keySetupButton: "Back to the page",
                 keyNeeded: "Needed",
                 keyOptional: "Optional",
                 keyConnect: "Connect",

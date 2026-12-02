@@ -17,8 +17,13 @@
     export let fields: KeyField[] | null;
     export let guideUrl: string | null;
     export let onClose: () => void;
-    /** The App is connected: its connection's id */
-    export let onConnected: (appId: string) => void;
+    /**
+     * The App is connected: its connection's id, and whether the sheet had been closed meanwhile (the connection is made all the
+     * same, so the lists learn it; only the move to its page is for a sheet still open)
+     */
+    export let onConnected: (appId: string, abandoned: boolean) => void;
+    /** Orbit says the App needs its one-time setup first: the page reads the App again, which then asks for the setup */
+    export let onSetupNeeded: () => void;
 
     $: text = $LL.chat.brick.apps.directory;
     let values: Record<string, string> = {};
@@ -43,6 +48,8 @@
                 return text.keyMissing({ app: appName });
             case "unavailable":
                 return text.keyUnavailable({ app: appName });
+            case "setup":
+                return text.keySetup({ app: appName });
             default:
                 return text.keyFailed();
         }
@@ -63,7 +70,7 @@
             // What was typed leaves this window the moment it is sent
             // eslint-disable-next-line require-atomic-updates
             values = {};
-            if (!closed) onConnected(id);
+            onConnected(id, closed);
         } catch (error) {
             problem = keyProblemOf(error);
             // A key the App did not take stays in the field (masked) so the person can see what to fix; it is dropped when the sheet closes
@@ -124,7 +131,9 @@
     <p class="kc-help" data-testid="keyConnectSafe">{text.keySafe({ app: appName })}</p>
     <svelte:fragment slot="buttons">
         <PageButton tall testId="keyConnectCancel" on:click={onClose}>{$LL.chat.brick.apps.cancel()}</PageButton>
-        {#if fields && fields.length > 0}
+        {#if problem === "setup"}
+            <PageButton tall go testId="keyConnectSetup" on:click={onSetupNeeded}>{text.keySetupButton()}</PageButton>
+        {:else if fields && fields.length > 0}
             <PageButton tall go disabled={busy} testId="keyConnectSend" on:click={() => void send()}
                 >{busy
                     ? text.keyConnecting()

@@ -1247,6 +1247,40 @@ describe("the Apps pages (#2001)", () => {
             expect(game.removeBrickFromApp).toHaveBeenCalledWith("tavily", "b1");
         });
 
+        it("closes only the Add a Brick sheet that picked, never a sheet opened while Orbit was answering", async () => {
+            await open();
+            let answer: (value: unknown) => void = () => {};
+            game.letBrickUseApp.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await click("appAddBrick");
+            await click("appBrickLetUse");
+            await click("appAddBrickClose");
+            await click("appLendGo");
+            expect(byId("appLendSheet")).not.toBeNull();
+            answer({});
+            await settle();
+            expect(byId("appLendSheet")).not.toBeNull();
+        });
+
+        it("does not let a Brick card that was dropped claim the tools for its Brick", async () => {
+            let servers: (value: unknown) => void = () => {};
+            game.getBotMcpServers.mockReturnValue(
+                new Promise((resolve) => {
+                    servers = resolve;
+                })
+            );
+            await open();
+            game.getMcpServerTools.mockClear();
+            page?.$destroy();
+            page = undefined;
+            servers([]);
+            await settle();
+            expect(game.getMcpServerTools).not.toHaveBeenCalled();
+        });
+
         it("asks before it disconnects", async () => {
             await open();
             await click("appDisconnect");

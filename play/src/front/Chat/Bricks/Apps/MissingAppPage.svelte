@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -20,6 +21,10 @@
     let asked: string | undefined;
     let failed = false;
 
+    // Gone (the person went back) while Orbit was answering: its answer opens nothing
+    let gone = false;
+    onDestroy(() => (gone = true));
+
     $: word = searchWord(name);
 
     async function ask() {
@@ -30,7 +35,7 @@
         try {
             const answer = parseNameAsk(await botApiService.askForAppName(sent));
             if (!answer.asked) {
-                onOpenApp(answer.key);
+                if (!gone) onOpenApp(answer.key);
                 return;
             }
             asked = sent;

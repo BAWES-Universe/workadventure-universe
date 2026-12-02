@@ -243,4 +243,34 @@ describe('Saying that an App is ready, in the chat', () => {
         await bridge.onEvent(message('hi'));
         expect(deps.readyApps).not.toHaveBeenCalled();
     });
+
+    it('looks up what is ready only after the artifact cards of the answer have gone', async () => {
+        const { bridge, client, deps } = withDeps({ apps: [{ key: 'buffer', name: 'Buffer' }] });
+        const order: string[] = [];
+        deps.readyApps = vi.fn(async () => (order.push('lookup'), { apps: [{ key: 'buffer', name: 'Buffer' }] }));
+        client.sendMessage.mockImplementation(async () => (order.push('card'), '$card'));
+        deps.reply.mockResolvedValue({ text: 'Done.', media: [], artifacts: [{ id: 'a1', title: 'Plan', kind: 'page' }] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('make it'));
+        expect(order.indexOf('card')).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf('lookup')).toBeGreaterThan(order.lastIndexOf('card'));
+    });
+
+    it('stops sending when someone joins the chat between two notes, and gives the rest back', async () => {
+        const { bridge, client, deps } = withDeps({
+            apps: [
+                { key: 'buffer', name: 'Buffer' },
+                { key: 'notion', name: 'Notion' },
+            ],
+        });
+        await bridge.onEvent(invite());
+        client.sendText.mockImplementation(async (_b: string, _r: string, words: string) => {
+            if (words.startsWith('Buffer is ready')) (bridge as any).roomMembers.get(ROOM)?.add('@intruder:matrix.test');
+            return '$evt';
+        });
+        await bridge.onEvent(message('hi'));
+        expect(said(client).filter((words: string) => words.includes('is ready'))).toEqual([appReadyLine({ key: 'buffer', name: 'Buffer' })]);
+        expect(deps.confirmReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['buffer']);
+        expect(deps.releaseReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['notion']);
+    });
 });

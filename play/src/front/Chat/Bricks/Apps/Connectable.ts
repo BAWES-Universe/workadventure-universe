@@ -19,6 +19,8 @@ export interface Connectable {
     blurb: string;
     /** The person's own connection made from it, when they have one (it may not be signed in yet) */
     connectionId: string | null;
+    /** The App needs no sign-in: connecting it opens no window, so a blocked pop-up can never stop it */
+    noSignIn?: boolean;
 }
 
 type Raw = Record<string, unknown>;

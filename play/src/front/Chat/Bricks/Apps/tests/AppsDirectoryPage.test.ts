@@ -436,6 +436,75 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(words(byId("appDirectoryName"))).toBe("Buffer");
         });
 
+        it("moves between the chips with the arrow keys, one of them in the tab order, and picks as it goes", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const chips = () => allById("appsChip");
+            expect(chips().map((one) => one.getAttribute("tabindex"))).toEqual(
+                chips().map((_, at) => (at === 0 ? "0" : "-1"))
+            );
+            const press = async (key: string) => {
+                byId("appsChips")?.dispatchEvent(
+                    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+                );
+                await settle();
+            };
+            await press("ArrowRight");
+            expect(chips()[1].getAttribute("aria-checked")).toBe("true");
+            expect(chips()[1].getAttribute("tabindex")).toBe("0");
+            await press("End");
+            expect(chips().at(-1)?.getAttribute("aria-checked")).toBe("true");
+            await press("ArrowRight");
+            expect(chips()[0].getAttribute("aria-checked")).toBe("true");
+            await press("ArrowLeft");
+            expect(chips().at(-1)?.getAttribute("aria-checked")).toBe("true");
+            await press("Home");
+            expect(chips()[0].getAttribute("aria-checked")).toBe("true");
+        });
+
+        it("does not open the App of an old name request once the person has typed another word", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
+            let answer: (value: unknown) => void = () => {};
+            game.askForAppName.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await searchFor("buffer");
+            await click("appsAskFor");
+            await searchFor("something else");
+            answer({ asked: false, key: "buffer" });
+            await settle();
+            expect(byId("appDirectoryPage")).toBeNull();
+            expect(game.getAppDirectoryApp).not.toHaveBeenCalled();
+        });
+
+        it("searches the Instant Apps and the Apps of the list a super admin keeps even with a group picked", async () => {
+            game.getInstantApps.mockResolvedValue({
+                apps: [{ key: "instant-video", name: "Instant video", blurb: "Make short videos" }],
+            });
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsChip", 2);
+            expect(allById("appsInstantRow")).toHaveLength(0);
+            game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
+            await searchFor("video");
+            expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
+        });
+
+        it("reads the list again once an App is connected, so its row knows its connection", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            await click("appsPopularTile", 0);
+            const before = game.getAppDirectory.mock.calls.length;
+            const groupsBefore = game.getAppDirectoryGroups.mock.calls.length;
+            await click("appDirectoryConnect");
+            expect(game.getAppDirectory.mock.calls.length).toBeGreaterThan(before);
+            expect(game.getAppDirectoryGroups.mock.calls.length).toBeGreaterThan(groupsBefore);
+        });
+
         it("shows an App the person asked for as ready, with Connect that opens its page", async () => {
             game.getAppAsks.mockResolvedValue({
                 asks: [
@@ -538,6 +607,8 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(words(byId("appDirectoryPage"))).toContain("needs no sign-in");
             await click("appDirectoryConnect");
             expect(onConnected).toHaveBeenCalledWith("c1");
+            // Nothing to sign in to: no window is opened for it, and a sign-in App says so
+            expect(game.connect).toHaveBeenLastCalledWith(expect.objectContaining({ noSignIn: true }));
         });
 
         it.each([
@@ -630,6 +701,17 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(byId("appDirectorySeeAll")).toBeNull();
         });
 
+        it("shows that reading again failed even when the page already has the App", async () => {
+            game.askForApp.mockRejectedValueOnce(Object.assign(new Error("no_setup_needed"), { status: 409 }));
+            await open({ key: "sap", name: "SAP", connect: "setup" });
+            game.getAppDirectoryApp.mockRejectedValueOnce(new Error("down"));
+            await click("appDirectoryAsk");
+            expect(byId("appDirectoryReloadFailed")).not.toBeNull();
+            expect(byId("appDirectoryDescription")).not.toBeNull();
+            await click("appDirectoryReload");
+            expect(byId("appDirectoryReloadFailed")).toBeNull();
+        });
+
         it("says the App could not be read, and reads it again", async () => {
             game.getAppDirectoryApp.mockRejectedValueOnce(new Error("down"));
             page = new AppDirectoryPage({
@@ -718,6 +800,46 @@ describe("the Apps home and the page of an App that is not connected", () => {
             await settle();
             await click("keyConnectSend");
             expect(words(byId("keyConnectProblem"))).toContain(line);
+        });
+
+        it("explains a setup that is needed first, and goes back to the page which asks for it", async () => {
+            game.connectAppWithKey.mockRejectedValue(Object.assign(new Error("needs_setup"), { status: 409 }));
+            await open();
+            type("apiKey", "k");
+            await settle();
+            await click("keyConnectSend");
+            expect(words(byId("keyConnectProblem"))).toContain("needs a one-time setup");
+            expect(byId("keyConnectSend")).toBeNull();
+            game.getAppDirectoryApp.mockResolvedValue(detail({ key: "stripe", name: "Stripe", connect: "setup" }));
+            await click("keyConnectSetup");
+            expect(byId("keyConnectSheet")).toBeNull();
+            expect(byId("appDirectorySetup")).not.toBeNull();
+        });
+
+        it("still tells the lists about an App connected after the sheet was closed, and opens nothing", async () => {
+            let finish: (id: string) => void = () => {};
+            game.connectAppWithKey.mockReturnValue(
+                new Promise<string>((resolve) => {
+                    finish = resolve;
+                })
+            );
+            game.getAppDirectoryApp.mockResolvedValue(detail({ key: "stripe", name: "Stripe", ...keyed }));
+            const onConnected = vi.fn();
+            const onConnectedQuietly = vi.fn();
+            page = new AppDirectoryPage({
+                target,
+                props: { appKey: "stripe", groups: [], onBack: () => {}, onConnected, onConnectedQuietly },
+            });
+            await settle();
+            await click("appDirectoryConnect");
+            type("apiKey", "k");
+            await settle();
+            await click("keyConnectSend");
+            await click("keyConnectCancel");
+            finish("c7");
+            await settle();
+            expect(onConnectedQuietly).toHaveBeenCalledWith("c7");
+            expect(onConnected).not.toHaveBeenCalled();
         });
 
         it("says Orbit could not say what the App needs, with no form, when it sent no fields", async () => {

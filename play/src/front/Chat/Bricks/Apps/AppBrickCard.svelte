@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import PageSegment from "../../../external-modules/bots/components/page/PageSegment.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -36,6 +36,9 @@
     $: tools = data?.tools ?? [];
     let failed = false;
     let saveFailed = false;
+    // The card is gone (another Brick was picked): what it was still waiting for must not claim the store for its Brick again
+    let gone = false;
+    onDestroy(() => (gone = true));
 
     const TITLES: Record<Heading, () => string> = {
         looksUp: () => $LL.chat.brick.apps.directory.headingLookUp(),
@@ -49,7 +52,9 @@
         // Claim the tools store for this Brick before asking, so another page's slow answer never takes it back
         beginBot(botId);
         try {
-            setServers(botId, await botApiService.getBotMcpServers(botId));
+            const servers = await botApiService.getBotMcpServers(botId);
+            if (gone) return;
+            setServers(botId, servers);
             await loadServerTools(botId, serverId);
         } catch (error) {
             console.warn("Could not read what a Brick may do with an App", error);

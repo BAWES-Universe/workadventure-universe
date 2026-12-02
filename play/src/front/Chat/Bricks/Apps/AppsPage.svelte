@@ -178,8 +178,10 @@
         return map;
     })();
     $: another = catalogue ? toConnectAnother(catalogue, mine) : [];
-    $: shownAnother = group === "all" ? another.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
-    $: shownInstant = group === "all" ? instant.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
+    $: shownAnother =
+        group === "all" || searching ? another.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
+    $: shownInstant =
+        group === "all" || searching ? instant.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
     $: ready = readyAsks(asks).filter(
         (ask) => !yours.some((app) => app.name.trim().toLowerCase() === ask.name.trim().toLowerCase())
     );
@@ -353,9 +355,12 @@
         try {
             const answer = parseNameAsk(await botApiService.askForAppName(name));
             if (!answer.asked) {
-                // It is on the list already: its page opens instead of a second way to ask
-                openRow = undefined;
-                openKey = answer.key;
+                // It is on the list already: its page opens instead of a second way to ask, unless the person has moved on to
+                // another word (or another page) while Orbit was answering
+                if (searchWord(query) === name && !openAppId && !openKey && !missing) {
+                    openRow = undefined;
+                    openKey = answer.key;
+                }
                 return;
             }
             askedName = name;
@@ -385,12 +390,21 @@
         loadMyApps(true).catch((error) => console.error(error));
     }
 
+    /** An App was connected: everything that shows the person's Apps reads again */
+    function refreshConnections() {
+        loadMyApps(true).catch((error) => console.error(error));
+        loadAsks().catch((error) => console.error(error));
+        // The rows of the list and of Popular were read before it was connected: they learn its connection now, so going back to
+        // the list shows it as theirs and a tap opens its own page, never "Sign in" again
+        feed.retry();
+        loadGroups().catch((error) => console.error(error));
+    }
+
     function connectedHere(appId: string) {
         openKey = undefined;
         openRow = undefined;
         openAppId = appId;
-        loadMyApps(true).catch((error) => console.error(error));
-        loadAsks().catch((error) => console.error(error));
+        refreshConnections();
     }
 
     // Reads the next page when the end of the list comes into view
@@ -434,6 +448,7 @@
                 feed.retry();
             }}
             onConnected={connectedHere}
+            onConnectedQuietly={refreshConnections}
         />
     {/key}
 {:else if missing}

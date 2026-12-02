@@ -150,6 +150,14 @@
     }
 
     const letUse = (botId: string) => change(() => botApiService.letBrickUseApp(appId, botId));
+
+    /** A Brick picked in the Add a Brick sheet: only that sheet is closed, never one opened while Orbit was answering */
+    async function addBrickUse(botId: string) {
+        const submitting = sheet;
+        if (!(await letUse(botId))) return;
+        pickedBrickId = botId;
+        if (sheet === submitting) sheet = undefined;
+    }
     const remove = (botId: string) => change(() => botApiService.removeBrickFromApp(appId, botId));
 
     async function lend(choice: {
@@ -651,12 +659,7 @@
                 class="pg-pick"
                 disabled={busy}
                 data-testid="appBrickLetUse"
-                on:click={async () => {
-                    if (await letUse(brick.id)) {
-                        pickedBrickId = brick.id;
-                        sheet = undefined;
-                    }
-                }}
+                on:click={() => void addBrickUse(brick.id)}
             >
                 <BrickPicture look={looks.get(brick.id) ?? null} size={32} />
                 <span class="pg-bname">{brick.name}</span>

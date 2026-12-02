@@ -182,6 +182,8 @@
         trouble = "";
         orbitWords = "";
         listed = undefined;
+        // A name the sheet took from the last address is that address's: only a name the person typed stays
+        if (!nameTouched) name = "";
         // `linkOk` is only brought up to date after this handler, so the link itself is looked at
         if (!looksLikeLink(link)) return;
         // Another app (a link to another place): what was typed for the first one is not sent to it. The same place again keeps it.
@@ -201,6 +203,10 @@
         checkAbort = controller;
         const signal = controller.signal;
         phase = "checking";
+        // A new check starts clean: what the last one refused is not shown beside what this one finds
+        trouble = "";
+        orbitWords = "";
+        listed = undefined;
         let answer: unknown;
         // An app that never answers is "the app didn't say" too: the sheet does not wait for it for ever
         let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -238,7 +244,7 @@
         }
         if (mine !== checkId) return;
         discovery = parseDiscovery(answer);
-        if (!nameTouched) name = discovery.name ?? name;
+        if (!nameTouched) name = discovery.name ?? "";
         oauth = {
             authorizeUrl: discovery.authorizeUrl,
             tokenUrl: discovery.tokenUrl,
@@ -283,6 +289,8 @@
 
     /** Back from "How does this MCP server sign in?" to the address and name */
     function goBack() {
+        // An App being made is not abandoned from here: Back waits until Orbit has answered
+        if (busy) return;
         forgetCheck();
         dropUnfinished();
         void settleUncertain();
@@ -765,7 +773,7 @@
 
     <svelte:fragment slot="buttons">
         {#if phase === "pick"}
-            <PageButton tall testId="addAppBack" on:click={goBack}>{text.back()}</PageButton>
+            <PageButton tall disabled={busy} testId="addAppBack" on:click={goBack}>{text.back()}</PageButton>
         {:else}
             <PageButton tall testId="addAppCancel" on:click={close}>{text.cancel()}</PageButton>
         {/if}

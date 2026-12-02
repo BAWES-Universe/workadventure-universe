@@ -343,6 +343,51 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(byId("addAppSignIn")).not.toBeNull();
     });
 
+    it("clears what the last check refused when Try again finds the App", async () => {
+        game.discoverMcpOAuthEndpoints.mockRejectedValueOnce(
+            Object.assign(new Error("That's a website, not an MCP server."), { status: 400 })
+        );
+        await open();
+        await paste("https://www.example.com");
+        expect(words(byId("addAppRefused"))).toContain("That's a website");
+        await click("addAppNext");
+        expect(byId("addAppRefused")).toBeNull();
+        expect(byId("addAppSignIn")).not.toBeNull();
+    });
+
+    it("does not carry the name found at one address over to another address that names nothing", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValueOnce(found).mockResolvedValueOnce({ discovered: false });
+        await open();
+        await paste(ZAPIER);
+        expect((byId("addAppName") as HTMLInputElement).value).toBe("Zapier");
+        await pasteAnother("https://tools.example.com/mcp");
+        await click("addAppHowNone");
+        await click("addAppAdd");
+        expect(game.addMyApp).toHaveBeenCalledWith(
+            expect.objectContaining({ name: "My App", serverUrl: "https://tools.example.com/mcp" })
+        );
+    });
+
+    it("keeps Back still while an App is being made, so it cannot be left behind", async () => {
+        game.discoverMcpOAuthEndpoints.mockResolvedValue({ discovered: false });
+        let finish: (value: unknown) => void = () => {};
+        game.addMyApp.mockReturnValue(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        await open();
+        await paste("https://tools.example.com/mcp");
+        await click("addAppHowNone");
+        await click("addAppAdd");
+        expect((byId("addAppBack") as HTMLButtonElement).disabled).toBe(true);
+        await click("addAppBack");
+        expect(byId("addAppAdd")).not.toBeNull();
+        finish({ id: "app-9", name: "My App" });
+        await settle();
+        expect((byId("addAppBack") as HTMLButtonElement | null)?.disabled ?? false).toBe(false);
+    });
+
     it("treats an app that can't be reached as 'the app didn't say'", async () => {
         game.discoverMcpOAuthEndpoints.mockRejectedValue(new Error("network"));
         await open();
