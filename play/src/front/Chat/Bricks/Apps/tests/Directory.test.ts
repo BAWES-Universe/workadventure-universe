@@ -11,6 +11,7 @@ import {
     parseDirectoryDetail,
     parseDirectoryGroups,
     parseDirectoryPage,
+    parseNameAsk,
     readyAsks,
     searchWord,
     tintOf,
@@ -212,5 +213,37 @@ describe("the key form", () => {
         expect(keyProblemOf({ status: 409 })).toBe("setup");
         expect(keyProblemOf(new Error("network"))).toBe("failed");
         expect(keyProblemOf(null)).toBe("failed");
+    });
+});
+
+describe("every action of an App, and the answer to asking for a name", () => {
+    const detail = (over: Record<string, unknown> = {}) => ({ ...row(), description: "x", ...over });
+
+    it("reads allActions and cut, and treats a missing or empty list as not sent", () => {
+        expect(parseDirectoryDetail(detail())).toMatchObject({ allActions: null, allActionsCut: false });
+        expect(parseDirectoryDetail(detail({ allActions: [] }))).toMatchObject({ allActions: null });
+        const all = parseDirectoryDetail(
+            detail({
+                allActions: [
+                    { name: "A", heading: "looksUp" },
+                    { name: "B", heading: "nope" },
+                    { name: "C", heading: "makesNew" },
+                ],
+                cut: true,
+            })
+        );
+        expect(all?.allActions).toEqual([
+            { name: "A", heading: "looksUp" },
+            { name: "C", heading: "makesNew" },
+        ]);
+        expect(all?.allActionsCut).toBe(true);
+    });
+
+    it("says an ask was counted, or names the App that is on the list already", () => {
+        expect(parseNameAsk({ asked: true })).toEqual({ asked: true });
+        expect(parseNameAsk(null)).toEqual({ asked: true });
+        expect(parseNameAsk({ asked: false, key: "buffer" })).toEqual({ asked: false, key: "buffer" });
+        // No key to open: it is read as counted, never as a dead end
+        expect(parseNameAsk({ asked: false })).toEqual({ asked: true });
     });
 });

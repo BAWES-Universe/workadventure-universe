@@ -57,6 +57,10 @@ export interface DirectoryDetail extends DirectoryApp {
     /** How many actions are under each heading; null while Orbit has not read the list yet */
     actionsByHeading: Record<DirectoryHeading, number> | null;
     sampleActions: { name: string; heading: DirectoryHeading }[];
+    /** Every action, when Orbit was asked for them all (`?actions=all`) and sent them; null otherwise */
+    allActions: { name: string; heading: DirectoryHeading }[] | null;
+    /** Orbit kept only the first of a very long list */
+    allActionsCut: boolean;
     /** Only for an App that takes the person's own key; null while Orbit could not say */
     keyFields: KeyField[] | null;
     guideUrl: string | null;
@@ -170,15 +174,20 @@ export function parseDirectoryDetail(value: unknown): DirectoryDetail | undefine
             >;
         }
     }
-    const sampleActions: DirectoryDetail["sampleActions"] = [];
-    if (Array.isArray(value.sampleActions)) {
-        for (const item of value.sampleActions) {
+    const actionList = (list: unknown): DirectoryDetail["sampleActions"] => {
+        const out: DirectoryDetail["sampleActions"] = [];
+        if (!Array.isArray(list)) return out;
+        for (const item of list) {
             if (!isRaw(item)) continue;
             const name = text(item.name);
             const heading = HEADING_KEYS.find((one) => one === item.heading);
-            if (name && heading) sampleActions.push({ name, heading });
+            if (name && heading) out.push({ name, heading });
         }
-    }
+        return out;
+    };
+    const sampleActions = actionList(value.sampleActions);
+    // A missing or empty list is "not sent": the See all link stays hidden then
+    const everyAction = Array.isArray(value.allActions) ? actionList(value.allActions) : [];
     let keyFields: KeyField[] | null = null;
     if (Array.isArray(value.keyFields)) {
         const fields = value.keyFields.map(keyField);
@@ -190,6 +199,8 @@ export function parseDirectoryDetail(value: unknown): DirectoryDetail | undefine
         description: text(value.description) ?? row.blurb,
         actionsByHeading: byHeading,
         sampleActions,
+        allActions: everyAction.length > 0 ? everyAction : null,
+        allActionsCut: value.cut === true,
         keyFields,
         guideUrl: guide(value.guideUrl),
     };
@@ -209,6 +220,20 @@ export function parseAsks(value: unknown): Ask[] | undefined {
         out.push({ key, name, readyAt });
     }
     return out;
+}
+
+/**
+ * What Orbit answers to "Ask for “acme crm”": the name was counted (`asked`), or the name is an App that is already on the list
+ * (`asked: false` with its `key`), whose page opens instead. Any other answer that came with a success reads as counted.
+ */
+export type NameAsk = { asked: true } | { asked: false; key: string };
+
+export function parseNameAsk(value: unknown): NameAsk {
+    if (isRaw(value) && value.asked === false) {
+        const key = text(value.key);
+        if (key) return { asked: false, key };
+    }
+    return { asked: true };
 }
 
 /** The Apps the person asked for that are now ready (a super admin set them up): they are told on the Apps page. */

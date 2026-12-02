@@ -1651,6 +1651,22 @@ export class AdminApiService {
         return out;
     }
 
+    /**
+     * The Apps this person asked for that are ready and not yet told (Apps for the full list). Orbit marks each one told as it answers,
+     * so only one Brick says it. Throws when Orbit says no or cannot be reached: the caller says nothing then.
+     */
+    async claimReadyAppAsks(viaBotId: string, userId: string): Promise<unknown> {
+        const response = await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/apps/ready-asks/claim`, { userId });
+        return response.data;
+    }
+
+    /** The note did not get out: Orbit takes the told mark back so the next reply says it. Never throws. */
+    async releaseReadyAppAsks(viaBotId: string, userId: string, keys: string[]): Promise<void> {
+        await this.brickCall('post', `api/bots/${encodeURIComponent(viaBotId)}/apps/ready-asks/release`, { userId, keys }).catch((error) =>
+            console.warn(`[AdminApiService] Could not give back the ready App notes of bot ${viaBotId}:`, error?.message ?? error)
+        );
+    }
+
     /** What the person tapped on the suggestion (#1996). Kept for the record; never throws, the topic is closed either way. */
     async answerBrickOffer(viaBotId: string, userId: string, topic: string, answer: 'made' | 'not_now'): Promise<boolean> {
         // Never throws, and says whether Orbit kept it: brickCall throws before it asks when Orbit is not set up for

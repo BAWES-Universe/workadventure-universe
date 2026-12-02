@@ -17,7 +17,15 @@
     import AppSection from "./AppSection.svelte";
     import AppsShell from "./AppsShell.svelte";
     import AppTile from "./AppTile.svelte";
-    import { appBrickStart, appPageStart, takeAppBrickStart, takeAppPageStart, type AppBrickTarget } from "./AppLink";
+    import {
+        appBrickStart,
+        appKeyStart,
+        appPageStart,
+        takeAppBrickStart,
+        takeAppKeyStart,
+        takeAppPageStart,
+        type AppBrickTarget,
+    } from "./AppLink";
     import { appsSearchStart } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
@@ -35,6 +43,7 @@
         chipsOf,
         formatCount,
         parseAsks,
+        parseNameAsk,
         parseDirectoryGroups,
         readyAsks,
         searchWord,
@@ -98,6 +107,13 @@
     $: if ($appsSearchStart !== undefined) {
         query = $appsSearchStart;
         appsSearchStart.set(undefined);
+    }
+    // "Connect Buffer" in the chat note that says an App they asked for is ready: that App's page opens, taken once
+    $: if ($appKeyStart !== undefined) {
+        openAppId = undefined;
+        openRow = undefined;
+        openKey = $appKeyStart;
+        takeAppKeyStart();
     }
     // "Change the limit" in a Brick's note to the owner: that App's page opens, taken once
     $: if ($appPageStart !== undefined) {
@@ -334,7 +350,13 @@
         asking = true;
         askFailed = false;
         try {
-            await botApiService.askForAppName(name);
+            const answer = parseNameAsk(await botApiService.askForAppName(name));
+            if (!answer.asked) {
+                // It is on the list already: its page opens instead of a second way to ask
+                openRow = undefined;
+                openKey = answer.key;
+                return;
+            }
             askedName = name;
         } catch (error) {
             console.warn("Could not ask for an App", error);
@@ -414,7 +436,15 @@
         />
     {/key}
 {:else if missing}
-    <MissingAppPage onBack={() => (missing = false)} onAddCustom={() => (addingOwn = true)} />
+    <MissingAppPage
+        onBack={() => (missing = false)}
+        onAddCustom={() => (addingOwn = true)}
+        onOpenApp={(key) => {
+            missing = false;
+            openRow = undefined;
+            openKey = key;
+        }}
+    />
 {:else if openUniverse}
     <TeamAppsPage universe={openUniverse} onBack={() => (openUniverseId = undefined)} />
 {:else}

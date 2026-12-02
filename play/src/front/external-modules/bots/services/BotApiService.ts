@@ -496,7 +496,13 @@ export class BotApiService {
         try {
             const errorJson = JSON.parse(errorText);
             message = errorJson.message || errorJson.error || message;
-            code = typeof errorJson.code === "string" ? errorJson.code : undefined;
+            // Orbit's newer refusals carry the word in `error` ({ error: "invalid_url", message: "plain words" }): read both
+            code =
+                typeof errorJson.code === "string"
+                    ? errorJson.code
+                    : typeof errorJson.error === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(errorJson.error)
+                    ? errorJson.error
+                    : undefined;
             // Why a Brick's visit was refused, and in which place (#2005): `lives_in` names the room it lives in
             reason = typeof errorJson.reason === "string" ? errorJson.reason : undefined;
             place = typeof errorJson.place === "string" ? errorJson.place : undefined;
@@ -1962,8 +1968,9 @@ export class BotApiService {
     }
 
     /** One App's page: its description, what it can do under four headings, and the fields a key App asks for. */
-    async getAppDirectoryApp(key: string): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/directory/${encodeURIComponent(key)}`);
+    async getAppDirectoryApp(key: string, options: { allActions?: boolean } = {}): Promise<unknown> {
+        const suffix = options.allActions ? "?actions=all" : "";
+        return await this.appsCall(`/api/me/apps/directory/${encodeURIComponent(key)}${suffix}`);
     }
 
     /** "Ask for it" on an App that needs a one-time setup. Asking again is the same ask. */

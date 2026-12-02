@@ -43,6 +43,12 @@
     let asking = false;
     let askFailed = false;
     let askedNow = false;
+    // "See all 49": every action, read only when asked for; hidden when Orbit does not send them
+    let everyAction: DirectoryDetail["sampleActions"] | undefined;
+    let everyCut = false;
+    let seeAllBusy = false;
+    let seeAllGone = false;
+    let showAll = false;
 
     $: app = detail ?? row;
     $: name = app?.name ?? "";
@@ -117,6 +123,33 @@
         { heading: "changesThings", kind: "kindChange", pill: "pillChange" },
         { heading: "deletesOrSends", kind: "kindDelete", pill: "pillDelete" },
     ];
+
+    async function seeAll() {
+        if (everyAction) {
+            showAll = true;
+            return;
+        }
+        if (seeAllBusy) return;
+        seeAllBusy = true;
+        try {
+            const parsed = parseDirectoryDetail(await botApiService.getAppDirectoryApp(appKey, { allActions: true }));
+            if (gone) return;
+            if (parsed?.allActions) {
+                // eslint-disable-next-line require-atomic-updates
+                everyAction = parsed.allActions;
+                everyCut = parsed.allActionsCut;
+                showAll = true;
+            } else {
+                seeAllGone = true;
+            }
+        } catch (error) {
+            console.warn("Could not read every action of the App", error);
+            if (!gone) seeAllGone = true;
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            seeAllBusy = false;
+        }
+    }
 
     onMount(() => void load());
 </script>
@@ -235,7 +268,7 @@
                         <span data-testid="appDirectoryKind">{text[one.kind]({ count: by[one.heading] })}</span>
                     {/each}
                 </div>
-                {#each detail.sampleActions.slice(0, 3) as action (action.name)}
+                {#each showAll && everyAction ? everyAction : detail.sampleActions.slice(0, 3) as action (action.name)}
                     <div class="dp-act" data-testid="appDirectorySample">
                         <span>{action.name}</span>
                         <span class="dp-pill"
@@ -243,6 +276,27 @@
                         >
                     </div>
                 {/each}
+                {#if showAll && everyCut}
+                    <span class="dp-sub" data-testid="appDirectoryCut"
+                        >{text.actionsCut({ count: everyAction?.length ?? 0 })}</span
+                    >
+                {/if}
+                {#if showAll}
+                    <button
+                        type="button"
+                        class="dp-more"
+                        data-testid="appDirectoryShowFewer"
+                        on:click={() => (showAll = false)}>{text.showFewer()}</button
+                    >
+                {:else if !seeAllGone && detail.actions > detail.sampleActions.slice(0, 3).length}
+                    <button
+                        type="button"
+                        class="dp-more"
+                        disabled={seeAllBusy}
+                        data-testid="appDirectorySeeAll"
+                        on:click={() => void seeAll()}>{text.seeAllActions({ count: detail.actions })}</button
+                    >
+                {/if}
             {:else}
                 <span class="dp-sub" data-testid="appDirectoryNotRead">{text.actionsNotRead({ app: name })}</span>
             {/if}
@@ -296,6 +350,17 @@
         letter-spacing: normal;
         font-weight: 700;
         line-height: 1.3;
+    }
+    .dp-more {
+        margin: 0;
+        padding: 10px 0 2px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        font-size: 13.5px;
+        color: #b9a6ff;
+        text-align: start;
+        cursor: pointer;
     }
     .dp-m {
         font-size: 12.5px;

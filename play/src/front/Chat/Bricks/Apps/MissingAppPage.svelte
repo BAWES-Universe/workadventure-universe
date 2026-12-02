@@ -2,7 +2,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { searchWord } from "./Directory";
+    import { parseNameAsk, searchWord } from "./Directory";
     import AppsShell from "./AppsShell.svelte";
 
     /**
@@ -11,6 +11,8 @@
      */
     export let onBack: () => void;
     export let onAddCustom: () => void;
+    /** The name is an App that is on the list already: its page opens */
+    export let onOpenApp: (key: string) => void;
 
     $: text = $LL.chat.brick.apps.directory;
     let name = "";
@@ -26,7 +28,11 @@
         failed = false;
         const sent = word;
         try {
-            await botApiService.askForAppName(sent);
+            const answer = parseNameAsk(await botApiService.askForAppName(sent));
+            if (!answer.asked) {
+                onOpenApp(answer.key);
+                return;
+            }
             asked = sent;
             name = "";
         } catch (error) {

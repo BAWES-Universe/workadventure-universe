@@ -163,6 +163,11 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         );
         expect((byId("addAppName") as HTMLInputElement).value).toBe("");
         expect(words(byId("addAppLinkHelp"))).toContain("It's not the App's website.");
+        expect(words(byId("addAppWhatIsMcp"))).toBe("What is MCP? ↗");
+        expect(byId("addAppWhatIsMcp")?.getAttribute("href")).toBe(
+            "https://modelcontextprotocol.io/docs/getting-started/intro"
+        );
+        expect(byId("addAppWhatIsMcp")?.getAttribute("rel")).toContain("noopener");
         expect(words(byId("addAppWarning"))).toContain(
             "Custom Apps aren't checked by Universe. Only add ones you trust."
         );

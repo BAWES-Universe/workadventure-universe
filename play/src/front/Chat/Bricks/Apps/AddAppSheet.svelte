@@ -527,6 +527,15 @@
                 <span class="hint" data-testid="addAppLinkHelp">{text.linkHelp()}</span>
             {/if}
         </label>
+        {#if phase === "empty"}
+            <a
+                class="what"
+                href="https://modelcontextprotocol.io/docs/getting-started/intro"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="addAppWhatIsMcp">{text.whatIsMcp()} ↗</a
+            >
+        {/if}
         {#if phase === "empty" || phase === "checking"}
             <p class="warn" data-testid="addAppWarning">⚠ {text.warning()}</p>
         {/if}
@@ -852,6 +861,13 @@
         color: #b9a6ff;
         text-decoration: underline;
         cursor: pointer;
+    }
+    .what {
+        align-self: flex-start;
+        margin-top: -6px;
+        text-decoration: none;
+        font-size: 13px;
+        color: #b9a6ff;
     }
     .hint {
         font-size: 12.5px;

@@ -45,7 +45,7 @@ const game = vi.hoisted(() => ({
     startAppShare: vi.fn<(id: string, botId: string, start: unknown) => Promise<unknown>>(),
     changeAppShare: vi.fn<(id: string, botId: string, change: unknown) => Promise<unknown>>(),
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
-    getAppDirectoryApp: vi.fn<(key: string) => Promise<unknown>>(),
+    getAppDirectoryApp: vi.fn<(key: string, options?: { allActions?: boolean }) => Promise<unknown>>(),
     askForApp: vi.fn<(key: string) => Promise<unknown>>(),
     connectAppWithKey: vi.fn<(key: string, fields: unknown) => Promise<string>>(),
     connect: vi.fn<(app: unknown) => Promise<unknown>>(),
@@ -134,6 +134,7 @@ import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
 import AppDirectoryPage from "../AppDirectoryPage.svelte";
 import AppsPage from "../AppsPage.svelte";
+import { requestAppKey } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -394,6 +395,28 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(byId("appsAskFailed")).toBeNull();
         });
 
+        it("opens that App's page when the name asked for is on the list already", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
+            game.askForAppName.mockResolvedValue({ asked: false, key: "buffer" });
+            await searchFor("buffer");
+            game.getAppDirectoryApp.mockResolvedValue(detail({ key: "buffer", name: "Buffer" }));
+            await click("appsAskFor");
+            expect(game.getAppDirectoryApp).toHaveBeenCalledWith("buffer");
+            expect(byId("appDirectoryPage")).not.toBeNull();
+        });
+
+        it("opens the page of the App named by the ready note's link in a chat", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            game.getAppDirectoryApp.mockResolvedValue(detail({ key: "buffer", name: "Buffer" }));
+            requestAppKey("buffer");
+            await settle();
+            expect(game.getAppDirectoryApp).toHaveBeenCalledWith("buffer");
+            expect(words(byId("appDirectoryName"))).toBe("Buffer");
+        });
+
         it("shows an App the person asked for as ready, with Connect that opens its page", async () => {
             game.getAppAsks.mockResolvedValue({
                 asks: [
@@ -545,6 +568,47 @@ describe("the Apps home and the page of an App that is not connected", () => {
             await click("appDirectoryAsk");
             expect(byId("appDirectoryAsk")).toBeNull();
             expect(byId("appDirectoryConnect")).not.toBeNull();
+        });
+
+        it("shows See all only when there is more, reads every action when asked, and can fold the list back", async () => {
+            await open();
+            expect(words(byId("appDirectorySeeAll"))).toBe("See all 41");
+            game.getAppDirectoryApp.mockResolvedValue(
+                detail({
+                    allActions: Array.from({ length: 6 }, (_, at) => ({ name: `Action ${at}`, heading: "looksUp" })),
+                    cut: true,
+                })
+            );
+            await click("appDirectorySeeAll");
+            expect(game.getAppDirectoryApp).toHaveBeenLastCalledWith("slack", { allActions: true });
+            expect(allById("appDirectorySample")).toHaveLength(6);
+            expect(words(byId("appDirectoryCut"))).toBe("Showing the first 6.");
+            await click("appDirectoryShowFewer");
+            expect(allById("appDirectorySample")).toHaveLength(3);
+            await click("appDirectorySeeAll");
+            expect(allById("appDirectorySample")).toHaveLength(6);
+        });
+
+        it("hides See all when Orbit sends no list of every action, or the read fails", async () => {
+            await open();
+            await click("appDirectorySeeAll");
+            expect(byId("appDirectorySeeAll")).toBeNull();
+            expect(allById("appDirectorySample")).toHaveLength(3);
+            page?.$destroy();
+            game.getAppDirectoryApp.mockResolvedValueOnce(detail());
+            game.getAppDirectoryApp.mockRejectedValueOnce(new Error("down"));
+            page = new AppDirectoryPage({
+                target,
+                props: { appKey: "slack", groups: [], onBack: () => {}, onConnected: () => {} },
+            });
+            await settle();
+            await click("appDirectorySeeAll");
+            expect(byId("appDirectorySeeAll")).toBeNull();
+        });
+
+        it("shows no See all for an App with no more than its three samples", async () => {
+            await open({ actions: 3 });
+            expect(byId("appDirectorySeeAll")).toBeNull();
         });
 
         it("says the App could not be read, and reads it again", async () => {

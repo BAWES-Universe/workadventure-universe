@@ -2336,6 +2336,9 @@ const chat: BaseTranslation = {
                 pillMake: "Make new",
                 pillChange: "Change",
                 pillDelete: "Delete or send",
+                seeAllActions: "See all {count:number}",
+                showFewer: "Show fewer",
+                actionsCut: "Showing the first {count:number}.",
                 actionsNotRead: "{app:string} hasn't said what it can do yet. Try again in a moment.",
                 afterConnect:
                     "After you connect, you choose which Bricks can use it, and for each kind of action: Ask you first, Do it, or Ignore it.",
@@ -2395,6 +2398,7 @@ const chat: BaseTranslation = {
                 linkPlaceholder: "https://mcp.example.com/mcp",
                 linkHelp:
                     "Find it in the App's docs, usually on a page called MCP or AI assistants. It's not the App's website.",
+                whatIsMcp: "What is MCP?",
                 warning: "Custom Apps aren't checked by Universe. Only add ones you trust.",
                 name: "Name",
                 nameHint: "From the App. Change it any time.",

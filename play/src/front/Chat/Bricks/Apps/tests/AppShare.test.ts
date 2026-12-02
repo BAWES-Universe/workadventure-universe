@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appLinkId } from "../AppLink";
+import { appLinkId, appNewLinkKey } from "../AppLink";
 import {
     choiceIsComplete,
     limitChoices,
@@ -151,5 +151,16 @@ describe("the link in the note to the owner (#2006)", () => {
         expect(appLinkId("#apps")).toBeUndefined();
         expect(appLinkId("https://example.com/#apps=x")).toBeUndefined();
         expect(appLinkId(null)).toBeUndefined();
+    });
+});
+
+describe("the link in the note that an App is ready", () => {
+    it("is an App's key after #app-new=, and nothing else", () => {
+        expect(appNewLinkKey("#app-new=buffer")).toBe("buffer");
+        expect(appNewLinkKey("#app-new=google-calendar")).toBe("google-calendar");
+        expect(appNewLinkKey("#app-new=")).toBeUndefined();
+        expect(appNewLinkKey("#app-new=a/../b")).toBeUndefined();
+        expect(appNewLinkKey("#apps=x")).toBeUndefined();
+        expect(appNewLinkKey(null)).toBeUndefined();
     });
 });
