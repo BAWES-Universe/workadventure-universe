@@ -2692,6 +2692,22 @@ describe('MatrixDmBridge', () => {
                 expect(deps.reply).not.toHaveBeenCalled();
             });
 
+            it('a file delivered again that finds its send kept for the resting Brick is parked with a time of its own, so the wait does not answer it at once', async () => {
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                awake();
+                await (bridge as any).handleMessage(file(2, 3), false);
+                const parked = await (bridge as any).peekParked(BOT, ROOM);
+                expect(Number(parked.unsigned.universe_parked_at)).toBeGreaterThan(0);
+                await bridge.checkWaiting();
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
             (shared ? it : it.skip)('a late file is answered alone also when ANOTHER bot server answered the send with what had come', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());

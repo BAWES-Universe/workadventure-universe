@@ -2988,6 +2988,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Where the record is kept: the shared store, else this process. */
     private async writeRecord(botId: string, roomId: string, record: MatrixEvent, where: 'waiting' | 'parked'): Promise<void> {
+        // A parked record always says when it was parked (one handed over from the resting place, or kept as it was when a file came again, may not): it is answered when that is 90 seconds ago
+        if (where === 'parked' && !Number.isFinite(Number(record.unsigned?.universe_parked_at))) {
+            record = { ...record, unsigned: { ...record.unsigned, universe_parked_at: Date.now() } };
+        }
         const message = JSON.stringify(record);
         const waiting = this.deps.waiting;
         const shared = where === 'waiting' ? !!waiting?.hasSharedStore() : !!waiting?.hasSharedStore() && !!waiting.parkSendDm;
