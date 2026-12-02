@@ -282,10 +282,10 @@ function drawn(text: string, breaks: boolean): string {
         .replace(/<br\s*\/?>\n?/g, "<br>")
         .replace(/<[^>]+>/g, (tag) => {
             tags.push(tag);
-            return "\u0001";
+            return "\uE000";
         })
         .replace(/\s+/g, " ")
-        .replace(/ ?\u0001 ?/g, "\u0001")
+        .replace(/ ?\uE000 ?/g, "\uE000")
         .trim();
     return [level, ...tags, ...codes].join("\u0000");
 }
