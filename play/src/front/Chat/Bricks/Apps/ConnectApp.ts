@@ -21,7 +21,9 @@ export type ConnectResult =
     | { status: "connected"; appId: string }
     | { status: "stopped" }
     | { status: "blocked" }
-    | { status: "unchecked" };
+    | { status: "unchecked" }
+    /** An App that needs no sign-in could not be connected: no window was involved, so it is not said to be a blocked one. */
+    | { status: "failed" };
 
 /** Where the window is sent back to after a ready-made app's sign-in: the game's own page that tells this window and closes. */
 const RETURN_PAGE = "/oauth-popup-callback.html?oauth=success";
@@ -109,15 +111,21 @@ async function connectReadyMade(app: Connectable): Promise<ConnectResult> {
             await loadMyApps(true);
             return { status: "connected", appId };
         }
-        // A sign-in page Orbit sends for an App that said it needs none cannot be opened from here (the tap is long gone)
-        if (!popup) throw new Error("A sign-in page came back for an App that needs none");
+        // A sign-in page Orbit sends for an App that said it needs none cannot be opened from here (the tap is long gone): it is
+        // said as a connection that did not go through, never as a blocked window, and the list learns what Orbit made
+        if (!popup) {
+            console.warn("A sign-in page came back for an App that needs none");
+            await loadMyApps(true);
+            return { status: "failed" };
+        }
         popup.location.href = signInUrl;
     } catch (error) {
         console.warn("Could not start the sign-in", error);
         if (popup) closeQuietly(popup);
-        return { status: "blocked" };
+        // No window was opened for an App that needs no sign-in, so nothing was blocked: the connection did not go through
+        return app.noSignIn ? { status: "failed" } : { status: "blocked" };
     }
-    if (!popup) return { status: "blocked" };
+    if (!popup) return { status: "failed" };
     if ((await waitForPopup(popup)) === "stopped") return { status: "stopped" };
     await loadMyApps(true);
     // A read that failed leaves the list as it was, so it cannot say whether the sign-in counted: once more, then say so

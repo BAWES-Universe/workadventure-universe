@@ -102,7 +102,9 @@
     let instantRead = 0;
     let instantPending = true;
     let connectingKey: string | undefined;
-    let connectNote: "stopped" | "blocked" | "unchecked" | undefined;
+    let connectNote: "stopped" | "blocked" | "unchecked" | "failed" | undefined;
+    /** The App the note is about, by name */
+    let connectNoteApp = "";
 
     // A card in a chat that opens the Apps page with a word already in Search Apps ("calendar"): taken once
     $: if ($appsSearchStart !== undefined) {
@@ -321,6 +323,7 @@
         try {
             const result = await connectApp(app);
             if (result.status !== "connected") {
+                connectNoteApp = app.name;
                 connectNote = result.status;
                 return;
             }
@@ -613,6 +616,8 @@
                         ? text.connectBlocked()
                         : connectNote === "unchecked"
                         ? text.connectUnchecked()
+                        : connectNote === "failed"
+                        ? words.connectFailed({ app: connectNoteApp })
                         : text.connectStopped()}
                 </p>
             {/if}
