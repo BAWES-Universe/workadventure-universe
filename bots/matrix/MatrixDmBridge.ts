@@ -2077,12 +2077,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // A send whose last file just came: the whole send is kept in the parked place until the answer begins (the words and files must not live only in memory meanwhile)
         let completedHeld = false;
         // Takes the whole send out of the parked place. False when it is not there any more: the wait has answered it already, so this must not.
+        // The shared store failing to answer is NOT "already taken": it throws `PaidFenceError`, the send stays where it is, and the inbox hands the last file back (it meets its own complete send again).
         const releaseCompleted = async (): Promise<boolean> => {
             if (!completedHeld) return true;
-            completedHeld = false;
             const group = event.content?.[SEND_GROUP_KEY];
-            if (typeof group !== 'string') return true;
-            return !!(await this.takeSend(botId, event.room_id, group, event.sender, 'parked'));
+            if (typeof group !== 'string') {
+                completedHeld = false;
+                return true;
+            }
+            const taken = await this.takeSend(botId, event.room_id, group, event.sender, 'parked', false, true);
+            completedHeld = false;
+            return !!taken;
         };
         const couldNotAnswer = async (config?: BotConfiguration) => {
             const attempts = attemptsOf(event) + 1;
@@ -3039,7 +3044,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Takes the message kept in a room out of its place, in one step, when it is of this send and from this person. The newer of this process's copy and the store's. */
-    private async takeSend(botId: string, roomId: string, group: string, sender: string, where: 'waiting' | 'parked', markAnswered = false): Promise<MatrixEvent | undefined> {
+    private async takeSend(botId: string, roomId: string, group: string, sender: string, where: 'waiting' | 'parked', markAnswered = false, strict = false): Promise<MatrixEvent | undefined> {
         const found: MatrixEvent[] = [];
         const places = where === 'waiting' ? this.localWaiting : this.localParked;
         const rooms = places.get(botId);
@@ -3068,6 +3073,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             } catch (error: any) {
                 console.warn(`[MatrixDmBridge] Could not take a send kept for bot ${botId} from the shared store:`, error?.message ?? error);
+                // A caller that must tell "taken by another" from "the store did not answer" gets the failure (when nothing was found here either)
+                if (strict && found.length === 0) throw new PaidFenceError('The shared store did not confirm the send was taken');
             }
         }
         if (found.length === 0) return undefined;

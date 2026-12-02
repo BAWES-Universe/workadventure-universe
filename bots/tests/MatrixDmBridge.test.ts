@@ -2659,6 +2659,39 @@ describe('MatrixDmBridge', () => {
                 expect(order).toEqual(['start which one is the cat?', 'end which one is the cat?', 'start never mind', 'end never mind']);
             });
 
+            (shared ? it : it.skip)('when the shared store does not answer the take of the whole send, nothing is answered and the last file is handed back: answered once with everything', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                // The store fails the one step that takes the send out before the answer (not "taken by another server")
+                // (the send is put together first: the files are fetched, then the send is taken out)
+                let failNext = false;
+                const real = deps.waiting!.takeSendDm!;
+                deps.waiting!.takeSendDm = vi.fn(async (...args: Parameters<typeof real>) => {
+                    if (failNext) {
+                        failNext = false;
+                        throw new Error('store timeout');
+                    }
+                    return real(...args);
+                });
+                client.downloadMedia.mockImplementation(async () => {
+                    failNext = true;
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                const paid = vi.fn(async () => undefined);
+                await expect(bridge.onEvent(file(2, 2), { paid, durable: true })).rejects.toThrow(PaidFenceError);
+                // Nothing was paid for or answered, and the whole send is still parked
+                expect(paid).not.toHaveBeenCalled();
+                expect(deps.reply).not.toHaveBeenCalled();
+                const record = await (bridge as any).peekParked(BOT, ROOM);
+                expect(record.content['universe.earlier_files'].map((one: any) => one.filename)).toEqual(['f1.png']);
+                failNext = false;
+                client.downloadMedia.mockImplementation(async () => ({ data: Buffer.from('hi'), contentType: 'image/png' }));
+                await bridge.onEvent(file(2, 2), { paid: vi.fn(async () => undefined), durable: true });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
             it('a last file handed back after a refused paid step is not answered again when the wait has answered the whole send meanwhile', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());
