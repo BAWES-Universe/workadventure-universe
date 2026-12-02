@@ -230,3 +230,12 @@ describe('The notes of a Brick no longer make it hesitate', () => {
         expect(brickFollowUpRules(true)).toContain('Invite them to come find you in your room by name');
     });
 });
+
+describe('A Brick writes each paragraph of a Doc on one line', () => {
+    it('is told so in the rules for files and things in the chat, in both its prompts', () => {
+        for (const prompt of [brickNoRoom, brickInRoom]) {
+            expect(prompt).toContain('write each paragraph on one line and never wrap lines by hand at a width');
+            expect(prompt).toContain('only where a line really ends');
+        }
+    });
+});

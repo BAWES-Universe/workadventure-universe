@@ -50,6 +50,14 @@ describe('artifact tools', () => {
         expect(change.function.description).toContain('small edits');
     });
 
+    it('tells the model to write a Doc paragraph on one line, never wrapped by hand', () => {
+        const [make, change] = artifactToolDefinitions();
+        const props = (tool: { function: { parameters: object } }) => (tool.function.parameters as { properties: Record<string, { description?: string; items?: { properties: Record<string, { description?: string }> } }> }).properties;
+        expect(props(make).content.description).toContain('write each paragraph on one line and never wrap lines by hand');
+        expect(props(change).content.description).toContain('write each paragraph on one line and never wrap lines by hand');
+        expect(props(change).edits.items!.properties.new.description).toContain('stays on one line, never wrapped by hand');
+    });
+
     it('makes the card line the game reads, and keeps it to one line', () => {
         expect(artifactMarker({ id: 'art-1', version: 2, kind: 'app', title: 'Quests\n board ' })).toBe('::artifact:art-1:2:app::Quests board');
     });

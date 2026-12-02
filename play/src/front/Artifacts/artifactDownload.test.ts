@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
-import { fileNameOf, hasTable, markdownFile, markdownTables, sheetNamesOf, spreadsheetFile } from "./artifactDownload";
+import { marked } from "marked";
+import {
+    fileNameOf,
+    hasTable,
+    markdownFile,
+    markdownTables,
+    sheetNamesOf,
+    spreadsheetFile,
+    withHardBreaks,
+} from "./artifactDownload";
 
 /** A file's bytes, read the way a browser page reads them (jsdom's Blob has no text() or arrayBuffer()). */
 function readBlob<T extends string | ArrayBuffer>(blob: Blob, as: "text" | "buffer"): Promise<T> {
@@ -209,5 +218,109 @@ describe("files", () => {
         expect(sheet["B2"].t).toBe("s");
         expect(sheet["B2"].v).toBe("12");
         expect(sheet["C2"].v).toBe("The big picture & ideas");
+    });
+});
+
+describe("hard breaks in the Markdown file", () => {
+    it("writes each single new line a paragraph keeps as two spaces at its end", () => {
+        expect(withHardBreaks("Owner: Sara\nStatus: done\nDue: Friday\n\nNext\nparagraph\n")).toBe(
+            "Owner: Sara  \nStatus: done  \nDue: Friday\n\nNext  \nparagraph\n"
+        );
+    });
+
+    it("does the same inside a list item, a quote, and both together", () => {
+        expect(withHardBreaks("- one\n  wrapped\n- two\n\n1. first\n   cont\n2. second\n")).toBe(
+            "- one  \n  wrapped\n- two\n\n1. first  \n   cont\n2. second\n"
+        );
+        expect(withHardBreaks("> a\n> b\n\n> - q\n>   r\n")).toBe("> a  \n> b\n\n> - q  \n>   r\n");
+        expect(withHardBreaks("> 1. a\n>    b\n> 2. c\n")).toBe("> 1. a  \n>    b\n> 2. c\n");
+    });
+
+    it("leaves lists, code, tables, headings and rules as they are", () => {
+        const doc = [
+            "# Title",
+            "Setext",
+            "======",
+            "- a",
+            "- b",
+            "",
+            "```",
+            "x = 1",
+            "y = 2",
+            "```",
+            "",
+            "    indented",
+            "    code",
+            "",
+            "| a | b |",
+            "|---|---|",
+            "| 1 | 2 |",
+            "",
+            "---",
+            "",
+            "<div>",
+            "html",
+            "</div>",
+            "",
+            "- item",
+            "  ```",
+            "  code a",
+            "  code b",
+            "  ```",
+            "",
+        ].join("\n");
+        expect(withHardBreaks(doc)).toBe(doc);
+    });
+
+    it("does not add a break to a line that already has one, and gives the same text when run again", () => {
+        const done = withHardBreaks("a  \nb\\\nc\nd\n");
+        expect(done).toBe("a  \nb\\\nc  \nd\n");
+        expect(withHardBreaks(done)).toBe(done);
+        // A single space at the end becomes the two that make the break; an escaped backslash is not a break
+        expect(withHardBreaks("a \nb\n")).toBe("a  \nb\n");
+        expect(withHardBreaks("a\\\\\nb\n")).toBe("a\\\\  \nb\n");
+    });
+
+    it("gives back exactly what it was given when no new line is kept", () => {
+        for (const doc of ["", "\n\n", "One line\n\nAnother\n", "no end", "a\r\n\r\nb\r\n"]) {
+            expect(withHardBreaks(doc)).toBe(doc);
+        }
+    });
+
+    it("writes a Windows new line as a plain one when it adds a break", () => {
+        expect(withHardBreaks("x\r\ny\r\n")).toBe("x  \ny\n");
+    });
+
+    it("draws the file with no kept-lines option exactly as the page draws the document with it", () => {
+        const doc = [
+            "Intro",
+            "line two",
+            "",
+            "- item",
+            "  wrapped",
+            "  - sub",
+            "    wrapped",
+            "- [ ] task",
+            "  more",
+            "",
+            "> quote",
+            "> more",
+            "",
+            "| a | b |",
+            "|---|---|",
+            "| 1 | 2 |",
+            "",
+            "After",
+            "the table",
+        ].join("\n");
+        const html = (text: string, breaks: boolean) =>
+            (marked.parse(text, { gfm: true, breaks, async: false }) as string).replace(/<br\s*\/?>\n?/g, "<br>");
+        expect(html(withHardBreaks(doc), false)).toBe(html(doc, true));
+    });
+
+    it("is what the Markdown file holds", async () => {
+        expect(await readBlob<string>(markdownFile("Owner: Sara\nStatus: done\n"), "text")).toBe(
+            "Owner: Sara  \nStatus: done\n"
+        );
     });
 });

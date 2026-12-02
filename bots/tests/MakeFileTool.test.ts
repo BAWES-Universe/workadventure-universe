@@ -361,6 +361,11 @@ describe('the words the Brick uses', () => {
         expect(everything).not.toMatch(/excel/i);
     });
 
+    it('asks for each paragraph of a Markdown file on one line, never wrapped by hand', () => {
+        const content = (makeFileToolDefinition().function.parameters as { properties: { content: { description: string } } }).properties.content;
+        expect(content.description).toContain('write each paragraph on one line and never wrap lines by hand');
+    });
+
     it('the file tool is for files, and says an artifact is not one', () => {
         const tool = makeFileToolDefinition();
         expect(tool.function.name).toBe(MAKE_FILE_TOOL);
