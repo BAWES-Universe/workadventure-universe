@@ -92,8 +92,6 @@ const NEW_CONVERSATION_AFTER_MS = 30 * 60 * 1000;
 const CONFIG_CACHE_MS = 60 * 1000;
 /** Orbit gets this long to send a bot's settings before the lookup counts as failed (the person hears "couldn't answer"). */
 const CONFIG_TIMEOUT_MS = 10 * 1000;
-/** How long a reply waits for the "Show app use" switch before the last known value stands in (game #2173). */
-const TOOL_CALLS_SETTING_MS = 2000;
 const MAX_TRACKED_PEOPLE = 10000;
 /** A room card for a reply that only names the room in passing comes at most this often in one chat. */
 const PASSING_ROOM_CARD_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -397,16 +395,6 @@ export class DmReplyService extends BaseBehavior {
             .getAllPeople()
             .filter((person) => !BotClient.isBot(person.userId))
             .map((person) => person.name || `User ${person.userId}`);
-    }
-
-    /**
-     * The "Show app use" switch for a direct message is asked of Orbit itself, with Bricks asked for by name (a Brick's id is a 404
-     * without that, which read as "no answer", game #2173). Not from the live bot's copy or the cached configuration: those lag an
-     * owner's edit, and the switch applies at the very next reply. Bounded to 2 seconds as it always was; a slower answer counts as no
-     * answer, and the last known value stands in.
-     */
-    protected readToolCallsSetting(botId: string): Promise<BotConfiguration | null> {
-        return this.botManager.getAdminApiService().getBotConfiguration(botId, TOOL_CALLS_SETTING_MS, { bricks: true });
     }
 
     /** The person is in the bot's room right now, as its bubble on the map sees them: no card to come over. */

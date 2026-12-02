@@ -65,8 +65,8 @@ describe('per-bot steps line in the shared response path', () => {
         on.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: true } });
         off.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: false } });
         await Promise.all([on.reply('bot-on'), off.reply('bot-off')]);
-        expect(on.readSetting).toHaveBeenCalledWith('bot-on', 2000);
-        expect(off.readSetting).toHaveBeenCalledWith('bot-off', 2000);
+        expect(on.readSetting).toHaveBeenCalledWith('bot-on', 2000, { bricks: true });
+        expect(off.readSetting).toHaveBeenCalledWith('bot-off', 2000, { bricks: true });
         expect(stepsSent(on)).toEqual([
             { text: 'Get areas…', isFinal: false, field: expect.objectContaining({ state: 'working', line: 'Get areas' }) },
             { text: 'Get areas', isFinal: true, field: expect.objectContaining({ state: 'done', line: 'Get areas' }) },

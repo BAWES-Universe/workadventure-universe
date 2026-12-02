@@ -1692,9 +1692,13 @@ export abstract class BaseBehavior {
         return known ?? true;
     }
 
-    /** One read of the bot's settings for the "Show app use" switch, bounded to 2 seconds. A direct-message bot reads from what its reply already loaded. */
+    /**
+     * One read of the bot's settings for the "Show app use" switch, bounded to 2 seconds, asked of Orbit itself (not the live bot's copy or a
+     * cache, which lag an owner's edit). Bricks are asked for by name: Orbit answers a Brick's id with a 404 without it, which read as "no answer"
+     * for every Brick, in direct messages and in nearby chat when one visits or lives in a room (game #2173). A bot in a room is answered the same.
+     */
     protected readToolCallsSetting(botId: string): Promise<{ behaviorConfig?: { showToolCalls?: boolean } | null } | null> {
-        return this.adminApiService!.getBotConfiguration(botId, 2000);
+        return this.adminApiService!.getBotConfiguration(botId, 2000, { bricks: true });
     }
 
     /** The values kept so far. A behavior made without its field initializers (a test double, a prototype) gets its list on first use. */
