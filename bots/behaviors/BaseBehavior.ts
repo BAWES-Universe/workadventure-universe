@@ -250,6 +250,8 @@ export abstract class BaseBehavior {
     protected leadingTarget: { type: 'person' | 'area'; name: string; position: PositionInterface } | null = null;
     protected leadingStartPosition: PositionInterface | null = null; // Position where leading started
     protected leadingSpaceName: string | null = null; // Space name that was active during leading (for goodbye message)
+    /** Whether this trip's arrival message has been started (it is said once per trip, however many ticks the Brick stands at the target) */
+    private arrivalClaimed = false;
     protected isSendingGoodbye = false; // Track if we're currently sending goodbye message (prevent returnToAssignedSpace)
     protected justCompletedLeading: { targetPersonId: number | null; followerUuid: string | null } | null = null; // Track when we just completed leading to trigger special greeting
     // Track players who already received a leading-completion greeting (from onSpaceJoined).
@@ -1070,6 +1072,7 @@ export abstract class BaseBehavior {
         }
         
         this.isLeading = true;
+        this.arrivalClaimed = false;
         this.leadingPersonUuid = personUuid;
         this.leadingTarget = target;
         
@@ -1108,6 +1111,16 @@ export abstract class BaseBehavior {
      * @param targetPersonId Optional: ID of the person we led to (for special greeting)
      * @param followerUuid Optional: UUID of the person who was following (for special greeting)
      */
+    /**
+     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
+     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
+     */
+    protected claimArrival(): boolean {
+        if (this.arrivalClaimed) return false;
+        this.arrivalClaimed = true;
+        return true;
+    }
+
     endLeading(targetPersonId?: number, followerUuid?: string): void {
         if (!this.bot) return;
 

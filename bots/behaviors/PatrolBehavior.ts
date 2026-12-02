@@ -96,6 +96,13 @@ export class PatrolBehavior extends BaseBehavior {
                     }
                     this.bot.stop();
                     
+                    // The arrival is said once per trip: later ticks at the target only keep facing it
+                    if (this.isLeading && this.leadingTarget && !this.claimArrival()) {
+                        this.facePosition(targetPos);
+                        this.onBotPositionUpdated();
+                        return;
+                    }
+                    
                     // If leading to a person, send goodbye message to follower, then return
                     if (this.isLeading && this.leadingTarget?.type === 'person') {
                         // Leading to a person - send goodbye message to follower, then return

@@ -80,6 +80,13 @@ export class IdleBehavior extends BaseBehavior {
                     }
                     this.bot.stop();
                     
+                    // The arrival is said once per trip: later ticks at the target only keep facing it
+                    if (this.isLeading && this.leadingTarget && !this.claimArrival()) {
+                        this.facePosition(targetPos);
+                        this.onBotPositionUpdated();
+                        return;
+                    }
+                    
                     // If leading to a person, leave current space and move one step closer to trigger bubble, then end leading
                     if (this.isLeading && this.leadingTarget?.type === 'person') {
                         // Leading to a person - send goodbye message to follower, then return
