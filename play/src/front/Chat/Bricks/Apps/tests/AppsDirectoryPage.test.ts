@@ -368,6 +368,25 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(allById("appsListRow").map(words)[0]).toContain("Stripe");
         });
 
+        it("searches every App even when a group chip was picked before", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const chat = allById("appsChip").find((chip) => words(chip).includes("Chat"));
+            expect(chat).toBeDefined();
+            chat!.click();
+            await settle();
+            game.getAppDirectory.mockClear();
+            game.getAppDirectory.mockResolvedValue({
+                total: 1,
+                apps: [row({ key: "stripe", name: "Stripe", connect: "key" })],
+                nextCursor: null,
+            });
+            await searchFor("str");
+            const sent = game.getAppDirectory.mock.calls.at(-1)?.[0] as { q?: string; group?: string };
+            expect(sent.q).toBe("str");
+            expect(sent.group).toBeUndefined();
+        });
+
         it("says no App is called that, and offers to ask for it by name and to add a custom App", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();

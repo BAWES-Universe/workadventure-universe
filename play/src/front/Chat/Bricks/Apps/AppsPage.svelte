@@ -84,8 +84,9 @@
     let query = "";
     let group = "all";
     $: feed.setQuery(query);
-    $: feed.setGroup(group === "all" || group === "popular" ? undefined : group);
     $: searching = searchWord(query) !== "";
+    // A search looks through every App: the group chips are hidden while searching, so a chip picked before must not narrow it
+    $: feed.setGroup(searching || group === "all" || group === "popular" ? undefined : group);
 
     let groups: DirectoryGroups | undefined;
     let groupsRead = 0;
