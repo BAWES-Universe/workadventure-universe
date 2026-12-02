@@ -2675,6 +2675,23 @@ describe('MatrixDmBridge', () => {
                 expect(deps.reply).toHaveBeenCalledTimes(1);
             });
 
+            it('a recovered last file overtaken by a newer answer while its files are fetched leaves nothing parked, so the wait does not answer it after all', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                client.downloadMedia.mockImplementation(async () => {
+                    // A newer message of the chat was answered meanwhile
+                    (bridge as any).answeredLive.set(ROOM, Date.now() + 1_000_000);
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                await (bridge as any).handleMessage(file(2, 2), false, undefined, true);
+                expect(deps.reply).not.toHaveBeenCalled();
+                expect((bridge as any).localParked.size).toBe(0);
+                if (shared) expect(store.parked.size).toBe(0);
+                await vi.advanceTimersByTimeAsync(91_000);
+                expect(deps.reply).not.toHaveBeenCalled();
+            });
+
             (shared ? it : it.skip)('a late file is answered alone also when ANOTHER bot server answered the send with what had come', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());

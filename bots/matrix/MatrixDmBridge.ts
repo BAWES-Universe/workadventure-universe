@@ -2319,7 +2319,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         };
         // A recovered message is checked again just before it is answered: the steps above take a while, and a newer message in this chat may have been answered
         // meanwhile (it is dropped, never answered after it), or may be being answered now (it is kept, and waits to see whether that answer lands)
-        if (staleRecovered()) return;
+        if (staleRecovered()) {
+            // A send put together here leaves the parked place too: the wait must not answer it after all
+            await releaseCompleted();
+            return;
+        }
         // Show "typing" only when the reply takes a moment, like a person would; quick replies need no extra calls.
         let typing = false;
         let typingRefresh: NodeJS.Timeout | undefined;
