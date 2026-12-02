@@ -83,7 +83,7 @@ export function makeFileToolDefinition(): { type: 'function'; function: { name: 
                 properties: {
                     name: { type: 'string', description: 'The file name people see, like "Calendar notes". The extension is added for you.' },
                     format: { type: 'string', enum: [...FORMATS], description: '"md" Markdown text, "csv" one table as comma-separated text, "xlsx" a spreadsheet with one or more tabs.' },
-                    content: { type: 'string', description: 'For "md": the whole Markdown text.' },
+                    content: { type: 'string', description: 'For "md": the whole Markdown text. Write each paragraph on one line and never wrap lines by hand at a width. Lines that must stay apart (a list of fields, an address) are written as a list with one item per line, or with two spaces at the end of each line: a plain new line alone is joined by most Markdown readers.' },
                     rows: {
                         type: 'array',
                         description: 'For "csv", or "xlsx" with one tab: the rows, each a list of cells written as text.',

@@ -131,6 +131,9 @@ describe('how the agent says its turn ended', () => {
         expect(outputFolderOf('job-1')).toBe('Outputs/job-1');
         expect(jobPrompt(JOB)).toContain('save it in the folder Outputs/job-1 in your home folder');
         expect(jobPrompt(JOB)).toContain('Only what is in that folder is given to the person');
+        expect(jobPrompt(JOB)).toContain('write each paragraph on one line and never wrap lines by hand');
+        expect(jobPrompt(JOB)).toContain('with two spaces at the end of each line');
+        expect(jobPrompt({ ...JOB, writes: false })).not.toContain('never wrap lines by hand');
         // Another job has another folder
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).toContain('Outputs/job-2');
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).not.toContain('Outputs/job-1');
