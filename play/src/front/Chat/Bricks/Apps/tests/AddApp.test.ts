@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     NO_DISCOVERY,
     headersBody,
+    listedGuess,
     looksLikeLink,
     newAppBody,
     newRequestKey,
@@ -186,5 +187,19 @@ describe("Add your own app: the rules (#2001)", () => {
         expect(parseNewAppId({ id: "a1", name: "Zapier" })).toBe("a1");
         expect(parseNewAppId({ id: "" })).toBeUndefined();
         expect(parseNewAppId(undefined)).toBeUndefined();
+    });
+});
+
+describe("the name an address points to in the Apps list", () => {
+    it("takes the label before the ending, after www, mcp or api", () => {
+        expect(listedGuess("https://www.buffer.com/pricing")).toBe("buffer");
+        expect(listedGuess("https://mcp.notion.com/mcp")).toBe("notion");
+        expect(listedGuess("https://api.example.co.uk/x")).toBe("example");
+    });
+
+    it("gives nothing for what is not an address, or has no name", () => {
+        expect(listedGuess("buffer")).toBe("");
+        expect(listedGuess("https://localhost/mcp")).toBe("");
+        expect(listedGuess("")).toBe("");
     });
 });

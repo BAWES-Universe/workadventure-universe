@@ -8,9 +8,20 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { loadMyBricks, myBricksStore } from "../MyBricksStore";
     import BrickPicture from "../BrickPicture.svelte";
-    import { dayOf, namesLine, parseMyAppPage, THINGS, type Lend, type MyAppPage, type Thing } from "./Apps";
-    import { appIcon } from "./AppIcon";
+    import {
+        dayOf,
+        namesLine,
+        parseMyAppPage,
+        THINGS,
+        type Lend,
+        type MyApp,
+        type MyAppPage,
+        type Thing,
+    } from "./Apps";
+    import AppBrickCard from "./AppBrickCard.svelte";
     import AppBrickScreen from "./AppBrickScreen.svelte";
+    import AppLogo from "./AppLogo.svelte";
+    import AppSheet from "./AppSheet.svelte";
     import type { GitHubWhere } from "./GitHub";
     import GitHubKeySheet from "./GitHubKeySheet.svelte";
     import GitHubWaitingSheet from "./GitHubWaitingSheet.svelte";
@@ -49,6 +60,8 @@
     /** A card's link asked for one Brick's screen on this App: it opens once the page is read (game "Ask, Do, Ignore"). */
     export let startBrick: { botId: string; serverId: string } | undefined = undefined;
     export let onStartBrickTaken: () => void = () => undefined;
+    /** Its logo, when the list the person came from knew it (Orbit's picture path) */
+    export let logo: string | null = null;
 
     $: text = $LL.chat.brick.apps;
     let page: MyAppPage | undefined;
@@ -60,6 +73,7 @@
         | { kind: "change"; lend: Lend }
         | { kind: "takeBack"; lend: Lend }
         | { kind: "disconnect" }
+        | { kind: "addBrick" }
         | { kind: "gitHubWaiting"; account: string }
         | { kind: "gitHubKey" }
         | undefined;
@@ -68,6 +82,9 @@
     let brickScreen: { botId: string; botName: string; serverId: string } | undefined;
 
     $: app = page?.app;
+    // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
+    let pickedBrickId: string | undefined;
+    $: shownBrick = app ? app.bricks.find((one) => one.botId === pickedBrickId) ?? app.bricks[0] : undefined;
     $: if (startBrick && app) {
         const wanted = startBrick;
         const brick = app.bricks.find((one) => one.botId === wanted.botId && one.serverId === wanted.serverId);
@@ -252,6 +269,33 @@
               });
     }
 
+    /** "Signed in as you · Since 4 Nov": what the hero says after "Connected" */
+    function accountLine(of: MyApp): string {
+        const who = github?.login
+            ? github.ownKey
+                ? gitText.ownKeyAs({ login: github.login })
+                : gitText.signedInAs({ login: github.login })
+            : of.kind === "direct"
+            ? `${of.keyLast4 ? text.keyEnds({ last4: of.keyLast4 }) : text.addedByYouCard()}${
+                  of.keyMode ? ` · ${of.keyMode === "live" ? text.keyKindLive() : text.keyKindTest()}` : ""
+              }`
+            : of.source === "link"
+            ? text.addedByYouCard()
+            : text.signedInAsYou();
+        return [who, of.connectedAt ? text.since({ day: dayOf(of.connectedAt, $locale) }) : ""]
+            .filter(Boolean)
+            .join(" · ");
+    }
+
+    /** Who loses the App when it is disconnected: the Bricks that use it and the bots it is lent to, by name */
+    function losers(of: MyApp): string[] {
+        const names = [
+            ...of.bricks.map((brick) => brick.botName),
+            ...(page?.lentTo ?? []).flatMap((lend) => lend.bots.map((bot) => bot.botName)),
+        ];
+        return [...new Set(names)];
+    }
+
     onMount(() => {
         load().catch((error) => console.error(error));
         loadMyBricks().catch((error) => console.error(error));
@@ -273,7 +317,7 @@
         }}
     />
 {:else}
-    <AppsShell title={app?.name ?? ""} backLabel={text.backToApps()} {onBack} testId="appPage">
+    <AppsShell title="" backLabel={text.backToApps()} {onBack} testId="appPage">
         {#if !page || !app}
             {#if !loadFailed}
                 <PageNote>{text.loading()}</PageNote>
@@ -291,26 +335,18 @@
                     <PageButton tall testId="appTryAgain" on:click={() => void load()}>{text.tryAgain()}</PageButton>
                 </div>
             {/if}
-            <div class="pg-card">
-                <span class="pg-ico"><svelte:component this={appIcon(app.name)} font-size="24" /></span>
+            <div class="pg-hero" data-testid="appHero">
+                <AppLogo name={app.name} {logo} size={56} />
                 <div class="pg-tx">
-                    <span class="pg-cap">{app.reconnectRequired ? text.reconnectEndedTitle() : text.connected()}</span>
-                    <span class="pg-mid" data-testid={app.kind === "direct" ? "appKeyEnds" : undefined}
-                        >{#if github?.login}{github.ownKey
-                                ? gitText.ownKeyAs({ login: github.login })
-                                : gitText.signedInAs({
-                                      login: github.login,
-                                  })}{:else if app.kind === "direct"}{app.keyLast4
-                                ? text.keyEnds({ last4: app.keyLast4 })
-                                : text.addedByYouCard()}{app.keyMode
-                                ? ` · ${app.keyMode === "live" ? text.keyKindLive() : text.keyKindTest()}`
-                                : ""}{:else}{app.source === "link"
-                                ? text.addedByYouCard()
-                                : text.signedInAsYou()}{/if}</span
+                    <h2 class="pg-name">{app.name}</h2>
+                    <span
+                        class="pg-status"
+                        class:bad={app.reconnectRequired}
+                        data-testid={app.kind === "direct" ? "appKeyEnds" : "appStatus"}
+                        >● {app.reconnectRequired ? text.reconnectEndedTitle() : text.directory.connectedLine()} · {accountLine(
+                            app
+                        )}</span
                     >
-                    {#if app.connectedAt}<span class="pg-cn"
-                            >{text.since({ day: dayOf(app.connectedAt, $locale) })}</span
-                        >{/if}
                 </div>
             </div>
             {#if app.kind === "direct"}
@@ -384,31 +420,66 @@
                 {/if}
             {/if}
 
-            <AppSection title={text.bricksThatCanUse()} />
-            {#each app.bricks as brick (brick.botId)}
-                <AppRow
-                    title={brick.botName}
-                    hint={mayLine($LL, app.name, brick.settings, brick.enabled)}
-                    openLabel={text.changeWhatItMay({ name: brick.botName, app: app.name })}
-                    onOpen={() =>
-                        (brickScreen = { botId: brick.botId, botName: brick.botName, serverId: brick.serverId })}
-                    testId="appBrickRow"
-                >
-                    <BrickPicture slot="picture" look={looks.get(brick.botId) ?? null} size={32} />
-                    <PageButton disabled={busy} testId="appBrickRemove" on:click={() => void remove(brick.botId)}
-                        >{text.remove()}</PageButton
+            <div class="pg-box" data-testid="appBricksBox">
+                <h3>{text.directory.bricksUsing()}</h3>
+                {#each app.bricks as brick (brick.botId)}
+                    <div class="pg-brick" class:on={shownBrick?.botId === brick.botId} data-testid="appBrickRow">
+                        <button
+                            type="button"
+                            class="pg-brick-open"
+                            aria-pressed={shownBrick?.botId === brick.botId}
+                            aria-label={text.changeWhatItMay({ name: brick.botName, app: app.name })}
+                            data-testid="appRowOpen"
+                            on:click={() => (pickedBrickId = brick.botId)}
+                        >
+                            <BrickPicture look={looks.get(brick.botId) ?? null} size={32} />
+                            <span class="pg-tx">
+                                <span class="pg-bname">{brick.botName}</span>
+                                {#if !brick.enabled}<span class="pg-cn"
+                                        >{mayLine($LL, app.name, brick.settings, brick.enabled)}</span
+                                    >{/if}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            class="pg-x"
+                            disabled={busy}
+                            aria-label={text.directory.removeBrick({ brick: brick.botName, app: app.name })}
+                            data-testid="appBrickRemove"
+                            on:click={() => void remove(brick.botId)}><IconX font-size="18" /></button
+                        >
+                    </div>
+                {:else}
+                    <p class="pg-cn pad">{text.directory.bricksUsingNone()}</p>
+                {/each}
+                {#if page.canLetUse.length > 0}
+                    <button
+                        type="button"
+                        class="pg-add"
+                        disabled={busy}
+                        data-testid="appAddBrick"
+                        on:click={() => (sheet = { kind: "addBrick" })}>+ {text.directory.addBrick()}</button
                     >
-                </AppRow>
-            {/each}
-            {#each page.canLetUse as brick (brick.id)}
-                <AppRow title={brick.name} hint={text.cantUse({ app: app.name })} testId="appBrickOff">
-                    <BrickPicture slot="picture" look={looks.get(brick.id) ?? null} size={32} />
-                    <PageButton disabled={busy} testId="appBrickLetUse" on:click={() => void letUse(brick.id)}
-                        >{text.letUse({ app: app.name })}</PageButton
-                    >
-                </AppRow>
-            {/each}
-            {#if app.bricks.length > 0}<PageNote>{text.brickMayNote()}</PageNote>{/if}
+                {/if}
+            </div>
+            {#if shownBrick}
+                {#key shownBrick.botId}
+                    <AppBrickCard
+                        botId={shownBrick.botId}
+                        botName={shownBrick.botName}
+                        serverId={shownBrick.serverId}
+                        appName={app.name}
+                        onOneByOne={() => {
+                            if (shownBrick)
+                                brickScreen = {
+                                    botId: shownBrick.botId,
+                                    botName: shownBrick.botName,
+                                    serverId: shownBrick.serverId,
+                                };
+                        }}
+                    />
+                {/key}
+            {/if}
 
             {#if github}
                 <PageNote
@@ -567,12 +638,52 @@
     />
 {:else if github && sheet?.kind === "gitHubKey"}
     <GitHubKeySheet ownKeyPage={github.ownKeyPage} onSave={saveKey} onClose={() => (sheet = undefined)} />
+{:else if app && page && sheet?.kind === "addBrick"}
+    <AppSheet
+        title={text.directory.addBrickTitle({ app: app.name })}
+        sub={text.directory.addBrickSub({ app: app.name })}
+        onClose={() => (sheet = undefined)}
+        testId="appAddBrickSheet"
+    >
+        {#each page.canLetUse as brick (brick.id)}
+            <button
+                type="button"
+                class="pg-pick"
+                disabled={busy}
+                data-testid="appBrickLetUse"
+                on:click={async () => {
+                    if (await letUse(brick.id)) {
+                        pickedBrickId = brick.id;
+                        sheet = undefined;
+                    }
+                }}
+            >
+                <BrickPicture look={looks.get(brick.id) ?? null} size={32} />
+                <span class="pg-bname">{brick.name}</span>
+            </button>
+        {:else}
+            <p class="pg-cn">{text.directory.addBrickNone({ app: app.name })}</p>
+        {/each}
+        <svelte:fragment slot="buttons">
+            <PageButton tall testId="appAddBrickClose" on:click={() => (sheet = undefined)}>{text.cancel()}</PageButton>
+        </svelte:fragment>
+    </AppSheet>
 {:else if app && sheet?.kind === "disconnect"}
     <ConfirmSheet
         title={text.disconnectTitle({ app: app.name })}
-        lines={[{ text: text.disconnectLines({ app: app.name }), bold: [text.atOnce()] }]}
-        note={text.disconnectNote({ app: app.name })}
-        cancelLabel={text.cancel()}
+        lines={[
+            {
+                text:
+                    losers(app).length > 0
+                        ? text.directory.disconnectWho({
+                              names: namesLine(losers(app), text.and(), (count) => text.more({ count })),
+                              app: app.name,
+                          })
+                        : text.directory.disconnectNoOne({ app: app.name }),
+                bold: [],
+            },
+        ]}
+        cancelLabel={text.directory.keepIt()}
         confirmLabel={text.disconnectConfirm()}
         onCancel={() => (sheet = undefined)}
         onConfirm={() => void disconnect()}
@@ -596,14 +707,105 @@
         font-size: 15px;
         font-weight: 700;
     }
-    .pg-card {
+    .pg-hero {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 4px 4px 8px;
+    }
+    .pg-name {
+        margin: 0;
+        font-size: 21px;
+        text-transform: none;
+        letter-spacing: normal;
+        font-weight: 700;
+        line-height: 1.2;
+        overflow-wrap: anywhere;
+    }
+    .pg-status {
+        font-size: 12.5px;
+        line-height: 1.35;
+        color: #7ee2a8;
+    }
+    .pg-status.bad {
+        color: #f5c451;
+    }
+    .pg-box {
+        margin: 8px 2px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: #1c1925;
+    }
+    .pg-box h3 {
+        margin: 0 0 6px;
+        font-size: 14px;
+        text-transform: none;
+        letter-spacing: normal;
+        font-weight: 700;
+        line-height: 1.3;
+    }
+    .pg-brick {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        border-top: 1px solid #26232f;
+    }
+    .pg-brick:first-of-type {
+        border-top: 0;
+    }
+    .pg-brick-open {
+        display: flex;
+        flex: 1;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        margin: 0;
+        padding: 8px 0;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .pg-brick-open:focus-visible,
+    .pg-add:focus-visible,
+    .pg-pick:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: 2px;
+        border-radius: 8px;
+    }
+    .pg-bname {
+        font-size: 14.5px;
+        font-weight: 600;
+    }
+    .pg-add {
+        margin: 0;
+        padding: 10px 0 2px;
+        border: 0;
+        border-top: 1px solid #26232f;
+        width: 100%;
+        background: transparent;
+        font: inherit;
+        font-size: 13.5px;
+        color: #b9a6ff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .pg-pick {
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 12px;
-        border-radius: 14px;
-        background: #0a0814;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+        width: 100%;
+        margin: 0;
+        padding: 8px 6px;
+        border: 0;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
     }
     .pg-ico {
         display: grid;
@@ -624,17 +826,6 @@
         flex-direction: column;
         gap: 2px;
         min-width: 0;
-    }
-    .pg-cap {
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: rgba(244, 242, 250, 0.64);
-    }
-    .pg-mid {
-        font-size: 15px;
-        font-weight: 700;
     }
     .pg-t {
         font-size: 14px;

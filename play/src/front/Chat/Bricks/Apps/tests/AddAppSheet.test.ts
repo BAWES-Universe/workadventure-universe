@@ -97,6 +97,11 @@ function stoppedBy(signal: AbortSignal | undefined): Promise<string> {
     });
 }
 const paste = (value: string) => type("addAppLink", value, "insertFromPaste");
+/** The address is on the first screen: from "How does this MCP server sign in?" the way to another one is Back */
+async function pasteAnother(value: string): Promise<void> {
+    if (byId("addAppBack")) await click("addAppBack");
+    await paste(value);
+}
 
 describe("Add your own app (#2001, mock Part 13)", () => {
     let target: HTMLElement;
@@ -152,9 +157,15 @@ describe("Add your own app (#2001, mock Part 13)", () => {
 
     it("starts with only the link, and Next waits for a link", async () => {
         await open();
-        expect(words(byId("addAppSheet"))).toContain("Add your own app");
-        expect(words(byId("addAppSheet"))).toContain("Paste the app's link. Universe checks how it signs in.");
-        expect(byId("addAppName")).toBeNull();
+        expect(words(byId("addAppSheet"))).toContain("Add a custom App");
+        expect(words(byId("addAppSheet"))).toContain(
+            "Connect an App that has its own MCP server. MCP is the standard way AI assistants like your Bricks connect to Apps."
+        );
+        expect((byId("addAppName") as HTMLInputElement).value).toBe("");
+        expect(words(byId("addAppLinkHelp"))).toContain("It's not the App's website.");
+        expect(words(byId("addAppWarning"))).toContain(
+            "Custom Apps aren't checked by Universe. Only add ones you trust."
+        );
         expect((byId("addAppNext") as HTMLButtonElement).disabled).toBe(true);
         await type("addAppLink", "not a link");
         expect((byId("addAppNext") as HTMLButtonElement).disabled).toBe(true);
@@ -167,13 +178,13 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(1);
         expect(game.discoverMcpOAuthEndpoints.mock.calls[0][0]).toBe(ZAPIER);
         expect((byId("addAppName") as HTMLInputElement).value).toBe("Zapier");
-        expect(words(byId("addAppNameHint"))).toBe("From the app. Change it any time.");
+        expect(words(byId("addAppNameHint"))).toBe("From the App. Change it any time.");
         expect(words(byId("addAppFound"))).toBe(
-            "Signs in with Zapier Found at that link. You sign in on Zapier's own page, so Universe never sees your password."
+            "Signs in with Zapier Found at that address. You sign in on Zapier's own page, so Universe never sees your password."
         );
         expect(words(byId("addAppSignIn"))).toBe("Sign in with Zapier");
         expect(byId("addAppHowOauth")).toBeNull();
-        expect(words(byId("addAppExtra"))).toBe("Extra headers None");
+        expect(words(byId("addAppExtra"))).toBe("Advanced settings OAuth client ID and secret, extra headers");
     });
 
     it("makes the app, opens its own sign-in page, then says what it can do and opens its page on Done", async () => {
@@ -219,17 +230,17 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         game.discoverMcpOAuthEndpoints.mockResolvedValue({ discovered: false });
         await open();
         await paste("https://tools.example.com/mcp");
-        expect((byId("addAppName") as HTMLInputElement).value).toBe("My app");
-        expect(byId("addAppNameHint")).toBeNull();
-        expect(words(byId("addAppSheet"))).toContain("How does it sign in? The app didn't say, so pick one.");
-        expect(byId("addAppHowOauth")?.getAttribute("aria-checked")).toBe("true");
-        expect(words(byId("addAppHowOauth"))).toBe(
-            "Sign-in page (OAuth)You enter the details from the service's developer settings"
+        // The name and the address were on the first screen: the next one only asks how it signs in
+        expect(byId("addAppName")).toBeNull();
+        expect(words(byId("addAppSheet"))).toContain(
+            "How does this MCP server sign in? The server didn't say. Pick the one its docs describe."
         );
-        expect(words(byId("addAppHowKey"))).toBe("Key or tokenYou paste a key the service gave you");
+        expect(byId("addAppHowOauth")?.getAttribute("aria-checked")).toBe("true");
+        expect(words(byId("addAppHowOauth"))).toBe("Sign in on the App's page (OAuth)Most custom Apps work this way");
+        expect(words(byId("addAppHowKey"))).toBe("API key or tokenYou paste a key from the App's settings");
         expect(words(byId("addAppHowNone"))).toBe("No sign-inAnyone with the link can use it");
         expect(words(byId("addAppSheet"))).not.toContain("Recommended");
-        // the sign-in page needs its four details
+        // the sign-in page needs its four details, which sit under Advanced settings (open, as the App did not say them)
         expect((byId("addAppSaveSignIn") as HTMLButtonElement).disabled).toBe(true);
         await type("addAppAuthorize", "https://tools.example.com/oauth/authorize");
         await type("addAppToken", "https://tools.example.com/oauth/token");
@@ -249,7 +260,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         expect(byId("addAppSignIn")).toBeNull();
-        expect(words(byId("addAppSheet"))).toContain("How does it sign in?");
+        expect(words(byId("addAppSheet"))).toContain("How does this MCP server sign in?");
         expect((byId("addAppAuthorize") as HTMLInputElement).value).toBe("https://zapier.com/authorize");
         expect((byId("addAppToken") as HTMLInputElement).value).toBe("https://zapier.com/token");
         expect((byId("addAppClientId") as HTMLInputElement).value).toBe("");
@@ -264,12 +275,12 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppHowKey");
         expect((byId("addAppAdd") as HTMLButtonElement).disabled).toBe(true);
         expect(byId("addAppSentBearer")?.getAttribute("aria-checked")).toBe("true");
-        expect(words(byId("addAppSheet"))).toContain("Bearer token is what most apps expect.");
+        expect(words(byId("addAppSheet"))).toContain("Bearer token is what most Apps expect.");
         expect((byId("addAppKey") as HTMLInputElement).type).toBe("password");
         await type("addAppKey", "sk-ace-5f2c");
         await click("addAppAdd");
         expect(game.addMyApp).toHaveBeenCalledWith({
-            name: "My app",
+            name: "My App",
             serverUrl: "https://tools.example.com/mcp",
             authType: "bearer",
             authConfig: "sk-ace-5f2c",
@@ -300,7 +311,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppHowNone");
         await click("addAppAdd");
         expect(game.addMyApp).toHaveBeenCalledWith({
-            name: "My app",
+            name: "My App",
             serverUrl: "https://tools.example.com/mcp",
             authType: "none",
             requestKey: expect.stringMatching(/^[0-9a-f]{32}$/),
@@ -321,7 +332,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste("https://tools.example.com/mcp");
         expect(byId("addAppHowOauth")).not.toBeNull();
-        await paste(ZAPIER);
+        await pasteAnother(ZAPIER);
         expect(game.discoverMcpOAuthEndpoints).toHaveBeenCalledTimes(2);
         expect(byId("addAppHowOauth")).toBeNull();
         expect(byId("addAppSignIn")).not.toBeNull();
@@ -331,7 +342,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         game.discoverMcpOAuthEndpoints.mockRejectedValue(new Error("network"));
         await open();
         await paste("https://tools.example.com/mcp");
-        expect(words(byId("addAppSheet"))).toContain("How does it sign in?");
+        expect(words(byId("addAppSheet"))).toContain("How does this MCP server sign in?");
     });
 
     it("says so and keeps the app when the sign-in window is closed; the next tap does not make a second app", async () => {
@@ -460,14 +471,14 @@ describe("Add your own app (#2001, mock Part 13)", () => {
             input.value = ZAPIER;
             input.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
             await vi.advanceTimersByTimeAsync(1);
-            expect(words(byId("addAppSheet"))).toContain("Checking how it signs in");
+            expect(words(byId("addAppSheet"))).toContain("Checking how this MCP server signs in");
             await vi.advanceTimersByTimeAsync(DISCOVERY_DEADLINE_MS);
         } finally {
             vi.useRealTimers();
         }
         await settle();
-        expect(words(byId("addAppSheet"))).toContain("How does it sign in?");
-        expect(words(byId("addAppSheet"))).not.toContain("Checking how it signs in");
+        expect(words(byId("addAppSheet"))).toContain("How does this MCP server sign in?");
+        expect(words(byId("addAppSheet"))).not.toContain("Checking how this MCP server signs in");
     });
 
     it("says so when the window can't open", async () => {
@@ -555,7 +566,6 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await type("addAppHeaderName", "X-Team");
         // the line about the refused header goes as soon as the header is renamed
         expect(byId("addAppReserved")).toBeNull();
-        expect(words(byId("addAppExtra"))).toBe("Extra headers 1 header");
         await click("addAppSignIn");
         expect((game.addMyApp.mock.calls[0][0] as { headers: unknown }).headers).toEqual({
             "X-Team": "Bearer x",
@@ -730,7 +740,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppAdd");
         await type("addAppKey", "sk-2");
         await click("addAppAdd");
-        await click("addAppCancel");
+        await click("appSheetClose");
         await vi.waitFor(() => {
             expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
             expect(game.disconnectMyApp).toHaveBeenCalledWith("app-2");
@@ -795,7 +805,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await paste("https://tools.example.com/other");
+        await pasteAnother("https://tools.example.com/other");
         expect(game.addMyApp).toHaveBeenCalledTimes(2);
         expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
     });
@@ -808,7 +818,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await open();
         await paste(ZAPIER);
         await click("addAppSignIn");
-        await paste("https://tools.example.com/other");
+        await pasteAnother("https://tools.example.com/other");
         // the earlier try's app was found and taken away; its key is gone with it
         expect(game.disconnectMyApp).toHaveBeenCalledWith("app-1");
         await paste(ZAPIER);
@@ -845,21 +855,20 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await click("addAppHowKey");
         await click("addAppSentApiKey");
         await type("addAppKey", "sk-for-a");
-        await click("addAppExtra");
         await click("addAppAddHeader");
         await type("addAppHeaderName", "X-Team");
         await type("addAppHeaderValue", "team-a");
         // the same place again (another path) keeps what was typed
-        await paste("https://tools.example.com/other");
+        await pasteAnother("https://tools.example.com/other");
         await click("addAppHowKey");
         expect((byId("addAppKey") as HTMLInputElement).value).toBe("sk-for-a");
         // another app: none of it goes along
-        await paste("https://other.example.org/mcp");
+        await pasteAnother("https://other.example.org/mcp");
         await click("addAppHowNone");
         await click("addAppAdd");
         expect(game.addMyApp).toHaveBeenCalledTimes(1);
         expect(game.addMyApp.mock.calls[0][0]).toEqual({
-            name: "My app",
+            name: "My App",
             serverUrl: "https://other.example.org/mcp",
             authType: "none",
             requestKey: expect.stringMatching(/^[0-9a-f]{32}$/),
@@ -873,7 +882,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await paste("https://tools.example.com/mcp");
         await click("addAppHowKey");
         await click("addAppSentApiKey");
-        await paste("https://other.example.org/mcp");
+        await pasteAnother("https://other.example.org/mcp");
         await click("addAppHowKey");
         expect(byId("addAppSentBearer")?.getAttribute("aria-checked")).toBe("true");
         expect((byId("addAppKey") as HTMLInputElement).value).toBe("");
@@ -942,7 +951,7 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         await type("addAppKey", "sk-1");
         await click("addAppAdd");
         // the link moves to another app: the look starts, and is slow
-        await paste("https://other.example.org/mcp");
+        await pasteAnother("https://other.example.org/mcp");
         await click("addAppHowNone");
         void click("addAppAdd");
         await settle();

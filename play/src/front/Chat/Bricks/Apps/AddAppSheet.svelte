@@ -8,6 +8,7 @@
         NO_DISCOVERY,
         destinationOf,
         looksLikeLink,
+        listedGuess,
         newAppBody,
         newRequestKey,
         oauthFieldsDone,
@@ -24,6 +25,7 @@
         type SignIn,
     } from "./AddApp";
     import { findAndRemove, removeApp, settledCleanups } from "./AppCleanup";
+    import { refusalWords } from "./AppWords";
     import AppSheet from "./AppSheet.svelte";
     import { loadMyApps } from "./AppsStore";
     import { signInInPopup } from "./Reconnect";
@@ -49,9 +51,11 @@
     export let onClose: () => void;
     /** The app is connected and the person chose Done: open its page */
     export let onDone: (appId: string) => void;
+    /** The address typed is the website of an App that is already in the list: "open Buffer" goes to its page */
+    export let onOpenListed: ((app: { key: string; name: string }) => void) | undefined = undefined;
 
     type Phase = "empty" | "checking" | "found" | "pick" | "connected";
-    type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved";
+    type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved" | "refused";
 
     $: text = $LL.chat.brick.apps.addOwn;
     let phase: Phase = "empty";
@@ -65,6 +69,10 @@
     let oauth: OAuthFields = { authorizeUrl: "", tokenUrl: "", clientId: "", clientSecret: "", scopes: "" };
     let headers: HeaderRow[] = [];
     let headersOpen = false;
+    /** Orbit's own plain words for why an address or an App was refused, shown as they are */
+    let orbitWords = "";
+    /** An App of the list that the address typed belongs to, found when an add was refused */
+    let listed: { key: string; name: string } | undefined;
     let nextHeaderId = 0;
     /** Where the last link went: a key or header typed for one app is not sent to another */
     let destination = "";
@@ -172,6 +180,8 @@
         discovery = NO_DISCOVERY;
         phase = "empty";
         trouble = "";
+        orbitWords = "";
+        listed = undefined;
         // `linkOk` is only brought up to date after this handler, so the link itself is looked at
         if (!looksLikeLink(link)) return;
         // Another app (a link to another place): what was typed for the first one is not sent to it. The same place again keeps it.
@@ -213,12 +223,22 @@
             // An app that can't be reached, or an answer that is not understood, is "the app didn't say"
             if (!signal.aborted || mine === checkId) console.warn("Could not check how the app signs in", error);
             answer = undefined;
+            // Orbit says an address cannot be used (not a public address, not an address at all): in its words, on the first screen
+            const words = (error as { status?: number } | null)?.status === 400 ? plainWords(error) : "";
+            if (words && mine === checkId) {
+                clearTimeout(deadline);
+                orbitWords = words;
+                trouble = "refused";
+                phase = "empty";
+                void findListed();
+                return;
+            }
         } finally {
             clearTimeout(deadline);
         }
         if (mine !== checkId) return;
         discovery = parseDiscovery(answer);
-        if (!nameTouched) name = discovery.name ?? text.namePlaceholder();
+        if (!nameTouched) name = discovery.name ?? name;
         oauth = {
             authorizeUrl: discovery.authorizeUrl,
             tokenUrl: discovery.tokenUrl,
@@ -229,6 +249,47 @@
         };
         signIn = "oauth";
         phase = signsInByItself(discovery) ? "found" : "pick";
+        // The addresses the sign-in needs are under Advanced settings: open when the App did not say them
+        if (phase === "pick" && !oauthFieldsDone(oauth, discovery.registration)) headersOpen = true;
+    }
+
+    /** Orbit's words for a refusal, when it gave some: never its generic "Invalid input data", never a long page of text */
+    function plainWords(error: unknown): string {
+        const words = refusalWords(error, "");
+        return words === "Invalid input data" ? "" : words;
+    }
+
+    /** The App of the list whose website this address is, so a refused address can point to it */
+    async function findListed() {
+        const guess = listedGuess(link);
+        listed = undefined;
+        if (!guess) return;
+        const mine = checkId;
+        try {
+            const page = (await botApiService.getAppDirectory({ q: guess, limit: 5 })) as {
+                apps?: { key?: unknown; name?: unknown }[];
+            };
+            const found = (page.apps ?? []).find(
+                (one) =>
+                    typeof one.key === "string" &&
+                    typeof one.name === "string" &&
+                    (one.key.toLowerCase() === guess || one.name.toLowerCase() === guess)
+            );
+            if (found && mine === checkId && !closed) listed = { key: found.key as string, name: found.name as string };
+        } catch (error) {
+            console.warn("Could not look the address up in the Apps list", error);
+        }
+    }
+
+    /** Back from "How does this MCP server sign in?" to the address and name */
+    function goBack() {
+        forgetCheck();
+        dropUnfinished();
+        void settleUncertain();
+        discovery = NO_DISCOVERY;
+        phase = "empty";
+        trouble = "";
+        orbitWords = "";
     }
 
     function onNameInput() {
@@ -237,7 +298,7 @@
 
     function appBody() {
         return newAppBody({
-            name: name.trim() || text.namePlaceholder(),
+            name: name.trim() || text.nameDefault(),
             link,
             signIn: phase === "found" ? "oauth" : signIn,
             sentAs,
@@ -304,6 +365,8 @@
             const confirmed = refused && status !== 408 && status !== 429;
             const earlier = uncertain.some((pendingTry) => pendingTry.requestKey === body.requestKey);
             trouble = confirmed && !earlier ? "failed" : "unsure";
+            orbitWords = trouble === "failed" ? plainWords(error) : "";
+            if (trouble === "failed") void findListed();
             throw error;
         }
     }
@@ -406,33 +469,14 @@
 </script>
 
 <AppSheet
-    title={text.title()}
-    sub={text.sub()}
+    title={phase === "pick" ? text.howTitle() : text.title()}
+    sub={phase === "pick" ? text.howSub() : phase === "connected" ? "" : text.sub()}
     onClose={close}
     closeLabel={text.close()}
     stickyButtons
     testId="addAppSheet"
 >
-    <label class="fl">
-        <span class="lb">{text.link()}</span>
-        <input
-            bind:this={linkInput}
-            bind:value={link}
-            on:input={onLinkInput}
-            class="in"
-            class:on={phase === "empty"}
-            type="url"
-            inputmode="url"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            disabled={phase === "connected" || busy}
-            placeholder={text.linkPlaceholder()}
-            data-testid="addAppLink"
-        />
-    </label>
-
-    {#if phase !== "empty" && phase !== "checking"}
+    {#if phase !== "pick"}
         <label class="fl">
             <span class="lb">{text.name()}</span>
             <input
@@ -448,6 +492,44 @@
             {#if discovery.name && !nameTouched}<span class="hint" data-testid="addAppNameHint">{text.nameHint()}</span
                 >{/if}
         </label>
+        <label class="fl">
+            <span class="lb">{text.link()}</span>
+            <input
+                bind:this={linkInput}
+                bind:value={link}
+                on:input={onLinkInput}
+                class="in"
+                class:on={phase === "empty"}
+                class:wrong={trouble === "refused"}
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                disabled={phase === "connected" || busy}
+                placeholder={text.linkPlaceholder()}
+                data-testid="addAppLink"
+            />
+            {#if trouble === "refused" && orbitWords}
+                <span class="bad" data-testid="addAppRefused">⚠ {orbitWords}</span>
+                {#if listed && onOpenListed}
+                    <span class="bad" data-testid="addAppListed"
+                        >{text.alreadyListed({ app: listed.name })}<button
+                            type="button"
+                            class="lnk"
+                            data-testid="addAppOpenListed"
+                            on:click={() => listed && onOpenListed?.(listed)}
+                            >{text.openListed({ app: listed.name })}</button
+                        ></span
+                    >
+                {/if}
+            {:else if phase === "empty"}
+                <span class="hint" data-testid="addAppLinkHelp">{text.linkHelp()}</span>
+            {/if}
+        </label>
+        {#if phase === "empty" || phase === "checking"}
+            <p class="warn" data-testid="addAppWarning">⚠ {text.warning()}</p>
+        {/if}
     {/if}
 
     {#if phase === "checking"}
@@ -489,7 +571,10 @@
                 class="opt"
                 class:sel={signIn === "oauth"}
                 data-testid="addAppHowOauth"
-                on:click={() => (signIn = "oauth")}
+                on:click={() => {
+                    signIn = "oauth";
+                    if (!oauthDone) headersOpen = true;
+                }}
             >
                 <span class="oi"><IconLock font-size="20" /></span>
                 <span class="tx"
@@ -523,50 +608,7 @@
                 >
             </button>
         </div>
-        {#if signIn === "oauth"}
-            <div class="grid">
-                <label class="fl"
-                    ><span class="lb">{text.authorizeAddress()}</span><input
-                        class="in"
-                        type="url"
-                        autocomplete="off"
-                        bind:value={oauth.authorizeUrl}
-                        placeholder={text.authorizePlaceholder()}
-                        data-testid="addAppAuthorize"
-                    /></label
-                >
-                <label class="fl"
-                    ><span class="lb">{text.tokenAddress()}</span><input
-                        class="in"
-                        type="url"
-                        autocomplete="off"
-                        bind:value={oauth.tokenUrl}
-                        placeholder={text.tokenPlaceholder()}
-                        data-testid="addAppToken"
-                    /></label
-                >
-                <label class="fl"
-                    ><span class="lb">{text.clientId()}</span><input
-                        class="in"
-                        type="text"
-                        autocomplete="off"
-                        bind:value={oauth.clientId}
-                        placeholder={text.fromService()}
-                        data-testid="addAppClientId"
-                    /></label
-                >
-                <label class="fl"
-                    ><span class="lb">{text.clientSecret()}</span><input
-                        class="in"
-                        type="password"
-                        autocomplete="off"
-                        bind:value={oauth.clientSecret}
-                        placeholder={text.fromService()}
-                        data-testid="addAppClientSecret"
-                    /></label
-                >
-            </div>
-        {:else if signIn === "key"}
+        {#if signIn === "key"}
             <label class="fl">
                 <span class="lb">{text.key()}</span>
                 <input
@@ -578,30 +620,6 @@
                     data-testid="addAppKey"
                 />
             </label>
-            <div class="fl">
-                <span class="lb" id="addAppSentAs">{text.sentAs()}</span>
-                <div class="chips" role="radiogroup" aria-labelledby="addAppSentAs">
-                    <button
-                        type="button"
-                        role="radio"
-                        aria-checked={sentAs === "bearer"}
-                        class="chip"
-                        class:sel={sentAs === "bearer"}
-                        data-testid="addAppSentBearer"
-                        on:click={() => (sentAs = "bearer")}>{text.bearer()}</button
-                    >
-                    <button
-                        type="button"
-                        role="radio"
-                        aria-checked={sentAs === "api-key"}
-                        class="chip"
-                        class:sel={sentAs === "api-key"}
-                        data-testid="addAppSentApiKey"
-                        on:click={() => (sentAs = "api-key")}>{text.apiKey()}</button
-                    >
-                </div>
-                <span class="hint">{text.sentAsHint()}</span>
-            </div>
             <p class="note" data-testid="addAppKeyNote">{text.keyNote()}</p>
         {/if}
     {/if}
@@ -614,15 +632,82 @@
             data-testid="addAppExtra"
             on:click={() => (headersOpen = !headersOpen)}
         >
-            <span>{text.extraHeaders()}</span>
-            <span class="m"
-                >{headers.filter((header) => header.key.trim()).length > 0
-                    ? text.extraSome({ count: headers.filter((header) => header.key.trim()).length })
-                    : text.extraNone()}</span
-            >
+            <span>{text.advanced()}</span>
+            <span class="m">{text.advancedHint()}</span>
             {#if headersOpen}<IconChevronDown font-size="18" />{:else}<IconChevronRight font-size="18" />{/if}
         </button>
         {#if headersOpen}
+            {#if phase === "pick" && signIn === "oauth"}
+                {#if !oauthDone}<p class="note" data-testid="addAppAdvancedNeeded">{text.advancedNeeded()}</p>{/if}
+                <div class="grid">
+                    <label class="fl"
+                        ><span class="lb">{text.authorizeAddress()}</span><input
+                            class="in"
+                            type="url"
+                            autocomplete="off"
+                            bind:value={oauth.authorizeUrl}
+                            placeholder={text.authorizePlaceholder()}
+                            data-testid="addAppAuthorize"
+                        /></label
+                    >
+                    <label class="fl"
+                        ><span class="lb">{text.tokenAddress()}</span><input
+                            class="in"
+                            type="url"
+                            autocomplete="off"
+                            bind:value={oauth.tokenUrl}
+                            placeholder={text.tokenPlaceholder()}
+                            data-testid="addAppToken"
+                        /></label
+                    >
+                    <label class="fl"
+                        ><span class="lb">{text.clientId()}</span><input
+                            class="in"
+                            type="text"
+                            autocomplete="off"
+                            bind:value={oauth.clientId}
+                            placeholder={text.fromService()}
+                            data-testid="addAppClientId"
+                        /></label
+                    >
+                    <label class="fl"
+                        ><span class="lb">{text.clientSecret()}</span><input
+                            class="in"
+                            type="password"
+                            autocomplete="off"
+                            bind:value={oauth.clientSecret}
+                            placeholder={text.fromService()}
+                            data-testid="addAppClientSecret"
+                        /></label
+                    >
+                </div>
+            {:else if phase === "pick" && signIn === "key"}
+                <div class="fl">
+                    <span class="lb" id="addAppSentAs">{text.sentAs()}</span>
+                    <div class="chips" role="radiogroup" aria-labelledby="addAppSentAs">
+                        <button
+                            type="button"
+                            role="radio"
+                            aria-checked={sentAs === "bearer"}
+                            class="chip"
+                            class:sel={sentAs === "bearer"}
+                            data-testid="addAppSentBearer"
+                            on:click={() => (sentAs = "bearer")}>{text.bearer()}</button
+                        >
+                        <button
+                            type="button"
+                            role="radio"
+                            aria-checked={sentAs === "api-key"}
+                            class="chip"
+                            class:sel={sentAs === "api-key"}
+                            data-testid="addAppSentApiKey"
+                            on:click={() => (sentAs = "api-key")}>{text.apiKey()}</button
+                        >
+                    </div>
+                    <span class="hint">{text.sentAsHint()}</span>
+                </div>
+            {/if}
+            <p class="lb">{text.extraHeaders()}</p>
             <div class="hdrs">
                 {#each headers as header, index (header.id)}
                     <div class="hdr">
@@ -658,7 +743,7 @@
     {/if}
 
     {#if trouble === "failed"}
-        <p class="bad" data-testid="addAppFailed">{text.failed()}</p>
+        <p class="bad" data-testid="addAppFailed">{orbitWords || text.failed()}</p>
     {:else if trouble === "unsure"}
         <p class="bad" data-testid="addAppUnsure">{text.unsure()}</p>
     {:else if trouble === "stopped"}
@@ -670,7 +755,11 @@
     {/if}
 
     <svelte:fragment slot="buttons">
-        <PageButton tall testId="addAppCancel" on:click={close}>{text.cancel()}</PageButton>
+        {#if phase === "pick"}
+            <PageButton tall testId="addAppBack" on:click={goBack}>{text.back()}</PageButton>
+        {:else}
+            <PageButton tall testId="addAppCancel" on:click={close}>{text.cancel()}</PageButton>
+        {/if}
         {#if phase === "found"}
             <PageButton tall go disabled={busy} testId="addAppSignIn" on:click={() => void startSignIn()}
                 >{busy ? text.waiting() : text.signsInWithButton({ who })}</PageButton
@@ -683,11 +772,11 @@
                 go
                 disabled={busy || !oauthDone}
                 testId="addAppSaveSignIn"
-                on:click={() => void startSignIn()}>{busy ? text.waiting() : text.saveAndSignIn()}</PageButton
+                on:click={() => void startSignIn()}>{busy ? text.waiting() : text.next()}</PageButton
             >
         {:else if phase === "pick"}
             <PageButton tall go disabled={busy || !canAdd} testId="addAppAdd" on:click={() => void addApp()}
-                >{text.addApp()}</PageButton
+                >{text.next()}</PageButton
             >
         {:else}
             <PageButton
@@ -695,7 +784,7 @@
                 go
                 disabled={!linkOk || phase === "checking"}
                 testId="addAppNext"
-                on:click={() => void check()}>{text.next()}</PageButton
+                on:click={() => void check()}>{trouble === "refused" ? text.tryAgain() : text.add()}</PageButton
             >
         {/if}
     </svelte:fragment>
@@ -739,6 +828,30 @@
     }
     .in:disabled {
         opacity: 0.7;
+    }
+    .in.wrong {
+        border-color: #ff8a7a;
+    }
+    .warn {
+        display: flex;
+        gap: 8px;
+        margin: 0;
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: #2b2416;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: #f0c97a;
+    }
+    .lnk {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: #b9a6ff;
+        text-decoration: underline;
+        cursor: pointer;
     }
     .hint {
         font-size: 12.5px;

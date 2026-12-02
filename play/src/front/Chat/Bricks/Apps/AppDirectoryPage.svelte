@@ -1,0 +1,421 @@
+<script lang="ts">
+    import { onDestroy, onMount } from "svelte";
+    import LL from "../../../../i18n/i18n-svelte";
+    import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
+    import PageNote from "../../../external-modules/bots/components/page/PageNote.svelte";
+    import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import AppLogo from "./AppLogo.svelte";
+    import AppsShell from "./AppsShell.svelte";
+    import { connectApp } from "./ConnectApp";
+    import {
+        parseDirectoryDetail,
+        type DirectoryApp,
+        type DirectoryDetail,
+        type DirectoryGroup,
+        type DirectoryHeading,
+    } from "./Directory";
+    import KeyConnectSheet from "./KeyConnectSheet.svelte";
+    import { IconShieldLock } from "@wa-icons";
+
+    /**
+     * The page of an App the person has not connected yet: its picture and name, what it is, a Connect button that fits how it
+     * connects (its own sign-in page, nothing at all, the person's own key, or "Ask for it" when Universe has to do a one-time
+     * setup first), and what it can do under four headings. Once it is connected the App's own page (AppPage) takes over.
+     */
+    export let appKey: string;
+    /** What the list already knew about it, shown while the page is read */
+    export let row: DirectoryApp | undefined = undefined;
+    export let groups: DirectoryGroup[] = [];
+    export let onBack: () => void;
+    /** The App is connected: its connection's id */
+    export let onConnected: (appId: string) => void;
+
+    $: text = $LL.chat.brick.apps.directory;
+    let detail: DirectoryDetail | undefined;
+    let loadFailed = false;
+    let reading = 0;
+    let gone = false;
+
+    // What the Connect button is doing: nothing, waiting for a sign-in window, or what went wrong
+    let connecting = false;
+    let problem: "blocked" | "stopped" | "unchecked" | "failed" | undefined;
+    let keySheet = false;
+    let asking = false;
+    let askFailed = false;
+    let askedNow = false;
+
+    $: app = detail ?? row;
+    $: name = app?.name ?? "";
+    $: groupName = groups.find((one) => app?.groups[0] === one.key)?.name ?? "";
+    $: asked = askedNow || (app?.asked ?? false);
+
+    onDestroy(() => (gone = true));
+
+    async function load() {
+        const mine = ++reading;
+        loadFailed = false;
+        try {
+            const parsed = parseDirectoryDetail(await botApiService.getAppDirectoryApp(appKey));
+            if (!parsed) throw new Error("The App's page could not be read");
+            if (mine === reading) detail = parsed;
+        } catch (error) {
+            console.warn("Could not read the App", error);
+            if (mine === reading) loadFailed = true;
+        }
+    }
+
+    /** One tap: the sign-in window opens in this same tap (nothing is awaited before it), and the page waits for its end */
+    async function connect() {
+        if (connecting || !app) return;
+        connecting = true;
+        problem = undefined;
+        try {
+            const result = await connectApp({
+                kind: "readyMade",
+                key: app.key,
+                name: app.name,
+                blurb: app.blurb,
+                connectionId: app.connectionId,
+            });
+            if (gone) return;
+            if (result.status === "connected") onConnected(result.appId);
+            else problem = result.status;
+        } catch (error) {
+            console.warn("Could not connect the App", error);
+            if (!gone) problem = "failed";
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            connecting = false;
+        }
+    }
+
+    async function ask() {
+        if (asking || !app) return;
+        asking = true;
+        askFailed = false;
+        try {
+            await botApiService.askForApp(app.key);
+            askedNow = true;
+        } catch (error) {
+            console.warn("Could not ask for the App", error);
+            // It became ready between the page opening and the tap: the page is read again and shows Connect
+            if ((error as { status?: number }).status === 409) await load();
+            else askFailed = true;
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            asking = false;
+        }
+    }
+
+    const KINDS: {
+        heading: DirectoryHeading;
+        kind: "kindLookUp" | "kindMake" | "kindChange" | "kindDelete";
+        pill: "pillLookUp" | "pillMake" | "pillChange" | "pillDelete";
+    }[] = [
+        { heading: "looksUp", kind: "kindLookUp", pill: "pillLookUp" },
+        { heading: "makesNew", kind: "kindMake", pill: "pillMake" },
+        { heading: "changesThings", kind: "kindChange", pill: "pillChange" },
+        { heading: "deletesOrSends", kind: "kindDelete", pill: "pillDelete" },
+    ];
+
+    onMount(() => void load());
+</script>
+
+<AppsShell title="" backLabel={$LL.chat.brick.apps.backToApps()} {onBack} testId="appDirectoryPage">
+    {#if app}
+        <div class="dp-hero">
+            <AppLogo {name} logo={app.logo} size={56} />
+            <div class="dp-hero-tx">
+                <h2 data-testid="appDirectoryName">{name}</h2>
+                <span class="dp-m"
+                    >{groupName
+                        ? text.heroLine({ group: groupName, count: app.actions })
+                        : text.heroLineNoGroup({ count: app.actions })}</span
+                >
+            </div>
+        </div>
+    {/if}
+    {#if !detail}
+        {#if loadFailed}
+            <p class="dp-bad" data-testid="appDirectoryLoadFailed">{text.loadAppFailed()}</p>
+            <div class="dp-pad">
+                <PageButton tall testId="appDirectoryTryAgain" on:click={() => void load()}
+                    >{$LL.chat.brick.apps.tryAgain()}</PageButton
+                >
+            </div>
+        {:else}
+            <PageNote>{$LL.chat.brick.apps.loading()}</PageNote>
+        {/if}
+    {:else}
+        <p class="dp-desc" data-testid="appDirectoryDescription">{detail.description}</p>
+
+        {#if detail.connect === "setup"}
+            {#if asked}
+                <div class="dp-card ok" data-testid="appDirectoryAsked">
+                    <span class="dp-ok">✓ {text.askedTitle({ app: name })}</span>
+                    <span class="dp-sub">{text.askedLine()}</span>
+                </div>
+                <button type="button" class="dp-cta dis" disabled data-testid="appDirectoryAskedButton"
+                    >{text.asked()}</button
+                >
+            {:else}
+                <div class="dp-card" data-testid="appDirectorySetup">
+                    <h3>{text.setupTitle()}</h3>
+                    <span class="dp-sub">{text.setupLine({ app: name })}</span>
+                </div>
+                <button
+                    type="button"
+                    class="dp-cta"
+                    disabled={asking}
+                    data-testid="appDirectoryAsk"
+                    on:click={() => void ask()}>{asking ? text.askingFor() : text.askForApp({ app: name })}</button
+                >
+                {#if askFailed}<p class="dp-bad" data-testid="appDirectoryAskFailed">{text.askFailed()}</p>{/if}
+            {/if}
+        {:else}
+            {#if connecting && detail.connect === "signIn"}
+                <div class="dp-card" data-testid="appDirectoryWaiting">{text.waitingFor({ app: name })}</div>
+            {/if}
+            {#if problem === "blocked"}
+                <p class="dp-bad" data-testid="appDirectoryBlocked">⚠ {text.windowBlocked()}</p>
+            {:else if problem === "stopped"}
+                <p class="dp-bad" data-testid="appDirectoryStopped">⚠ {text.stopped()}</p>
+            {:else if problem === "unchecked"}
+                <p class="dp-bad" data-testid="appDirectoryUnchecked">⚠ {text.unchecked()}</p>
+            {:else if problem === "failed"}
+                <p class="dp-bad" data-testid="appDirectoryFailed">⚠ {text.connectFailed({ app: name })}</p>
+            {/if}
+            {#if problem && problem !== "unchecked"}
+                <button
+                    type="button"
+                    class="dp-cta"
+                    disabled={connecting}
+                    data-testid="appDirectoryTryConnect"
+                    on:click={() => void connect()}>{$LL.chat.brick.apps.tryAgain()}</button
+                >
+                <button
+                    type="button"
+                    class="dp-cta ghost"
+                    data-testid="appDirectoryCancel"
+                    on:click={() => (problem = undefined)}>{$LL.chat.brick.apps.cancel()}</button
+                >
+            {:else if !connecting}
+                {#if detail.connect === "key"}
+                    <button
+                        type="button"
+                        class="dp-cta"
+                        data-testid="appDirectoryConnect"
+                        on:click={() => (keySheet = true)}>{text.connectApp({ app: name })}</button
+                    >
+                    <p class="dp-small">{text.keyNote({ app: name })}</p>
+                {:else}
+                    <button
+                        type="button"
+                        class="dp-cta"
+                        data-testid="appDirectoryConnect"
+                        on:click={() => void connect()}>{text.connectApp({ app: name })}</button
+                    >
+                    <p class="dp-small">
+                        {detail.connect === "none" ? text.noSignInNote({ app: name }) : text.signInNote({ app: name })}
+                    </p>
+                {/if}
+            {:else if detail.connect !== "signIn"}
+                <button type="button" class="dp-cta dis" disabled data-testid="appDirectoryConnecting"
+                    >{text.connectingApp()}</button
+                >
+            {/if}
+        {/if}
+
+        <div class="dp-card" data-testid="appDirectoryCan">
+            <h3>{text.whatItCan()}</h3>
+            {#if detail.actionsByHeading}
+                {@const by = detail.actionsByHeading}
+                <div class="dp-kinds">
+                    {#each KINDS as one (one.heading)}
+                        <span data-testid="appDirectoryKind">{text[one.kind]({ count: by[one.heading] })}</span>
+                    {/each}
+                </div>
+                {#each detail.sampleActions.slice(0, 3) as action (action.name)}
+                    <div class="dp-act" data-testid="appDirectorySample">
+                        <span>{action.name}</span>
+                        <span class="dp-pill"
+                            >{text[KINDS.find((one) => one.heading === action.heading)?.pill ?? "pillChange"]()}</span
+                        >
+                    </div>
+                {/each}
+            {:else}
+                <span class="dp-sub" data-testid="appDirectoryNotRead">{text.actionsNotRead({ app: name })}</span>
+            {/if}
+        </div>
+        {#if detail.connect !== "setup"}
+            <p class="dp-note"><IconShieldLock font-size="16" /><span>{text.afterConnect()}</span></p>
+        {/if}
+    {/if}
+</AppsShell>
+
+{#if keySheet && detail}
+    <KeyConnectSheet
+        appName={name}
+        appKey={detail.key}
+        fields={detail.keyFields}
+        guideUrl={detail.guideUrl}
+        onClose={() => (keySheet = false)}
+        onConnected={(id) => {
+            keySheet = false;
+            onConnected(id);
+        }}
+    />
+{/if}
+
+<style>
+    .dp-hero {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 4px 4px 8px;
+    }
+    .dp-hero-tx {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+    h2 {
+        margin: 0;
+        font-size: 21px;
+        text-transform: none;
+        letter-spacing: normal;
+        font-weight: 700;
+        line-height: 1.2;
+        overflow-wrap: anywhere;
+    }
+    h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+        text-transform: none;
+        letter-spacing: normal;
+        font-weight: 700;
+        line-height: 1.3;
+    }
+    .dp-m {
+        font-size: 12.5px;
+        color: rgba(244, 242, 250, 0.6);
+    }
+    .dp-desc {
+        margin: 0 4px 6px;
+        font-size: 14px;
+        line-height: 1.45;
+        color: rgba(244, 242, 250, 0.8);
+    }
+    .dp-bad {
+        margin: 0;
+        padding: 0 4px;
+        font-size: 13px;
+        color: #ff8a7a;
+    }
+    .dp-pad {
+        padding: 0 4px;
+    }
+    .dp-cta {
+        display: block;
+        width: 100%;
+        margin: 4px 0 2px;
+        padding: 13px;
+        border: 0;
+        border-radius: 12px;
+        background: #4c35b5;
+        font: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        color: #fff;
+        text-align: center;
+        cursor: pointer;
+    }
+    .dp-cta:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: 2px;
+    }
+    .dp-cta.ghost {
+        background: #24212d;
+        color: #eee;
+    }
+    .dp-cta.dis,
+    .dp-cta:disabled {
+        background: #2a2735;
+        color: rgba(255, 255, 255, 0.45);
+        cursor: default;
+    }
+    .dp-small {
+        margin: 2px 0 6px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        text-align: center;
+        color: rgba(244, 242, 250, 0.6);
+    }
+    .dp-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 8px 2px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: #1c1925;
+        font-size: 14px;
+    }
+    .dp-card.ok {
+        background: #1a2a22;
+    }
+    .dp-ok {
+        font-size: 14px;
+        color: #7ee2a8;
+    }
+    .dp-sub {
+        font-size: 13.5px;
+        line-height: 1.45;
+        color: rgba(244, 242, 250, 0.8);
+    }
+    .dp-kinds {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+    }
+    .dp-kinds span {
+        padding: 4px 9px;
+        border-radius: 8px;
+        background: #24212d;
+        font-size: 12px;
+    }
+    .dp-act {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+        border-top: 1px solid #26232f;
+        font-size: 13.5px;
+    }
+    .dp-act:first-of-type {
+        border-top: 0;
+    }
+    .dp-pill {
+        flex: none;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: #2a2735;
+        font-size: 11.5px;
+        color: #cfc8e6;
+    }
+    .dp-note {
+        display: flex;
+        gap: 8px;
+        margin: 10px 6px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: rgba(244, 242, 250, 0.6);
+    }
+    .dp-note :global(svg) {
+        flex: none;
+        margin-top: 1px;
+    }
+</style>
