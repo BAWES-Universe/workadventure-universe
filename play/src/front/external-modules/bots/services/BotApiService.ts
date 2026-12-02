@@ -1927,6 +1927,87 @@ export class BotApiService {
         });
     }
 
+    /**
+     * One page of every App there is (the Apps directory): `q` and `group` narrow it on Orbit, `cursor` is where the next page starts.
+     * Orbit answers 404 while Apps are off: that is an empty page, like the lists before it.
+     */
+    async getAppDirectory(query: {
+        q?: string;
+        group?: string;
+        cursor?: string | null;
+        limit?: number;
+    }): Promise<unknown> {
+        const params = new URLSearchParams();
+        if (query.q) params.set("q", query.q);
+        if (query.group) params.set("group", query.group);
+        if (query.cursor) params.set("cursor", query.cursor);
+        if (query.limit) params.set("limit", String(query.limit));
+        const suffix = params.toString();
+        try {
+            return await this.appsCall(`/api/me/apps/directory${suffix ? `?${suffix}` : ""}`);
+        } catch (error) {
+            if ((error as { status?: number }).status === 404) return { total: 0, apps: [], nextCursor: null };
+            throw error;
+        }
+    }
+
+    /** The groups of Apps with their counts, and the popular ones. 404 (Apps off) is an empty answer. */
+    async getAppDirectoryGroups(): Promise<unknown> {
+        try {
+            return await this.appsCall("/api/me/apps/directory/groups");
+        } catch (error) {
+            if ((error as { status?: number }).status === 404) return { total: 0, groups: [], popular: [] };
+            throw error;
+        }
+    }
+
+    /** One App's page: its description, what it can do under four headings, and the fields a key App asks for. */
+    async getAppDirectoryApp(key: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/directory/${encodeURIComponent(key)}`);
+    }
+
+    /** "Ask for it" on an App that needs a one-time setup. Asking again is the same ask. */
+    async askForApp(key: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/directory/${encodeURIComponent(key)}/ask`, { method: "POST" });
+    }
+
+    /**
+     * "Ask for “acme crm”": the name of an App that is not in the list, so it is counted. Only the name is sent. Orbit counts how
+     * many people asked, never who wrote what.
+     */
+    async askForAppName(name: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/asks", { method: "POST", body: JSON.stringify({ name }) });
+    }
+
+    /** The Apps the person asked for, and when each became ready. 404 (Apps off) is an empty list. */
+    async getAppAsks(): Promise<unknown> {
+        try {
+            return await this.appsCall("/api/me/apps/asks");
+        } catch (error) {
+            if ((error as { status?: number }).status === 404) return { asks: [] };
+            throw error;
+        }
+    }
+
+    /**
+     * "Connect" on an App that takes the person's own key: the fields go straight to Orbit, which passes them on and keeps none.
+     * Answers the connection's id. Throws with Orbit's `status`: 400 (a field is missing), 422 (the App did not accept it), 503.
+     */
+    async connectAppWithKey(key: string, fields: Record<string, string>): Promise<string> {
+        const answer = (await this.appsCall("/api/me/apps/ready-made", {
+            method: "POST",
+            body: JSON.stringify({ key, fields }),
+        })) as { id?: unknown } | undefined;
+        if (typeof answer?.id !== "string" || !answer.id) throw new Error("The App was not connected");
+        return answer.id;
+    }
+
+    /** An App's logo as an address the page can show: Orbit's own picture route, never anyone else's. Null for anything else. */
+    appLogoUrl(path: string): string | null {
+        if (!this.adminUrl || !/^\/api\/me\/apps\/logo\/[^\s?#]+$/.test(path)) return null;
+        return `${this.adminUrl}${path}`;
+    }
+
     /** "More apps it can use here" on a room bot's page: apps lent to its universe by the asker, and the universe's own. */
     async getAppsABotCouldUse(botId: string): Promise<unknown> {
         return await this.appsCall(`/api/bots/${encodeURIComponent(botId)}/apps/available`);
