@@ -151,15 +151,14 @@ export class SocialBehavior extends BaseBehavior {
                         if (followers.length > 0) {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
+                            const trip = this.tripCount;
                             this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
                                 // After message sent, end leading and return
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[SocialBehavior] Error sending person arrival message:`, error);
                                 // Still end leading and return even if message failed
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             // No followers found, just end leading and return
@@ -177,15 +176,14 @@ export class SocialBehavior extends BaseBehavior {
                         if (followers.length > 0) {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
+                            const trip = this.tripCount;
                             this.sendAreaArrivalMessage(areaName, followers).then(() => {
                                 // After message sent, end leading and return
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[SocialBehavior] Error sending area arrival message:`, error);
                                 // Still end leading and return even if message failed
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             // No followers found, just end leading and return

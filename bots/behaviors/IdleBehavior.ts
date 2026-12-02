@@ -110,16 +110,15 @@ export class IdleBehavior extends BaseBehavior {
                                 console.log(`[IdleBehavior] 📤 Calling sendPersonArrivalMessage for ${followers.length} follower(s)`);
                             }
                             // Send goodbye message, then end leading and return
+                            const trip = this.tripCount;
                             this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Person arrival message sent, ending leading and returning`);
                                 }
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[IdleBehavior] ❌ Error sending person arrival message:`, error);
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -150,16 +149,15 @@ export class IdleBehavior extends BaseBehavior {
                                 console.log(`[IdleBehavior] 📤 Calling sendAreaArrivalMessage for ${followers.length} follower(s)`);
                             }
                             // Send goodbye message, then end leading and return
+                            const trip = this.tripCount;
                             this.sendAreaArrivalMessage(areaName, followers).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Area arrival message sent, ending leading and returning`);
                                 }
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[IdleBehavior] ❌ Error sending area arrival message:`, error);
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
