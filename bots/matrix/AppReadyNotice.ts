@@ -16,19 +16,29 @@ export interface ReadyApp {
 const KEY = /^[\w.-]{1,80}$/;
 const MAX_APPS = 5;
 
+/**
+ * Orbit's answer to a claim: the apps to tell now, and the keys of claimed apps that will not be told this time (past the most one reply
+ * says, or a row that is not whole). Those are given back to Orbit, so a later reply tells them.
+ */
+export function readyAnswerOf(value: unknown): { apps: ReadyApp[]; leftOver: string[] } {
+    const rows = (value as { apps?: unknown } | null | undefined)?.apps;
+    const out: ReadyApp[] = [];
+    const leftOver: string[] = [];
+    if (!Array.isArray(rows)) return { apps: out, leftOver };
+    for (const one of rows) {
+        const { key, name } = (one ?? {}) as Record<string, unknown>;
+        if (typeof key !== 'string' || !KEY.test(key)) continue;
+        const clean = typeof name === 'string' ? name.replace(/[\[\]()\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+        if (out.some((seen) => seen.key === key) || leftOver.includes(key)) continue;
+        if (clean && out.length < MAX_APPS) out.push({ key, name: clean });
+        else leftOver.push(key);
+    }
+    return { apps: out, leftOver };
+}
+
 /** The apps in Orbit's answer to a claim; a row that is not whole is left out. */
 export function readyAppsOf(value: unknown): ReadyApp[] {
-    const apps = (value as { apps?: unknown } | null | undefined)?.apps;
-    if (!Array.isArray(apps)) return [];
-    const out: ReadyApp[] = [];
-    for (const one of apps) {
-        const { key, name } = (one ?? {}) as Record<string, unknown>;
-        if (typeof key !== 'string' || !KEY.test(key) || typeof name !== 'string') continue;
-        const clean = name.replace(/[\[\]()\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-        if (clean && !out.some((seen) => seen.key === key)) out.push({ key, name: clean });
-        if (out.length >= MAX_APPS) break;
-    }
-    return out;
+    return readyAnswerOf(value).apps;
 }
 
 /** The words of the note for one App; the link opens that App's page in the game. */

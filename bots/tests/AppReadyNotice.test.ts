@@ -15,7 +15,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { AdminApiService } from '../server/AdminApiService';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
-import { READY_CHECK_EVERY_MS, ReadyAppChecks, appReadyLine, readyAppsOf } from '../matrix/AppReadyNotice';
+import { READY_CHECK_EVERY_MS, ReadyAppChecks, appReadyLine, readyAnswerOf, readyAppsOf } from '../matrix/AppReadyNotice';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
@@ -70,10 +70,6 @@ const message = (body: string, extra: Record<string, unknown> = {}): MatrixEvent
 });
 
 
-const connected = (extra: Record<string, unknown> = {}): MatrixEvent => ({
-    type: APP_CONNECTED_EVENT, room_id: ROOM, sender: ALICE, event_id: `$c${Math.random()}`, content: { app: 'google-calendar', name: 'Google Calendar', ...extra },
-});
-
 
 describe('The words and the answer of an App that is ready', () => {
     it('says it is ready, what to do, and links to that App by its key', () => {
@@ -88,6 +84,13 @@ describe('The words and the answer of an App that is ready', () => {
         ]);
         expect(readyAppsOf(null)).toEqual([]);
         expect(readyAppsOf({ apps: 'no' })).toEqual([]);
+    });
+
+    it('keeps at most five for one reply and names the rest, so they are given back', () => {
+        const rows = Array.from({ length: 7 }, (_, i) => ({ key: `app${i}`, name: `App ${i}` }));
+        const answer = readyAnswerOf({ apps: [...rows, { key: 'nameless' }, { key: 'bad key', name: 'X' }] });
+        expect(answer.apps.map((one) => one.key)).toEqual(['app0', 'app1', 'app2', 'app3', 'app4']);
+        expect(answer.leftOver).toEqual(['app5', 'app6', 'nameless']);
     });
 
     it('looks a person up at most once a minute', () => {
@@ -175,6 +178,26 @@ describe('Saying that an App is ready, in the chat', () => {
         });
         await bridge.onEvent(message('hi'));
         expect(deps.releaseReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['buffer']);
+    });
+
+    it('gives back the Apps past the five one reply says, and says the five', async () => {
+        const rows = Array.from({ length: 7 }, (_, i) => ({ key: `app${i}`, name: `App ${i}` }));
+        const { bridge, client, deps } = withDeps({ apps: rows });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        expect(said(client).filter((words: string) => words.includes('is ready'))).toHaveLength(5);
+        expect(deps.releaseReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['app5', 'app6']);
+    });
+
+    it('still says the five when giving back the rest fails', async () => {
+        const rows = Array.from({ length: 6 }, (_, i) => ({ key: `app${i}`, name: `App ${i}` }));
+        const { bridge, client, deps } = withDeps({ apps: rows });
+        deps.releaseReadyApps = vi.fn(async () => {
+            throw new Error('down');
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        expect(said(client).filter((words: string) => words.includes('is ready'))).toHaveLength(5);
     });
 
     it('asks nothing for a guest', async () => {

@@ -29,7 +29,7 @@ import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
-import { ReadyAppChecks, appReadyLine, readyAppsOf } from './AppReadyNotice';
+import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
 
@@ -1220,18 +1220,30 @@ export class MatrixDmBridge implements MatrixEventHandler {
         out: { sendText(botUserId: string, roomId: string, text: string): Promise<unknown> }
     ): Promise<void> {
         if (isGuest || !this.deps.readyApps || this.saysNothing(botId) || !this.readyChecks.due(botId, userUuid)) return;
-        let apps;
+        let answer: ReturnType<typeof readyAnswerOf>;
         try {
-            apps = readyAppsOf(await this.deps.readyApps(botId, userUuid));
+            answer = readyAnswerOf(await this.deps.readyApps(botId, userUuid));
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not look up the Apps ${userUuid} asked for from bot ${botId}:`, error?.message ?? error);
             return;
         }
+        const apps = answer.apps;
+        // A claimed App that is not told is given back, so a later reply tells it; a failure to give back is only logged
+        const giveBack = async (keys: string[]): Promise<void> => {
+            if (keys.length === 0) return;
+            try {
+                await this.deps.releaseReadyApps?.(botId, userUuid, keys);
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not give back the Apps not told from bot ${botId}:`, error?.message ?? error);
+            }
+        };
+        // Past the most one reply says
+        await giveBack(answer.leftOver);
         if (apps.length === 0) return;
         const unsent = [...apps];
         // Only a chat that is still only the bot's and this person's gets it
         if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, matrixUserId)) {
-            await this.deps.releaseReadyApps?.(botId, userUuid, unsent.map((one) => one.key));
+            await giveBack(unsent.map((one) => one.key));
             return;
         }
         for (const app of apps) {
@@ -1242,7 +1254,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 console.warn(`[MatrixDmBridge] Could not say that ${app.key} is ready from bot ${botId}:`, error?.message ?? error);
             }
         }
-        if (unsent.length > 0) await this.deps.releaseReadyApps?.(botId, userUuid, unsent.map((one) => one.key));
+        await giveBack(unsent.map((one) => one.key));
     }
 
     private stillTheirs(roomId: string, botUserId: string, matrixUserId: string): boolean {
