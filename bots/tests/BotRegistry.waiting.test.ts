@@ -54,17 +54,42 @@ function fakeRedis(arrive: () => Promise<void>) {
         },
         eval: async (script: string, opts: { keys: string[]; arguments: string[] }) => {
             const [hashKey, setKey] = opts.keys;
+            if (script.includes('local function same')) {
+                // The swap of a send's record in place of the records it was made from, in one step
+                const [room, group, sender, bot, to, message, expectedParked, expectedWaiting] = opts.arguments;
+                const parked = hash(opts.keys[0]);
+                const waiting = hash(opts.keys[1]);
+                const sameSend = (value?: string) => {
+                    if (!value) return false;
+                    const record = JSON.parse(value);
+                    return record.content?.['universe.send_group'] === group && record.sender === sender;
+                };
+                if (expectedParked !== '' ? parked.get(room) !== expectedParked : sameSend(parked.get(room))) return 0;
+                if (expectedWaiting !== '' ? waiting.get(room) !== expectedWaiting : sameSend(waiting.get(room))) return 0;
+                if (expectedParked !== '') {
+                    parked.delete(room);
+                    if (parked.size === 0) set(opts.keys[2]).delete(bot);
+                }
+                if (expectedWaiting !== '') {
+                    waiting.delete(room);
+                    if (waiting.size === 0) set(opts.keys[3]).delete(bot);
+                }
+                (to === 'waiting' ? waiting : parked).set(room, message);
+                set(to === 'waiting' ? opts.keys[3] : opts.keys[2]).add(bot);
+                return 1;
+            }
             if (script.includes('universe.send_group')) {
                 // The take of one room's message by its send: as the script does it, in one step
-                const [room, group, sender, bot, mark] = opts.arguments;
+                const [room, group, sender, bot, mark, dueAt] = opts.arguments;
                 const value = hash(hashKey).get(room);
                 if (!value) return false;
                 const record = JSON.parse(value);
                 if (record.content?.['universe.send_group'] !== group || record.sender !== sender) return false;
+                if (dueAt !== '' && record.unsigned?.universe_parked_at !== Number(dueAt)) return false;
                 hash(hashKey).delete(room);
                 if (hash(hashKey).size === 0) set(setKey).delete(bot);
                 if (mark === '1') {
-                    const ids = [record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId?: string }) => file.eventId)].filter(Boolean);
+                    const ids = [record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId?: string }) => file.eventId), ...(record.content['universe.send_seen'] ?? [])].filter(Boolean);
                     for (const id of ids) set(opts.keys[2]).add(id);
                 }
                 return value;
@@ -332,17 +357,70 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
             const withFiles = JSON.stringify({ event_id: '$last', sender: '@a:x', content: { 'universe.send_group': 'g1', 'universe.earlier_files': [{ eventId: '$first' }, { eventId: '$second' }] } });
             await registry.parkSendDm('b1', '!r', withFiles);
             expect(await registry.takeSendDm('b1', '!r', 'g2', '@a:x', 'parked', true)).toBeNull();
-            expect(await registry.answeredFilesOfSend('g2')).toEqual([]);
-            expect(await registry.answeredFilesOfSend('g1')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('b1', '!r', '@a:x', 'g2')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('b1', '!r', '@a:x', 'g1')).toEqual([]);
             expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true)).toBe(withFiles);
-            expect((await registry.answeredFilesOfSend('g1')).sort()).toEqual(['$first', '$last', '$second']);
+            expect((await registry.answeredFilesOfSend('b1', '!r', '@a:x', 'g1')).sort()).toEqual(['$first', '$last', '$second']);
         });
 
         it('a take that does not ask for the mark leaves the send unmarked', async () => {
             const registry = registryWith(fakeRedis(async () => undefined));
             await registry.parkSendDm('b1', '!r', record('g1'));
             await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked');
-            expect(await registry.answeredFilesOfSend('g1')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('b1', '!r', '@a:x', 'g1')).toEqual([]);
+        });
+
+        it('notes an answered send for its own bot, chat and person only', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.parkSendDm('b1', '!r', JSON.stringify({ event_id: '$one', sender: '@a:x', content: { 'universe.send_group': 'g1' } }));
+            await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true);
+            expect(await registry.answeredFilesOfSend('b1', '!r', '@a:x', 'g1')).toEqual(['$one']);
+            // Another chat, another person and another Brick with the same send name are not affected
+            expect(await registry.answeredFilesOfSend('b1', '!other', '@a:x', 'g1')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('b1', '!r', '@b:x', 'g1')).toEqual([]);
+            expect(await registry.answeredFilesOfSend('b2', '!r', '@a:x', 'g1')).toEqual([]);
+        });
+
+        it('a take for a wait that ran out takes only the record that was due, not one a later file has replaced', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            const parkedAt = (at: number) => JSON.stringify({ event_id: '$x', sender: '@a:x', content: { 'universe.send_group': 'g1' }, unsigned: { universe_parked_at: at } });
+            await registry.parkSendDm('b1', '!r', parkedAt(2000));
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true, 1000)).toBeNull();
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(parkedAt(2000));
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true, 2000)).toBe(parkedAt(2000));
+        });
+
+        it('swaps a send in place of the records it was made from in one step, and refuses when one changed meanwhile', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            const a = record('g1');
+            const b = JSON.stringify({ event_id: '$b', sender: '@a:x', content: { 'universe.send_group': 'g1' } });
+            await registry.parkSendDm('b1', '!r', a);
+            // Read as `a`, replaced by `b`: the swap goes through and `b` is all that is parked
+            expect(await registry.swapSendDm('b1', '!r', 'g1', '@a:x', 'parked', b, a, '')).toBe(true);
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(b);
+            // Someone else's file was written after this one read `a`: the swap refuses and nothing is overwritten
+            expect(await registry.swapSendDm('b1', '!r', 'g1', '@a:x', 'parked', 'x', a, '')).toBe(false);
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(b);
+            // Nothing was read, but a record of the send is there now: refused
+            expect(await registry.swapSendDm('b1', '!r', 'g1', '@a:x', 'parked', 'x', '', '')).toBe(false);
+            // A record of another send does not stop it
+            expect(await registry.swapSendDm('b1', '!r', 'g2', '@a:x', 'parked', record('g2'), '', '')).toBe(true);
+            // A record that waited for a resting Brick moves into parked with it
+            await registry.rememberWaitingDm('b1', '!w', a);
+            expect(await registry.swapSendDm('b1', '!w', 'g1', '@a:x', 'parked', b, '', a)).toBe(true);
+            expect(await registry.peekWaitingDm('b1', '!w')).toBeNull();
+            expect(await registry.peekParkedDm('b1', '!w')).toBe(b);
+        });
+
+        it('a purge is not done while the shared store, that was in use, is down', async () => {
+            const redis = fakeRedis(async () => undefined);
+            const registry = registryWith(redis);
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            (registry as unknown as { sharedStoreSeen: boolean }).sharedStoreSeen = true;
+            (registry as unknown as { redis: unknown }).redis = { ...redis, isOpen: false };
+            await expect(registry.dropParkedDms('b1')).rejects.toThrow('down');
+            // A deployment that never used the store has nothing to drop
+            await expect(new BotRegistry('test').dropParkedDms('b1')).resolves.toBeUndefined();
         });
 
         it('drops everything parked for a bot', async () => {

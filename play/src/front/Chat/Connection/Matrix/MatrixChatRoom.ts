@@ -1033,11 +1033,15 @@ export class MatrixChatRoom
         const list = Array.from(files);
         if (list[0] === undefined) return [];
         const caption = words.trim();
+        // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
+        const replyTo = get(selectedChatMessageToReply)?.id;
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
         const built = await Promise.allSettled(
-            list.map((file, at) => this.fileContent(file, undefined, at === 0 && caption !== "" ? caption : undefined))
+            list.map((file, at) =>
+                this.fileContent(file, undefined, at === 0 && caption !== "" ? caption : undefined, true)
+            )
         );
         const first = built[0];
         // The first file (it carries the words) must have uploaded: nothing is in the chat otherwise, so the composer keeps the words and
@@ -1053,11 +1057,16 @@ export class MatrixChatRoom
                 failedToUpload.push(at);
             }
         });
+        if (replyTo !== undefined) {
+            for (const content of contents)
+                Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+        }
         // Files of one send carry the same mark and their number, so the bot server can tell the files of THIS send from a file sent on its own
         // a moment after. The number is of the files that uploaded: the ones that did not are kept in the composer
         if (contents.length > 1) {
             const group = sendGroupId();
-            for (const content of contents) Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
+            for (const content of contents)
+                Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
         }
         // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
         // that was refused: it stays in the chat, so the composer must not also keep it
@@ -1072,10 +1081,7 @@ export class MatrixChatRoom
         }
         // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
         // picked meanwhile, for the next message, stays.
-        const carried = (first.value["m.relates_to"] as { "m.in_reply_to"?: { event_id?: string } } | undefined)?.[
-            "m.in_reply_to"
-        ]?.event_id;
-        if (carried !== undefined && get(selectedChatMessageToReply)?.id === carried)
+        if (replyTo !== undefined && get(selectedChatMessageToReply)?.id === replyTo)
             selectedChatMessageToReply.set(null);
         return failedToUpload;
     }
@@ -1114,12 +1120,7 @@ export class MatrixChatRoom
     }
 
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(
-        file: File,
-        voice?: VoiceNoteDetails,
-        caption?: string,
-        plain = false
-    ) {
+    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;

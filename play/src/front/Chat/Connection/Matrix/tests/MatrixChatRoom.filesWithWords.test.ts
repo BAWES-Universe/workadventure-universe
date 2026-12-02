@@ -291,6 +291,21 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(get(selectedChatMessageToReply)).toEqual({ id: "$other" });
     });
 
+    it("replies to the message chosen when the send began, not to one chosen in another chat while a file uploads", async () => {
+        selectedChatMessageToReply.set({ id: "$question" } as never);
+        uploadContent.mockImplementationOnce(() => {
+            // a chat opened while this file uploads: its reply target is chosen
+            selectedChatMessageToReply.set({ id: "$elsewhere" } as never);
+            return Promise.resolve({ content_uri: "mxc://matrix.test/slow" });
+        });
+
+        await build().sendFilesWithWords(listOf(picture()), "this one?");
+
+        expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
+        // the target chosen in the other chat is not cleared
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$elsewhere" });
+    });
+
     it("keeps the reply chosen when the send fails, for the retry", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
         uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));

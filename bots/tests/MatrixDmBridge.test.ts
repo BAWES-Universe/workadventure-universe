@@ -1995,7 +1995,9 @@ describe('MatrixDmBridge', () => {
                 (bridge as any).localWaiting.set(BOT, new Map([[ROOM, { message: JSON.stringify(newerText), at: Date.now() }]]));
                 await (bridge as any).rememberWaiting(BOT, at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$two'));
                 expect(JSON.parse(written[0]).content).toMatchObject({ body: 'two.png' });
-                expect(JSON.parse(written[0]).content.filename).toBeUndefined();
+                // No words: its body is the name of the file, and the record carries no words of the older copy
+                expect(JSON.parse(written[0]).content['universe.words']).toBeUndefined();
+                expect(JSON.stringify(JSON.parse(written[0]).content)).not.toContain('which one is the cat?');
             });
 
             it('keeps nothing when a purge begins while the words of the earlier file are looked up', async () => {
@@ -2241,13 +2243,19 @@ describe('MatrixDmBridge', () => {
                 const waiting = new Map<string, string>();
                 const parked = new Map<string, string>();
                 const answered = new Map<string, Set<string>>();
-                const take = (from: Map<string, string>, room: string, group: string, sender: string) => {
+                const take = (from: Map<string, string>, room: string, group: string, sender: string, dueAt?: number) => {
                     const value = from.get(room);
                     if (!value) return null;
                     const record = JSON.parse(value);
                     if (record.sender !== sender || record.content?.['universe.send_group'] !== group) return null;
+                    if (dueAt !== undefined && record.unsigned?.universe_parked_at !== dueAt) return null;
                     from.delete(room);
                     return value;
+                };
+                const sameSend = (value: string | undefined, group: string, sender: string) => {
+                    if (!value) return false;
+                    const record = JSON.parse(value);
+                    return record.sender === sender && record.content?.['universe.send_group'] === group;
                 };
                 store = { waiting, parked };
                 return {
@@ -2265,15 +2273,23 @@ describe('MatrixDmBridge', () => {
                     peekParkedDm: vi.fn(async (_b: string, room: string) => parked.get(room) ?? null),
                     parkedSends: vi.fn(async () => [...parked].map(([roomId, message]) => ({ roomId, message }))),
                     parkedDmBots: vi.fn(async () => (parked.size ? [BOT] : [])),
-                    takeSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered?: boolean) => {
-                        const taken = take(where === 'parked' ? parked : waiting, room, group, sender);
+                    takeSendDm: vi.fn(async (bot: string, room: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered?: boolean, dueAt?: number) => {
+                        const taken = take(where === 'parked' ? parked : waiting, room, group, sender, dueAt);
                         if (taken && markAnswered) {
                             const record = JSON.parse(taken);
-                            answered.set(group, new Set([record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId: string }) => file.eventId)]));
+                            answered.set(`${bot}|${room}|${sender}|${group}`, new Set([record.event_id, ...(record.content['universe.earlier_files'] ?? []).map((file: { eventId: string }) => file.eventId), ...(record.content['universe.send_seen'] ?? [])]));
                         }
                         return taken;
                     }),
-                    answeredFilesOfSend: vi.fn(async (group: string) => [...(answered.get(group) ?? [])]),
+                    swapSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, to: 'parked' | 'waiting', message: string, expectedParked: string, expectedWaiting: string) => {
+                        if (expectedParked !== '' ? parked.get(room) !== expectedParked : sameSend(parked.get(room), group, sender)) return false;
+                        if (expectedWaiting !== '' ? waiting.get(room) !== expectedWaiting : sameSend(waiting.get(room), group, sender)) return false;
+                        if (expectedParked !== '') parked.delete(room);
+                        if (expectedWaiting !== '') waiting.delete(room);
+                        (to === 'waiting' ? waiting : parked).set(room, message);
+                        return true;
+                    }),
+                    answeredFilesOfSend: vi.fn(async (bot: string, room: string, sender: string, group: string) => [...(answered.get(`${bot}|${room}|${sender}|${group}`) ?? [])]),
                     dropParkedDms: vi.fn(async () => parked.clear()),
                 };
             };
@@ -2727,6 +2743,143 @@ describe('MatrixDmBridge', () => {
                 expect(names(deps.reply.mock.calls[1])).toEqual(['f2.png']);
                 // Nothing is parked for a later wait to answer again
                 expect(await (bridge as any).peekParked(BOT, ROOM)).toBeUndefined();
+            });
+
+            it('a file left out for the cap that is delivered again is not counted twice: the send is not answered before its last file has come', async () => {
+                await bridge.onEvent(invite());
+                for (let index = 1; index <= 12; index++) await bridge.onEvent(file(index, 13));
+                // File 11 was left out of the ten the Brick is given: it comes again (after a restart, which forgets that it was seen)
+                (bridge as any).forgetSighting('$g1-f11');
+                await bridge.onEvent(file(11, 13));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(13, 13));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toContain('[3 files sent with these were not included.]');
+            });
+
+            it('words that are the name of the send\'s last file are still the words', async () => {
+                await bridge.onEvent(invite());
+                // The words typed with the first file are "f2.png", which is also the name of the second file
+                await bridge.onEvent({ ...file(1, 2), content: { ...file(1, 2).content, body: 'f2.png', filename: 'f1.png' } });
+                await bridge.onEvent(file(2, 2));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('f2.png');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('an answered mark is for its own chat, person and Brick', async () => {
+                const record = { ...file(2, 2), sender: ALICE };
+                (bridge as any).markSendAnswered(BOT, ROOM, ALICE, 'g1', record);
+                expect(await (bridge as any).answeredFilesOf(BOT, ROOM, ALICE, 'g1')).toBeDefined();
+                expect(await (bridge as any).answeredFilesOf(BOT, '!another:matrix.test', ALICE, 'g1')).toBeUndefined();
+                expect(await (bridge as any).answeredFilesOf(BOT, ROOM, '@bob:matrix.test', 'g1')).toBeUndefined();
+                expect(await (bridge as any).answeredFilesOf('another-bot', ROOM, ALICE, 'g1')).toBeUndefined();
+            });
+
+            it('a parked send handed over part-way through its wait is answered when what is left of the wait has passed', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                // A send kept for a resting Brick, its last file 80 seconds old, parked again by a drain
+                const [old] = (bridge as any).readWaiting([JSON.stringify({ ...file(1, 3), origin_server_ts: Date.now() - 80_000, unsigned: { universe_ts_v: 2 } })]);
+                await (bridge as any).rememberWaiting(BOT, old, 0, undefined, 'parked');
+                await vi.advanceTimersByTimeAsync(5_000);
+                expect(deps.reply).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(7_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('a wait that ran out takes only the send that was due: a file that came since has its own wait', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                // The wait reads the send as it is now (file 1 only)...
+                const stale = await (bridge as any).peekParked(BOT, ROOM);
+                // ...and file 2 comes before it takes it
+                await vi.advanceTimersByTimeAsync(60_000);
+                await bridge.onEvent(file(2, 3));
+                await (bridge as any).answerParked(BOT, stale, true);
+                expect(deps.reply).not.toHaveBeenCalled();
+                const current = await (bridge as any).peekParked(BOT, ROOM);
+                expect(current.content['universe.earlier_files'].map((one: any) => one.filename)).toEqual(['f1.png']);
+                // Its own wait runs out (90 s after file 2): both files are answered
+                await vi.advanceTimersByTimeAsync(91_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            (shared ? it : it.skip)('the files already parked are never removed before the record that holds them is written: a store that fails the write leaves them where they are', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                const before = store.parked.get(ROOM);
+                expect(before).toBeDefined();
+                deps.waiting!.swapSendDm = vi.fn(async () => {
+                    throw new Error('store went away');
+                });
+                await bridge.onEvent(file(2, 3));
+                // The shared copy of file 1 is still there, untouched
+                expect(store.parked.get(ROOM)).toBe(before);
+            });
+
+            (shared ? it : it.skip)('a file another bot server parks at the same moment is joined, not overwritten', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                const real = deps.waiting!.swapSendDm!;
+                let raced = false;
+                deps.waiting!.swapSendDm = vi.fn(async (...args: Parameters<typeof real>) => {
+                    if (!raced) {
+                        raced = true;
+                        // Another server writes file 3 (joined with file 1) in between this one's read and write
+                        const parked = JSON.parse(store.parked.get(ROOM)!);
+                        parked.event_id = '$g1-f3';
+                        parked.origin_server_ts = sentAt + 3;
+                        parked.content.url = 'mxc://matrix.test/f3';
+                        parked.content.body = 'f3.png';
+                        parked.content.filename = 'f3.png';
+                        parked.content['universe.earlier_files'] = [{ msgtype: 'm.image', filename: 'f1.png', url: 'mxc://matrix.test/f1', eventId: '$g1-f1', ts: sentAt + 1 }];
+                        parked.content['universe.send_seen'] = ['$g1-f1', '$g1-f3'];
+                        store.parked.set(ROOM, JSON.stringify(parked));
+                    }
+                    return real(...args);
+                });
+                await bridge.onEvent(file(2, 3));
+                // This write was refused once; it read again and joined all three
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            (shared ? it : it.skip)('a store that has disconnected after the whole send was kept is not read as the send being answered already', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                const up = deps.waiting!.hasSharedStore;
+                client.downloadMedia.mockImplementation(async () => {
+                    // The shared store drops while the files are fetched
+                    deps.waiting!.hasSharedStore = () => false;
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                const paid = vi.fn(async () => undefined);
+                await expect(bridge.onEvent(file(2, 2), { paid, durable: true })).rejects.toThrow(PaidFenceError);
+                expect(paid).not.toHaveBeenCalled();
+                expect(deps.reply).not.toHaveBeenCalled();
+                // It is back: the last file is handed back and the send is answered once, with everything
+                deps.waiting!.hasSharedStore = up;
+                client.downloadMedia.mockImplementation(async () => ({ data: Buffer.from('hi'), contentType: 'image/png' }));
+                await bridge.onEvent(file(2, 2), { paid: vi.fn(async () => undefined), durable: true });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            (shared ? it : it.skip)('files parked in this process while the store was down are joined with the ones in the store when it is back', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                const up = deps.waiting!.hasSharedStore;
+                // The store is down when file 2 comes: it is kept in this process
+                deps.waiting!.hasSharedStore = () => false;
+                await bridge.onEvent(file(2, 3));
+                expect((bridge as any).localParked.size).toBe(1);
+                deps.waiting!.hasSharedStore = up;
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
             });
 
             it('a last file handed back after a refused paid step is not answered again when the wait has answered the whole send meanwhile', async () => {
