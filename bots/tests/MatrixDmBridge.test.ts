@@ -2692,6 +2692,43 @@ describe('MatrixDmBridge', () => {
                 expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
             });
 
+            it('two files with no usable address in one send both count, so the send is answered when its last file comes (not when the wait runs out)', async () => {
+                await bridge.onEvent(invite());
+                const bad = (index: number): MatrixEvent => ({ ...file(index, 3), content: { ...file(index, 3).content, url: `https://evil.test/f${index}.png` } });
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(bad(2));
+                // The same bad file delivered again does not count twice
+                await bridge.onEvent(bad(2));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(bad(3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?\n[2 files sent with these were not included.]');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png']);
+            });
+
+            it('a file that finds the send already answered by the wait, in the moment between its check and its take, is answered alone and does not park', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                const original = (bridge as any).previousOfSend.bind(bridge);
+                let ran = false;
+                vi.spyOn(bridge as any, 'previousOfSend').mockImplementation(async (...args: unknown[]) => {
+                    if (!ran) {
+                        ran = true;
+                        // The wait answers the parked send just before this file takes what is parked
+                        const parked = await (bridge as any).peekParked(BOT, ROOM);
+                        await (bridge as any).answerParked(BOT, parked);
+                    }
+                    return original(...args);
+                });
+                await bridge.onEvent(file(2, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png']);
+                expect(names(deps.reply.mock.calls[1])).toEqual(['f2.png']);
+                // Nothing is parked for a later wait to answer again
+                expect(await (bridge as any).peekParked(BOT, ROOM)).toBeUndefined();
+            });
+
             it('a last file handed back after a refused paid step is not answered again when the wait has answered the whole send meanwhile', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());

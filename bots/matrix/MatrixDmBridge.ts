@@ -309,6 +309,9 @@ const SEND_GROUP_KEY = 'universe.send_group';
 const EARLIER_FILES_KEY = 'universe.earlier_files';
 /** On a kept message: how many files of the same send were left out because there were more than the Brick is given, or had no usable address. */
 const EARLIER_DROPPED_KEY = 'universe.earlier_dropped';
+/** The event ids of the files left out for having no usable address: a file delivered again is told from another bad file of the same send. */
+const EARLIER_DROPPED_IDS_KEY = 'universe.earlier_dropped_ids';
+const DROPPED_IDS_MAX = 100;
 /** What the chat writes beside the send mark: how many files the send has (the ones that uploaded). With it, a Brick that is awake answers ONCE, when the last file has come. */
 const SEND_TOTAL_KEY = 'universe.send_total';
 const SEND_TOTAL_MAX = 100;
@@ -358,6 +361,11 @@ function earlierDroppedOf(content: Record<string, any> | undefined): number {
     const dropped = Number(content?.[EARLIER_DROPPED_KEY]);
     return Number.isInteger(dropped) && dropped > 0 ? Math.min(dropped, 10_000) : 0;
 }
+function earlierDroppedIdsOf(content: Record<string, any> | undefined): string[] {
+    const list = content?.[EARLIER_DROPPED_IDS_KEY];
+    if (!Array.isArray(list)) return [];
+    return list.filter((id): id is string => typeof id === 'string').slice(0, DROPPED_IDS_MAX).map((id) => id.slice(0, 200));
+}
 /** The mark the chat writes on each file of a send of several files: its name and the number of files. Undefined for a file sent alone, or by a chat that writes no number. */
 function sendMarkOf(content: Record<string, any> | undefined): { group: string; total: number } | undefined {
     const group = content?.[SEND_GROUP_KEY];
@@ -370,10 +378,11 @@ function filesHeld(content: Record<string, any> | undefined): number {
     return 1 + earlierFilesOf(content).length + earlierDroppedOf(content);
 }
 /** The files a kept record holds, oldest first: the ones sent before it, then its own. A live event holds only its own (what it says about earlier files is never read). */
-function filesOfRecord(record: MatrixEvent, trusted: boolean): { files: KeptFile[]; dropped: number } {
+function filesOfRecord(record: MatrixEvent, trusted: boolean): { files: KeptFile[]; dropped: number; droppedIds: string[] } {
     const content = record.content ?? {};
     const files = trusted ? earlierFilesOf(content) : [];
     let dropped = trusted ? earlierDroppedOf(content) : 0;
+    const droppedIds = trusted ? earlierDroppedIdsOf(content) : [];
     const url = content.url;
     if (typeof url === 'string' && url.startsWith('mxc://')) {
         files.push({
@@ -387,19 +396,20 @@ function filesOfRecord(record: MatrixEvent, trusted: boolean): { files: KeptFile
     } else if (!trusted) {
         // A file with no usable address is counted, so the Brick is told it was left out (a kept record has counted its own already)
         dropped += 1;
+        if (typeof record.event_id === 'string') droppedIds.push(record.event_id.slice(0, 200));
     }
-    return { files, dropped };
+    return { files, dropped, droppedIds };
 }
 /**
  * Two records of the same send (same name, same person) become ONE: every file of both once (by event id), in the order they were sent, the words from the one
  * that has them, whichever came first. Nothing of either is lost: a write never replaces a record of the same send, it joins it. `same` when the first holds
  * nothing the second does not (a file delivered again). Undefined when they are not of the same send.
  */
-type MergedSend = { files: KeptFile[]; words: string | undefined; dropped: number; newestIsEvent: boolean } | 'same';
+type MergedSend = { files: KeptFile[]; words: string | undefined; dropped: number; droppedIds: string[]; newestIsEvent: boolean } | 'same';
 function mergeSend(previous: MatrixEvent | undefined, event: MatrixEvent): MergedSend | undefined {
     const group = event.content?.[SEND_GROUP_KEY];
     if (typeof group !== 'string' || group === '' || !ordinaryFile(event.content)) return undefined;
-    let before = { files: [] as KeptFile[], dropped: 0 };
+    let before = { files: [] as KeptFile[], dropped: 0, droppedIds: [] as string[] };
     if (previous) {
         if (previous.sender !== event.sender || !ordinaryFile(previous.content) || previous.content?.[SEND_GROUP_KEY] !== group) return undefined;
         // A record read out of the store was written by this bridge: what it carries can be trusted
@@ -408,7 +418,10 @@ function mergeSend(previous: MatrixEvent | undefined, event: MatrixEvent): Merge
     const own = filesOfRecord(event, keptRecords.has(event));
     const known = new Set(before.files.map((file) => file.eventId).filter((id): id is string => id !== undefined));
     const added = own.files.filter((file) => file.eventId === undefined || !known.has(file.eventId));
-    if (previous && added.length === 0 && own.dropped <= before.dropped) return 'same';
+    // A file with no usable address counts once (by its event id: another bad file of the send is a new one, the same one delivered again is not). A kept record read back counts by its totals
+    const trustedOwn = keptRecords.has(event);
+    const newBad = trustedOwn ? own.dropped > before.dropped : own.droppedIds.some((id) => !before.droppedIds.includes(id)) || (own.dropped > 0 && own.droppedIds.length === 0);
+    if (previous && added.length === 0 && !newBad) return 'same';
     // In the order they were sent; files with no time keep the order they came in
     const all = [...before.files, ...added]
         .map((file, at) => ({ file, at }))
@@ -416,7 +429,8 @@ function mergeSend(previous: MatrixEvent | undefined, event: MatrixEvent): Merge
         .map((one) => one.file);
     // Counts of files left out add up, unless the two hold some of the same files (they were then counted once already)
     const overlap = own.files.some((file) => file.eventId !== undefined && known.has(file.eventId));
-    let dropped = overlap ? Math.max(before.dropped, own.dropped) : before.dropped + own.dropped;
+    let dropped = trustedOwn ? (overlap ? Math.max(before.dropped, own.dropped) : before.dropped + own.dropped) : before.dropped + (newBad ? own.dropped : 0);
+    const droppedIds = [...new Set([...before.droppedIds, ...own.droppedIds])].slice(0, DROPPED_IDS_MAX);
     // More than the Brick is given: the first nine and the last stay, the rest are only counted
     let files = all;
     if (all.length > EARLIER_FILES_MAX + 1) {
@@ -428,6 +442,7 @@ function mergeSend(previous: MatrixEvent | undefined, event: MatrixEvent): Merge
         files,
         words: captionOf(event.content) ?? (previous ? captionOf(previous.content) : undefined),
         dropped,
+        droppedIds,
         newestIsEvent: newest !== undefined && newest.eventId === event.event_id,
     };
 }
@@ -2962,6 +2977,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             else delete baseKept[EARLIER_FILES_KEY];
             if (send.dropped > 0) baseKept[EARLIER_DROPPED_KEY] = send.dropped;
             else delete baseKept[EARLIER_DROPPED_KEY];
+            if (send.droppedIds.length > 0) baseKept[EARLIER_DROPPED_IDS_KEY] = send.droppedIds;
+            else delete baseKept[EARLIER_DROPPED_IDS_KEY];
             if (mark) baseKept[SEND_TOTAL_KEY] = mark.total;
         }
         // A line from the system after an App was connected (game #2001) must still be told apart from the person's own words
@@ -3098,6 +3115,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         const prepared = await this.prepareRecord(botId, event, 0, undefined, 'parked');
         if (!prepared) return 'gone';
+        // The wait may have answered the send between the check above and the take of what was parked (it marks the send in the same step as its take): this file found nothing and is alone, so it is not held again
+        if (prepared.received <= 1) {
+            const lateNow = await this.answeredFilesOf(mark.group);
+            if (lateNow) return lateNow.has(event.event_id) ? 'gone' : { event, held: false };
+        }
         if (prepared.received >= mark.total) {
             // Complete: it is answered now, as the event of the last file (its own time), with every file of the send
             const complete = prepared.record;
