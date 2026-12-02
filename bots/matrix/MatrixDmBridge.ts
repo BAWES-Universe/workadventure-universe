@@ -3222,7 +3222,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const found: MatrixEvent[] = [];
         const places = where === 'waiting' ? this.localWaiting : this.localParked;
         const rooms = places.get(botId);
-        const local = rooms?.get(roomId)?.message;
+        const localEntry = rooms?.get(roomId);
+        const local = localEntry?.message;
         if (local) {
             try {
                 const record = JSON.parse(local) as MatrixEvent;
@@ -3248,11 +3249,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The store that holds the record does not answer (it disconnected): that is not the same as the record being gone
             storeFailed = true;
         }
-        if (found.length === 0) {
-            // A caller that must tell "taken by another" from "the store did not answer" gets the failure
-            if (strict && storeFailed) throw new PaidFenceError('The shared store did not confirm the send was taken');
-            return undefined;
+        if (strict && storeFailed) {
+            // A caller that must tell "taken by another" from "the store did not answer" gets the failure: also when a copy kept in this process was found (the send is in the store too, and it is
+            // not taken until the store says so). What was taken from this process is put back, so nothing is lost and the send is met again.
+            if (found.length > 0 && localEntry) {
+                const back = places.get(botId) ?? new Map<string, { message: string; at: number }>();
+                back.set(roomId, localEntry);
+                places.set(botId, back);
+            }
+            throw new PaidFenceError('The shared store did not confirm the send was taken');
         }
+        if (found.length === 0) return undefined;
         const taken = found.length === 1 ? found[0] : this.foldCopies(found)!;
         // Marked at the take: a file of this send that comes at once finds the mark
         if (markAnswered) this.markSendAnswered(botId, roomId, sender, group, taken);

@@ -2868,6 +2868,24 @@ describe('MatrixDmBridge', () => {
                 expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
             });
 
+            (shared ? it : it.skip)('a copy of the send kept in this process does not stand in for the store: a store that cannot say fails the take, and the copy stays', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                const raw = store.parked.get(ROOM)!;
+                // A copy kept in this process too (it was parked here while the store was away)
+                (bridge as any).localParked.set(BOT, new Map([[ROOM, { message: raw, at: Date.now() }]]));
+                deps.waiting!.takeSendDm = vi.fn(async () => {
+                    throw new Error('store went away');
+                });
+                await expect((bridge as any).takeSend(BOT, ROOM, 'g1', ALICE, 'parked', false, true)).rejects.toThrow(PaidFenceError);
+                // Nothing was lost: both copies are where they were
+                expect((bridge as any).localParked.get(BOT)?.get(ROOM)?.message).toBe(raw);
+                expect(store.parked.get(ROOM)).toBe(raw);
+                // A take that need not be sure (the wait, the next message) still works from the copy in this process
+                const taken = await (bridge as any).takeSend(BOT, ROOM, 'g1', ALICE, 'parked');
+                expect(taken?.event_id).toBe('$g1-f1');
+            });
+
             (shared ? it : it.skip)('a wait that ran out answers the files kept in this process together with older ones left in the store: one answer, nothing left behind', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());
