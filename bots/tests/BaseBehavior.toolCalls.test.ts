@@ -229,5 +229,18 @@ describe('per-bot steps line in the shared response path', () => {
             expect(stepsSent(restarted)).toHaveLength(2);
             vi.restoreAllMocks();
         });
+
+        it("tells the store at every answer, so a switch another server cleared and turned off again is stored again", async () => {
+            const store = sharedStore();
+            BaseBehavior.setToolCallsSettingStore(store);
+            const bot = new TestBehavior();
+            bot.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: false } });
+            await bot.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(true));
+            // Another bot server saw it on and cleared the store; then the owner turned it off again
+            store.offBots.delete('brick');
+            await bot.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(true));
+        });
     });
 });

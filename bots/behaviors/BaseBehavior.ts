@@ -129,7 +129,7 @@ export abstract class BaseBehavior {
     protected aiService: AIService | null = null;
     protected adminApiService: AdminApiService | null = null;
     /** The last "Show app use" value Orbit gave for each bot, for a reply whose read of it fails (game #2173). */
-    private toolCallsSettings = new Map<string, { show: boolean; stored: boolean }>();
+    private toolCallsSettings = new Map<string, boolean>();
     /** Where an explicit off is kept across a restart of this server (game #2173), shared by every bot: set once at start. */
     private static toolCallsStore: ToolCallsSettingStore | undefined;
 
@@ -1682,7 +1682,7 @@ export abstract class BaseBehavior {
             why = error instanceof Error ? error.message : String(error);
         }
         // A server that was just restarted has no value in memory: an explicit off it was told before is in the shared store
-        let known = this.lastToolCallsSettings().get(botId)?.show;
+        let known = this.lastToolCallsSettings().get(botId);
         let from = 'the last known value';
         if (known === undefined && (await BaseBehavior.toolCallsStore?.wasOff(botId)) === true) {
             known = false;
@@ -1702,28 +1702,20 @@ export abstract class BaseBehavior {
     }
 
     /** The values kept so far. A behavior made without its field initializers (a test double, a prototype) gets its list on first use. */
-    private lastToolCallsSettings(): Map<string, { show: boolean; stored: boolean }> {
+    private lastToolCallsSettings(): Map<string, boolean> {
         return (this.toolCallsSettings ??= new Map());
     }
 
     /** A value Orbit gave for the bot's "Show app use": what stands in for it when a later read fails (game #2173). */
     protected rememberToolCallsSetting(botId: string, show: boolean): void {
         const settings = this.lastToolCallsSettings();
-        const before = settings.get(botId);
         // Most recent last, so the oldest goes first when the list is full
         settings.delete(botId);
-        settings.set(botId, { show, stored: before?.show === show && before.stored });
+        settings.set(botId, show);
         if (settings.size > MAX_TOOL_CALLS_SETTINGS) settings.delete(settings.keys().next().value!);
-        // Kept in the shared store once per value (and again at the next answer if it could not be reached), never held up for
-        const store = BaseBehavior.toolCallsStore;
-        if (!store || settings.get(botId)?.stored) return;
-        void store.remember(botId, show).then(
-            (kept) => {
-                const now = settings.get(botId);
-                if (kept && now?.show === show) now.stored = true;
-            },
-            () => undefined
-        );
+        // Told to the shared store at every answer, never held up for. Not once per value: another bot server may have changed the store since
+        // (it saw the switch turned on and cleared it), and this one's answer is the newer word on it
+        void BaseBehavior.toolCallsStore?.remember(botId, show).catch(() => undefined);
     }
 
     /**
