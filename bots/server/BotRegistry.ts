@@ -577,8 +577,8 @@ export class BotRegistry {
             "local v = redis.call('HGET', KEYS[1], ARGV[1]) if not v then return false end " +
                 "local ok, rec = pcall(cjson.decode, v) if not ok or type(rec) ~= 'table' or type(rec.content) ~= 'table' then return false end " +
                 "if rec.content['universe.send_group'] ~= ARGV[2] or rec.sender ~= ARGV[3] then return false end " +
-                // A take for a wait that has run out only takes the record that was due: one a newer file has since replaced (with its own wait) stays
-                "if ARGV[6] ~= '' and (type(rec.unsigned) ~= 'table' or rec.unsigned['universe_parked_at'] ~= tonumber(ARGV[6])) then return false end " +
+                // A take for a wait that has run out takes the record that was due and anything older of the send: one a newer file has since replaced (with its own wait) stays
+                "if ARGV[6] ~= '' and (type(rec.unsigned) ~= 'table' or rec.unsigned['universe_parked_at'] > tonumber(ARGV[6])) then return false end " +
                 "redis.call('HDEL', KEYS[1], ARGV[1]) " +
                 "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end " +
                 // The send is marked as answered in the same step as the take, with the files that were answered (the last file, handed back later, is among them and is not answered again)

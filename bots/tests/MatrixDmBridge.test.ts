@@ -2248,7 +2248,7 @@ describe('MatrixDmBridge', () => {
                     if (!value) return null;
                     const record = JSON.parse(value);
                     if (record.sender !== sender || record.content?.['universe.send_group'] !== group) return null;
-                    if (dueAt !== undefined && record.unsigned?.universe_parked_at !== dueAt) return null;
+                    if (dueAt !== undefined && record.unsigned?.universe_parked_at > dueAt) return null;
                     from.delete(room);
                     return value;
                 };
@@ -2866,6 +2866,31 @@ describe('MatrixDmBridge', () => {
                 await bridge.onEvent(file(2, 2), { paid: vi.fn(async () => undefined), durable: true });
                 expect(deps.reply).toHaveBeenCalledTimes(1);
                 expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            (shared ? it : it.skip)('a wait that ran out answers the files kept in this process together with older ones left in the store: one answer, nothing left behind', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await vi.advanceTimersByTimeAsync(10_000);
+                const up = deps.waiting!.hasSharedStore;
+                // The store is down when file 2 comes: it is kept in this process, later than file 1's copy in the store
+                deps.waiting!.hasSharedStore = () => false;
+                await bridge.onEvent(file(2, 3));
+                deps.waiting!.hasSharedStore = up;
+                await vi.advanceTimersByTimeAsync(100_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+                expect(store.parked.size).toBe(0);
+                expect((bridge as any).localParked.size).toBe(0);
+            });
+
+            it('the typing shown while files were parked is switched off when the send is answered', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                client.setTyping.mockClear();
+                await bridge.onEvent(file(2, 2));
+                expect(client.setTyping).toHaveBeenCalledWith(BOT_USER, ROOM, false);
             });
 
             (shared ? it : it.skip)('files parked in this process while the store was down are joined with the ones in the store when it is back', async () => {

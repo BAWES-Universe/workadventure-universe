@@ -85,7 +85,7 @@ function fakeRedis(arrive: () => Promise<void>) {
                 if (!value) return false;
                 const record = JSON.parse(value);
                 if (record.content?.['universe.send_group'] !== group || record.sender !== sender) return false;
-                if (dueAt !== '' && record.unsigned?.universe_parked_at !== Number(dueAt)) return false;
+                if (dueAt !== '' && record.unsigned?.universe_parked_at > Number(dueAt)) return false;
                 hash(hashKey).delete(room);
                 if (hash(hashKey).size === 0) set(setKey).delete(bot);
                 if (mark === '1') {
@@ -381,13 +381,16 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
             expect(await registry.answeredFilesOfSend('b2', '!r', '@a:x', 'g1')).toEqual([]);
         });
 
-        it('a take for a wait that ran out takes only the record that was due, not one a later file has replaced', async () => {
+        it('a take for a wait that ran out takes the record that was due and older ones, not one a later file has replaced', async () => {
             const registry = registryWith(fakeRedis(async () => undefined));
             const parkedAt = (at: number) => JSON.stringify({ event_id: '$x', sender: '@a:x', content: { 'universe.send_group': 'g1' }, unsigned: { universe_parked_at: at } });
             await registry.parkSendDm('b1', '!r', parkedAt(2000));
             expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true, 1000)).toBeNull();
             expect(await registry.peekParkedDm('b1', '!r')).toBe(parkedAt(2000));
             expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true, 2000)).toBe(parkedAt(2000));
+            // An older copy of the same send is taken with the due one
+            await registry.parkSendDm('b1', '!r', parkedAt(1500));
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked', true, 2000)).toBe(parkedAt(1500));
         });
 
         it('swaps a send in place of the records it was made from in one step, and refuses when one changed meanwhile', async () => {

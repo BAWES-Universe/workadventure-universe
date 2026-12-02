@@ -2317,8 +2317,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const mark = sendMarkOf(content);
             if (mark) {
                 const joined = await this.joinSend(botId, event, mark);
-                if (joined === 'gone') return;
                 if (joined === 'parked') return;
+                // The send is not waiting any more (answered now, or answered already): the "typing" the first files showed is switched off, so a quick answer does not leave it showing
+                this.stopParkedTyping(botId, event.room_id);
+                if (joined === 'gone') return;
                 event = joined.event;
                 content = event.content ?? {};
                 completedHeld = joined.held;
@@ -3213,7 +3215,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * Takes the message kept in a room out of its place, in one step, when it is of this send and from this person. The copies in this process and in the store are joined (none is
-     * lost for being older). `dueAt` (a wait that ran out): only a record that was parked at that time is taken, not one a later file has replaced. `strict`: the record is in the shared
+     * lost for being older). `dueAt` (a wait that ran out): the record that was due and anything older of the send is taken, not one a later file has replaced. `strict`: the record is in the shared
      * store, so a store that cannot say is a failure (`PaidFenceError`), not "taken by another".
      */
     private async takeSend(botId: string, roomId: string, group: string, sender: string, where: 'waiting' | 'parked', markAnswered = false, strict = false, dueAt?: number): Promise<MatrixEvent | undefined> {
@@ -3224,7 +3226,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (local) {
             try {
                 const record = JSON.parse(local) as MatrixEvent;
-                if (record.sender === sender && record.content?.[SEND_GROUP_KEY] === group && (dueAt === undefined || Number(record.unsigned?.universe_parked_at) === dueAt)) {
+                if (record.sender === sender && record.content?.[SEND_GROUP_KEY] === group && (dueAt === undefined || !(Number(record.unsigned?.universe_parked_at) > dueAt))) {
                     rooms!.delete(roomId);
                     if (rooms!.size === 0) places.delete(botId);
                     found.push(record);
@@ -3297,6 +3299,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** The wait of a parked send: `delayMs` from now (the full wait for a fresh file, what is left of it for a send that was handed over already part-way through it). */
+    /** The "typing" shown while a send is parked is switched off when the send stops waiting (the answer shows its own while it is made). */
+    private stopParkedTyping(botId: string, roomId: string): void {
+        void this.client.setTyping(this.botUserId(botId), roomId, false).catch(() => undefined);
+    }
+
     private armParkTimer(botId: string, roomId: string, delayMs = PARK_WAIT_MS): void {
         if (this.stopping) return;
         const key = `${botId}|${roomId}`;
@@ -3381,11 +3388,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const group = parked.content?.[SEND_GROUP_KEY];
             if (typeof group !== 'string') return;
             // From the take, a file of this send that comes later is not held (the files that came are answered now)
-            // A wait that ran out takes only the record that was due: a file that came since replaced it with a newer one, which has its own wait
+            // A wait that ran out takes the record that was due, and older copies of the send (another place kept them while the store was down), not a newer one a file that came since wrote: that has its own wait
             const dueAt = dueOnly && Number.isFinite(Number(parked.unsigned?.universe_parked_at)) ? Number(parked.unsigned?.universe_parked_at) : undefined;
             const taken = await this.takeSend(botId, parked.room_id, group, parked.sender, 'parked', true, false, dueAt);
             if (!taken) return;
             const [event] = this.readWaiting([JSON.stringify(taken)]);
+            this.stopParkedTyping(botId, parked.room_id);
             if (event) await this.handleMessage(event, true);
         })()
             .catch((error) => console.warn(`[MatrixDmBridge] Could not answer a parked send for bot ${botId}:`, error?.message ?? error))
