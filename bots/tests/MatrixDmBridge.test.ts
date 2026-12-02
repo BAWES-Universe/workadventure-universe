@@ -2885,6 +2885,26 @@ describe('MatrixDmBridge', () => {
                 expect((bridge as any).localParked.size).toBe(0);
             });
 
+            (shared ? it : it.skip)('the check for sends that waited long enough treats files kept in two places as one send: it is due when its newest file is', async () => {
+                vi.useFakeTimers({ toFake: ['Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                vi.setSystemTime(Date.now() + 10_000);
+                const up = deps.waiting!.hasSharedStore;
+                deps.waiting!.hasSharedStore = () => false;
+                await bridge.onEvent(file(2, 3));
+                deps.waiting!.hasSharedStore = up;
+                // File 1's wait has run out, file 2's has not: nothing is answered yet (not file 1 alone)
+                vi.setSystemTime(Date.now() + 85_000);
+                await (bridge as any).answerDueParkedSends();
+                expect(deps.reply).not.toHaveBeenCalled();
+                // Then both are answered together, once
+                vi.setSystemTime(Date.now() + 10_000);
+                await (bridge as any).answerDueParkedSends();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
             it('the typing shown while files were parked is switched off when the send is answered', async () => {
                 await bridge.onEvent(invite());
                 await bridge.onEvent(file(1, 2));

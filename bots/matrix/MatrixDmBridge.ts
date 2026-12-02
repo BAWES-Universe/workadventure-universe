@@ -3438,7 +3438,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     }
                 }
             }
+            // Copies of ONE send kept in two places (this process while the store was down, and the store) are one send: it is due when its NEWEST copy is, and is answered whole
+            const newest = new Map<string, MatrixEvent>();
             for (const record of records) {
+                const key = `${record.room_id}|${record.sender}|${String(record.content?.[SEND_GROUP_KEY])}`;
+                const kept = newest.get(key);
+                if (!kept || (Number(record.unsigned?.universe_parked_at) || 0) >= (Number(kept.unsigned?.universe_parked_at) || 0)) newest.set(key, record);
+            }
+            for (const record of newest.values()) {
                 if (this.parkedDueIn(record) <= 0) await this.answerParked(botId, record, true);
             }
         }
