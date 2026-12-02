@@ -38,6 +38,7 @@ function fakeRedis(arrive: () => Promise<void>) {
             };
             return chain;
         },
+        hGet: async (k: string, f: string) => hash(k).get(f) ?? null,
         hKeys: async (k: string) => [...hash(k).keys()],
         hLen: async (k: string) => hash(k).size,
         exists: async (k: string) => (hash(k).size ? 1 : 0),
@@ -71,6 +72,15 @@ function registryWith(redis: unknown): BotRegistry {
 }
 
 describe('BotRegistry waiting messages', () => {
+    it('shows what is kept in a room without taking it', async () => {
+        const registry = registryWith(fakeRedis(async () => undefined));
+        await registry.rememberWaitingDm('b1', '!room1', 'kept');
+        expect(await registry.peekWaitingDm('b1', '!room1')).toBe('kept');
+        expect(await registry.peekWaitingDm('b1', '!room2')).toBeNull();
+        expect(await registry.takeWaitingDms('b1')).toEqual(['kept']);
+    });
+
+
     it('keeps a bot listed when a message for it arrives while its last one is taken', async () => {
         let registry: BotRegistry;
         const redis = fakeRedis(() => registry.rememberWaitingDm('b1', '!room2', 'newer'));

@@ -69,6 +69,29 @@ class DraftMessageService {
         });
     }
 
+    /**
+     * Deletes the saved draft only while it still says `message`, comparing and deleting in ONE transaction: a draft saved
+     * meanwhile by another box (words typed after a send) is never taken with it.
+     */
+    public deleteDraftIfMessage(id: string, message: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            if (!this.db) {
+                resolve();
+                return;
+            }
+            const transaction = this.db.transaction("drafts", "readwrite");
+            const store = transaction.objectStore("drafts");
+            const request = store.get(id);
+            request.onsuccess = (event) => {
+                const draft = (event.target as IDBRequest).result as DraftMessage | undefined;
+                if (draft && draft.message === message) store.delete(id);
+            };
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = (event) => reject(asError(event));
+            transaction.onabort = (event) => reject(asError(event));
+        });
+    }
+
     public deleteDraft(id: string) {
         if (!this.db) return;
 

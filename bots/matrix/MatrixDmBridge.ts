@@ -251,6 +251,8 @@ export interface MatrixDmBridgeDeps {
     waiting?: {
         hasSharedStore(): boolean;
         rememberWaitingDm(botId: string, roomId: string, message: string): Promise<void>;
+        /** What is kept for the bot in this room right now (not taken), or null. Without it a later file cannot inherit words kept before it. */
+        peekWaitingDm?(botId: string, roomId: string): Promise<string | null>;
         waitingDmBots(): Promise<string[]>;
         hasWaitingDms(botId: string): Promise<boolean>;
         takeWaitingDms(botId: string): Promise<string[]>;
@@ -285,6 +287,14 @@ const ROOM_LOOKUP_POLL_MS = 250;
 /** How often bots with waiting messages (only those) are checked for being back. */
 const WAITING_CHECK_MS = 5 * 60 * 1000;
 const WAITING_BODY_MAX = 4000;
+/** The words a file was sent with (Matrix v1.10: body is the caption while `filename` names the file), or undefined when it has none. */
+function captionOf(content: Record<string, any> | undefined): string | undefined {
+    if (!content || typeof content.filename !== 'string' || typeof content.body !== 'string') return undefined;
+    const words = content.body.trim();
+    return words !== '' && content.body !== content.filename ? content.body : undefined;
+}
+/** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
+const SEND_GROUP_KEY = 'universe.send_group';
 /** A waiting message the bot fails to answer goes back in line this many times before the person is asked to resend it. */
 const WAITING_MAX_ATTEMPTS = 3;
 /** A message whose chat could not be looked up (the store was down) is tried again after this long, then twice as long, up to the cap. */
@@ -2644,12 +2654,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
+        if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = String(content[SEND_GROUP_KEY]).slice(0, 100);
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is
         if (typeof content.info?.duration === 'number') info.duration = content.info.duration;
         if (Object.keys(info).length > 0) kept.info = info;
         for (const key of ['org.matrix.msc3245.voice', 'm.voice'] as const) if (content[key] !== undefined) kept[key] = {};
+        // Only the latest message of a chat is kept, so a bare file that follows the file carrying the words (several files sent
+        // together, game #2166) would drop the question: it takes the words over as its own caption.
+        const carried = await this.wordsOfEarlierFile(botId, event);
+        // A purge that began during the lookup keeps nothing (nothing is awaited between here and the write below)
+        if (this.purgedBots.has(botId)) return;
+        if (carried !== undefined) {
+            kept.body = carried.slice(0, WAITING_BODY_MAX);
+            kept.filename = String(content.filename ?? content.body ?? 'file');
+        }
         // A line from the system after an App was connected (game #2001) must still be told apart from the person's own words
         const connected = this.connectedNotes.get(event);
         const message = JSON.stringify({
@@ -2687,6 +2707,39 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const rooms = this.localWaiting.get(botId) ?? new Map<string, { message: string; at: number }>();
         rooms.set(event.room_id, { message, at: Date.now() });
         this.localWaiting.set(botId, rooms);
+    }
+
+    /**
+     * The words (the caption) of the file this one was sent with, when this is a file without words and the one kept for the
+     * chat is a file with words from the same person a moment before. Undefined otherwise.
+     */
+    private async wordsOfEarlierFile(botId: string, event: MatrixEvent): Promise<string | undefined> {
+        // An ordinary file (a recorded voice note never takes words over or lends them)
+        const ordinaryFile = (content: Record<string, any> | undefined): boolean =>
+            !!content &&
+            ['m.image', 'm.file', 'm.video', 'm.audio'].includes(content.msgtype) &&
+            typeof content.url === 'string' &&
+            content['org.matrix.msc3245.voice'] === undefined &&
+            content['m.voice'] === undefined;
+        if (!ordinaryFile(event.content) || captionOf(event.content) !== undefined) return undefined;
+        // Only a file marked as one of several sent together takes words: a file sent on its own is its own message
+        const group = event.content?.[SEND_GROUP_KEY];
+        if (typeof group !== 'string' || group === '') return undefined;
+        let previous: MatrixEvent | undefined;
+        try {
+            const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekWaitingDm
+                ? await this.deps.waiting.peekWaitingDm(botId, event.room_id)
+                : null;
+            const local = this.localWaiting.get(botId)?.get(event.room_id)?.message;
+            const shared = kept ? (JSON.parse(kept) as MatrixEvent) : undefined;
+            const here = local ? (JSON.parse(local) as MatrixEvent) : undefined;
+            // The newer of the two is what the chat holds (the local copy wins a tie: it was written last, as the drain does)
+            previous = !here || (shared && (shared.origin_server_ts ?? 0) > (here.origin_server_ts ?? 0)) ? shared : here;
+        } catch {
+            return undefined;
+        }
+        if (!previous || previous.event_id === event.event_id || previous.sender !== event.sender) return undefined;
+        return ordinaryFile(previous.content) && previous.content?.[SEND_GROUP_KEY] === group ? captionOf(previous.content) : undefined;
     }
 
     private dropLocalWaiting(botId: string, roomId: string): void {
