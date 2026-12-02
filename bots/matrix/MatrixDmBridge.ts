@@ -295,6 +295,51 @@ function captionOf(content: Record<string, any> | undefined): string | undefined
 }
 /** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
 const SEND_GROUP_KEY = 'universe.send_group';
+/** On a kept message (never on a live event): the files sent before it in the same send, oldest first, so a resting Brick gets every file of one send, not only the last (game #2166). */
+const EARLIER_FILES_KEY = 'universe.earlier_files';
+/** On a kept message: how many files of the same send were left out because there were more than the Brick is given. */
+const EARLIER_DROPPED_KEY = 'universe.earlier_dropped';
+/** A resting Brick is given at most this many earlier files with the last one (10 files in all). */
+const EARLIER_FILES_MAX = 9;
+/** A file of one send as it is kept for a resting Brick: only what is needed to fetch it again. */
+interface KeptFile {
+    msgtype: 'm.image' | 'm.file' | 'm.video' | 'm.audio';
+    filename: string;
+    url: string;
+    info?: { mimetype: string };
+}
+/** An ordinary file (a recorded voice note never takes words over, lends them or travels with other files). */
+function ordinaryFile(content: Record<string, any> | undefined): boolean {
+    return (
+        !!content &&
+        ['m.image', 'm.file', 'm.video', 'm.audio'].includes(content.msgtype) &&
+        typeof content.url === 'string' &&
+        content['org.matrix.msc3245.voice'] === undefined &&
+        content['m.voice'] === undefined
+    );
+}
+/** The earlier files a kept message carries, checked one by one: anything that is not an ordinary file with an address is left out. */
+function earlierFilesOf(content: Record<string, any> | undefined): KeptFile[] {
+    const list = content?.[EARLIER_FILES_KEY];
+    if (!Array.isArray(list)) return [];
+    const files: KeptFile[] = [];
+    for (const one of list.slice(0, EARLIER_FILES_MAX)) {
+        if (!one || !ordinaryFile(one) || !String(one.url).startsWith('mxc://')) continue;
+        files.push({
+            msgtype: one.msgtype,
+            filename: String(one.filename ?? one.body ?? 'file').slice(0, 255),
+            url: String(one.url),
+            ...(typeof one.info?.mimetype === 'string' ? { info: { mimetype: one.info.mimetype } } : {}),
+        });
+    }
+    return files;
+}
+function earlierDroppedOf(content: Record<string, any> | undefined): number {
+    const dropped = Number(content?.[EARLIER_DROPPED_KEY]);
+    return Number.isInteger(dropped) && dropped > 0 ? Math.min(dropped, 10_000) : 0;
+}
+/** Kept messages as they were read back from the store: only these may carry earlier files (a live event never does, whatever it says). */
+const keptRecords = new WeakSet<object>();
 /** A waiting message the bot fails to answer goes back in line this many times before the person is asked to resend it. */
 const WAITING_MAX_ATTEMPTS = 3;
 /** A message whose chat could not be looked up (the store was down) is tried again after this long, then twice as long, up to the cap. */
@@ -2062,8 +2107,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
 
         const read = await this.readMessage(botUserId, content);
-        const { attachments, failed } = read;
+        // The files sent before this one in the same send reach a resting Brick with it, in the order they were sent (game #2166). Only a message read back from
+        // what this bridge kept may carry them: a live event never does, whatever it says
+        const earlierRead: Awaited<ReturnType<typeof this.readMessage>>[] = [];
+        if (keptRecords.has(event)) {
+            for (const file of earlierFilesOf(content)) {
+                earlierRead.push(await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }));
+            }
+        }
+        const attachments = [...earlierRead.flatMap((one) => one.attachments), ...read.attachments];
+        const failed = read.failed || earlierRead.some((one) => one.failed);
         let text = read.text;
+        const notKept = keptRecords.has(event) ? earlierDroppedOf(content) : 0;
+        if (notKept > 0) text = `${text}${text ? '\n' : ''}[${notKept} more file${notKept === 1 ? '' : 's'} sent with these ${notKept === 1 ? 'was' : 'were'} not kept while you rested.]`;
         if (holdsAKey(text) || holdsAKey(String(content.body ?? ''))) {
             await refuseKey();
             return;
@@ -2078,6 +2134,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return;
             }
             if (heard) text = text ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
+        }
+        // Several files sent together: a file that could not be fetched this time is a failed answer, tried again, never an answer that leaves it out
+        if (failed && earlierRead.length > 0) {
+            await couldNotAnswer(config);
+            return;
         }
         if (!text && attachments.length === 0) {
             // A file with no caption that couldn't be fetched is a failed answer, not an empty message.
@@ -2661,15 +2722,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (typeof content.info?.duration === 'number') info.duration = content.info.duration;
         if (Object.keys(info).length > 0) kept.info = info;
         for (const key of ['org.matrix.msc3245.voice', 'm.voice'] as const) if (content[key] !== undefined) kept[key] = {};
-        // Only the latest message of a chat is kept, so a bare file that follows the file carrying the words (several files sent
-        // together, game #2166) would drop the question: it takes the words over as its own caption.
-        const carried = await this.wordsOfEarlierFile(botId, event);
+        // Only the latest message of a chat is kept (one per chat), so a bare file that follows the file carrying the words (several files sent
+        // together, game #2166) takes the words over as its own caption and carries the files sent before it, so none is lost.
+        const sendSoFar = await this.sendSoFar(botId, event);
         // A purge that began during the lookup keeps nothing (nothing is awaited between here and the write below)
         if (this.purgedBots.has(botId)) return;
-        if (carried !== undefined) {
-            kept.body = carried.slice(0, WAITING_BODY_MAX);
+        let earlier: KeptFile[] = [];
+        let dropped = 0;
+        if (sendSoFar) {
+            kept.body = sendSoFar.words.slice(0, WAITING_BODY_MAX);
             kept.filename = String(content.filename ?? content.body ?? 'file');
+            earlier = sendSoFar.earlier;
+            dropped = sendSoFar.dropped;
+        } else if (keptRecords.has(event)) {
+            // A message read back from the store that goes back in line (a failed answer, a shutdown) keeps what it carried
+            earlier = earlierFilesOf(content);
+            dropped = earlierDroppedOf(content);
         }
+        if (earlier.length > 0) kept[EARLIER_FILES_KEY] = earlier;
+        if (dropped > 0) kept[EARLIER_DROPPED_KEY] = dropped;
         // A line from the system after an App was connected (game #2001) must still be told apart from the person's own words
         const connected = this.connectedNotes.get(event);
         const message = JSON.stringify({
@@ -2710,17 +2781,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
-     * The words (the caption) of the file this one was sent with, when this is a file without words and the one kept for the
-     * chat is a file with words from the same person a moment before. Undefined otherwise.
+     * What the chat already holds of the send this file belongs to: the words of the first file (the caption) and the files before this one,
+     * when this is a file without words of a send of several files and the one kept for the chat is a file of the SAME send, from the same
+     * person, that carries the words. Undefined otherwise (a file on its own, a voice note, another send).
      */
-    private async wordsOfEarlierFile(botId: string, event: MatrixEvent): Promise<string | undefined> {
-        // An ordinary file (a recorded voice note never takes words over or lends them)
-        const ordinaryFile = (content: Record<string, any> | undefined): boolean =>
-            !!content &&
-            ['m.image', 'm.file', 'm.video', 'm.audio'].includes(content.msgtype) &&
-            typeof content.url === 'string' &&
-            content['org.matrix.msc3245.voice'] === undefined &&
-            content['m.voice'] === undefined;
+    private async sendSoFar(botId: string, event: MatrixEvent): Promise<{ words: string; earlier: KeptFile[]; dropped: number } | undefined> {
         if (!ordinaryFile(event.content) || captionOf(event.content) !== undefined) return undefined;
         // Only a file marked as one of several sent together takes words: a file sent on its own is its own message
         const group = event.content?.[SEND_GROUP_KEY];
@@ -2738,8 +2803,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } catch {
             return undefined;
         }
-        if (!previous || previous.event_id === event.event_id || previous.sender !== event.sender) return undefined;
-        return ordinaryFile(previous.content) && previous.content?.[SEND_GROUP_KEY] === group ? captionOf(previous.content) : undefined;
+        if (!previous || previous.sender !== event.sender) return undefined;
+        if (!ordinaryFile(previous.content) || previous.content?.[SEND_GROUP_KEY] !== group) return undefined;
+        const words = captionOf(previous.content);
+        if (words === undefined) return undefined;
+        const before = earlierFilesOf(previous.content);
+        const droppedBefore = earlierDroppedOf(previous.content);
+        // The same file again (a redelivery): what was kept stays as it is, and the file is not listed twice
+        if (previous.event_id === event.event_id) return { words, earlier: before, dropped: droppedBefore };
+        const previousFile: KeptFile = {
+            msgtype: previous.content!.msgtype,
+            filename: String(previous.content!.filename ?? previous.content!.body ?? 'file').slice(0, 255),
+            url: previous.content!.url,
+            ...(typeof previous.content!.info?.mimetype === 'string' ? { info: { mimetype: previous.content!.info.mimetype } } : {}),
+        };
+        const all = [...before, previousFile];
+        // More than the Brick is given: the first files stay, the rest are only counted (and the Brick is told how many)
+        return { words, earlier: all.slice(0, EARLIER_FILES_MAX), dropped: droppedBefore + Math.max(0, all.length - EARLIER_FILES_MAX) };
     }
 
     private dropLocalWaiting(botId: string, roomId: string): void {
@@ -2818,6 +2898,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (Date.now() - (event.origin_server_ts ?? 0) >= WAITING_MAX_AGE_MS) continue;
             // A record kept before the version mark existed may carry an arrival time as its time: it is answered, but never as the moment of a consent
             if (event.unsigned?.universe_ts_v !== WAITING_TS_VERSION) event.unsigned = { ...event.unsigned, universe_no_ts: true };
+            // Read back from what this bridge kept: its earlier files can be trusted (a live event's cannot)
+            keptRecords.add(event);
             // Written by this bridge when it kept the message; never read from a live event
             const connected = connectedAppOf(event.unsigned?.universe_connected_app);
             if (connected) this.connectedNotes.set(event, connected);
