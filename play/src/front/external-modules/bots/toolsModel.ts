@@ -9,6 +9,8 @@ export type Heading = (typeof HEADINGS)[number];
 
 export const SETTINGS = ["rightAway", "asksFirst", "off"] as const;
 export type Setting = (typeof SETTINGS)[number];
+/** The same three choices in the order Apps shows them: Ask, Do, Ignore */
+export const APP_SETTINGS: readonly Setting[] = ["asksFirst", "rightAway", "off"];
 
 export type SuggestionSource = "server" | "description" | "builtIn";
 /** Not checked yet: an old server that works as it did. Not confirmed yet: tools wait. Confirmed: every tool is. */

@@ -14,6 +14,7 @@
         moveTool,
     } from "../stores/BotToolsStore";
     import {
+        APP_SETTINGS,
         HEADINGS,
         SETTINGS,
         exampleHeading,
@@ -39,12 +40,16 @@
     $: tools = data ? toolsUnder(data.tools, heading) : [];
     $: words = $LL.chat.brick.apps.control;
     $: app = appMode && data?.kind === "appActions";
+    // An App says Ask, Do or Ignore; a bot's own server keeps its words
     $: hint =
         app && heading !== "unsorted" && heading !== "looksUp" ? words.hints[heading]() : text.headings[heading].hint();
     $: whenLine = app
         ? words.whenDoes({ brick: botName, count: tools.length })
         : text.whenUses({ bot: botName, count: tools.length });
     $: chosen = data && heading !== "unsorted" ? data.settings[heading] : undefined;
+    function choiceLabel(setting: Setting, forApp: boolean): string {
+        return forApp ? words.choices[setting]() : text.choices[setting]();
+    }
     $: effectLine = chosen ? (app ? words.effects[chosen]() : text.effects[chosen]()) : "";
 
     // Fresh when the page opens: another person may have moved or confirmed a tool since the server's page loaded
@@ -135,9 +140,9 @@
         <PageSegment
             label={whenLine}
             value={data.settings[heading]}
-            options={SETTINGS.map((setting) => ({
+            options={(app ? APP_SETTINGS : SETTINGS).map((setting) => ({
                 value: setting,
-                label: text.choices[setting](),
+                label: choiceLabel(setting, app),
                 testId: `bot-tools-page-choice-${setting}`,
             }))}
             onPick={choose}
@@ -172,7 +177,7 @@
                         <span class="th-name"
                             ><b>{toolLabel(tool)}</b>{#if tool.setting}<span
                                     class="th-own"
-                                    data-testid="bot-tools-own-{tool.name}">{text.choices[tool.setting]()}</span
+                                    data-testid="bot-tools-own-{tool.name}">{choiceLabel(tool.setting, app)}</span
                                 >{/if}</span
                         >
                     {:else}
@@ -188,9 +193,9 @@
                         <PageSegment
                             label={words.justFor({ action: toolLabel(tool) })}
                             value={tool.setting}
-                            options={SETTINGS.map((setting) => ({
+                            options={APP_SETTINGS.map((setting) => ({
                                 value: setting,
-                                label: text.choices[setting](),
+                                label: choiceLabel(setting, app),
                                 testId: `bot-tools-action-choice-${setting}`,
                             }))}
                             onPick={(value) => chooseOwn(tool, value)}
@@ -208,7 +213,7 @@
                             >
                         {:else}
                             <span class="th-caption"
-                                >{words.sameAsHeading({ choice: text.choices[data.settings[heading]]() })}</span
+                                >{words.sameAsHeading({ choice: choiceLabel(data.settings[heading], app) })}</span
                             >
                         {/if}
                     </div>
