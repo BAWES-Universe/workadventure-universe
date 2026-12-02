@@ -124,6 +124,13 @@ describe('What the bot server asks Orbit about ready Apps', () => {
         expect(request.mock.calls[0][0].url).toContain(`/api/bots/${BRICK}/apps/ready-asks/claim`);
     });
 
+    it('confirms the notes that went out, for the person, as the Brick', async () => {
+        request.mockResolvedValue({ data: { confirmed: 1 } });
+        await new AdminApiService('http://orbit.test', 'admin-token').confirmReadyAppAsks(BRICK, 'uuid-alice', ['buffer']);
+        expect(request.mock.calls[0][0]).toMatchObject({ method: 'post', data: { userId: 'uuid-alice', keys: ['buffer'] } });
+        expect(request.mock.calls[0][0].url).toContain(`/api/bots/${BRICK}/apps/ready-asks/confirm`);
+    });
+
     it('gives a claim back, and never throws when Orbit cannot be reached', async () => {
         request.mockRejectedValue(new Error('down'));
         await expect(new AdminApiService('http://orbit.test', 'admin-token').releaseReadyAppAsks(BRICK, 'uuid-alice', ['buffer'])).resolves.toBeUndefined();
@@ -141,6 +148,7 @@ describe('Saying that an App is ready, in the chat', () => {
         const made = makeBridge();
         made.deps.readyApps = vi.fn(async () => due);
         made.deps.releaseReadyApps = vi.fn(async () => undefined);
+        made.deps.confirmReadyApps = vi.fn(async () => undefined);
         return made;
     };
     const said = (client: any) => client.sendText.mock.calls.map(([, , words]: string[]) => words);
@@ -198,6 +206,34 @@ describe('Saying that an App is ready, in the chat', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('hi'));
         expect(said(client).filter((words: string) => words.includes('is ready'))).toHaveLength(5);
+    });
+
+    it('marks as told only the notes that went out', async () => {
+        const { bridge, deps } = withDeps({ apps: [{ key: 'buffer', name: 'Buffer' }, { key: 'notion', name: 'Notion' }] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hi'));
+        expect(deps.confirmReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['buffer', 'notion']);
+        expect(deps.releaseReadyApps).not.toHaveBeenCalled();
+    });
+
+    it('gives back a note that was held back with no id, and does not mark it told', async () => {
+        const { bridge, client, deps } = withDeps({ apps: [{ key: 'buffer', name: 'Buffer' }, { key: 'notion', name: 'Notion' }] });
+        await bridge.onEvent(invite());
+        client.sendText.mockImplementation(async (_b: string, _r: string, words: string) => (words.startsWith('Notion is ready') ? undefined : '$evt'));
+        await bridge.onEvent(message('hi'));
+        expect(deps.confirmReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['buffer']);
+        expect(deps.releaseReadyApps).toHaveBeenCalledWith(BRICK, 'uuid-alice', ['notion']);
+    });
+
+    it('carries on when marking as told fails (the hold on Orbit runs out)', async () => {
+        const { bridge, client, deps } = withDeps({ apps: [{ key: 'buffer', name: 'Buffer' }] });
+        deps.confirmReadyApps = vi.fn(async () => {
+            throw new Error('down');
+        });
+        await bridge.onEvent(invite());
+        await expect(bridge.onEvent(message('hi'))).resolves.not.toThrow();
+        expect(said(client)).toContain(appReadyLine({ key: 'buffer', name: 'Buffer' }));
+        expect(deps.releaseReadyApps).not.toHaveBeenCalled();
     });
 
     it('asks nothing for a guest', async () => {

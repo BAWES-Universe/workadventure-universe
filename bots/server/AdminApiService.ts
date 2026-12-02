@@ -1652,15 +1652,21 @@ export class AdminApiService {
     }
 
     /**
-     * The Apps this person asked for that are ready and not yet told (Apps for the full list). Orbit marks each one told as it answers,
-     * so only one Brick says it. Throws when Orbit says no or cannot be reached: the caller says nothing then.
+     * The Apps this person asked for that are ready and not yet told (Apps for the full list). Orbit holds each one it answers with for a
+     * while, so only one Brick says it; a hold that is neither confirmed nor released runs out. Throws when Orbit says no or cannot be
+     * reached: the caller says nothing then.
      */
     async claimReadyAppAsks(viaBotId: string, userId: string): Promise<unknown> {
         const response = await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/apps/ready-asks/claim`, { userId });
         return response.data;
     }
 
-    /** The note did not get out: Orbit takes the told mark back so the next reply says it. Never throws. */
+    /** The notes that went out: Orbit marks those Apps told, for good. Throws when Orbit says no or cannot be reached (the hold then runs out). */
+    async confirmReadyAppAsks(viaBotId: string, userId: string, keys: string[]): Promise<void> {
+        await this.brickCall('post', `api/bots/${encodeURIComponent(viaBotId)}/apps/ready-asks/confirm`, { userId, keys });
+    }
+
+    /** The note did not get out: Orbit lets go of the hold so the next reply says it. Never throws. */
     async releaseReadyAppAsks(viaBotId: string, userId: string, keys: string[]): Promise<void> {
         await this.brickCall('post', `api/bots/${encodeURIComponent(viaBotId)}/apps/ready-asks/release`, { userId, keys }).catch((error) =>
             console.warn(`[AdminApiService] Could not give back the ready App notes of bot ${viaBotId}:`, error?.message ?? error)

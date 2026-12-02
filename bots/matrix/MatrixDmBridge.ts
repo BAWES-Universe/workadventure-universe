@@ -199,8 +199,13 @@ export interface MatrixDmBridgeDeps {
      * Without it, or when Orbit cannot say, the continuation is not carried on.
      */
     appConnected?(botId: string, userUuid: string, app: string): Promise<boolean>;
-    /** The Apps this person asked for that are ready and not yet told (Orbit marks them told as it answers); `release` gives the mark back for a note that did not get out. */
+    /**
+     * The Apps this person asked for that are ready and not yet told. Orbit holds each one it answers with for a while (so two Bricks do not
+     * both say it); `confirm` marks the ones whose note really went out as told, and `release` gives back the ones that did not. A claim
+     * whose answer was lost, or a confirm that failed, simply runs out on Orbit and the App is said by a later reply.
+     */
     readyApps?(botId: string, userUuid: string): Promise<unknown>;
+    confirmReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
@@ -1246,12 +1251,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await giveBack(unsent.map((one) => one.key));
             return;
         }
+        const told: string[] = [];
         for (const app of apps) {
             try {
-                await out.sendText(botUserId, roomId, appReadyLine(app));
-                unsent.splice(unsent.indexOf(app), 1);
+                // Only a note Matrix gave an id to went out: a send held back (the Brick is being deleted, or its chats cleared) gives none
+                const sent = await out.sendText(botUserId, roomId, appReadyLine(app));
+                if (typeof sent === 'string' && sent !== '') {
+                    unsent.splice(unsent.indexOf(app), 1);
+                    told.push(app.key);
+                }
             } catch (error: any) {
                 console.warn(`[MatrixDmBridge] Could not say that ${app.key} is ready from bot ${botId}:`, error?.message ?? error);
+            }
+        }
+        if (told.length > 0) {
+            try {
+                await this.deps.confirmReadyApps?.(botId, userUuid, told);
+            } catch (error: any) {
+                // Orbit's hold runs out and a later reply says it again: said twice is better than never
+                console.warn(`[MatrixDmBridge] Could not mark the ready App notes of bot ${botId} as told:`, error?.message ?? error);
             }
         }
         await giveBack(unsent.map((one) => one.key));
