@@ -1063,6 +1063,8 @@ export class MatrixChatRoom
         // that was refused: it stays in the chat, so the composer must not also keep it
         for (const content of contents) {
             try {
+                // The messages must go one after the other, in the order picked
+                // eslint-disable-next-line no-await-in-loop
                 await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
             } catch (error) {
                 console.error(error);

@@ -153,13 +153,15 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         const log: string[] = [];
         uploadContent.mockImplementation(async (file: File) => {
             // The first file is quick, a later one is slow: nothing is sent until the slow one has uploaded
-            await new Promise((resolve) => setTimeout(resolve, file.name === "c.png" ? 20 : 0));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, file.name === "c.png" ? 20 : 0);
+            });
             log.push(`uploaded ${file.name}`);
             return { content_uri: `mxc://matrix.test/${file.name}` };
         });
-        sendMessage.mockImplementation(async (_room: string, content: { url: string }) => {
+        sendMessage.mockImplementation((_room: string, content: { url: string }) => {
             log.push(`sent ${content.url.split("/").pop()}`);
-            return { event_id: "$sent" };
+            return Promise.resolve({ event_id: "$sent" });
         });
 
         await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these three");
@@ -174,7 +176,9 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
             const name = content.url.split("/").pop();
             log.push(`start ${name}`);
             // The first is the slowest: the next one still waits for it
-            await new Promise((resolve) => setTimeout(resolve, name === "a.png" ? 15 : 0));
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, name === "a.png" ? 15 : 0);
+            });
             log.push(`end ${name}`);
             return { event_id: "$sent" };
         });
