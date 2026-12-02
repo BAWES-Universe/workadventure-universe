@@ -149,6 +149,73 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         expect(sendMessage.mock.calls[0][1]["universe.send_group"]).toBeUndefined();
     });
 
+    it("uploads EVERY file before the first message is sent, so the send reaches the other side together", async () => {
+        const log: string[] = [];
+        uploadContent.mockImplementation(async (file: File) => {
+            // The first file is quick, a later one is slow: nothing is sent until the slow one has uploaded
+            await new Promise((resolve) => setTimeout(resolve, file.name === "c.png" ? 20 : 0));
+            log.push(`uploaded ${file.name}`);
+            return { content_uri: `mxc://matrix.test/${file.name}` };
+        });
+        sendMessage.mockImplementation(async (_room: string, content: { url: string }) => {
+            log.push(`sent ${content.url.split("/").pop()}`);
+            return { event_id: "$sent" };
+        });
+
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these three");
+
+        expect(log.slice(0, 3).sort()).toEqual(["uploaded a.png", "uploaded b.png", "uploaded c.png"]);
+        expect(log.slice(3)).toEqual(["sent a.png", "sent b.png", "sent c.png"]);
+    });
+
+    it("sends the messages in the order the files were picked, one after the other", async () => {
+        const log: string[] = [];
+        sendMessage.mockImplementation(async (_room: string, content: { url: string }) => {
+            const name = content.url.split("/").pop();
+            log.push(`start ${name}`);
+            // The first is the slowest: the next one still waits for it
+            await new Promise((resolve) => setTimeout(resolve, name === "a.png" ? 15 : 0));
+            log.push(`end ${name}`);
+            return { event_id: "$sent" };
+        });
+
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
+
+        expect(log).toEqual(["start a.png", "end a.png", "start b.png", "end b.png", "start c.png", "end c.png"]);
+    });
+
+    it("writes on every file how many files the send has, and nothing on a file sent alone", async () => {
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
+        expect(sendMessage.mock.calls.map(([, content]) => content["universe.send_total"])).toEqual([3, 3, 3]);
+
+        sendMessage.mockClear();
+        await build().sendFilesWithWords(listOf(picture("a.png")), "alone");
+        expect(sendMessage.mock.calls[0][1]["universe.send_total"]).toBeUndefined();
+    });
+
+    it("counts only the files that uploaded, so the Brick is not left waiting for one that never comes", async () => {
+        uploadContent.mockImplementation((file: File) =>
+            file.name === "b.png"
+                ? Promise.reject(new Error("too big"))
+                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+        );
+        await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
+        expect(sendMessage.mock.calls.map(([, content]) => content["universe.send_total"])).toEqual([2, 2]);
+    });
+
+    it("when only the first file uploads, it goes as a single message with no mark and no count", async () => {
+        uploadContent.mockImplementation((file: File) =>
+            file.name === "a.png"
+                ? Promise.resolve({ content_uri: "mxc://matrix.test/a.png" })
+                : Promise.reject(new Error("too big"))
+        );
+        const failed = await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png")), "these");
+        expect(failed).toEqual([1]);
+        expect(sendMessage).toHaveBeenCalledOnce();
+        expect(sendMessage.mock.calls[0][1]["universe.send_group"]).toBeUndefined();
+        expect(sendMessage.mock.calls[0][1]["universe.send_total"]).toBeUndefined();
+    });
+
     it("says which of the other files did not upload, so the composer keeps those; the words went with the first", async () => {
         uploadContent.mockImplementation((file: File) =>
             file.name === "b.png"

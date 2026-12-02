@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
@@ -2077,13 +2077,63 @@ describe('MatrixDmBridge', () => {
                 expect(attachments.map((one) => one.name)).toEqual(['f1.png', 'f2.png', 'f3.png', 'f4.png', 'f5.png', 'f6.png', 'f7.png', 'f8.png', 'f9.png', 'f10.png']);
             });
 
-            it('with more than ten files, the first ten are kept and the Brick is told how many were left out', async () => {
+            it('with more than ten files, the first nine and the last are kept and the Brick is told how many were left out', async () => {
                 await manyFiles(13);
                 expect(deps.reply).toHaveBeenCalledTimes(1);
                 const [, , text, attachments] = deps.reply.mock.calls[0] as unknown as [string, unknown, string, { name: string }[]];
-                expect(text).toBe('which one is the cat?\n[3 more files sent with these were not kept while you rested.]');
-                expect(attachments).toHaveLength(10);
-                expect(attachments.slice(0, 9).map((one) => one.name)).toEqual(['f1.png', 'f2.png', 'f3.png', 'f4.png', 'f5.png', 'f6.png', 'f7.png', 'f8.png', 'f9.png']);
+                expect(text).toBe('which one is the cat?\n[3 files sent with these were not included.]');
+                expect(attachments.map((one) => one.name)).toEqual(['f1.png', 'f2.png', 'f3.png', 'f4.png', 'f5.png', 'f6.png', 'f7.png', 'f8.png', 'f9.png', 'f13.png']);
+            });
+
+            it('a file with no usable address is counted, so the Brick is told it was left out', async () => {
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                await bridge.onEvent(at(picture({ body: 'which one is the cat?', filename: 'one.png', url: 'https://evil.test/one.png', 'universe.send_group': 'g1' }), 3000, '$one'));
+                await bridge.onEvent(at(picture({ body: 'two.png', 'universe.send_group': 'g1' }), 0, '$two'));
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const [, , text, attachments] = deps.reply.mock.calls[0] as unknown as [string, unknown, string, { name: string }[]];
+                expect(text).toBe('which one is the cat?\n[1 file sent with these was not included.]');
+                expect(attachments.map((one) => one.name)).toEqual(['two.png']);
+            });
+
+            it('on the last try the Brick answers with what could be opened, and says which could not', async () => {
+                client.downloadMedia.mockImplementation(async (_bot: string, url: string) => {
+                    if (url === 'mxc://matrix.test/f2') throw new Error('gone');
+                    return { data: Buffer.from('hi'), contentType: 'image/png' };
+                });
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                for (let index = 1; index <= 3; index++) {
+                    const content = index === 1 ? { body: 'which one is the cat?', filename: 'f1.png' } : { body: `f${index}.png` };
+                    await bridge.onEvent(at(picture({ ...content, url: `mxc://matrix.test/f${index}`, 'universe.send_group': 'g1' }), (3 - index) * 1000, `$f${index}`));
+                }
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                // Two tries that fail leave it in line, the third answers
+                await bridge.checkWaiting();
+                await bridge.checkWaiting();
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const [, , text, attachments] = deps.reply.mock.calls[0] as unknown as [string, unknown, string, { name: string }[]];
+                expect(text).toBe('which one is the cat?\n[1 file sent with these could not be opened.]');
+                expect(attachments.map((one) => one.name)).toEqual(['f1.png', 'f3.png']);
+            });
+
+            it('a try that fails stops at the first file that cannot be fetched: nothing more is fetched or uploaded for nothing', async () => {
+                client.downloadMedia.mockRejectedValue(new Error('media busy'));
+                await bridge.onEvent(invite());
+                deps.getBotConfig.mockResolvedValue(resting as never);
+                for (let index = 1; index <= 4; index++) {
+                    const content = index === 1 ? { body: 'which one is the cat?', filename: 'f1.png' } : { body: `f${index}.png` };
+                    await bridge.onEvent(at(picture({ ...content, url: `mxc://matrix.test/f${index}`, 'universe.send_group': 'g1' }), (4 - index) * 1000, `$f${index}`));
+                }
+                deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+                await bridge.checkWaiting();
+                expect(client.downloadMedia).toHaveBeenCalledTimes(1);
+                expect(deps.uploadAttachment).not.toHaveBeenCalled();
+                expect(deps.reply).not.toHaveBeenCalled();
             });
 
             it('one stored message per chat: the earlier files ride on it, nothing else is stored', async () => {
@@ -2178,6 +2228,304 @@ describe('MatrixDmBridge', () => {
                 deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
                 await bridge.checkWaiting();
                 expect((deps.reply.mock.calls[0] as any[])[3].map((one: any) => one.name)).toEqual(['ok.png', 'x.png']);
+            });
+        });
+
+        // Game #2166: a Brick that is awake answers a send of several files ONCE, when the last file has come (the chat writes how many files the send has)
+        describe.each([
+            ['kept in this process only', false],
+            ['kept in the shared store', true],
+        ])('with several files sent in one go, while the Brick is awake (%s)', (_name, shared) => {
+            let store: { waiting: Map<string, string>; parked: Map<string, string> };
+            const sharedStore = () => {
+                const waiting = new Map<string, string>();
+                const parked = new Map<string, string>();
+                const take = (from: Map<string, string>, room: string, group: string, sender: string) => {
+                    const value = from.get(room);
+                    if (!value) return null;
+                    const record = JSON.parse(value);
+                    if (record.sender !== sender || record.content?.['universe.send_group'] !== group) return null;
+                    from.delete(room);
+                    return value;
+                };
+                store = { waiting, parked };
+                return {
+                    hasSharedStore: () => true,
+                    rememberWaitingDm: vi.fn(async (_b: string, room: string, message: string) => void waiting.set(room, message)),
+                    peekWaitingDm: vi.fn(async (_b: string, room: string) => waiting.get(room) ?? null),
+                    waitingDmBots: vi.fn(async () => (waiting.size ? [BOT] : [])),
+                    hasWaitingDms: vi.fn(async () => waiting.size > 0),
+                    takeWaitingDms: vi.fn(async () => {
+                        const all = [...waiting.values()];
+                        waiting.clear();
+                        return all;
+                    }),
+                    parkSendDm: vi.fn(async (_b: string, room: string, message: string) => void parked.set(room, message)),
+                    peekParkedDm: vi.fn(async (_b: string, room: string) => parked.get(room) ?? null),
+                    parkedSends: vi.fn(async () => [...parked].map(([roomId, message]) => ({ roomId, message }))),
+                    parkedDmBots: vi.fn(async () => (parked.size ? [BOT] : [])),
+                    takeSendDm: vi.fn(async (_b: string, room: string, group: string, sender: string, where: 'parked' | 'waiting') => take(where === 'parked' ? parked : waiting, room, group, sender)),
+                    dropParkedDms: vi.fn(async () => parked.clear()),
+                };
+            };
+            beforeEach(() => {
+                if (shared) deps.waiting = sharedStore();
+            });
+            afterEach(() => {
+                vi.useRealTimers();
+            });
+            const file = (index: number, total: number, group = 'g1'): MatrixEvent => ({
+                ...picture({
+                    ...(index === 1 ? { body: 'which one is the cat?', filename: 'f1.png' } : { body: `f${index}.png` }),
+                    url: `mxc://matrix.test/f${index}`,
+                    'universe.send_group': group,
+                    'universe.send_total': total,
+                }),
+                event_id: `$${group}-f${index}`,
+                origin_server_ts: Date.now() + index,
+            });
+            const names = (call: unknown[]) => (call[3] as { name: string }[]).map((one) => one.name);
+            const awake = () => deps.getBotConfig.mockResolvedValue({ ...resting, enabled: true } as never);
+            const resting_ = () => deps.getBotConfig.mockResolvedValue(resting as never);
+
+            it('answers ONCE, after the last file, with the words and every file in the order they were sent', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const call = deps.reply.mock.calls[0] as unknown[];
+                expect(call[2]).toBe('which one is the cat?');
+                expect(names(call)).toEqual(['f1.png', 'f2.png', 'f3.png']);
+                // The answer is for the last file (its own time)
+                expect((call[4] as { eventId: string }).eventId).toBe('$g1-f3');
+                // Nothing is left parked or waiting
+                expect((bridge as any).localParked.size).toBe(0);
+                if (shared) expect(store.parked.size).toBe(0);
+            });
+
+            it('shows the Brick typing from the first file', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                expect(client.setTyping).toHaveBeenCalledWith(BOT_USER, ROOM, true, expect.any(Number));
+            });
+
+            it('is paid for once: the files that wait pay nothing, the last one begins the answer', async () => {
+                await bridge.onEvent(invite());
+                const hooks = () => ({ paid: vi.fn(async () => undefined), durable: true });
+                const [one, two, three] = [hooks(), hooks(), hooks()];
+                await bridge.onEvent(file(1, 3), one);
+                await bridge.onEvent(file(2, 3), two);
+                expect(one.paid).not.toHaveBeenCalled();
+                expect(two.paid).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3), three);
+                expect(three.paid).toHaveBeenCalledTimes(1);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('a send of two files is answered after the second', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                await bridge.onEvent(file(2, 2));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('a file sent on its own, or by a chat that writes no number, is answered at once as before', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent({ ...picture({ body: 'one.png' }), event_id: '$alone' });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const old = { ...file(2, 3), event_id: '$old' };
+                delete (old.content as Record<string, unknown>)['universe.send_total'];
+                await bridge.onEvent(old);
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+            });
+
+            it('a voice note is never held', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent({
+                    ...picture({ msgtype: 'm.audio', body: 'Voice message.m4a', 'org.matrix.msc3245.voice': {}, 'universe.send_group': 'g1', 'universe.send_total': 2 }),
+                    event_id: '$note',
+                });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('answers with what came when a file never does, 90 seconds after the last one, and says how many did not arrive', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(deps.reply).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(31_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                const call = deps.reply.mock.calls[0] as unknown[];
+                expect(call[2]).toBe('which one is the cat?\n[1 file of this send did not arrive.]');
+                expect(names(call)).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('each file that comes starts the wait again, so a slow upload is not cut short', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await vi.advanceTimersByTimeAsync(80_000);
+                await bridge.onEvent(file(2, 3));
+                await vi.advanceTimersByTimeAsync(80_000);
+                expect(deps.reply).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(20_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('the regular check answers a send that has waited long enough, and not one that is still arriving', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.checkWaiting();
+                expect(deps.reply).not.toHaveBeenCalled();
+                // The process that held the timer is gone: only the check is left
+                for (const timer of (bridge as any).parkTimers.values()) clearTimeout(timer);
+                (bridge as any).parkTimers.clear();
+                vi.setSystemTime(Date.now() + 91_000);
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png']);
+            });
+
+            it('a file that comes after the send was answered with what had come is answered alone, and never held again', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                await vi.advanceTimersByTimeAsync(91_000);
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+                expect(names(deps.reply.mock.calls[1])).toEqual(['f3.png']);
+                expect((bridge as any).localParked.size).toBe(0);
+            });
+
+            it('the last file and the wait meeting at the same moment: every file is answered exactly once, none lost', async () => {
+                vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                vi.setSystemTime(Date.now() + 91_000);
+                const parked = await (bridge as any).peekParked(BOT, ROOM);
+                await Promise.all([(bridge as any).answerParked(BOT, parked), bridge.onEvent(file(3, 3))]);
+                const seen = deps.reply.mock.calls.flatMap((call: unknown[]) => names(call)).sort();
+                expect(seen).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('something newer from the person: the parked send is answered first, then the new message', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                await bridge.onEvent({ ...message('never mind'), origin_server_ts: Date.now() + 100 });
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?\n[1 file of this send did not arrive.]');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+                expect(deps.reply.mock.calls[1][2]).toBe('never mind');
+                // The parked answer was made at the time of its OWN last file, not of the newer message
+                expect((deps.reply.mock.calls[0][4] as { eventTs: number }).eventTs).toBeLessThan((deps.reply.mock.calls[1][4] as { eventTs: number }).eventTs);
+            });
+
+            it('another send of files from the person answers the first send first', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2, 'a'));
+                await bridge.onEvent({ ...file(1, 2, 'b'), origin_server_ts: Date.now() + 100 });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png']);
+                await bridge.onEvent({ ...file(2, 2, 'b'), origin_server_ts: Date.now() + 200 });
+                expect(deps.reply).toHaveBeenCalledTimes(2);
+                expect(names(deps.reply.mock.calls[1])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('the same file delivered twice does not complete the count', async () => {
+                await bridge.onEvent(invite());
+                await (bridge as any).handleMessage(file(1, 3), false);
+                await (bridge as any).handleMessage(file(2, 3), false);
+                await (bridge as any).handleMessage(file(2, 3), false);
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('the Brick goes to rest in the middle of the send: the files move into the one resting message, and it answers once when it wakes', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                resting_();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).not.toHaveBeenCalled();
+                // Nothing is left half in each place
+                expect((bridge as any).localParked.size).toBe(0);
+                if (shared) {
+                    expect(store.parked.size).toBe(0);
+                    expect(store.waiting.size).toBe(1);
+                }
+                awake();
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+            });
+
+            it('the Brick wakes in the middle of the send, files already kept for it: the last file, live, completes them, answered once', async () => {
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                awake();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+                // The resting message is gone: the check does not answer it again
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+            });
+
+            it('the check wakes the Brick in the middle of the send: the files are parked, not answered half, and the last file completes them', async () => {
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                awake();
+                await bridge.checkWaiting();
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
+            it('an answer that fails before it begins goes back in line with every file, and is answered at the next check', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2));
+                client.downloadMedia.mockRejectedValueOnce(new Error('media busy'));
+                await bridge.onEvent(file(2, 2));
+                expect(deps.reply).not.toHaveBeenCalled();
+                // No "trouble" note yet: it is tried again
+                expect(noteStates()).not.toContain('trouble');
+                await bridge.checkWaiting();
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+            });
+
+            it('a Brick being deleted keeps nothing parked, and no wait is left running', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                expect((bridge as any).parkTimers.size).toBe(1);
+                (bridge as any).dropKeptFor(BOT);
+                expect((bridge as any).localParked.size).toBe(0);
+                expect((bridge as any).parkTimers.size).toBe(0);
+            });
+
+            it('stopping leaves no wait running', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.stop();
+                expect((bridge as any).parkTimers.size).toBe(0);
             });
         });
 

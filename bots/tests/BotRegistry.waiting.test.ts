@@ -31,6 +31,8 @@ function fakeRedis(arrive: () => Promise<void>) {
                 sAdd: (k: string, m: string) => (ops.push(() => (set(k).add(m), 1)), chain),
                 hGet: (k: string, f: string) => (ops.push(() => hash(k).get(f) ?? null), chain),
                 hDel: (k: string, f: string) => (ops.push(() => (hash(k).delete(f) ? 1 : 0)), chain),
+                del: (k: string) => (ops.push(() => (hashes.delete(k) ? 1 : 0)), chain),
+                sRem: (k: string, m: string) => (ops.push(() => (set(k).delete(m) ? 1 : 0)), chain),
                 exec: async () => {
                     if (redis.failExecAfter !== undefined && redis.failExecAfter-- <= 0) throw new Error('Connection lost');
                     return ops.map((op) => op());
@@ -39,6 +41,7 @@ function fakeRedis(arrive: () => Promise<void>) {
             return chain;
         },
         hGet: async (k: string, f: string) => hash(k).get(f) ?? null,
+        hGetAll: async (k: string) => Object.fromEntries(hash(k)),
         hKeys: async (k: string) => [...hash(k).keys()],
         hLen: async (k: string) => hash(k).size,
         exists: async (k: string) => (hash(k).size ? 1 : 0),
@@ -50,6 +53,17 @@ function fakeRedis(arrive: () => Promise<void>) {
         },
         eval: async (script: string, opts: { keys: string[]; arguments: string[] }) => {
             const [hashKey, setKey] = opts.keys;
+            if (script.includes('universe.send_group')) {
+                // The take of one room's message by its send: as the script does it, in one step
+                const [room, group, sender, bot] = opts.arguments;
+                const value = hash(hashKey).get(room);
+                if (!value) return false;
+                const record = JSON.parse(value);
+                if (record.content?.['universe.send_group'] !== group || record.sender !== sender) return false;
+                hash(hashKey).delete(room);
+                if (hash(hashKey).size === 0) set(setKey).delete(bot);
+                return value;
+            }
             if (script.includes('HVALS')) {
                 const all = [...hash(hashKey).values()];
                 hashes.delete(hashKey);
@@ -267,5 +281,62 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
         const never = Object.create(BotRegistry.prototype) as BotRegistry;
         Object.assign(never, { redis: null, sharedStoreSeen: false });
         await expect(never.forgetDmRoom('!r:x')).resolves.toBeUndefined();
+    });
+
+    describe('sends of several files parked for a bot that is awake (game #2166)', () => {
+        const record = (group: string, sender = '@a:x') => JSON.stringify({ sender, content: { 'universe.send_group': group } });
+
+        it('parks one message per room, in its own place apart from the resting bot\'s messages, and lists the bot', async () => {
+            const redis = fakeRedis(async () => undefined);
+            const registry = registryWith(redis);
+            await registry.rememberWaitingDm('b1', '!r', 'resting message');
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            expect(await registry.peekWaitingDm('b1', '!r')).toBe('resting message');
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(record('g1'));
+            expect(await registry.parkedSends('b1')).toEqual([{ roomId: '!r', message: record('g1') }]);
+            expect(await registry.parkedDmBots()).toEqual(['b1']);
+            // A drain of the resting messages never touches what is parked
+            expect(await registry.takeWaitingDms('b1')).toEqual(['resting message']);
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(record('g1'));
+        });
+
+        it('takes a message only when it is of the same send and from the same person, and only once', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            expect(await registry.takeSendDm('b1', '!r', 'g2', '@a:x', 'parked')).toBeNull();
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@b:x', 'parked')).toBeNull();
+            expect(await registry.takeSendDm('b1', '!other', 'g1', '@a:x', 'parked')).toBeNull();
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked')).toBe(record('g1'));
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked')).toBeNull();
+            // Taken, so the bot is no longer listed
+            expect(await registry.parkedDmBots()).toEqual([]);
+        });
+
+        it('takes from the resting messages with the same step, and leaves the parked ones', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.rememberWaitingDm('b1', '!r', record('g1'));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'waiting')).toBe(record('g1'));
+            expect(await registry.peekWaitingDm('b1', '!r')).toBeNull();
+            expect(await registry.peekParkedDm('b1', '!r')).toBe(record('g1'));
+        });
+
+        it('drops everything parked for a bot', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            await registry.parkSendDm('b1', '!r', record('g1'));
+            await registry.dropParkedDms('b1');
+            expect(await registry.peekParkedDm('b1', '!r')).toBeNull();
+            expect(await registry.parkedDmBots()).toEqual([]);
+        });
+
+        it('says nothing is parked, and keeps nothing, while the shared store is down', async () => {
+            const registry = new BotRegistry('test');
+            await expect(registry.parkSendDm('b1', '!r', record('g1'))).rejects.toThrow();
+            expect(await registry.peekParkedDm('b1', '!r')).toBeNull();
+            expect(await registry.takeSendDm('b1', '!r', 'g1', '@a:x', 'parked')).toBeNull();
+            expect(await registry.parkedSends('b1')).toEqual([]);
+            expect(await registry.parkedDmBots()).toEqual([]);
+        });
     });
 });

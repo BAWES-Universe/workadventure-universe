@@ -256,6 +256,14 @@ export interface MatrixDmBridgeDeps {
         waitingDmBots(): Promise<string[]>;
         hasWaitingDms(botId: string): Promise<boolean>;
         takeWaitingDms(botId: string): Promise<string[]>;
+        /** A send of several files that has not all come, parked for a Brick that is awake (game #2166): its own place, apart from the messages kept for a resting Brick. */
+        parkSendDm?(botId: string, roomId: string, message: string): Promise<void>;
+        peekParkedDm?(botId: string, roomId: string): Promise<string | null>;
+        parkedSends?(botId: string): Promise<{ roomId: string; message: string }[]>;
+        parkedDmBots?(): Promise<string[]>;
+        /** Takes the message kept in a room in ONE step, only when it is of this send and from this person (null otherwise). `where`: parked, or kept for a resting Brick. */
+        takeSendDm?(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting'): Promise<string | null>;
+        dropParkedDms?(botId: string): Promise<void>;
     };
 }
 
@@ -297,16 +305,22 @@ function captionOf(content: Record<string, any> | undefined): string | undefined
 const SEND_GROUP_KEY = 'universe.send_group';
 /** On a kept message (never on a live event): the files sent before it in the same send, oldest first, so a resting Brick gets every file of one send, not only the last (game #2166). */
 const EARLIER_FILES_KEY = 'universe.earlier_files';
-/** On a kept message: how many files of the same send were left out because there were more than the Brick is given. */
+/** On a kept message: how many files of the same send were left out because there were more than the Brick is given, or had no usable address. */
 const EARLIER_DROPPED_KEY = 'universe.earlier_dropped';
+/** What the chat writes beside the send mark: how many files the send has (the ones that uploaded). With it, a Brick that is awake answers ONCE, when the last file has come. */
+const SEND_TOTAL_KEY = 'universe.send_total';
+const SEND_TOTAL_MAX = 100;
+/** A send that has not all come is answered with what came once nothing more has arrived for this long. */
+const PARK_WAIT_MS = 90_000;
 /** A resting Brick is given at most this many earlier files with the last one (10 files in all). */
 const EARLIER_FILES_MAX = 9;
-/** A file of one send as it is kept for a resting Brick: only what is needed to fetch it again. */
+/** A file of one send as it is kept for a Brick: only what is needed to fetch it again (`eventId`: so the same file delivered twice is not listed twice). */
 interface KeptFile {
     msgtype: 'm.image' | 'm.file' | 'm.video' | 'm.audio';
     filename: string;
     url: string;
     info?: { mimetype: string };
+    eventId?: string;
 }
 /** An ordinary file (a recorded voice note never takes words over, lends them or travels with other files). */
 function ordinaryFile(content: Record<string, any> | undefined): boolean {
@@ -330,6 +344,7 @@ function earlierFilesOf(content: Record<string, any> | undefined): KeptFile[] {
             filename: String(one.filename ?? one.body ?? 'file').slice(0, 255),
             url: String(one.url),
             ...(typeof one.info?.mimetype === 'string' ? { info: { mimetype: one.info.mimetype } } : {}),
+            ...(typeof one.eventId === 'string' ? { eventId: one.eventId.slice(0, 200) } : {}),
         });
     }
     return files;
@@ -337,6 +352,46 @@ function earlierFilesOf(content: Record<string, any> | undefined): KeptFile[] {
 function earlierDroppedOf(content: Record<string, any> | undefined): number {
     const dropped = Number(content?.[EARLIER_DROPPED_KEY]);
     return Number.isInteger(dropped) && dropped > 0 ? Math.min(dropped, 10_000) : 0;
+}
+/** The mark the chat writes on each file of a send of several files: its name and the number of files. Undefined for a file sent alone, or by a chat that writes no number. */
+function sendMarkOf(content: Record<string, any> | undefined): { group: string; total: number } | undefined {
+    const group = content?.[SEND_GROUP_KEY];
+    const total = Number(content?.[SEND_TOTAL_KEY]);
+    if (typeof group !== 'string' || group === '' || !Number.isInteger(total) || total < 2 || total > SEND_TOTAL_MAX) return undefined;
+    return { group, total };
+}
+/** How many files of its send a kept message holds (itself, the files before it, and the ones left out). */
+function filesHeld(content: Record<string, any> | undefined): number {
+    return 1 + earlierFilesOf(content).length + earlierDroppedOf(content);
+}
+/** What a file of a send holds of its send when the message kept before it is of the same send, from the same person. `same`: this file is already in it. */
+type SendSoFar = { words: string | undefined; earlier: KeptFile[]; dropped: number } | 'same';
+function foldIntoSend(previous: MatrixEvent | undefined, event: MatrixEvent): SendSoFar | undefined {
+    const group = event.content?.[SEND_GROUP_KEY];
+    if (!previous || previous.sender !== event.sender || typeof group !== 'string' || group === '') return undefined;
+    if (!ordinaryFile(previous.content) || previous.content?.[SEND_GROUP_KEY] !== group) return undefined;
+    const before = earlierFilesOf(previous.content);
+    if (previous.event_id === event.event_id || before.some((file) => file.eventId === event.event_id)) return 'same';
+    let dropped = earlierDroppedOf(previous.content);
+    let all = before;
+    const url = previous.content!.url;
+    if (typeof url === 'string' && url.startsWith('mxc://')) {
+        all = [
+            ...before,
+            {
+                msgtype: previous.content!.msgtype,
+                filename: String(previous.content!.filename ?? previous.content!.body ?? 'file').slice(0, 255),
+                url,
+                ...(typeof previous.content!.info?.mimetype === 'string' ? { info: { mimetype: previous.content!.info.mimetype } } : {}),
+                ...(typeof previous.event_id === 'string' ? { eventId: previous.event_id.slice(0, 200) } : {}),
+            },
+        ];
+    } else {
+        // A file with no usable address is counted, so the Brick is told it was left out
+        dropped += 1;
+    }
+    // More than the Brick is given: the first nine and the last stay, the rest are only counted
+    return { words: captionOf(previous.content), earlier: all.slice(0, EARLIER_FILES_MAX), dropped: dropped + Math.max(0, all.length - EARLIER_FILES_MAX) };
 }
 /** Kept messages as they were read back from the store: only these may carry earlier files (a live event never does, whatever it says). */
 const keptRecords = new WeakSet<object>();
@@ -458,6 +513,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private lastRestingLine = new Map<string, number>();
     /** Messages waiting for a resting bot when there is no shared store: bot, then room, then the message. */
     private localWaiting = new Map<string, Map<string, { message: string; at: number }>>();
+    /** Sends of several files that have not all come, for a Brick that is awake, when there is no shared store: bot, then room, then the message. */
+    private localParked = new Map<string, Map<string, { message: string; at: number }>>();
+    /** One timer per parked send: when nothing more has come for a while, it is answered with what came. */
+    private parkTimers = new Map<string, NodeJS.Timeout>();
+    /** Sends (by their mark) that were answered with what had come, so a file that comes after is answered alone and never held again. Kept in this process only. */
+    private answeredSends = new Set<string>();
+    /** Parked sends being answered now, so a shutdown can wait for them. */
+    private parkedRuns = new Set<Promise<void>>();
     private draining = new Set<string>();
     /** Bricks whose chats are being purged right now. */
     private purging = new Set<string>();
@@ -569,14 +632,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         this.unplacedTimer = undefined;
         clearTimeout(this.botRemovalTimer);
         this.botRemovalTimer = undefined;
+        // Parked sends stay where they are kept (the store holds them for the next process, and this one's own copies go with it)
+        for (const timer of this.parkTimers.values()) clearTimeout(timer);
+        this.parkTimers.clear();
         for (const [botId, queue] of this.drainQueues) {
             for (const event of queue.splice(0)) await this.rememberWaiting(botId, event, attemptsOf(event));
         }
         this.drainQueues.clear();
-        if (this.drains.size === 0) return true;
+        if (this.drains.size === 0 && this.parkedRuns.size === 0) return true;
         let timer: NodeJS.Timeout | undefined;
         const landed = await Promise.race([
-            Promise.all([...this.drains.values()]).then(() => true),
+            Promise.all([...this.drains.values(), ...this.parkedRuns]).then(() => true),
             new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), timeoutMs))),
         ]);
         clearTimeout(timer);
@@ -1290,6 +1356,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Dropped before anything else is read: nothing kept in memory or in the shared store may answer for this Brick again
             this.dropKeptFor(botId);
             await this.deps.waiting?.takeWaitingDms(botId);
+            await this.deps.waiting?.dropParkedDms?.(botId);
             // A Brick that never had a chat account has nothing joined, nothing left and nothing owed: the shared store is not asked
             if (rooms === null) return true;
             // The shared store being down holds back only what needs it (the links, the rooms owed a forget): the profile and the rooms still go, and the try is not done
@@ -1508,6 +1575,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const mine = `${botId}|`;
         this.botNames.delete(botId);
         this.localWaiting.delete(botId);
+        this.localParked.delete(botId);
+        for (const [key, timer] of [...this.parkTimers]) {
+            if (!key.startsWith(mine)) continue;
+            clearTimeout(timer);
+            this.parkTimers.delete(key);
+        }
         this.botNotFound.delete(botId);
         this.drainQueues.delete(botId);
         for (const map of [this.accessCache, this.nearbyAnswers, this.directRooms, this.directChatClaims] as unknown as Map<string, unknown>[]) {
@@ -1929,7 +2002,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** `recovered`: a message kept while the store was down, tried again. A newer message may have been answered, or have started to be, while this one waited on Orbit. */
     /** `hooks.paid` is given only for a live message off the Matrix transaction: it says when this event has begun something the person pays for, so the durable inbox never hands it out again. */
     private async handleMessage(event: MatrixEvent, catchUp: boolean, batch?: { troubleSent: boolean }, recovered = false, hooks?: EventHooks): Promise<void> {
-        const content = event.content ?? {};
+        let content = event.content ?? {};
         let botId: string | null;
         // Only an event a durable entry holds is held here while a store is down: with nothing behind it (no inbox, or the store not connected) a held event would stop every later message of its room
         // for up to an hour, and nothing would take it up if this process went away. That one is kept in this process and tried again, as before
@@ -1950,6 +2023,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!botId) return;
         // A Brick whose chats are being purged answers nothing and writes nothing more
         if (this.purgedBots.has(botId)) return;
+        // A send of several files still parked in this chat is answered first when the person writes something else: never after a newer message
+        if (!catchUp && !keptRecords.has(event)) await this.answerParkedBefore(botId, event);
+        if (this.purgedBots.has(botId)) return;
         const botUserId = this.botUserId(botId);
         // Every send of this answer goes through `say`: nothing goes out once a purge has begun, and the purge waits for a send under way
         const out = {
@@ -1958,9 +2034,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         };
 
         const language = detectLanguage(String(content.body ?? ''));
+        // Set when the turn that answers the person begins: from then on a send is never put back in line (it would be paid for twice)
+        let paidBegun = false;
         const couldNotAnswer = async (config?: BotConfiguration) => {
             const attempts = attemptsOf(event) + 1;
-            if (catchUp && attempts < WAITING_MAX_ATTEMPTS) {
+            // A live send of several files that was put together here (its last file came) goes back in line like a message that waited, as long as nothing was paid for
+            if ((catchUp || (!paidBegun && keptRecords.has(event))) && attempts < WAITING_MAX_ATTEMPTS) {
                 await this.rememberWaiting(botId, event, attempts, hooks?.arrived);
                 return;
             }
@@ -2106,20 +2185,58 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
         }
 
-        const read = await this.readMessage(botUserId, content);
-        // The files sent before this one in the same send reach a resting Brick with it, in the order they were sent (game #2166). Only a message read back from
-        // what this bridge kept may carry them: a live event never does, whatever it says
+        // A file of a send of several files (the chat writes its name and how many files it has): a Brick that is awake answers the send ONCE, when its last file has
+        // come. The files before it wait, parked; this one is answered together with them when it completes the send (game #2166)
+        if (!catchUp && !keptRecords.has(event) && ordinaryFile(content)) {
+            const mark = sendMarkOf(content);
+            if (mark) {
+                const joined = await this.joinSend(botId, event, mark);
+                if (joined === 'gone') return;
+                if (joined === 'parked') return;
+                event = joined.event;
+                content = event.content ?? {};
+            }
+        }
+
+        // The files sent before this one in the same send reach the Brick with it, in the order they were sent (game #2166). Only a message read back from what
+        // this bridge kept may carry them: a live event never does, whatever it says
+        const sentTogether = keptRecords.has(event) ? earlierFilesOf(content) : [];
+        // The last try gives the answer with what could be opened (and says so); the earlier tries stop at the first file that cannot be fetched, so nothing is uploaded again for nothing
+        const lastTry = attemptsOf(event) + 1 >= WAITING_MAX_ATTEMPTS;
         const earlierRead: Awaited<ReturnType<typeof this.readMessage>>[] = [];
-        if (keptRecords.has(event)) {
-            for (const file of earlierFilesOf(content)) {
-                earlierRead.push(await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }));
+        let unopened = 0;
+        for (const file of sentTogether) {
+            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) });
+            earlierRead.push(one);
+            if (one.failed) {
+                unopened += 1;
+                if (!lastTry) {
+                    await couldNotAnswer(config);
+                    return;
+                }
+            }
+        }
+        const read = await this.readMessage(botUserId, content);
+        if (sentTogether.length > 0 && read.failed) {
+            unopened += 1;
+            if (!lastTry) {
+                await couldNotAnswer(config);
+                return;
             }
         }
         const attachments = [...earlierRead.flatMap((one) => one.attachments), ...read.attachments];
-        const failed = read.failed || earlierRead.some((one) => one.failed);
+        const failed = sentTogether.length === 0 && read.failed;
         let text = read.text;
+        // What the Brick is told about the send: files left out (more than it is given, or with no address), files that never came, files that could not be opened
+        const notes: string[] = [];
+        const plural = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
         const notKept = keptRecords.has(event) ? earlierDroppedOf(content) : 0;
-        if (notKept > 0) text = `${text}${text ? '\n' : ''}[${notKept} more file${notKept === 1 ? '' : 's'} sent with these ${notKept === 1 ? 'was' : 'were'} not kept while you rested.]`;
+        if (notKept > 0) notes.push(`${plural(notKept)} sent with these ${notKept === 1 ? 'was' : 'were'} not included.`);
+        const sent = keptRecords.has(event) ? sendMarkOf(content) : undefined;
+        const missing = sent ? sent.total - filesHeld(content) : 0;
+        if (missing > 0) notes.push(`${plural(missing)} of this send did not arrive.`);
+        if (unopened > 0) notes.push(`${plural(unopened)} sent with these could not be opened.`);
+        if (notes.length > 0) text = `${text}${text ? '\n' : ''}${notes.map((note) => `[${note}]`).join('\n')}`;
         if (holdsAKey(text) || holdsAKey(String(content.body ?? ''))) {
             await refuseKey();
             return;
@@ -2134,11 +2251,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return;
             }
             if (heard) text = text ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
-        }
-        // Several files sent together: a file that could not be fetched this time is a failed answer, tried again, never an answer that leaves it out
-        if (failed && earlierRead.length > 0) {
-            await couldNotAnswer(config);
-            return;
         }
         if (!text && attachments.length === 0) {
             // A file with no caption that couldn't be fetched is a failed answer, not an empty message.
@@ -2176,6 +2288,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const pointedArtifactIds = await this.repliedArtifactIds(botUserId, event);
             // From here the person pays for this event: the turn is being asked for (and a computer job may be started inside it), so it is never handled a second time
             await hooks?.paid();
+            paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -2707,30 +2820,61 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (this.unplaced.size === 0) this.unplacedDelay = UNPLACED_RETRY_MS;
     }
 
-    /** Keep the latest message in this chat for the bot to answer once it is back on. `attempts` counts failed answers. */
-    private async rememberWaiting(botId: string, event: MatrixEvent, attempts = 0, arrived?: number): Promise<void> {
+    /**
+     * Keep the latest message in this chat for the bot to answer once it is back on. `attempts` counts failed answers.
+     * `where` parked: a file of a send of several files that has not all come, for a Brick that is awake (see `joinSend`).
+     */
+    private async rememberWaiting(botId: string, event: MatrixEvent, attempts = 0, arrived?: number, where: 'waiting' | 'parked' = 'waiting'): Promise<void> {
+        const prepared = await this.prepareRecord(botId, event, attempts, arrived, where);
+        if (!prepared) return;
+        await this.writeRecord(botId, event.room_id, prepared.record, where);
+    }
+
+    /**
+     * What is kept of a message: the record, built from the event (only what is needed to answer it later), with the files of the same send that
+     * came before it. Only the latest message of a chat is kept (one per chat), so a file that follows the files of its send takes over the words
+     * (the caption) of the first and carries the files before it, so none is lost (game #2166). Undefined when nothing is to be kept (a purge).
+     * Taking the earlier message out of the parked place (and, for a send being parked, the resting place) is ONE step, so two of these can't both have it.
+     */
+    private async prepareRecord(
+        botId: string,
+        event: MatrixEvent,
+        attempts: number,
+        arrived: number | undefined,
+        where: 'waiting' | 'parked'
+    ): Promise<{ record: MatrixEvent; received: number } | undefined> {
         // Nothing is kept for a Brick being purged, also by an answer that was already under way when the purge began
-        if (this.purgedBots.has(botId)) return;
+        if (this.purgedBots.has(botId)) return undefined;
         const content = event.content ?? {};
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = String(content[SEND_GROUP_KEY]).slice(0, 100);
+        const mark = sendMarkOf(content);
+        if (mark) kept[SEND_TOTAL_KEY] = mark.total;
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is
         if (typeof content.info?.duration === 'number') info.duration = content.info.duration;
         if (Object.keys(info).length > 0) kept.info = info;
         for (const key of ['org.matrix.msc3245.voice', 'm.voice'] as const) if (content[key] !== undefined) kept[key] = {};
-        // Only the latest message of a chat is kept (one per chat), so a bare file that follows the file carrying the words (several files sent
-        // together, game #2166) takes the words over as its own caption and carries the files sent before it, so none is lost.
-        const sendSoFar = await this.sendSoFar(botId, event);
-        // A purge that began during the lookup keeps nothing (nothing is awaited between here and the write below)
-        if (this.purgedBots.has(botId)) return;
+        let fold: SendSoFar | undefined;
+        let previous: MatrixEvent | undefined;
+        if (ordinaryFile(content) && captionOf(content) === undefined && typeof content[SEND_GROUP_KEY] === 'string' && content[SEND_GROUP_KEY] !== '') {
+            previous = await this.previousOfSend(botId, event, where);
+            fold = foldIntoSend(previous, event);
+        }
+        // A purge that began during the lookup keeps nothing (nothing is awaited between here and the write)
+        if (this.purgedBots.has(botId)) return undefined;
+        if (fold === 'same') {
+            // This file is already in what was kept: it stays as it was
+            if (previous) return { record: previous, received: filesHeld(previous.content) };
+        }
+        const sendSoFar = fold === 'same' ? undefined : fold;
         let earlier: KeptFile[] = [];
         let dropped = 0;
         if (sendSoFar) {
-            kept.body = sendSoFar.words.slice(0, WAITING_BODY_MAX);
+            if (sendSoFar.words !== undefined) kept.body = sendSoFar.words.slice(0, WAITING_BODY_MAX);
             kept.filename = String(content.filename ?? content.body ?? 'file');
             earlier = sendSoFar.earlier;
             dropped = sendSoFar.dropped;
@@ -2743,7 +2887,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (dropped > 0) kept[EARLIER_DROPPED_KEY] = dropped;
         // A line from the system after an App was connected (game #2001) must still be told apart from the person's own words
         const connected = this.connectedNotes.get(event);
-        const message = JSON.stringify({
+        const record: MatrixEvent = {
             event_id: event.event_id,
             room_id: event.room_id,
             sender: event.sender,
@@ -2759,67 +2903,220 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(attempts > 0 ? { universe_attempts: attempts } : {}),
                 ...(connected ? { universe_connected_app: connected } : {}),
                 ...(typeof event.origin_server_ts !== 'number' || event.unsigned?.universe_no_ts === true ? { universe_no_ts: true } : {}),
+                // A send being parked is answered when nothing more has come for a while: counted from the latest file (a send handed back from the resting place counts from its own time, so it is not waited for again)
+                ...(where === 'parked'
+                    ? { universe_parked_at: keptRecords.has(event) ? Math.min(Date.now(), event.origin_server_ts ?? Date.now()) : Date.now() }
+                    : {}),
             },
-        });
-        if (this.deps.waiting?.hasSharedStore()) {
+        };
+        return { record, received: 1 + earlier.length + dropped };
+    }
+
+    /** Where the record is kept: the shared store, else this process. */
+    private async writeRecord(botId: string, roomId: string, record: MatrixEvent, where: 'waiting' | 'parked'): Promise<void> {
+        const message = JSON.stringify(record);
+        const waiting = this.deps.waiting;
+        const shared = where === 'waiting' ? !!waiting?.hasSharedStore() : !!waiting?.hasSharedStore() && !!waiting.parkSendDm;
+        if (shared) {
             try {
                 // Tracked with the profile writes: a purge waits for a write under way before it empties the store, so the message cannot land after it
-                await this.profileWriting(botId, () => this.deps.waiting!.rememberWaitingDm(botId, event.room_id, message));
+                await this.profileWriting(botId, () => (where === 'waiting' ? waiting!.rememberWaitingDm(botId, roomId, message) : waiting!.parkSendDm!(botId, roomId, message)));
                 // A copy kept here while the store was down is now older than this one, so only the store's is answered.
-                this.dropLocalWaiting(botId, event.room_id);
+                if (where === 'waiting') this.dropLocalWaiting(botId, roomId);
+                else this.dropLocalParked(botId, roomId);
+                if (where === 'parked') this.armParkTimer(botId, roomId);
                 return;
             } catch (error: any) {
                 // The shared store dropped out: keep the message in this process instead of losing it.
-                console.warn(`[MatrixDmBridge] Could not keep a waiting message for bot ${botId} in the shared store:`, error?.message ?? error);
+                console.warn(`[MatrixDmBridge] Could not keep a ${where === 'waiting' ? 'waiting' : 'parked'} message for bot ${botId} in the shared store:`, error?.message ?? error);
             }
         }
         // A purge that began while the write was under way keeps nothing, not even in this process
         if (this.purgedBots.has(botId)) return;
-        const rooms = this.localWaiting.get(botId) ?? new Map<string, { message: string; at: number }>();
-        rooms.set(event.room_id, { message, at: Date.now() });
-        this.localWaiting.set(botId, rooms);
+        const places = where === 'waiting' ? this.localWaiting : this.localParked;
+        const rooms = places.get(botId) ?? new Map<string, { message: string; at: number }>();
+        rooms.set(roomId, { message, at: Date.now() });
+        places.set(botId, rooms);
+        if (where === 'parked') this.armParkTimer(botId, roomId);
     }
 
-    /**
-     * What the chat already holds of the send this file belongs to: the words of the first file (the caption) and the files before this one,
-     * when this is a file without words of a send of several files and the one kept for the chat is a file of the SAME send, from the same
-     * person, that carries the words. Undefined otherwise (a file on its own, a voice note, another send).
-     */
-    private async sendSoFar(botId: string, event: MatrixEvent): Promise<{ words: string; earlier: KeptFile[]; dropped: number } | undefined> {
-        if (!ordinaryFile(event.content) || captionOf(event.content) !== undefined) return undefined;
-        // Only a file marked as one of several sent together takes words: a file sent on its own is its own message
-        const group = event.content?.[SEND_GROUP_KEY];
-        if (typeof group !== 'string' || group === '') return undefined;
-        let previous: MatrixEvent | undefined;
+    /** The message kept before this file when it is of the same send, from the same person, or undefined. */
+    private async previousOfSend(botId: string, event: MatrixEvent, where: 'waiting' | 'parked'): Promise<MatrixEvent | undefined> {
+        const group = String(event.content?.[SEND_GROUP_KEY]);
+        // A send that was being parked comes first (taken out, as it goes on in the record that is written next)
+        const parked = await this.takeSend(botId, event.room_id, group, event.sender, 'parked');
+        if (parked) return parked;
+        // Files of this send kept while the Brick rested: taken out for a send that goes on being parked or is answered now; only read for one that is kept again for a resting Brick
+        if (where === 'parked') return this.takeSend(botId, event.room_id, group, event.sender, 'waiting');
         try {
-            const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekWaitingDm
-                ? await this.deps.waiting.peekWaitingDm(botId, event.room_id)
-                : null;
+            const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekWaitingDm ? await this.deps.waiting.peekWaitingDm(botId, event.room_id) : null;
             const local = this.localWaiting.get(botId)?.get(event.room_id)?.message;
             const shared = kept ? (JSON.parse(kept) as MatrixEvent) : undefined;
             const here = local ? (JSON.parse(local) as MatrixEvent) : undefined;
             // The newer of the two is what the chat holds (the local copy wins a tie: it was written last, as the drain does)
-            previous = !here || (shared && (shared.origin_server_ts ?? 0) > (here.origin_server_ts ?? 0)) ? shared : here;
+            return !here || (shared && (shared.origin_server_ts ?? 0) > (here.origin_server_ts ?? 0)) ? shared : here;
         } catch {
             return undefined;
         }
-        if (!previous || previous.sender !== event.sender) return undefined;
-        if (!ordinaryFile(previous.content) || previous.content?.[SEND_GROUP_KEY] !== group) return undefined;
-        const words = captionOf(previous.content);
-        if (words === undefined) return undefined;
-        const before = earlierFilesOf(previous.content);
-        const droppedBefore = earlierDroppedOf(previous.content);
-        // The same file again (a redelivery): what was kept stays as it is, and the file is not listed twice
-        if (previous.event_id === event.event_id) return { words, earlier: before, dropped: droppedBefore };
-        const previousFile: KeptFile = {
-            msgtype: previous.content!.msgtype,
-            filename: String(previous.content!.filename ?? previous.content!.body ?? 'file').slice(0, 255),
-            url: previous.content!.url,
-            ...(typeof previous.content!.info?.mimetype === 'string' ? { info: { mimetype: previous.content!.info.mimetype } } : {}),
-        };
-        const all = [...before, previousFile];
-        // More than the Brick is given: the first files stay, the rest are only counted (and the Brick is told how many)
-        return { words, earlier: all.slice(0, EARLIER_FILES_MAX), dropped: droppedBefore + Math.max(0, all.length - EARLIER_FILES_MAX) };
+    }
+
+    /** Takes the message kept in a room out of its place, in one step, when it is of this send and from this person. The newer of this process's copy and the store's. */
+    private async takeSend(botId: string, roomId: string, group: string, sender: string, where: 'waiting' | 'parked'): Promise<MatrixEvent | undefined> {
+        const found: MatrixEvent[] = [];
+        const places = where === 'waiting' ? this.localWaiting : this.localParked;
+        const rooms = places.get(botId);
+        const local = rooms?.get(roomId)?.message;
+        if (local) {
+            try {
+                const record = JSON.parse(local) as MatrixEvent;
+                if (record.sender === sender && record.content?.[SEND_GROUP_KEY] === group) {
+                    rooms!.delete(roomId);
+                    if (rooms!.size === 0) places.delete(botId);
+                    found.push(record);
+                }
+            } catch {
+                // A copy that cannot be read is no use to anyone
+            }
+        }
+        if (this.deps.waiting?.hasSharedStore() && this.deps.waiting.takeSendDm) {
+            try {
+                const raw = await this.deps.waiting.takeSendDm(botId, roomId, group, sender, where);
+                if (raw) found.push(JSON.parse(raw) as MatrixEvent);
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not take a send kept for bot ${botId} from the shared store:`, error?.message ?? error);
+            }
+        }
+        if (found.length === 0) return undefined;
+        return found.reduce((newest, one) => ((one.origin_server_ts ?? 0) >= (newest.origin_server_ts ?? 0) ? one : newest));
+    }
+
+    private dropLocalParked(botId: string, roomId: string): void {
+        const rooms = this.localParked.get(botId);
+        rooms?.delete(roomId);
+        if (rooms?.size === 0) this.localParked.delete(botId);
+    }
+
+    /** A file of a send of several files reaches a Brick that is awake: the send is answered ONCE, when its last file has come. The files before it wait, parked. */
+    private async joinSend(botId: string, event: MatrixEvent, mark: { group: string; total: number }): Promise<'parked' | 'gone' | { event: MatrixEvent }> {
+        // The send was answered with what had come (this file was too late): it is answered alone, never held again
+        if (this.answeredSends.has(mark.group)) return { event };
+        const prepared = await this.prepareRecord(botId, event, 0, undefined, 'parked');
+        if (!prepared) return 'gone';
+        if (prepared.received >= mark.total) {
+            // Complete: it is answered now, as the event of the last file (its own time), with every file of the send
+            const complete = prepared.record;
+            // What the live event says about what it replies to is read from the event as it came
+            if (event.content?.['m.relates_to'] !== undefined && complete.content['m.relates_to'] === undefined) complete.content['m.relates_to'] = event.content['m.relates_to'];
+            keptRecords.add(complete);
+            return { event: complete };
+        }
+        await this.writeRecord(botId, event.room_id, prepared.record, 'parked');
+        // The person sees the Brick is on it from the first file
+        void this.client.setTyping(this.botUserId(botId), event.room_id, true, PARK_WAIT_MS).catch(() => undefined);
+        return 'parked';
+    }
+
+    private armParkTimer(botId: string, roomId: string): void {
+        if (this.stopping) return;
+        const key = `${botId}|${roomId}`;
+        clearTimeout(this.parkTimers.get(key));
+        const timer = setTimeout(() => {
+            this.parkTimers.delete(key);
+            void this.answerDueParked(botId, roomId).catch((error) => console.warn(`[MatrixDmBridge] Could not answer a parked send for bot ${botId}:`, error?.message ?? error));
+        }, PARK_WAIT_MS + 50);
+        timer.unref?.();
+        this.parkTimers.set(key, timer);
+    }
+
+    /** The parked send of a room: the newer of this process's copy and the store's. */
+    private async peekParked(botId: string, roomId: string): Promise<MatrixEvent | undefined> {
+        let here: MatrixEvent | undefined;
+        let shared: MatrixEvent | undefined;
+        try {
+            const local = this.localParked.get(botId)?.get(roomId)?.message;
+            if (local) here = JSON.parse(local) as MatrixEvent;
+            const kept = this.deps.waiting?.hasSharedStore() && this.deps.waiting.peekParkedDm ? await this.deps.waiting.peekParkedDm(botId, roomId) : null;
+            if (kept) shared = JSON.parse(kept) as MatrixEvent;
+        } catch {
+            // A copy that cannot be read is no use to anyone
+        }
+        return !here || (shared && (shared.origin_server_ts ?? 0) > (here.origin_server_ts ?? 0)) ? shared : here;
+    }
+
+    private parkedDueIn(record: MatrixEvent): number {
+        const at = Number(record.unsigned?.universe_parked_at);
+        return (Number.isFinite(at) ? at : 0) + PARK_WAIT_MS - Date.now();
+    }
+
+    private async answerDueParked(botId: string, roomId: string): Promise<void> {
+        if (this.stopping || this.purgedBots.has(botId)) return;
+        const parked = await this.peekParked(botId, roomId);
+        if (!parked) return;
+        // A file came meanwhile (this process or another): wait again from that file
+        if (this.parkedDueIn(parked) > 0) {
+            this.armParkTimer(botId, roomId);
+            return;
+        }
+        await this.answerParked(botId, parked);
+    }
+
+    /**
+     * Answers a parked send with what has come: taken out in one step (when the last file, this wait and another bot server meet, exactly one of them has it), then
+     * handled as a message that waited, so a Brick that rests meanwhile keeps it, and one that fails to answer gets it back in line.
+     */
+    private async answerParked(botId: string, parked: MatrixEvent): Promise<void> {
+        const group = parked.content?.[SEND_GROUP_KEY];
+        if (typeof group !== 'string') return;
+        const taken = await this.takeSend(botId, parked.room_id, group, parked.sender, 'parked');
+        if (!taken) return;
+        // From here a file of this send that comes later is not held (the files that came are answered now)
+        this.answeredSends.add(group);
+        if (this.answeredSends.size > 1000) this.answeredSends.delete(this.answeredSends.values().next().value!);
+        const run = (async () => {
+            const [event] = this.readWaiting([JSON.stringify(taken)]);
+            if (event) await this.handleMessage(event, true);
+        })()
+            .catch((error) => console.warn(`[MatrixDmBridge] Could not answer a parked send for bot ${botId}:`, error?.message ?? error))
+            .finally(() => this.parkedRuns.delete(run));
+        this.parkedRuns.add(run);
+        await run;
+    }
+
+    /** A send still parked in this chat when the person writes something else: it is answered first, as its own message, never after the newer one. */
+    private async answerParkedBefore(botId: string, event: MatrixEvent): Promise<void> {
+        const parked = await this.peekParked(botId, event.room_id);
+        if (!parked || parked.sender !== event.sender) return;
+        // A file of the same send is joined to it instead (see `joinSend`)
+        if (sendMarkOf(event.content)?.group === parked.content?.[SEND_GROUP_KEY]) return;
+        await this.answerParked(botId, parked);
+    }
+
+    /** Parked sends that have waited long enough (no file for a while), in every chat of every bot that has any. */
+    private async answerDueParkedSends(): Promise<void> {
+        const shared = this.deps.waiting?.hasSharedStore() && this.deps.waiting.parkedDmBots ? await this.deps.waiting.parkedDmBots().catch(() => []) : [];
+        for (const botId of new Set([...shared, ...this.localParked.keys()])) {
+            if (this.purgedBots.has(botId)) continue;
+            const records: MatrixEvent[] = [];
+            for (const kept of this.localParked.get(botId)?.values() ?? []) {
+                try {
+                    records.push(JSON.parse(kept.message) as MatrixEvent);
+                } catch {
+                    // no use to anyone
+                }
+            }
+            if (this.deps.waiting?.hasSharedStore() && this.deps.waiting.parkedSends) {
+                for (const kept of await this.deps.waiting.parkedSends(botId).catch(() => [])) {
+                    try {
+                        records.push(JSON.parse(kept.message) as MatrixEvent);
+                    } catch {
+                        // no use to anyone
+                    }
+                }
+            }
+            for (const record of records) {
+                if (this.parkedDueIn(record) <= 0) await this.answerParked(botId, record);
+            }
+        }
     }
 
     private dropLocalWaiting(botId: string, roomId: string): void {
@@ -2868,6 +3165,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (config.enabled !== false && config.aiProviderRef) await this.drain(botId);
             }
         }
+        // Sends of several files that did not all arrive are answered with what came, once nothing more has come for a while
+        await this.answerDueParkedSends();
     }
 
     private async drainIfWaiting(botId: string): Promise<void> {
@@ -2956,6 +3255,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     // The person wrote again since and got an answer: only the newest message is answered, as when
                     // nothing waited, and the older one never comes after it.
                     console.info(`[MatrixDmBridge] Passing a waiting message for bot ${botId}: a newer one in ${event.room_id} was answered`);
+                    continue;
+                }
+                // Files of a send that is still arriving (the Brick woke while it came): parked, so the send is answered once, when its last file has come
+                const mark = sendMarkOf(event.content);
+                if (mark && filesHeld(event.content) < mark.total && Date.now() - (event.origin_server_ts ?? 0) < PARK_WAIT_MS) {
+                    await this.rememberWaiting(botId, event, attemptsOf(event), undefined, 'parked');
                     continue;
                 }
                 if ((event.origin_server_ts ?? 0) <= (this.answeringLive.get(event.room_id) ?? -1)) {

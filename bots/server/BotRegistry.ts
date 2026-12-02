@@ -514,6 +514,79 @@ export class BotRegistry {
     }
 
     /**
+     * Park the files of a send of several files that has not all come yet, for a bot that is awake (game #2166): the files wait here, one message per
+     * room (the newest holds the earlier ones), until the last file comes or a short wait has passed. Its own place, apart from the messages kept for a
+     * resting bot: those are taken whole by a drain and answered at the next check, and must never be overwritten by a send still arriving.
+     * Throws when the shared store is not connected, so the caller keeps it in its own memory. Gone after a day.
+     */
+    async parkSendDm(botId: string, roomId: string, message: string): Promise<void> {
+        if (!isUp(this.redis)) throw new Error('Shared store is not connected');
+        const key = `bots:matrix:dm-parked:${botId}`;
+        await this.redis
+            .multi()
+            .hSet(key, roomId, message)
+            .expire(key, 24 * 60 * 60)
+            .sAdd('bots:matrix:dm-parked', botId)
+            .exec();
+    }
+
+    /** What is parked for a bot in one room right now, or null. Never takes it. */
+    async peekParkedDm(botId: string, roomId: string): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        return (await this.redis.hGet(`bots:matrix:dm-parked:${botId}`, roomId)) ?? null;
+    }
+
+    /** Every send parked for a bot, by room. Never takes them. */
+    async parkedSends(botId: string): Promise<{ roomId: string; message: string }[]> {
+        if (!isUp(this.redis)) return [];
+        const all = await this.redis.hGetAll(`bots:matrix:dm-parked:${botId}`);
+        return Object.entries(all ?? {}).map(([roomId, message]) => ({ roomId, message: String(message) }));
+    }
+
+    /** Bots that have a send parked. A bot whose parked sends are all gone is dropped from the list. */
+    async parkedDmBots(): Promise<string[]> {
+        if (!isUp(this.redis)) return [];
+        const parked: string[] = [];
+        for (const botId of await this.redis.sMembers('bots:matrix:dm-parked')) {
+            if (await this.redis.exists(`bots:matrix:dm-parked:${botId}`)) {
+                parked.push(botId);
+            } else {
+                const dropped = await this.redis.eval(
+                    "if redis.call('HLEN', KEYS[1]) == 0 then return redis.call('SREM', KEYS[2], ARGV[1]) end return 0",
+                    { keys: [`bots:matrix:dm-parked:${botId}`, 'bots:matrix:dm-parked'], arguments: [botId] }
+                );
+                if (Number(dropped) !== 1) parked.push(botId);
+            }
+        }
+        return parked;
+    }
+
+    /**
+     * Take the message kept in one room (`where`: parked, or waiting for a resting bot) in ONE step, only when it is of the send `group` and from `sender`:
+     * the read, the check and the delete run as one script, so when the last file, the wait that has passed and another bot server meet on the same send,
+     * exactly one of them gets it and the others get null. A message of another send, or from someone else, is left where it is.
+     */
+    async takeSendDm(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting'): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        const prefix = where === 'parked' ? 'bots:matrix:dm-parked' : 'bots:matrix:dm-waiting';
+        const taken = await this.redis.eval(
+            "local v = redis.call('HGET', KEYS[1], ARGV[1]) if not v then return false end " +
+                "local ok, rec = pcall(cjson.decode, v) if not ok or type(rec) ~= 'table' or type(rec.content) ~= 'table' then return false end " +
+                "if rec.content['universe.send_group'] ~= ARGV[2] or rec.sender ~= ARGV[3] then return false end " +
+                "redis.call('HDEL', KEYS[1], ARGV[1]) " +
+                "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end return v",
+            { keys: [`${prefix}:${botId}`, prefix], arguments: [roomId, group, sender, botId] }
+        );
+        return typeof taken === 'string' ? taken : null;
+    }
+
+    /** Drop everything parked for a bot (the Brick is being deleted). */
+    async dropParkedDms(botId: string): Promise<void> {
+        if (!isUp(this.redis)) return;
+        await this.redis.multi().del(`bots:matrix:dm-parked:${botId}`).sRem('bots:matrix:dm-parked', botId).exec();
+    }
+
+    /**
      * Register this bot server with its capacity
      */
     async registerServer(capacity: number): Promise<void> {
