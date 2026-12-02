@@ -53,7 +53,10 @@ class TestBehavior extends BaseBehavior {
 const stepsSent = (bot: TestBehavior) =>
     bot.send.mock.calls.filter((call) => call[8] !== undefined).map((call) => ({ text: call[4], isFinal: call[3], field: JSON.parse(call[8]) }));
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+    vi.unstubAllEnvs();
+    BaseBehavior.setToolCallsSettingStore(undefined);
+});
 describe('per-bot steps line in the shared response path', () => {
     it.each(['true', 'false'])('two bots in one room remain independent of debug logs (%s)', async (debug) => {
         vi.stubEnv('ENABLE_BOT_DEBUG', debug);
@@ -62,8 +65,8 @@ describe('per-bot steps line in the shared response path', () => {
         on.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: true } });
         off.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: false } });
         await Promise.all([on.reply('bot-on'), off.reply('bot-off')]);
-        expect(on.readSetting).toHaveBeenCalledWith('bot-on', 2000);
-        expect(off.readSetting).toHaveBeenCalledWith('bot-off', 2000);
+        expect(on.readSetting).toHaveBeenCalledWith('bot-on', 2000, { bricks: true });
+        expect(off.readSetting).toHaveBeenCalledWith('bot-off', 2000, { bricks: true });
         expect(stepsSent(on)).toEqual([
             { text: 'Get areas…', isFinal: false, field: expect.objectContaining({ state: 'working', line: 'Get areas' }) },
             { text: 'Get areas', isFinal: true, field: expect.objectContaining({ state: 'done', line: 'Get areas' }) },
@@ -87,11 +90,11 @@ describe('per-bot steps line in the shared response path', () => {
         await bot.reply('bot');
         expect(stepsSent(bot)).toEqual([]);
     });
-    it('no answer from Orbit at all is an outage: nothing is shown', async () => {
+    it('no answer from Orbit at all says nothing about the switch: a bot never read before shows its line (game #2173)', async () => {
         const bot = new TestBehavior();
         bot.readSetting.mockResolvedValue(null);
         await bot.reply('bot');
-        expect(stepsSent(bot)).toEqual([]);
+        expect(stepsSent(bot)).toHaveLength(2);
     });
     it('reads the switch again when tools are used, including a running bot switched off', async () => {
         const bot = new TestBehavior();
@@ -104,12 +107,56 @@ describe('per-bot steps line in the shared response path', () => {
         expect(bot.readSetting).toHaveBeenCalledTimes(2);
         expect(stepsSent(bot)).toEqual([]);
     });
-    it('a config read failure hides tools and preserves the answer', async () => {
+    it('a settings read that fails shows the line, keeps the answer and says so in the log (game #2173)', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const bot = new TestBehavior();
-        bot.readSetting.mockRejectedValue(new Error('Orbit unavailable'));
+        bot.readSetting.mockRejectedValue(new Error('timeout of 2000ms exceeded'));
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        expect(bot.send).toHaveBeenCalledWith('same-room', expect.any(String), 'Here is a new answer.', false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not read "Show app use" for bot bot (timeout of 2000ms exceeded)'));
+        warn.mockRestore();
+    });
+    it('an explicit off stays off through a settings outage', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting.mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } });
+        await bot.reply('bot');
+        bot.send.mockClear();
+        bot.readSetting.mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot');
+        bot.send.mockClear();
+        bot.readSetting.mockResolvedValueOnce(null);
         await bot.reply('bot');
         expect(stepsSent(bot)).toEqual([]);
-        expect(bot.send).toHaveBeenCalledWith('same-room', expect.any(String), 'Here is a new answer.', false);
+        vi.restoreAllMocks();
+    });
+    it('the last value is kept for each bot apart: one bot\'s off never hides another bot\'s line', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting.mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } });
+        await bot.reply('bot-off');
+        bot.send.mockClear();
+        bot.readSetting.mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot-other');
+        expect(stepsSent(bot)).toHaveLength(2);
+        vi.restoreAllMocks();
+    });
+    it('an off that was switched back on while Orbit answered is on again, and stays on through an outage', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const bot = new TestBehavior();
+        bot.readSetting
+            .mockResolvedValueOnce({ behaviorConfig: { showToolCalls: false } })
+            .mockResolvedValueOnce({ behaviorConfig: { showToolCalls: true } })
+            .mockRejectedValueOnce(new Error('Orbit unavailable'));
+        await bot.reply('bot');
+        bot.send.mockClear();
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        bot.send.mockClear();
+        await bot.reply('bot');
+        expect(stepsSent(bot)).toHaveLength(2);
+        vi.restoreAllMocks();
     });
     it('does not resume a canceled reply after the settings read', async () => {
         const bot = new TestBehavior();
@@ -135,5 +182,65 @@ describe('per-bot steps line in the shared response path', () => {
         expect(bot.readSetting).not.toHaveBeenCalled();
         expect(timer).not.toHaveBeenCalled();
         timer.mockRestore();
+    });
+    describe('an explicit off through a restart of the bot server (game #2173)', () => {
+        /** The shared store, as a map: what a restarted server finds again. */
+        const sharedStore = (offBots: Set<string> = new Set()) => ({
+            offBots,
+            remember: vi.fn(async (botId: string, show: boolean) => (show ? offBots.delete(botId) : offBots.add(botId), true)),
+            wasOff: vi.fn(async (botId: string) => offBots.has(botId)),
+        });
+        it('keeps the off Orbit gave, and a restarted server with Orbit down still hides the line', async () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const store = sharedStore();
+            BaseBehavior.setToolCallsSettingStore(store);
+            const before = new TestBehavior();
+            before.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: false } });
+            await before.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(true));
+            // The server restarts: a new process, nothing in memory, and Orbit is down
+            const after = new TestBehavior();
+            after.readSetting.mockRejectedValue(new Error('Orbit unavailable'));
+            await after.reply('brick');
+            expect(stepsSent(after)).toEqual([]);
+            vi.restoreAllMocks();
+        });
+        it('a Brick that never had an explicit off shows the line after a restart with Orbit down', async () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+            BaseBehavior.setToolCallsSettingStore(sharedStore(new Set(['another-brick'])));
+            const bot = new TestBehavior();
+            bot.readSetting.mockRejectedValue(new Error('Orbit unavailable'));
+            await bot.reply('brick');
+            expect(stepsSent(bot)).toHaveLength(2);
+            vi.restoreAllMocks();
+        });
+        it('an off that was turned back on is forgotten by the store, and a store that cannot be read changes nothing', async () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const store = sharedStore(new Set(['brick']));
+            BaseBehavior.setToolCallsSettingStore(store);
+            const bot = new TestBehavior();
+            bot.readSetting.mockResolvedValue({ behaviorConfig: {} });
+            await bot.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(false));
+            store.wasOff.mockResolvedValue(undefined as unknown as boolean);
+            const restarted = new TestBehavior();
+            restarted.readSetting.mockRejectedValue(new Error('Orbit unavailable'));
+            await restarted.reply('other');
+            expect(stepsSent(restarted)).toHaveLength(2);
+            vi.restoreAllMocks();
+        });
+
+        it("tells the store at every answer, so a switch another server cleared and turned off again is stored again", async () => {
+            const store = sharedStore();
+            BaseBehavior.setToolCallsSettingStore(store);
+            const bot = new TestBehavior();
+            bot.readSetting.mockResolvedValue({ behaviorConfig: { showToolCalls: false } });
+            await bot.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(true));
+            // Another bot server saw it on and cleared the store; then the owner turned it off again
+            store.offBots.delete('brick');
+            await bot.reply('brick');
+            await vi.waitFor(() => expect(store.offBots.has('brick')).toBe(true));
+        });
     });
 });
