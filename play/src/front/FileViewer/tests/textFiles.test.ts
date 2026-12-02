@@ -243,6 +243,19 @@ describe("Markdown", () => {
             expect(host.querySelectorAll("p br")).toHaveLength(1);
         });
 
+        it("keeps every line break of a paragraph whose lines are all 55 or more characters (no hand-wrap detection)", () => {
+            const lines = [
+                "Owner: the person who asked for this document and who can change it later on",
+                "Read from: the three shared calendars of the whole team, all of them at once",
+                "Range read: from the twenty-eighth of October to the twenty-eighth of December",
+            ];
+            expect(lines.every((line) => line.length >= 55)).toBe(true);
+            const host = keep(lines.join("\n"));
+            expect(host.querySelectorAll("p")).toHaveLength(1);
+            expect(host.querySelectorAll("p br")).toHaveLength(lines.length - 1);
+            expect(host.querySelector("p")?.innerHTML).toBe(lines.join("<br>"));
+        });
+
         it("keeps a new line inside a list item and inside a quote as a line break in docs", () => {
             const list = keep("- one\n  continued\n- two\n");
             expect(list.querySelectorAll("li")).toHaveLength(2);
