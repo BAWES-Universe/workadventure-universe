@@ -2553,7 +2553,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                             });
                         })
                         .catch((error: any) =>
-                            console.warn(`[MatrixDmBridge] Could not show the steps in ${event.room_id}:`, error?.message ?? error)
+                            // What the homeserver said (M_BAD_JSON and its reason), so a refused update is never only "400"
+                            console.warn(`[MatrixDmBridge] Could not show the steps in ${event.room_id}:`, error?.message ?? error, error?.response?.data?.errcode ?? '', error?.response?.data?.error ?? '')
                         );
                     if (typing) startTyping();
                     return stepsSent;
