@@ -747,6 +747,29 @@ describe("the Apps home and the page of an App that is not connected", () => {
             if (status !== "unchecked") expect(byId("appDirectoryTryConnect")).not.toBeNull();
         });
 
+        it("still tells the lists about a GitHub connected after the person left its page, and opens nothing", async () => {
+            let finish: (value: unknown) => void = () => {};
+            game.connect.mockReturnValue(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            const onConnectedQuietly = vi.fn();
+            const github = { kind: "listed", key: "github", name: "GitHub", blurb: "Code", connectionId: null };
+            const { onConnected } = await open(
+                { key: "github", name: "GitHub" },
+                { connectAs: github, onConnectedQuietly }
+            );
+            await click("appDirectoryConnect");
+            expect(game.connect).toHaveBeenCalledWith(github);
+            page?.$destroy();
+            page = undefined;
+            finish({ status: "connected", appId: "gh1" });
+            await settle();
+            expect(onConnectedQuietly).toHaveBeenCalledWith("gh1");
+            expect(onConnected).not.toHaveBeenCalled();
+        });
+
         it("says it could not connect when the sign-in throws", async () => {
             game.connect.mockRejectedValue(new Error("boom"));
             await open();

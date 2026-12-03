@@ -99,7 +99,12 @@
                           noSignIn: app.connect === "none",
                       }
             );
-            if (gone) return;
+            if (gone) {
+                // The person left this page while signing in: the lists still learn the connection (GitHub through Universe's own GitHub
+                // App is not read again by the sign-in itself), and nothing opens
+                if (result.status === "connected") onConnectedQuietly(result.appId);
+                return;
+            }
             if (result.status === "connected") onConnected(result.appId);
             else problem = result.status;
         } catch (error) {
