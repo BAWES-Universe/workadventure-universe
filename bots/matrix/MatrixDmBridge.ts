@@ -19,6 +19,7 @@ import {
 } from './BotStatusNotes';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
+import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
@@ -384,7 +385,7 @@ function earlierDroppedIdsOf(content: Record<string, any> | undefined): string[]
 }
 /** The mark the chat writes on each file of a send of several files: its name and the number of files. Undefined for a file sent alone, or by a chat that writes no number. */
 function sendMarkOf(content: Record<string, any> | undefined): { group: string; total: number } | undefined {
-    const group = content?.[SEND_GROUP_KEY];
+    const group = sendGroupOf(content?.[SEND_GROUP_KEY]);
     const total = Number(content?.[SEND_TOTAL_KEY]);
     if (typeof group !== 'string' || group === '' || !Number.isInteger(total) || total < 2 || total > SEND_TOTAL_MAX) return undefined;
     return { group, total };
@@ -437,11 +438,11 @@ function filesOfRecord(record: MatrixEvent, trusted: boolean): { files: KeptFile
  */
 type MergedSend = { files: KeptFile[]; words: string | undefined; dropped: number; droppedIds: string[]; seen: string[]; newestIsEvent: boolean } | 'same';
 function mergeSend(previous: MatrixEvent | undefined, event: MatrixEvent): MergedSend | undefined {
-    const group = event.content?.[SEND_GROUP_KEY];
+    const group = sendGroupOf(event.content?.[SEND_GROUP_KEY]);
     if (typeof group !== 'string' || group === '' || !ordinaryFile(event.content)) return undefined;
     let before = { files: [] as KeptFile[], dropped: 0, droppedIds: [] as string[], seen: [] as string[] };
     if (previous) {
-        if (previous.sender !== event.sender || !ordinaryFile(previous.content) || previous.content?.[SEND_GROUP_KEY] !== group) return undefined;
+        if (previous.sender !== event.sender || !ordinaryFile(previous.content) || sendGroupOf(previous.content?.[SEND_GROUP_KEY]) !== group) return undefined;
         // A record read out of the store was written by this bridge: what it carries can be trusted
         before = filesOfRecord(previous, true);
     }
@@ -2227,7 +2228,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The shared store failing to answer is NOT "already taken": it throws `PaidFenceError`, the send stays where it is, and the inbox hands the last file back (it meets its own complete send again).
         const releaseCompleted = async (): Promise<boolean> => {
             if (!completedHeld) return true;
-            const group = event.content?.[SEND_GROUP_KEY];
+            const group = sendGroupOf(event.content?.[SEND_GROUP_KEY]);
             if (typeof group !== 'string') {
                 completedHeld = false;
                 return true;
@@ -3116,7 +3117,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
-        if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = String(content[SEND_GROUP_KEY]).slice(0, 100);
+        if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
         const info: Record<string, unknown> = {};
@@ -3192,7 +3193,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             record = { ...record, unsigned: { ...record.unsigned, universe_parked_at: Date.now() } };
         }
         const message = JSON.stringify(record);
-        const group = record.content?.[SEND_GROUP_KEY];
+        const group = sendGroupOf(record.content?.[SEND_GROUP_KEY]);
         // The copies kept in this process are taken out first (in one go, nothing is awaited): a wait that runs out in this process cannot answer a copy this record already holds
         const removed: KeptCopy[] = [];
         const putBack = () => {
@@ -3254,7 +3255,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** The copies kept of the send this file belongs to (from the same person), in this process and in the shared store, parked and kept for a resting Brick, joined into one record. Nothing is taken out. */
     private async previousOfSend(botId: string, event: MatrixEvent): Promise<{ record: MatrixEvent | undefined; copies: KeptCopy[] }> {
-        const group = String(event.content?.[SEND_GROUP_KEY]);
+        const group = sendGroupOf(event.content?.[SEND_GROUP_KEY]) ?? '';
         const copies: KeptCopy[] = [];
         const records: MatrixEvent[] = [];
         for (const place of ['parked', 'waiting'] as const) {
@@ -3277,7 +3278,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     // The store did not answer: what it holds is found out by the write (it only replaces what was read)
                 }
             }
-            const same = (one: { record: MatrixEvent }) => one.record.sender === event.sender && one.record.content?.[SEND_GROUP_KEY] === group;
+            const same = (one: { record: MatrixEvent }) => one.record.sender === event.sender && sendGroupOf(one.record.content?.[SEND_GROUP_KEY]) === group;
             // The chat keeps one message: when the newest thing kept here is something else (a newer message), the copies of this send here are stale and are not read
             const newest = here.reduce<(typeof here)[number] | undefined>((latest, one) => (!latest || (one.record.origin_server_ts ?? 0) >= (latest.record.origin_server_ts ?? 0) ? one : latest), undefined);
             if (!newest || !same(newest)) continue;
@@ -3321,7 +3322,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (local) {
             try {
                 const record = JSON.parse(local) as MatrixEvent;
-                if (record.sender === sender && record.content?.[SEND_GROUP_KEY] === group && (dueAt === undefined || !(Number(record.unsigned?.universe_parked_at) > dueAt))) {
+                if (record.sender === sender && sendGroupOf(record.content?.[SEND_GROUP_KEY]) === group && (dueAt === undefined || !(Number(record.unsigned?.universe_parked_at) > dueAt))) {
                     rooms!.delete(roomId);
                     if (rooms!.size === 0) places.delete(botId);
                     found.push(record);
@@ -3450,7 +3451,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     private sendKey(botId: string, roomId: string, sender: string, group: string): string {
-        return `${botId}|${roomId}|${sender}|${group}`;
+        return `${botId}|${roomId}|${sender}|${sendGroupOf(group) ?? ''}`;
     }
 
     private markSendAnswered(botId: string, roomId: string, sender: string, group: string, record: MatrixEvent): void {
@@ -3486,7 +3487,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const earlier = this.parkedAnswering.get(key);
         const run: Promise<void> = (async () => {
             if (earlier) await earlier.catch(() => undefined);
-            const group = parked.content?.[SEND_GROUP_KEY];
+            const group = sendGroupOf(parked.content?.[SEND_GROUP_KEY]);
             if (typeof group !== 'string') return;
             // From the take, a file of this send that comes later is not held (the files that came are answered now)
             // A wait that ran out takes the record that was due, and older copies of the send (another place kept them while the store was down), not a newer one a file that came since wrote: that has its own wait
@@ -3513,7 +3514,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const parked = await this.peekParked(botId, event.room_id);
         if (!parked || parked.sender !== event.sender) return;
         // A file of the same send is joined to it instead (see `joinSend`)
-        if (sendMarkOf(event.content)?.group === parked.content?.[SEND_GROUP_KEY]) return;
+        if (sendMarkOf(event.content)?.group === sendGroupOf(parked.content?.[SEND_GROUP_KEY])) return;
         await this.answerParked(botId, parked);
     }
 
@@ -3542,7 +3543,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Copies of ONE send kept in two places (this process while the store was down, and the store) are one send: it is due when its NEWEST copy is, and is answered whole
             const newest = new Map<string, MatrixEvent>();
             for (const record of records) {
-                const key = `${record.room_id}|${record.sender}|${String(record.content?.[SEND_GROUP_KEY])}`;
+                const key = `${record.room_id}|${record.sender}|${String(sendGroupOf(record.content?.[SEND_GROUP_KEY]))}`;
                 const kept = newest.get(key);
                 if (!kept || (Number(record.unsigned?.universe_parked_at) || 0) >= (Number(kept.unsigned?.universe_parked_at) || 0)) newest.set(key, record);
             }
