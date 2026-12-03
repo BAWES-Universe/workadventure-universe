@@ -2606,6 +2606,34 @@ describe('MatrixDmBridge', () => {
                 expect(paid).toHaveBeenCalledTimes(1);
             });
 
+            it('two files of one send whose name is longer than what is kept are still one send: answered once, with both files', async () => {
+                const long = `send-${'x'.repeat(150)}`;
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 2, long));
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(2, 2, long));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(deps.reply.mock.calls[0][2]).toBe('which one is the cat?');
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png']);
+                // Nothing is left parked
+                expect((bridge as any).localParked.size).toBe(0);
+                if (shared) expect(store.parked.size).toBe(0);
+            });
+
+            it('files of a send with a long name kept for a resting Brick are completed by the last file after it wakes: answered once with all three', async () => {
+                const long = `send-${'y'.repeat(150)}`;
+                await bridge.onEvent(invite());
+                resting_();
+                await bridge.onEvent(file(1, 3, long));
+                await bridge.onEvent(file(2, 3, long));
+                awake();
+                await bridge.checkWaiting();
+                expect(deps.reply).not.toHaveBeenCalled();
+                await bridge.onEvent(file(3, 3, long));
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
             it('when the answer cannot be paid for, the last file is handed back and finds the whole send: answered once, with the words', async () => {
                 await bridge.onEvent(invite());
                 await bridge.onEvent(file(1, 2));
