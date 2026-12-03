@@ -100,6 +100,8 @@
     let catalogue: Connectable[] | undefined;
     // Orbit's own list was asked for and answered (or failed): until then an App's page waits to say how Connect goes
     let catalogueSettled = false;
+    // Orbit's own list is read again after a connect, and two reads can overlap: only the newest one's answer is kept
+    let catalogueRead = 0;
     let instant: InstantApp[] = [];
     let instantFailed = false;
     let instantRead = 0;
@@ -309,8 +311,10 @@
     }
 
     async function loadCatalogue() {
+        const mineRead = ++catalogueRead;
         try {
-            catalogue = parseCatalog(await botApiService.getAppCatalog());
+            const read = parseCatalog(await botApiService.getAppCatalog());
+            if (mineRead === catalogueRead) catalogue = read;
         } catch (error) {
             console.warn("Could not read the Apps to connect", error);
         } finally {
