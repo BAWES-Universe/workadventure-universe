@@ -65,7 +65,8 @@ export async function connectFromCard(
     } else if (offer.connectKind === "readyMade") {
         // The window opens in this same tap: nothing is awaited before it
         const made = await steps.connectReadyMade({ key: offer.app, name: offer.name });
-        if (made.status === "blocked") return "blocked";
+        // A card's App always opens its window ("failed" is only for an App that needs no sign-in): the connection could not be made
+        if (made.status === "blocked" || made.status === "failed") return "blocked";
         if (made.status !== "connected") {
             await steps.refresh();
             return made.status;

@@ -29,6 +29,7 @@ import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
+import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
 
@@ -198,6 +199,14 @@ export interface MatrixDmBridgeDeps {
      * Without it, or when Orbit cannot say, the continuation is not carried on.
      */
     appConnected?(botId: string, userUuid: string, app: string): Promise<boolean>;
+    /**
+     * The Apps this person asked for that are ready and not yet told. Orbit holds each one it answers with for a while (so two Bricks do not
+     * both say it); `confirm` marks the ones whose note really went out as told, and `release` gives back the ones that did not. A claim
+     * whose answer was lost, or a confirm that failed, simply runs out on Orbit and the App is said by a later reply.
+     */
+    readyApps?(botId: string, userUuid: string): Promise<unknown>;
+    confirmReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
+    releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
@@ -786,6 +795,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     /** The App a continuation line from the system is about. Only this bridge sets it, never the content of a message. */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string }>();
+    /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
+    private readonly readyChecks = new ReadyAppChecks();
 
     private async onAppConnected(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         if (botIdFromMatrixId(this.config.domain, event.sender)) return;
@@ -1417,6 +1428,73 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * theirs: every caller has read the members just before (which keeps them), so a room with none was forgotten meanwhile (the bot left it,
      * or it was removed) while an await was pending, and nothing may be sent into a room whose roster is not confirmed.
      */
+    /**
+     * "Buffer is ready. You asked for it...": the Apps this person asked for that Orbit has ready and has not told them. Orbit marks each
+     * one told as it answers (so two Bricks do not both say it), and the mark is given back when the note did not get out. Never
+     * throws and never delays the answer that was already sent; guests have no Apps to ask for.
+     */
+    private async sayReadyApps(
+        botId: string,
+        userUuid: string,
+        isGuest: boolean,
+        roomId: string,
+        botUserId: string,
+        matrixUserId: string,
+        out: { sendText(botUserId: string, roomId: string, text: string): Promise<unknown> }
+    ): Promise<void> {
+        if (isGuest || !this.deps.readyApps || this.saysNothing(botId) || !this.readyChecks.due(botId, userUuid)) return;
+        let answer: ReturnType<typeof readyAnswerOf>;
+        try {
+            answer = readyAnswerOf(await this.deps.readyApps(botId, userUuid));
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not look up the Apps ${userUuid} asked for from bot ${botId}:`, error?.message ?? error);
+            return;
+        }
+        const apps = answer.apps;
+        // A claimed App that is not told is given back, so a later reply tells it; a failure to give back is only logged
+        const giveBack = async (keys: string[]): Promise<void> => {
+            if (keys.length === 0) return;
+            try {
+                await this.deps.releaseReadyApps?.(botId, userUuid, keys);
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not give back the Apps not told from bot ${botId}:`, error?.message ?? error);
+            }
+        };
+        // Past the most one reply says
+        await giveBack(answer.leftOver);
+        if (apps.length === 0) return;
+        const unsent = [...apps];
+        // Only a chat that is still only the bot's and this person's gets it
+        if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, matrixUserId)) {
+            await giveBack(unsent.map((one) => one.key));
+            return;
+        }
+        const told: string[] = [];
+        for (const app of apps) {
+            // Someone may have joined the chat while an earlier note was on its way: nothing more goes in, the rest is given back
+            if (this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, matrixUserId)) break;
+            try {
+                // Only a note Matrix gave an id to went out: a send held back (the Brick is being deleted, or its chats cleared) gives none
+                const sent = await out.sendText(botUserId, roomId, appReadyLine(app));
+                if (typeof sent === 'string' && sent !== '') {
+                    unsent.splice(unsent.indexOf(app), 1);
+                    told.push(app.key);
+                }
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not say that ${app.key} is ready from bot ${botId}:`, error?.message ?? error);
+            }
+        }
+        if (told.length > 0) {
+            try {
+                await this.deps.confirmReadyApps?.(botId, userUuid, told);
+            } catch (error: any) {
+                // Orbit's hold runs out and a later reply says it again: said twice is better than never
+                console.warn(`[MatrixDmBridge] Could not mark the ready App notes of bot ${botId} as told:`, error?.message ?? error);
+            }
+        }
+        await giveBack(unsent.map((one) => one.key));
+    }
+
     private stillTheirs(roomId: string, botUserId: string, matrixUserId: string): boolean {
         const members = this.roomMembers.get(roomId);
         if (!members) return false;
@@ -2681,6 +2759,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             await proveIfWhole();
             answered = true;
+            // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due. After every part of the answer
+            // (words, cards, files) has gone, so the look-up can never delay them
+            await this.sayReadyApps(botId, user.uuid, user.isGuest, event.room_id, botUserId, person.matrixUserId, out).catch((error) =>
+                console.warn(`[MatrixDmBridge] Could not say which Apps are ready from bot ${botId}:`, error?.message ?? error)
+            );
         } catch (error: any) {
             // The fence before paid work was not confirmed: this is not an answer that failed, and no note is sent. The event goes back to the inbox as one nothing was paid for
             if (error instanceof PaidFenceError) throw error;
