@@ -163,6 +163,9 @@ describe("A Brick's own way of talking", () => {
             expect(text).toContain(`Your name is ${name}.`);
             // "Bot" and "Brick" are the same word to it
             expect(text).toContain('People also say "bot": to you the two words mean the same thing');
+            // Other Bricks' names in files and threads are never taken as its own
+            expect(text).toContain(`Only ${name} is you.`);
+            expect(text).toContain(`Title and sign what you write as ${name}, never as another Brick.`);
             // It lives in its owner's chats, and where it is right now is said in its rules
             expect(text).toContain('you live in their chats. Where you are right now is said in your rules below');
             // No gender
