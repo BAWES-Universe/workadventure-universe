@@ -318,7 +318,8 @@
         } catch (error) {
             console.warn("Could not read the Apps to connect", error);
         } finally {
-            catalogueSettled = true;
+            // Only the newest read decides: an older one ending first never lets Connect go before the newest has answered
+            if (mineRead === catalogueRead) catalogueSettled = true;
         }
     }
 

@@ -669,6 +669,34 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
             });
 
+            it("waits for the newest read of Orbit's list when Try again started another one", async () => {
+                const answers: ((value: unknown) => void)[] = [];
+                game.getAppCatalog.mockImplementation(
+                    () =>
+                        new Promise((resolve) => {
+                            answers.push(resolve);
+                        })
+                );
+                game.getMyApps.mockRejectedValue(new Error("down"));
+                game.getAppDirectory.mockResolvedValue({ total: 1, apps: [githubRow()], nextCursor: null });
+                game.getAppDirectoryApp.mockResolvedValue(detail({ key: "github", name: "GitHub" }));
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsTryAgain");
+                expect(answers).toHaveLength(2);
+                await click("appsListRow", 0);
+                expect(byId("appDirectoryPage")).not.toBeNull();
+                // The first read ends first: the newest one is still out, so Connect still waits
+                answers[0]({ apps: [] });
+                await settle();
+                expect(byId("appDirectoryConnect")?.hasAttribute("disabled")).toBe(true);
+                answers[1](ownGitHub());
+                await settle();
+                expect(byId("appDirectoryConnect")?.hasAttribute("disabled")).toBe(false);
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
+            });
+
             it("still lets Connect be tapped when Orbit's list could not be read", async () => {
                 game.getAppCatalog.mockRejectedValue(new Error("down"));
                 await openGitHubPage();
