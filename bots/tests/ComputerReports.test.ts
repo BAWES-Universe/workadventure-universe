@@ -210,9 +210,9 @@ describe('what Brick says when a computer job ends or waits', () => {
     it('draws the “Worked on its computer” line from how long the machine was held', () => {
         const { field, text } = workedLine(base, 1_000_000);
         expect(text).toBe('Worked on its computer');
-        expect(field).toMatchObject({ v: 1, state: 'done', line: 'Worked on its computer', took: 540, startedAt: 1_000_000 - 540_000 });
-        expect(field.steps[0]).toMatchObject({ done: 'Worked on its computer', detail: 'Visa form', state: 'done', secs: 540 });
-        expect(workedLine({ title: 'x', seconds: 0 }).field.took).toBe(1);
+        expect(field).toMatchObject({ v: 1, state: 'done', line: 'Worked on its computer', tookMs: 540_000, startedAt: 1_000_000 - 540_000 });
+        expect(field.steps[0]).toMatchObject({ done: 'Worked on its computer', detail: 'Visa form', state: 'done', ms: 540_000 });
+        expect(workedLine({ title: 'x', seconds: 0 }).field.tookMs).toBe(1000);
     });
 
     it('says nothing about effects it was not given: a receipt of nothing is only said for a job that wrote', () => {

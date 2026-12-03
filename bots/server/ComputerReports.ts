@@ -366,9 +366,9 @@ export function workedLine(report: Pick<ComputerReport, 'title' | 'seconds'>, no
         v: 1,
         state: 'done',
         line: 'Worked on its computer',
-        startedAt: now - secs * 1000,
-        took: secs,
-        steps: [{ doing: 'Working on its computer', done: 'Worked on its computer', ...(detail ? { detail } : {}), state: 'done', kind: 'write', secs }],
+        startedAt: Math.round(now - secs * 1000),
+        tookMs: Math.round(secs * 1000),
+        steps: [{ doing: 'Working on its computer', done: 'Worked on its computer', ...(detail ? { detail } : {}), state: 'done', kind: 'write', ms: Math.round(secs * 1000) }],
     };
     return { field, text: 'Worked on its computer' };
 }

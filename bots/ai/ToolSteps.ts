@@ -76,8 +76,11 @@ export interface ShownStep {
     again?: boolean;
     note?: string;
     kind?: StepKind;
-    /** How long it took, in seconds (#2061). */
-    secs?: number;
+    /**
+     * How long it took, in whole milliseconds (#2061). Never a fraction: Matrix refuses an event with a number that is not a
+     * whole one (canonical JSON, room version 6 and later), and a refused edit leaves the line spinning for good.
+     */
+    ms?: number;
     /** What it sent and got back (#2061). */
     shows?: StepLine[];
 }
@@ -91,8 +94,8 @@ export interface StepsField {
     line: string;
     /** When the first step started, for the clock while working. */
     startedAt: number;
-    /** Once the reply is over: how long the steps took in all, in seconds (#2061). */
-    took?: number;
+    /** Once the reply is over: how long the steps took in all, in whole milliseconds (#2061; never a fraction, see `ms`). */
+    tookMs?: number;
     steps: ShownStep[];
 }
 
@@ -268,13 +271,13 @@ export function resultOf(id: string, result: unknown): ToolStepResult {
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; secs?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
 
     constructor(now = Date.now()) {
-        this.startedAt = now;
+        this.startedAt = Math.round(now);
     }
 
     get size(): number {
@@ -309,7 +312,7 @@ export class ReplySteps {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
             step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
-            step.secs = secondsBetween(step.began, result.at ?? now);
+            step.ms = msBetween(step.began, result.at ?? now);
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
@@ -323,7 +326,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'done';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'done';
         this.endedAt = now;
@@ -334,7 +337,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'failed';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'stopped';
         this.endedAt = now;
@@ -346,8 +349,8 @@ export class ReplySteps {
             state: this.state,
             line: this.state === 'working' ? this.liveLine() : summaryOf(this.steps),
             startedAt: this.startedAt,
-            ...(this.endedAt !== undefined && this.state !== 'working' ? { took: secondsBetween(this.startedAt, this.endedAt) } : {}),
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, secs, shows }) => ({
+            ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
                 doing,
                 done,
                 ...(detail ? { detail } : {}),
@@ -355,7 +358,7 @@ export class ReplySteps {
                 ...(again ? { again } : {}),
                 ...(note ? { note } : {}),
                 ...(kind ? { kind } : {}),
-                ...(secs !== undefined ? { secs } : {}),
+                ...(ms !== undefined ? { ms } : {}),
                 ...(shows ? { shows } : {}),
             })),
         };
@@ -403,9 +406,9 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
     return steps.length === 1 ? '1 step' : `${steps.length} steps`;
 }
 
-/** Seconds between two moments, to a tenth, never below zero. */
-function secondsBetween(from: number, to: number): number {
-    return Math.max(0, Math.round((to - from) / 100) / 10);
+/** Whole milliseconds between two moments, never below zero: a whole number, so Matrix takes the event that carries it. */
+function msBetween(from: number, to: number): number {
+    return Math.max(0, Math.round(to - from));
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {

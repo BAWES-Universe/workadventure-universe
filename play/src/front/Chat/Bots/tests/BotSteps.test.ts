@@ -186,6 +186,23 @@ describe("waiting, times and what a step did (#2061)", () => {
         expect(parseBotSteps({ ...base, took: 999_999, steps: [step] })?.took).toBeUndefined();
     });
 
+    it("reads the whole milliseconds the bot server sends, before any older time in seconds", () => {
+        const steps = parseBotSteps({
+            ...base,
+            tookMs: 9020,
+            steps: [
+                { ...step, state: "done", ms: 1340 },
+                { ...step, state: "done", ms: 30_000, secs: 2 },
+                { ...step, state: "done", ms: -4 },
+                { ...step, state: "done", ms: "soon" },
+            ],
+        });
+        expect(steps?.took).toBe(9.02);
+        expect(steps?.steps.map((s) => s.secs)).toEqual([1.34, 30, undefined, undefined]);
+        expect(tookWords(steps!.steps[0].secs!)).toBe("1.3s");
+        expect(parseBotSteps({ ...base, tookMs: 999_999_999, steps: [step] })?.took).toBeUndefined();
+    });
+
     it("says a time in seconds, then minutes", () => {
         expect(tookWords(0.4)).toBe("0.4s");
         expect(tookWords(1.3)).toBe("1.3s");
