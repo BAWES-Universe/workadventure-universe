@@ -2945,6 +2945,46 @@ describe('MatrixDmBridge', () => {
                 expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
             });
 
+            (shared ? it : it.skip)('a send put back after a refused paid step keeps its earlier files when another server parked a late file of the same send meanwhile', async () => {
+                await bridge.onEvent(invite());
+                await bridge.onEvent(file(1, 3));
+                await bridge.onEvent(file(2, 3));
+                const late = file(2, 3);
+                const refused = {
+                    paid: vi.fn(async () => {
+                        // Another bot server parks a file of this send (it came late) after the whole send was taken and before it is put back
+                        store.parked.set(
+                            ROOM,
+                            JSON.stringify({
+                                event_id: late.event_id,
+                                room_id: ROOM,
+                                sender: late.sender,
+                                origin_server_ts: late.origin_server_ts,
+                                type: 'm.room.message',
+                                content: { msgtype: 'm.image', body: 'f2.png', url: 'mxc://matrix.test/f2', 'universe.send_group': 'g1', 'universe.send_total': 3, 'universe.send_seen': [late.event_id] },
+                                unsigned: { universe_ts_v: 2, universe_parked_at: Date.now() },
+                            })
+                        );
+                        throw new PaidFenceError('Another server holds this event now');
+                    }),
+                    durable: true,
+                };
+                // The last file replies to a card the Brick made
+                const lastFile = { ...file(3, 3), content: { ...file(3, 3).content, 'm.relates_to': { 'm.in_reply_to': { event_id: '$card' } } } };
+                await expect(bridge.onEvent(lastFile, refused)).rejects.toThrow(PaidFenceError);
+                expect(deps.reply).not.toHaveBeenCalled();
+                // The files that were put back are all still there, joined with the late one
+                const record = await (bridge as any).peekParked(BOT, ROOM);
+                const held = [...(record.content['universe.earlier_files'] ?? []).map((one: any) => one.filename), record.content.filename ?? record.content.body];
+                expect(held).toEqual(['f1.png', 'f2.png', 'f3.png']);
+                // ...and so is what the last file replies to
+                expect(record.content['m.relates_to']).toEqual({ 'm.in_reply_to': { event_id: '$card' } });
+                // The last file is handed back: the send is answered once, with every file
+                await bridge.onEvent(lastFile, { paid: vi.fn(async () => undefined), durable: true });
+                expect(deps.reply).toHaveBeenCalledTimes(1);
+                expect(names(deps.reply.mock.calls[0])).toEqual(['f1.png', 'f2.png', 'f3.png']);
+            });
+
             it('a last file handed back after a refused paid step is not answered again when the wait has answered the whole send meanwhile', async () => {
                 vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
                 await bridge.onEvent(invite());
