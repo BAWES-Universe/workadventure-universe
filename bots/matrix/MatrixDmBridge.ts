@@ -2507,7 +2507,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             } catch (error) {
                 // Not confirmed: nothing paid for begins, the inbox hands the last file back, and it finds the whole send where it was
                 // Any other failure goes on to `couldNotAnswer`, which puts the send in line (and never in both places)
-                if (tookCompleted && error instanceof PaidFenceError) await this.writeRecord(botId, event.room_id, event, 'parked').catch(() => undefined);
+                // It is put back like any kept file of a send: when the store refuses the write because a record of the same send stands there now (another server parked a late file), that record is
+                // read again and joined with this one, so the earlier files are never lost. A send that could not be put back at all is said, never silently dropped.
+                if (tookCompleted && error instanceof PaidFenceError) {
+                    await this.rememberWaiting(botId, event, attemptsOf(event), hooks?.arrived, 'parked').catch((restoreError) =>
+                        console.warn(`[MatrixDmBridge] Could not put back the send in ${event.room_id} after an unconfirmed step; its earlier files may be missing when the last file is handed back:`, restoreError?.message ?? restoreError)
+                    );
+                }
                 throw error;
             }
             paidBegun = true;
