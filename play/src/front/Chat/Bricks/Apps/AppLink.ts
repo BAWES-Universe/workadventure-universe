@@ -28,6 +28,30 @@ export function requestAppPage(appId: string): void {
     wanted.set(appId);
 }
 
+/**
+ * The link the "<App> is ready" note carries (an App the person asked for was set up): `[Connect Buffer](#app-new=buffer)`. It opens
+ * the page that connects that App from Orbit's list, by its key. Followed here, never as an address.
+ */
+export const APP_NEW_LINK = "#app-new=";
+
+export function appNewLinkKey(href: string | null | undefined): string | undefined {
+    if (!href?.startsWith(APP_NEW_LINK)) return undefined;
+    const key = href.slice(APP_NEW_LINK.length).trim();
+    return key && /^[\w.-]{1,80}$/.test(key) ? key : undefined;
+}
+
+const wantedKey = writable<string | undefined>(undefined);
+/** The App of Orbit's list whose page the Apps page should open when it sees this; it clears it once read. */
+export const appKeyStart: Readable<string | undefined> = { subscribe: wantedKey.subscribe };
+
+export function takeAppKeyStart(): void {
+    wantedKey.set(undefined);
+}
+
+export function requestAppKey(key: string): void {
+    wantedKey.set(key);
+}
+
 /** One of the person's Bricks and its grant of an App: where "What {brick} may do with {app}" on a card goes. */
 export interface AppBrickTarget {
     botId: string;

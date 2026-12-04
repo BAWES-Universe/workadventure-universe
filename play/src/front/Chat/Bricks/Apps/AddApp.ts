@@ -214,3 +214,28 @@ export function parseNewAppId(answer: unknown): string | undefined {
     const id = (answer as { id?: unknown } | null | undefined)?.id;
     return typeof id === "string" && id ? id : undefined;
 }
+
+/**
+ * The word an App's own website says about it ("buffer" for https://www.buffer.com/pricing): the name a person would look for in
+ * the Apps list. Only the part that names the site (the label before its ending, after any www, mcp or api), never a path.
+ */
+export function listedGuess(link: string): string {
+    if (!looksLikeLink(link)) return "";
+    let host: string;
+    try {
+        host = new URL(link.trim()).hostname.toLowerCase();
+    } catch {
+        return "";
+    }
+    const parts = host.split(".").filter(Boolean);
+    if (parts.length < 2) return "";
+    // example.co.uk: the label before a two-part ending
+    const second = parts[parts.length - 2];
+    const label =
+        ["co", "com", "org", "net", "gov", "ac"].includes(second) &&
+        parts[parts.length - 1].length === 2 &&
+        parts.length >= 3
+            ? parts[parts.length - 3]
+            : second;
+    return /^[a-z0-9][a-z0-9-]{1,40}$/.test(label) ? label : "";
+}

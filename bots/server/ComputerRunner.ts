@@ -226,7 +226,7 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         '- Paying, submitting a form for good, and the person\'s own details (names, numbers, documents, passwords, card numbers) are never yours alone. Stop and ask for them.',
         '- When you need the person (their details, to sign in, to upload a file, to pay, to submit, or an answer), stop and end your reply with one line: [[handover KIND | what | where]]. KIND is one of details, signin, upload, pay, submit, answer. For details, say exactly what you are ready to put in and the site it goes on; for the rest `what` and `where` can be left out.',
         ...(job.writes
-            ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it.`]
+            ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it. In a Markdown file, write each paragraph on one line and never wrap lines by hand at a width, and write lines that must stay apart as a list (one item per line) or with two spaces at the end of each line.`]
             : []),
         '- When the job is finished, end your reply with [[done]].',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',

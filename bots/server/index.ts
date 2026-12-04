@@ -39,6 +39,8 @@ import { createFaultReplayRoute } from './ComputerFaultReplayRoute';
 import { createRefusalNotes, FAULT_EVIDENCE_MESSAGES, startAgedEvidence } from './ComputerRefusals';
 import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
+import { BaseBehavior } from '../behaviors/BaseBehavior';
+import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
@@ -96,6 +98,8 @@ let dmCards: CardSurface | undefined;
 const aiService = botManager.getAIService();
 // The key of a computer job's start waits in the shared store while its outcome is open, so a restart between a start and its answer never makes a second job (a second charge)
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
+// A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
+BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
 // The relay notes what it refused for a person's allowance or rules, and the runner of the same job reads it to tell whose failure a turn was
 // and records how each model call ended in Orbit's durable fault record, which Orbit judges a failed job's refund by (never held up for it)
@@ -294,6 +298,9 @@ async function setupMatrix(): Promise<void> {
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
+        readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
+        confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
+        releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
         rooms: botRegistry,
         uploadAttachment,

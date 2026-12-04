@@ -729,7 +729,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
             const results = target.querySelector(".ts-found")?.textContent ?? "";
             expect(results).toContain("Delete for good");
             expect(results).not.toContain("Asks first");
-            expect(results).toContain("Off");
+            expect(results).toContain("Ignore");
         });
 
         it("shows a bot's own server as before when it is not an App's actions", async () => {
@@ -758,7 +758,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
             expect(text).toContain("Tap one to set it on its own.");
             expect(text).not.toContain("Suggested");
             expect(text).not.toContain("Tap a tool to move it");
-            expect(byTestId("bot-tools-own-GMAIL_DELETE_MESSAGE")?.textContent).toBe("Off");
+            expect(byTestId("bot-tools-own-GMAIL_DELETE_MESSAGE")?.textContent).toBe("Ignore");
             expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")).toBeNull();
             await click(byTestId("bot-tools-tool-GMAIL_SEND_EMAIL"));
             expect(target.querySelectorAll("[data-testid^=bot-tools-move-]")).toHaveLength(0);
@@ -772,12 +772,12 @@ describe("the bot page's Tools screens (game #1655)", () => {
             await click(byTestId("bot-tools-tool-GMAIL_SEND_EMAIL"));
             const choice = byTestId("bot-tools-action-choice");
             expect(choice?.querySelectorAll("[aria-checked=true]")).toHaveLength(0);
-            expect(choice?.textContent).toContain("Same as heading (Asks first)");
+            expect(choice?.textContent).toContain("Same as heading (Ask)");
             await click(byTestId("bot-tools-action-choice-rightAway"));
             expect(mocks.setMcpToolSetting).toHaveBeenCalledWith("b1", "s1", "a4", "rightAway");
             expect(byTestId("bot-tools-action-choice-rightAway")?.getAttribute("aria-checked")).toBe("true");
             expect(byTestId("bot-tools-action-choice")?.textContent).toContain("Set just for this one");
-            expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")?.textContent).toBe("Right away");
+            expect(byTestId("bot-tools-own-GMAIL_SEND_EMAIL")?.textContent).toBe("Do");
         });
 
         it("follows the heading again with Use heading again", async () => {
@@ -790,7 +790,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
             await click(byTestId("bot-tools-use-heading"));
             expect(mocks.setMcpToolSetting).toHaveBeenCalledWith("b1", "s1", "a6", null);
             expect(byTestId("bot-tools-own-GMAIL_DELETE_MESSAGE")).toBeNull();
-            expect(byTestId("bot-tools-action-choice")?.textContent).toContain("Same as heading (Asks first)");
+            expect(byTestId("bot-tools-action-choice")?.textContent).toContain("Same as heading (Ask)");
         });
 
         it("puts the action's choice back and says so when Orbit refuses it", async () => {

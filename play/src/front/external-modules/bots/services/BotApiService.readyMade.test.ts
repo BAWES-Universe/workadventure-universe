@@ -43,3 +43,44 @@ describe("the lists Orbit may not have yet (#2001)", () => {
         await expect(service().getInstantApps()).rejects.toMatchObject({ status: 503 });
     });
 });
+
+describe("Orbit's refusals in plain words", () => {
+    beforeEach(() => {
+        sessionStorage.clear();
+        vi.restoreAllMocks();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("keeps the message for the person and reads the word in `error` as the code when there is no `code`", async () => {
+        vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+            Promise.resolve(
+                answer(400, {
+                    error: "not_an_mcp_server",
+                    message: "This address answered, but it isn't an MCP server.",
+                })
+            )
+        );
+        await expect(
+            service().addMyApp({ name: "X", serverUrl: "https://x.example", authType: "none" })
+        ).rejects.toMatchObject({
+            status: 400,
+            code: "not_an_mcp_server",
+            message: "This address answered, but it isn't an MCP server.",
+        });
+    });
+
+    it("lets a `code` win over `error`, and does not take a sentence in `error` for a code", async () => {
+        const fetchMock = vi
+            .spyOn(globalThis, "fetch")
+            .mockImplementation(() => Promise.resolve(answer(409, { error: "other", code: "changed" })));
+        await expect(
+            service().addMyApp({ name: "X", serverUrl: "https://x.example", authType: "none" })
+        ).rejects.toMatchObject({ code: "changed" });
+        fetchMock.mockImplementation(() => Promise.resolve(answer(400, { error: "Invalid input data" })));
+        const refused = await service()
+            .addMyApp({ name: "X", serverUrl: "https://x.example", authType: "none" })
+            .catch((error: unknown) => error as { message: string; code?: string });
+        expect(refused).toMatchObject({ message: "Invalid input data" });
+        expect((refused as { code?: string }).code).toBeUndefined();
+    });
+});

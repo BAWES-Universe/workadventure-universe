@@ -80,6 +80,13 @@ export class IdleBehavior extends BaseBehavior {
                     }
                     this.bot.stop();
                     
+                    // The arrival is said once per trip: later ticks at the target only keep facing it. While an earlier goodbye is still being made, the claim is kept for this trip (the check is first, so it is not used up)
+                    if (this.isLeading && this.leadingTarget && (this.isSendingGoodbye || !this.claimArrival())) {
+                        this.facePosition(targetPos);
+                        this.onBotPositionUpdated();
+                        return;
+                    }
+                    
                     // If leading to a person, leave current space and move one step closer to trigger bubble, then end leading
                     if (this.isLeading && this.leadingTarget?.type === 'person') {
                         // Leading to a person - send goodbye message to follower, then return
@@ -103,16 +110,15 @@ export class IdleBehavior extends BaseBehavior {
                                 console.log(`[IdleBehavior] 📤 Calling sendPersonArrivalMessage for ${followers.length} follower(s)`);
                             }
                             // Send goodbye message, then end leading and return
+                            const trip = this.tripCount;
                             this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Person arrival message sent, ending leading and returning`);
                                 }
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[IdleBehavior] ❌ Error sending person arrival message:`, error);
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -143,16 +149,15 @@ export class IdleBehavior extends BaseBehavior {
                                 console.log(`[IdleBehavior] 📤 Calling sendAreaArrivalMessage for ${followers.length} follower(s)`);
                             }
                             // Send goodbye message, then end leading and return
+                            const trip = this.tripCount;
                             this.sendAreaArrivalMessage(areaName, followers).then(() => {
                                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[IdleBehavior] ✅ Area arrival message sent, ending leading and returning`);
                                 }
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             }).catch(error => {
                                 console.error(`[IdleBehavior] ❌ Error sending area arrival message:`, error);
-                                this.endLeading();
-                                this.returnAfterLeading();
+                                this.finishTrip(trip);
                             });
                         } else {
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {

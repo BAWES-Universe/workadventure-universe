@@ -8,6 +8,7 @@
 import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
+import { sendGroupOf } from '../matrix/SendGroup';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
 const SHUTDOWN_WAIT_MS = 3_000;
@@ -15,6 +16,10 @@ const SHUTDOWN_WAIT_MS = 3_000;
 /** Where bot servers tell each other that a Brick changed (#1996). */
 const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
 
+/** Where the files of a send that was answered with what had come are noted: for ONE bot, chat, person and send, so another chat that happens to use the same send name is never touched. */
+function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
+    return `bots:matrix:dm-send-answered:${botId}:${roomId}:${sender}:${sendGroupOf(group) ?? ''}`;
+}
 /**
  * Whether the connection can take a command now. `isOpen` stays true while node-redis reconnects, and a command sent then waits
  * in its queue (and so does whoever awaits it) until Redis is back, so only a connection that is ready counts as up.
@@ -461,6 +466,12 @@ export class BotRegistry {
             .exec();
     }
 
+    /** What is kept for a bot in one room right now, or null. Never takes it. */
+    async peekWaitingDm(botId: string, roomId: string): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        return (await this.redis.hGet(`bots:matrix:dm-waiting:${botId}`, roomId)) ?? null;
+    }
+
     /** Bots that have messages waiting for them. A bot whose messages all expired is dropped from the list. */
     async waitingDmBots(): Promise<string[]> {
         if (!isUp(this.redis)) return [];
@@ -505,6 +516,125 @@ export class BotRegistry {
             { keys: [`bots:matrix:dm-waiting:${botId}`, 'bots:matrix:dm-waiting'], arguments: [botId] }
         );
         return Array.isArray(taken) ? taken.filter((message): message is string => typeof message === 'string') : [];
+    }
+
+    /**
+     * Park the files of a send of several files that has not all come yet, for a bot that is awake (game #2166): the files wait here, one message per
+     * room (the newest holds the earlier ones), until the last file comes or a short wait has passed. Its own place, apart from the messages kept for a
+     * resting bot: those are taken whole by a drain and answered at the next check, and must never be overwritten by a send still arriving.
+     * Throws when the shared store is not connected, so the caller keeps it in its own memory. Gone after a day.
+     */
+    async parkSendDm(botId: string, roomId: string, message: string): Promise<void> {
+        if (!isUp(this.redis)) throw new Error('Shared store is not connected');
+        const key = `bots:matrix:dm-parked:${botId}`;
+        await this.redis
+            .multi()
+            .hSet(key, roomId, message)
+            .expire(key, 24 * 60 * 60)
+            .sAdd('bots:matrix:dm-parked', botId)
+            .exec();
+    }
+
+    /** What is parked for a bot in one room right now, or null. Never takes it. */
+    async peekParkedDm(botId: string, roomId: string): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        return (await this.redis.hGet(`bots:matrix:dm-parked:${botId}`, roomId)) ?? null;
+    }
+
+    /** Every send parked for a bot, by room. Never takes them. */
+    async parkedSends(botId: string): Promise<{ roomId: string; message: string }[]> {
+        if (!isUp(this.redis)) return [];
+        const all = await this.redis.hGetAll(`bots:matrix:dm-parked:${botId}`);
+        return Object.entries(all ?? {}).map(([roomId, message]) => ({ roomId, message: String(message) }));
+    }
+
+    /** Bots that have a send parked. A bot whose parked sends are all gone is dropped from the list. */
+    async parkedDmBots(): Promise<string[]> {
+        if (!isUp(this.redis)) return [];
+        const parked: string[] = [];
+        for (const botId of await this.redis.sMembers('bots:matrix:dm-parked')) {
+            if (await this.redis.exists(`bots:matrix:dm-parked:${botId}`)) {
+                parked.push(botId);
+            } else {
+                const dropped = await this.redis.eval(
+                    "if redis.call('HLEN', KEYS[1]) == 0 then return redis.call('SREM', KEYS[2], ARGV[1]) end return 0",
+                    { keys: [`bots:matrix:dm-parked:${botId}`, 'bots:matrix:dm-parked'], arguments: [botId] }
+                );
+                if (Number(dropped) !== 1) parked.push(botId);
+            }
+        }
+        return parked;
+    }
+
+    /**
+     * Take the message kept in one room (`where`: parked, or waiting for a resting bot) in ONE step, only when it is of the send `group` and from `sender`:
+     * the read, the check and the delete run as one script, so when the last file, the wait that has passed and another bot server meet on the same send,
+     * exactly one of them gets it and the others get null. A message of another send, or from someone else, is left where it is.
+     */
+    async takeSendDm(botId: string, roomId: string, group: string, sender: string, where: 'parked' | 'waiting', markAnswered = false, expectedParkedAt?: number): Promise<string | null> {
+        if (!isUp(this.redis)) return null;
+        const prefix = where === 'parked' ? 'bots:matrix:dm-parked' : 'bots:matrix:dm-waiting';
+        const taken = await this.redis.eval(
+            "local v = redis.call('HGET', KEYS[1], ARGV[1]) if not v then return false end " +
+                "local ok, rec = pcall(cjson.decode, v) if not ok or type(rec) ~= 'table' or type(rec.content) ~= 'table' then return false end " +
+                "if rec.content['universe.send_group'] ~= ARGV[2] or rec.sender ~= ARGV[3] then return false end " +
+                // A take for a wait that has run out takes the record that was due and anything older of the send: one a newer file has since replaced (with its own wait) stays
+                "if ARGV[6] ~= '' and (type(rec.unsigned) ~= 'table' or rec.unsigned['universe_parked_at'] > tonumber(ARGV[6])) then return false end " +
+                "redis.call('HDEL', KEYS[1], ARGV[1]) " +
+                "if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[4]) end " +
+                // The send is marked as answered in the same step as the take, with the files that were answered (the last file, handed back later, is among them and is not answered again)
+                "if ARGV[5] == '1' then local ids = {tostring(rec.event_id or '')} " +
+                "local more = rec.content['universe.earlier_files'] if type(more) == 'table' then for _, file in ipairs(more) do if type(file) == 'table' and file.eventId then ids[#ids + 1] = tostring(file.eventId) end end end " +
+                "local seen = rec.content['universe.send_seen'] if type(seen) == 'table' then for _, id in ipairs(seen) do if type(id) == 'string' then ids[#ids + 1] = id end end end " +
+                "redis.call('SADD', KEYS[3], unpack(ids)) redis.call('EXPIRE', KEYS[3], 86400) end return v",
+            {
+                keys: [`${prefix}:${botId}`, prefix, answeredKey(botId, roomId, sender, group)],
+                arguments: [roomId, sendGroupOf(group) ?? group, sender, botId, markAnswered ? '1' : '0', expectedParkedAt === undefined ? '' : String(expectedParkedAt)],
+            }
+        );
+        return typeof taken === 'string' ? taken : null;
+    }
+
+    /**
+     * Writes the kept record of a send of several files in place of the records it was made from, in ONE step (no gap in which the files are in neither place, and none in which another
+     * writer's file is overwritten): each record that was read (`expectedParked`, `expectedWaiting`, or '' for none) must still be exactly as it was read, and where none was read, no record of
+     * this send may have appeared. False when something changed meanwhile: the caller reads again and merges again. Throws when the shared store is not connected.
+     */
+    async swapSendDm(botId: string, roomId: string, group: string, sender: string, to: 'parked' | 'waiting', message: string, expectedParked: string, expectedWaiting: string): Promise<boolean> {
+        if (!isUp(this.redis)) throw new Error('Shared store is not connected');
+        const result = await this.redis.eval(
+            // ARGV: 1 room, 2 group, 3 sender, 4 bot, 5 to, 6 message, 7 expected parked, 8 expected waiting
+            "local function same(v) if not v then return false end local ok, rec = pcall(cjson.decode, v) " +
+                "return ok and type(rec) == 'table' and type(rec.content) == 'table' and rec.content['universe.send_group'] == ARGV[2] and rec.sender == ARGV[3] end " +
+                "local pk = redis.call('HGET', KEYS[1], ARGV[1]) local wk = redis.call('HGET', KEYS[2], ARGV[1]) " +
+                "if ARGV[7] ~= '' then if pk ~= ARGV[7] then return 0 end elseif same(pk) then return 0 end " +
+                "if ARGV[8] ~= '' then if wk ~= ARGV[8] then return 0 end elseif same(wk) then return 0 end " +
+                "if ARGV[7] ~= '' then redis.call('HDEL', KEYS[1], ARGV[1]) if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[3], ARGV[4]) end end " +
+                "if ARGV[8] ~= '' then redis.call('HDEL', KEYS[2], ARGV[1]) if redis.call('HLEN', KEYS[2]) == 0 then redis.call('SREM', KEYS[4], ARGV[4]) end end " +
+                "local key = KEYS[1] local list = KEYS[3] if ARGV[5] == 'waiting' then key = KEYS[2] list = KEYS[4] end " +
+                "redis.call('HSET', key, ARGV[1], ARGV[6]) redis.call('EXPIRE', key, 86400) redis.call('SADD', list, ARGV[4]) return 1",
+            {
+                keys: [`bots:matrix:dm-parked:${botId}`, `bots:matrix:dm-waiting:${botId}`, 'bots:matrix:dm-parked', 'bots:matrix:dm-waiting'],
+                arguments: [roomId, sendGroupOf(group) ?? group, sender, botId, to, message, expectedParked, expectedWaiting],
+            }
+        );
+        return Number(result) === 1;
+    }
+
+    /** The files (event ids) of a send that was answered with what had come (see `takeSendDm`); empty when it was not. A file of it that comes later is answered alone, or not at all when it was among them. */
+    async answeredFilesOfSend(botId: string, roomId: string, sender: string, group: string): Promise<string[]> {
+        if (!isUp(this.redis)) return [];
+        return (await this.redis.sMembers(answeredKey(botId, roomId, sender, group))) ?? [];
+    }
+
+    /** Drop everything parked for a bot (the Brick is being deleted). */
+    async dropParkedDms(botId: string): Promise<void> {
+        if (!isUp(this.redis)) {
+            // Like the other things a purge empties: a store that was in use and is down is not "nothing to drop", the purge is asked for again
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return;
+        }
+        await this.redis.multi().del(`bots:matrix:dm-parked:${botId}`).sRem('bots:matrix:dm-parked', botId).exec();
     }
 
     /**

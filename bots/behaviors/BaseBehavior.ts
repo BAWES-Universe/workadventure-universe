@@ -11,6 +11,7 @@ import type { AIService, InterruptionAction } from '../ai/AIService';
 import type { AIEmotionData, AIStreamChunk, ReplyLimitReached } from '../ai/types';
 import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
+import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
@@ -119,11 +120,22 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
     up: PositionMessage_Direction.UP,
 };
 
+/** How many bots' last "Show app use" value one server keeps. */
+const MAX_TOOL_CALLS_SETTINGS = 500;
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
     protected aiService: AIService | null = null;
     protected adminApiService: AdminApiService | null = null;
+    /** The last "Show app use" value Orbit gave for each bot, for a reply whose read of it fails (game #2173). */
+    private toolCallsSettings = new Map<string, boolean>();
+    /** Where an explicit off is kept across a restart of this server (game #2173), shared by every bot: set once at start. */
+    private static toolCallsStore: ToolCallsSettingStore | undefined;
+
+    static setToolCallsSettingStore(store: ToolCallsSettingStore | undefined): void {
+        BaseBehavior.toolCallsStore = store;
+    }
     protected conversationStorage: ConversationStorage | null = null;
     protected responseProcessor: ResponseProcessor | null = null;
     protected metricsCollector: BotMetricsCollector | null = null;
@@ -250,6 +262,10 @@ export abstract class BaseBehavior {
     protected leadingTarget: { type: 'person' | 'area'; name: string; position: PositionInterface } | null = null;
     protected leadingStartPosition: PositionInterface | null = null; // Position where leading started
     protected leadingSpaceName: string | null = null; // Space name that was active during leading (for goodbye message)
+    /** Whether this trip's arrival message has been started (it is said once per trip, however many ticks the Brick stands at the target) */
+    private arrivalClaimed = false;
+    /** Counts trips: a goodbye still being made when a new trip starts must not end that new trip when it finishes */
+    protected tripCount = 0;
     protected isSendingGoodbye = false; // Track if we're currently sending goodbye message (prevent returnToAssignedSpace)
     protected justCompletedLeading: { targetPersonId: number | null; followerUuid: string | null } | null = null; // Track when we just completed leading to trigger special greeting
     // Track players who already received a leading-completion greeting (from onSpaceJoined).
@@ -1070,6 +1086,8 @@ export abstract class BaseBehavior {
         }
         
         this.isLeading = true;
+        this.tripCount++;
+        this.arrivalClaimed = false;
         this.leadingPersonUuid = personUuid;
         this.leadingTarget = target;
         
@@ -1108,6 +1126,22 @@ export abstract class BaseBehavior {
      * @param targetPersonId Optional: ID of the person we led to (for special greeting)
      * @param followerUuid Optional: UUID of the person who was following (for special greeting)
      */
+    /**
+     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
+     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
+     */
+    protected finishTrip(trip: number): void {
+        if (trip !== this.tripCount) return;
+        this.endLeading();
+        this.returnAfterLeading();
+    }
+
+    protected claimArrival(): boolean {
+        if (this.arrivalClaimed) return false;
+        this.arrivalClaimed = true;
+        return true;
+    }
+
     endLeading(targetPersonId?: number, followerUuid?: string): void {
         if (!this.bot) return;
 
@@ -1651,18 +1685,59 @@ export abstract class BaseBehavior {
     /**
      * "Show app use": on unless its owner turned it off. A bot that never had the setting shows it (it starts on). Read only when
      * tools are used, so Orbit edits apply without idle work or polling.
+     *
+     * Only an answer from Orbit can turn it off. A read that is slow, fails or gets no answer (game #2173) says nothing about the
+     * switch, so the last value Orbit gave for this bot stands in (an explicit off stays off through an outage), and a bot never
+     * read before shows it: a reply must not lose its line for a settings hiccup, and the hiccup is logged.
      */
     protected async shouldShowToolCalls(botId: string): Promise<boolean> {
         if (!this.adminApiService) return this.config.showToolCalls !== false;
+        let why = 'Orbit gave no answer';
         try {
-            const botConfig = await this.adminApiService.getBotConfiguration(botId, 2000);
-            // No answer at all is a settings outage, not a bot without the setting: it shows nothing
-            if (!botConfig) return false;
-            return botConfig.behaviorConfig?.showToolCalls !== false;
-        } catch {
-            // A settings outage must not interrupt the reply or expose tool details.
-            return false;
+            const botConfig = await this.readToolCallsSetting(botId);
+            if (botConfig) {
+                const show = botConfig.behaviorConfig?.showToolCalls !== false;
+                this.rememberToolCallsSetting(botId, show);
+                return show;
+            }
+        } catch (error) {
+            why = error instanceof Error ? error.message : String(error);
         }
+        // A server that was just restarted has no value in memory: an explicit off it was told before is in the shared store
+        let known = this.lastToolCallsSettings().get(botId);
+        let from = 'the last known value';
+        if (known === undefined && (await BaseBehavior.toolCallsStore?.wasOff(botId)) === true) {
+            known = false;
+            from = 'the stored value from before a restart';
+        }
+        console.warn(`[BaseBehavior] Could not read "Show app use" for bot ${botId} (${why}); using ${known === undefined ? 'on, the default' : `${from}, ${known ? 'on' : 'off'}`}`);
+        return known ?? true;
+    }
+
+    /**
+     * One read of the bot's settings for the "Show app use" switch, bounded to 2 seconds, asked of Orbit itself (not the live bot's copy or a
+     * cache, which lag an owner's edit). Bricks are asked for by name: Orbit answers a Brick's id with a 404 without it, which read as "no answer"
+     * for every Brick, in direct messages and in nearby chat when one visits or lives in a room (game #2173). A bot in a room is answered the same.
+     */
+    protected readToolCallsSetting(botId: string): Promise<{ behaviorConfig?: { showToolCalls?: boolean } | null } | null> {
+        return this.adminApiService!.getBotConfiguration(botId, 2000, { bricks: true });
+    }
+
+    /** The values kept so far. A behavior made without its field initializers (a test double, a prototype) gets its list on first use. */
+    private lastToolCallsSettings(): Map<string, boolean> {
+        return (this.toolCallsSettings ??= new Map());
+    }
+
+    /** A value Orbit gave for the bot's "Show app use": what stands in for it when a later read fails (game #2173). */
+    protected rememberToolCallsSetting(botId: string, show: boolean): void {
+        const settings = this.lastToolCallsSettings();
+        // Most recent last, so the oldest goes first when the list is full
+        settings.delete(botId);
+        settings.set(botId, show);
+        if (settings.size > MAX_TOOL_CALLS_SETTINGS) settings.delete(settings.keys().next().value!);
+        // Told to the shared store at every answer, never held up for. Not once per value: another bot server may have changed the store since
+        // (it saw the switch turned on and cleared it), and this one's answer is the newer word on it
+        void BaseBehavior.toolCallsStore?.remember(botId, show).catch(() => undefined);
     }
 
     /**

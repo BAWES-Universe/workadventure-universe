@@ -3,8 +3,9 @@
  * message per call. Each step says what the bot does in plain words, about what, and whether it worked. The game draws
  * it from the `universe.steps` field of one direct message that the bot server updates in place.
  */
-import { CHANGE_ARTIFACT_TOOL, MAKE_ARTIFACT_TOOL } from './ArtifactTools';
+import { CHANGE_ARTIFACT_TOOL, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
 import { COMPUTER_TOOL } from './ComputerTools';
@@ -75,8 +76,11 @@ export interface ShownStep {
     again?: boolean;
     note?: string;
     kind?: StepKind;
-    /** How long it took, in seconds (#2061). */
-    secs?: number;
+    /**
+     * How long it took, in whole milliseconds (#2061). Never a fraction: Matrix refuses an event with a number that is not a
+     * whole one (canonical JSON, room version 6 and later), and a refused edit leaves the line spinning for good.
+     */
+    ms?: number;
     /** What it sent and got back (#2061). */
     shows?: StepLine[];
 }
@@ -90,8 +94,8 @@ export interface StepsField {
     line: string;
     /** When the first step started, for the clock while working. */
     startedAt: number;
-    /** Once the reply is over: how long the steps took in all, in seconds (#2061). */
-    took?: number;
+    /** Once the reply is over: how long the steps took in all, in whole milliseconds (#2061; never a fraction, see `ms`). */
+    tookMs?: number;
     steps: ShownStep[];
 }
 
@@ -114,6 +118,10 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         return { doing: where ? `Reading ${where}` : 'Reading a page', done: 'Read a page', detail: shown(args.url), group: 'page', kind: 'read' };
     },
     [MAKE_ARTIFACT_TOOL]: (args) => ({ doing: 'Making an artifact', done: 'Made an artifact', detail: shown(args.title), group: 'make_artifact', kind: 'write' }),
+    // Finding an artifact from earlier in the chat ("make the buttons bigger"): a lookup the person waits for like any other (game #2173)
+    [LIST_ARTIFACTS_TOOL]: () => ({ doing: 'Looking for an artifact', done: 'Looked for an artifact', group: 'list_artifacts', kind: 'search' }),
+    // A real file (.md, .csv, .xlsx) for the chat: "Made a file", with its name under it
+    [MAKE_FILE_TOOL]: (args) => ({ doing: 'Making a file', done: 'Made a file', detail: shown(args.name), group: 'make_file', kind: 'write' }),
     [CHANGE_ARTIFACT_TOOL]: (args) => ({ doing: 'Changing an artifact', done: 'Changed an artifact', detail: shown(args.title), group: 'change_artifact', kind: 'write' }),
     // Another Brick for this person (game #1996): "Made Recipe Brick", with what it is for under it. A suggestion is
     // never a step: its card says it.
@@ -151,6 +159,7 @@ function asDetail(line: string | undefined): string | undefined {
 const OWN_GROUPS: Record<string, (count: number) => string> = {
     page: (n) => (n === 1 ? 'Read 1 page' : `Read ${n} pages`),
     make_artifact: (n) => (n === 1 ? 'Made an artifact' : `Made ${n} artifacts`),
+    make_file: (n) => (n === 1 ? 'Made a file' : `Made ${n} files`),
     change_artifact: (n) => (n === 1 ? 'Changed an artifact' : `Changed an artifact ${n} times`),
 };
 
@@ -262,13 +271,13 @@ export function resultOf(id: string, result: unknown): ToolStepResult {
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; secs?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
 
     constructor(now = Date.now()) {
-        this.startedAt = now;
+        this.startedAt = Math.round(now);
     }
 
     get size(): number {
@@ -303,7 +312,7 @@ export class ReplySteps {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
             step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
-            step.secs = secondsBetween(step.began, result.at ?? now);
+            step.ms = msBetween(step.began, result.at ?? now);
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
@@ -317,7 +326,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'done';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'done';
         this.endedAt = now;
@@ -328,7 +337,7 @@ export class ReplySteps {
         for (const step of this.steps) {
             if (step.state !== 'running') continue;
             step.state = 'failed';
-            step.secs = secondsBetween(step.began, now);
+            step.ms = msBetween(step.began, now);
         }
         this.state = 'stopped';
         this.endedAt = now;
@@ -340,8 +349,8 @@ export class ReplySteps {
             state: this.state,
             line: this.state === 'working' ? this.liveLine() : summaryOf(this.steps),
             startedAt: this.startedAt,
-            ...(this.endedAt !== undefined && this.state !== 'working' ? { took: secondsBetween(this.startedAt, this.endedAt) } : {}),
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, secs, shows }) => ({
+            ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
                 doing,
                 done,
                 ...(detail ? { detail } : {}),
@@ -349,7 +358,7 @@ export class ReplySteps {
                 ...(again ? { again } : {}),
                 ...(note ? { note } : {}),
                 ...(kind ? { kind } : {}),
-                ...(secs !== undefined ? { secs } : {}),
+                ...(ms !== undefined ? { ms } : {}),
                 ...(shows ? { shows } : {}),
             })),
         };
@@ -397,9 +406,9 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
     return steps.length === 1 ? '1 step' : `${steps.length} steps`;
 }
 
-/** Seconds between two moments, to a tenth, never below zero. */
-function secondsBetween(from: number, to: number): number {
-    return Math.max(0, Math.round((to - from) / 100) / 10);
+/** Whole milliseconds between two moments, never below zero: a whole number, so Matrix takes the event that carries it. */
+function msBetween(from: number, to: number): number {
+    return Math.max(0, Math.round(to - from));
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {

@@ -255,30 +255,53 @@ describe('waiting, times and what a step did (#2061)', () => {
     it('gives each finished step its time, and the whole reply its time once it ends', () => {
         const steps = new ReplySteps(1000);
         steps.start([describeStep({ id: 'a', name: 'get_draft' })], 1000);
-        expect(steps.field().steps[0].secs).toBeUndefined();
-        expect(steps.field().took).toBeUndefined();
+        expect(steps.field().steps[0].ms).toBeUndefined();
+        expect(steps.field().tookMs).toBeUndefined();
         steps.finish([resultOf('a', { ok: true })], 2340);
-        expect(steps.field().steps[0].secs).toBe(1.3);
+        expect(steps.field().steps[0].ms).toBe(1340);
         steps.end(10_020);
-        expect(steps.field().took).toBe(9);
+        expect(steps.field().tookMs).toBe(9020);
     });
 
     it('times each call by when it settled, not by when the slowest one beside it did', () => {
         const steps = new ReplySteps(0);
         steps.start([describeStep({ id: 'a', name: 'get_draft' }), describeStep({ id: 'b', name: 'get_draft' })], 0);
         steps.finish([{ ...resultOf('a', { ok: true }), at: 200 }, { ...resultOf('b', { ok: true }), at: 30_000 }], 30_500);
-        expect(steps.field().steps.map((step) => step.secs)).toEqual([0.2, 30]);
+        expect(steps.field().steps.map((step) => step.ms)).toEqual([200, 30_000]);
     });
 
     it('times a step the answer or a failure ended before its result came', () => {
         const ended = new ReplySteps(0);
         ended.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         ended.end(4200);
-        expect(ended.field().steps[0]).toMatchObject({ state: 'done', secs: 4.2 });
+        expect(ended.field().steps[0]).toMatchObject({ state: 'done', ms: 4200 });
         const stopped = new ReplySteps(0);
         stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         stopped.stop(7000);
-        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', secs: 7 });
+        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', ms: 7000 });
+    });
+
+    // Matrix refuses an event that carries a number with a fraction (canonical JSON, room version 6 and later) with a 400, so
+    // every edit after the first finished step was refused and the line kept spinning after the answer came
+    it('carries only whole numbers, so Matrix takes every update of the line', () => {
+        const fractions = (value: unknown, path = 'field'): string[] => {
+            if (typeof value === 'number') return Number.isInteger(value) ? [] : [`${path} = ${value}`];
+            if (Array.isArray(value)) return value.flatMap((item, i) => fractions(item, `${path}[${i}]`));
+            if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, inner]) => fractions(inner, `${path}.${key}`));
+            return [];
+        };
+        // Odd moments, as a real clock gives them: a call of 1.337 s, one cut at 2.0004 s, and an answer at 29 min 1.5 s
+        const steps = new ReplySteps(1_764_772_861_123.4);
+        steps.start([describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"boom-bap"}' }), describeStep({ id: 'b', name: 'get_draft' })], 1_764_772_861_123.4);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.finish([{ ...resultOf('a', { ok: true }), at: 1_764_772_862_460.7 }], 1_764_772_862_461);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.end(1_764_774_602_623.9);
+        expect(fractions(steps.field())).toEqual([]);
+        const stopped = new ReplySteps(0.5);
+        stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0.5);
+        stopped.stop(2000.4);
+        expect(fractions(stopped.field())).toEqual([]);
     });
 
     it('lists what a call sent as plain lines, keeping an address but never a key, a token or data', () => {
@@ -382,5 +405,18 @@ describe('a batch call by what its tools do (game #2131)', () => {
             { label: 'Labels', text: 'Inbox, Category updates' },
             { label: 'User', text: 'me' },
         ]);
+    });
+});
+
+describe('looking for an artifact from earlier in the chat (game #2173)', () => {
+    it('is a step the line shows, in plain words', () => {
+        expect(showsAsStep('list_artifacts', false)).toBe(true);
+        const step = describeStep({ id: 'l1', name: 'list_artifacts', arguments: {} });
+        expect(step).toMatchObject({ id: 'l1', doing: 'Looking for an artifact', done: 'Looked for an artifact', group: 'list_artifacts', kind: 'search' });
+        const steps = new ReplySteps(0);
+        steps.start([step]);
+        steps.finish([resultOf('l1', { artifacts: [] })]);
+        steps.end(1000);
+        expect(steps.field().line).toBe('Looked for an artifact');
     });
 });

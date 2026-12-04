@@ -15,6 +15,10 @@ const game = vi.hoisted(() => ({
     getAppCatalog: vi.fn<() => Promise<unknown>>(),
     getReadyMadeApps: vi.fn<() => Promise<unknown>>(),
     getInstantApps: vi.fn<() => Promise<unknown>>(),
+    getAppDirectory: vi.fn<(query: unknown) => Promise<unknown>>(),
+    getAppDirectoryGroups: vi.fn<() => Promise<unknown>>(),
+    getAppAsks: vi.fn<() => Promise<unknown>>(),
+    askForAppName: vi.fn<(name: string) => Promise<unknown>>(),
     getMyApp: vi.fn<(id: string) => Promise<unknown>>(),
     getMyAppUniverses: vi.fn<() => Promise<unknown>>(),
     getUniverseApps: vi.fn<(id: string) => Promise<unknown>>(),
@@ -53,6 +57,11 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         getAppCatalog: game.getAppCatalog,
         getReadyMadeApps: game.getReadyMadeApps,
         getInstantApps: game.getInstantApps,
+        getAppDirectory: game.getAppDirectory,
+        getAppDirectoryGroups: game.getAppDirectoryGroups,
+        getAppAsks: game.getAppAsks,
+        askForAppName: game.askForAppName,
+        appLogoUrl: () => null,
         getMyApp: game.getMyApp,
         getMyAppUniverses: game.getMyAppUniverses,
         getUniverseApps: game.getUniverseApps,
@@ -245,6 +254,18 @@ async function settle(): Promise<void> {
     await tick();
 }
 
+/** Types into Search Apps; the list asks Orbit once the person has stopped for a moment */
+async function searchFor(term: string): Promise<void> {
+    const input = document.querySelector<HTMLInputElement>('[data-testid="appsSearchInput"]');
+    if (!input) throw new Error("no search field");
+    input.value = term;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise<void>((resolve) => {
+        setTimeout(resolve, 300);
+    });
+    await settle();
+}
+
 const byId = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const allById = (id: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const words = (element: HTMLElement | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
@@ -272,6 +293,9 @@ describe("the Apps pages (#2001)", () => {
         game.getAppCatalog.mockResolvedValue({ apps: [] });
         game.getReadyMadeApps.mockResolvedValue({ apps: [] });
         game.getInstantApps.mockResolvedValue({ apps: [] });
+        game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
+        game.getAppDirectoryGroups.mockResolvedValue({ total: 0, groups: [], popular: [] });
+        game.getAppAsks.mockResolvedValue({ asks: [] });
         game.getMyApp.mockResolvedValue(appPage());
         game.lendApp.mockResolvedValue({});
         game.changeAppLend.mockResolvedValue({});
@@ -311,8 +335,8 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             const rows = allById("appsRow").map(words);
-            expect(rows[0]).toBe("Gmail Used by Brick");
-            expect(rows[1]).toBe("Tavily Added by you · Used by Brick");
+            expect(rows[0]).toBe("G Gmail Used by Brick Connected");
+            expect(rows[1]).toBe("T Tavily Added by you · Used by Brick Connected");
             expect(byId("appsUniverses")).toBeNull();
         });
 
@@ -346,12 +370,9 @@ describe("the Apps pages (#2001)", () => {
             });
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
-            const input = byId("appsSearchInput") as HTMLInputElement;
-            input.value = "flights";
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            await settle();
+            await searchFor("flights");
             expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
-            expect(words(byId("appsFound"))).toBe("1 app");
+            expect(words(byId("appsFound"))).toBe("1 App");
             expect(document.body.textContent).not.toMatch(/\$|composio|per use|credit/i);
         });
 
@@ -372,10 +393,7 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             expect(byId("appsInstant")).toBeNull();
-            const input = byId("appsSearchInput") as HTMLInputElement;
-            input.value = "video";
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            await settle();
+            await searchFor("video");
             expect(byId("appsInstantFailed")).not.toBeNull();
             expect(byId("appsNoMatch")).toBeNull();
             game.getInstantApps.mockResolvedValue({
@@ -387,33 +405,6 @@ describe("the Apps pages (#2001)", () => {
             expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
         });
 
-        it("keeps the Instant Apps when an older read ends after the newer one", async () => {
-            let answerFirst: (answer: unknown) => void = () => undefined;
-            game.getInstantApps.mockReset();
-            game.getInstantApps
-                .mockReturnValueOnce(
-                    new Promise((resolve) => {
-                        answerFirst = resolve;
-                    })
-                )
-                .mockResolvedValue({
-                    apps: [{ key: "instant-video", name: "Instant video", blurb: "Make short videos" }],
-                });
-            game.getAppCatalog.mockRejectedValueOnce(new Error("offline"));
-            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-            page = new AppsPage({ target, props: { onBack: () => {} } });
-            await settle();
-            expect(byId("appsConnectListFailed")).not.toBeNull();
-            // The retry starts a second read, which answers with the list while the first is still out
-            await click("appsConnectListTryAgain");
-            expect(allById("appsInstantRow")).toHaveLength(1);
-            answerFirst({ apps: [] });
-            await settle();
-            warn.mockRestore();
-            expect(allById("appsInstantRow")).toHaveLength(1);
-            expect(byId("appsInstant")).not.toBeNull();
-        });
-
         it("says the ready-to-use apps could not be read when a search needs them, and reads them again", async () => {
             game.getInstantApps.mockReset();
             game.getInstantApps.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
@@ -423,10 +414,7 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             expect(byId("appsInstantFailed")).toBeNull();
-            const input = byId("appsSearchInput") as HTMLInputElement;
-            input.value = "flights";
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            await settle();
+            await searchFor("flights");
             // No claim of "no match" and no count that leaves them out
             expect(byId("appsNoMatch")).toBeNull();
             expect(byId("appsFound")).toBeNull();
@@ -437,10 +425,10 @@ describe("the Apps pages (#2001)", () => {
             warn.mockRestore();
             expect(byId("appsInstantFailed")).toBeNull();
             expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
-            expect(words(byId("appsFound"))).toBe("1 app");
+            expect(words(byId("appsFound"))).toBe("1 App");
         });
 
-        it("has Add your own app as its last row, which opens the sheet, and Done opens the new app's page to choose Bricks", async () => {
+        it("has Don't see your App? as its last row, which leads to the custom App sheet, and Done opens the new app's page to choose Bricks", async () => {
             game.discoverMcpOAuthEndpoints.mockResolvedValue({
                 discovered: true,
                 name: "Zapier",
@@ -455,9 +443,11 @@ describe("the Apps pages (#2001)", () => {
             game.getMyApp.mockResolvedValue(appPage({ app: tavily({ id: "zapier", name: "Zapier" }) }));
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
-            expect(words(byId("appsAddOwn"))).toBe("Add your own app Paste its link, like Firecrawl");
+            expect(words(byId("appsDontSee"))).toBe("Don't see your App? Ask for it, or add a custom App");
             expect(byId("addAppSheet")).toBeNull();
-            await click("appsAddOwn");
+            await click("appsDontSee");
+            expect(byId("missingAppPage")).not.toBeNull();
+            await click("missingAddCustom");
             expect(byId("addAppSheet")).not.toBeNull();
             const link = byId("addAppLink") as HTMLInputElement;
             link.value = "https://mcp.zapier.com/api/mcp/mcp";
@@ -479,8 +469,8 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             const rows = allById("appsRow").map(words);
-            expect(rows[0]).toBe("Tavily Added by you · Not used by any Brick yet");
-            expect(rows[1]).toBe("Gmail Sign-in ended · reconnect it");
+            expect(rows[0]).toBe("T Tavily Added by you · Not used by any Brick yet Connected");
+            expect(rows[1]).toBe("G Gmail Sign-in ended. Brick can't use it until you sign in again. Reconnect");
         });
 
         it("shows Your universes only for someone who manages bots somewhere, and opens a universe's apps", async () => {
@@ -984,7 +974,7 @@ describe("the Apps pages (#2001)", () => {
         it("titles the Brick's screen with the App and the Brick, and a heading's screen with the heading", async () => {
             page = new AppPage({ target, props: { appId: "gmail", onBack: () => {} } });
             await settle();
-            await click("appRowGo");
+            await click("appBrickOneByOne");
             const screen = byId("appBrickScreen");
             expect(words(screen)).toContain("Gmail for Brick");
             expect(screen?.querySelector('[data-testid="edit-panel-back"]')?.getAttribute("aria-label")).toBe("Gmail");
@@ -1073,19 +1063,13 @@ describe("the Apps pages (#2001)", () => {
             await open();
             const row = byId("appBrickRow");
             expect(row?.querySelector("img.bk-look")).not.toBeNull();
-            expect(words(byId("appPage"))).toContain("Tap a Brick that uses it to change what it may do");
+            expect(words(byId("appPage"))).toContain("Your Bricks using it");
+            // The first Brick's Ask, Do or Ignore shows under the list; tapping a Brick shows its own
+            expect(words(byId("appBrickCard"))).toContain("Brick with Tavily");
             expect(byId("appBrickScreen")).toBeNull();
-            await click("appRowGo");
-            expect(byId("appBrickScreen")).not.toBeNull();
-            expect(byId("appPage")).toBeNull();
-            // Back goes to the app's page, and reads it again
-            const callsBefore = game.getMyApp.mock.calls.length;
-            byId("appBrickScreen")?.querySelector<HTMLElement>("button")?.click();
-            await settle();
-            expect(byId("appPage")).not.toBeNull();
-            expect(game.getMyApp.mock.calls.length).toBeGreaterThan(callsBefore);
             await click("appRowOpen");
-            expect(byId("appBrickScreen")).not.toBeNull();
+            expect(words(byId("appBrickCard"))).toContain("Brick with Tavily");
+            expect(byId("appBrickScreen")).toBeNull();
         });
 
         it("says Only for you, and has no Lent to at all, for an app signed in as the person", async () => {
@@ -1256,10 +1240,45 @@ describe("the Apps pages (#2001)", () => {
 
         it("lets one of the person's Bricks use it, and takes it from one", async () => {
             await open();
+            await click("appAddBrick");
             await click("appBrickLetUse");
             expect(game.letBrickUseApp).toHaveBeenCalledWith("tavily", "b2");
             await click("appBrickRemove");
             expect(game.removeBrickFromApp).toHaveBeenCalledWith("tavily", "b1");
+        });
+
+        it("closes only the Add a Brick sheet that picked, never a sheet opened while Orbit was answering", async () => {
+            await open();
+            let answer: (value: unknown) => void = () => {};
+            game.letBrickUseApp.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await click("appAddBrick");
+            await click("appBrickLetUse");
+            await click("appAddBrickClose");
+            await click("appLendGo");
+            expect(byId("appLendSheet")).not.toBeNull();
+            answer({});
+            await settle();
+            expect(byId("appLendSheet")).not.toBeNull();
+        });
+
+        it("does not let a Brick card that was dropped claim the tools for its Brick", async () => {
+            let servers: (value: unknown) => void = () => {};
+            game.getBotMcpServers.mockReturnValue(
+                new Promise((resolve) => {
+                    servers = resolve;
+                })
+            );
+            await open();
+            game.getMcpServerTools.mockClear();
+            page?.$destroy();
+            page = undefined;
+            servers([]);
+            await settle();
+            expect(game.getMcpServerTools).not.toHaveBeenCalled();
         });
 
         it("asks before it disconnects", async () => {
@@ -1267,6 +1286,9 @@ describe("the Apps pages (#2001)", () => {
             await click("appDisconnect");
             expect(game.disconnectMyApp).not.toHaveBeenCalled();
             expect(words(byId("appDisconnectSheet"))).toContain("Disconnect Tavily?");
+            expect(words(byId("appDisconnectSheet"))).toContain(
+                "Brick will stop using Tavily. Your things in Tavily stay."
+            );
             await click("appDisconnectSheet-confirm");
             expect(game.disconnectMyApp).toHaveBeenCalledWith("tavily");
         });

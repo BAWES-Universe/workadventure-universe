@@ -6,6 +6,7 @@
     import type { BotData } from "../types";
     import { botToolsStore, chooseSetting, confirmAllTools, loadServerTools } from "../stores/BotToolsStore";
     import {
+        APP_SETTINGS,
         HEADINGS,
         SETTINGS,
         briefNames,
@@ -102,7 +103,8 @@
         return text.headings[heading].title();
     }
     function choiceLabel(setting: Setting): string {
-        return text.choices[setting]();
+        // An App says Ask, Do or Ignore; a bot's own server keeps its words
+        return app ? words.choices[setting]() : text.choices[setting]();
     }
     /** The first names, which may be cut short, and "+N more", which never is. An App shows two, never cut. */
     function namesOf(under: ServerTool[]): { names: string; more: string } {
@@ -252,7 +254,7 @@
                             <PageSegment
                                 label={headingTitle(heading)}
                                 value={data.settings[heading]}
-                                options={SETTINGS.map((setting) => ({
+                                options={(app ? APP_SETTINGS : SETTINGS).map((setting) => ({
                                     value: setting,
                                     label: choiceLabel(setting),
                                     testId: `bot-tools-choice-${heading}-${setting}`,
