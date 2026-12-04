@@ -400,6 +400,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 unchecked:
                     "サインインは完了しましたが、いま確認できませんでした。少し後にこのAppをもう一度開いてください。",
                 connectFailed: "いま{app}を接続できませんでした。少し後にもう一度お試しください。",
+                connectUnknown:
+                    "いまUniverseは{app}の接続方法を確認できなかったため、何も開始していません。もう一度お試しください。",
                 loadAppFailed: "このAppを読み込めませんでした。",
                 whatItCan: "できること",
                 kindLookUp: "調べる · {count}",

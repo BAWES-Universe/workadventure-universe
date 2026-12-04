@@ -700,6 +700,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "لم يكتمل تسجيل الدخول. لم يُربط شيء.",
                 unchecked: "اكتمل تسجيل الدخول، لكن تعذر التحقق منه الآن. افتح هذا App مرة أخرى بعد قليل.",
                 connectFailed: "تعذر ربط {app} الآن. حاول مرة أخرى بعد قليل.",
+                connectUnknown: "تعذر على Universe التحقق من طريقة ربط {app} الآن، لذلك لم يبدأ شيء. حاول مرة أخرى.",
                 loadAppFailed: "تعذر تحميل هذا App.",
                 whatItCan: "ما يستطيع فعله",
                 kindLookUp: "البحث والاطلاع · {count}",

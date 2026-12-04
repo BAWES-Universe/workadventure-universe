@@ -577,6 +577,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "로그인이 끝나지 않았습니다. 아무것도 연결되지 않았습니다.",
                 unchecked: "로그인은 끝났지만 지금은 확인할 수 없었습니다. 잠시 후 이 App을 다시 열어 보세요.",
                 connectFailed: "지금은 {app}을(를) 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
+                connectUnknown:
+                    "지금은 Universe가 {app}의 연결 방식을 확인하지 못해 아무것도 시작하지 않았습니다. 다시 시도하세요.",
                 loadAppFailed: "이 App을 불러오지 못했습니다.",
                 whatItCan: "할 수 있는 일",
                 kindLookUp: "조회 · {count}",

@@ -100,6 +100,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "登录没有完成。没有连接任何内容。",
                 unchecked: "登录已完成，但我们暂时无法确认。请稍后再次打开这个 App。",
                 connectFailed: "暂时无法连接 {app}。请稍后再试。",
+                connectUnknown: "Universe 暂时无法确认 {app} 的连接方式，因此没有开始任何操作。请重试。",
                 loadAppFailed: "无法加载这个 App。",
                 whatItCan: "它能做什么",
                 kindLookUp: "查询 · {count}",

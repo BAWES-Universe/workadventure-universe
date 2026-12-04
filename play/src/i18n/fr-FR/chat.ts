@@ -730,6 +730,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 unchecked:
                     "La connexion s'est terminée, mais nous n'avons pas pu la vérifier. Rouvrez cette App dans un instant.",
                 connectFailed: "Impossible de connecter {app} pour le moment. Réessayez dans un instant.",
+                connectUnknown:
+                    "Universe n'a pas pu vérifier pour le moment comment {app} se connecte, donc rien n'a été lancé. Réessayez.",
                 loadAppFailed: "Impossible de charger cette App.",
                 whatItCan: "Ce qu'elle peut faire",
                 kindLookUp: "Consulter · {count}",

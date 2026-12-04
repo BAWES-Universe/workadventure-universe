@@ -2326,6 +2326,8 @@ const chat: BaseTranslation = {
                 stopped: "The sign-in didn't finish. Nothing was connected.",
                 unchecked: "The sign-in finished, but we couldn't check it just now. Open this App again in a moment.",
                 connectFailed: "Couldn't connect {app:string} just now. Try again in a moment.",
+                connectUnknown:
+                    "Universe couldn't check how {app:string} connects just now, so nothing was started. Try again.",
                 loadAppFailed: "Couldn't load this App.",
                 whatItCan: "What it can do",
                 kindLookUp: "Look things up · {count:number}",

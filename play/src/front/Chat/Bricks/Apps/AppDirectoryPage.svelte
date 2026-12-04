@@ -7,7 +7,7 @@
     import AppLogo from "./AppLogo.svelte";
     import AppsShell from "./AppsShell.svelte";
     import { connectApp } from "./ConnectApp";
-    import type { Connectable } from "./Connectable";
+    import { connectWaitsForList, type Connectable } from "./Connectable";
     import {
         parseDirectoryDetail,
         type DirectoryApp,
@@ -40,6 +40,10 @@
     export let connectAs: Connectable | undefined = undefined;
     /** False while Orbit's own list is still being read: Connect waits for it, so it never takes the way that no longer works */
     export let connectReady = true;
+    /** Whether Orbit's own list was read (false once its read failed): GitHub's Connect needs it to know which way it connects */
+    export let listRead = true;
+    /** Reads Orbit's own list again, on this page (Try again when it could not be read) */
+    export let onReadListAgain: () => Promise<void> = async () => {};
 
     $: text = $LL.chat.brick.apps.directory;
     let detail: DirectoryDetail | undefined;
@@ -65,6 +69,20 @@
     $: name = app?.name ?? "";
     $: groupName = groups.find((one) => app?.groups[0] === one.key)?.name ?? "";
     $: asked = askedNow || (app?.asked ?? false);
+    // The list could not be read and this App may connect through it (GitHub, with no connection yet): nothing is started, the page says so
+    $: listUnknown = connectReady && !!app && connectWaitsForList(listRead, app.key, app.connectionId);
+    let readingList = false;
+
+    async function readListAgain() {
+        if (readingList) return;
+        readingList = true;
+        try {
+            await onReadListAgain();
+        } finally {
+            // eslint-disable-next-line require-atomic-updates
+            readingList = false;
+        }
+    }
 
     onDestroy(() => (gone = true));
 
@@ -83,7 +101,7 @@
 
     /** One tap: the sign-in window opens in this same tap (nothing is awaited before it), and the page waits for its end */
     async function connect() {
-        if (connecting || !app || !connectReady) return;
+        if (connecting || !app || !connectReady || listUnknown) return;
         connecting = true;
         problem = undefined;
         try {
@@ -261,6 +279,15 @@
                     class="dp-cta ghost"
                     data-testid="appDirectoryCancel"
                     on:click={() => (problem = undefined)}>{$LL.chat.brick.apps.cancel()}</button
+                >
+            {:else if !connecting && listUnknown}
+                <p class="dp-bad" data-testid="appDirectoryListUnknown">⚠ {text.connectUnknown({ app: name })}</p>
+                <button
+                    type="button"
+                    class="dp-cta"
+                    disabled={readingList}
+                    data-testid="appDirectoryReadListAgain"
+                    on:click={() => void readListAgain()}>{$LL.chat.brick.apps.tryAgain()}</button
                 >
             {:else if !connecting}
                 {#if detail.connect === "key"}
