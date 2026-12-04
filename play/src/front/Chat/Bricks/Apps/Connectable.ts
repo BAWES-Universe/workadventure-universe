@@ -100,3 +100,22 @@ export function matchesSearch(query: string, ...fields: string[]): boolean {
     const wanted = norm(query);
     return wanted === "" || fields.some((field) => norm(field).includes(wanted));
 }
+
+/**
+ * The key of GitHub on both of Orbit's lists. Once Universe's own GitHub App is set up (game #2041), Orbit puts GitHub first on its own
+ * list (`GET /api/me/apps/catalog`) and no longer starts a NEW ready-made GitHub connection: it answers 404 for that, and only an older one
+ * is still signed in again that way.
+ */
+const GITHUB_KEY = "github";
+
+/**
+ * The App of Orbit's own list that a directory App is connected through instead, when there is one: GitHub, once Orbit lists its own
+ * GitHub App. The directory still shows the provider's GitHub (its page, what it can do), but Connect on it must take the person to the
+ * sign-in that works, the same one "Connect an App" opens. Undefined for every other App, and while Orbit's list has no GitHub (its own
+ * GitHub App is not set up), so those connect as ready-made Apps, as before. An older ready-made GitHub connection is not decided here:
+ * the caller keeps it on its own path.
+ */
+export function listedTwinOf(catalogue: readonly Connectable[] | undefined, key: string): Connectable | undefined {
+    if (key !== GITHUB_KEY) return undefined;
+    return catalogue?.find((app) => app.kind === "listed" && app.key === GITHUB_KEY);
+}

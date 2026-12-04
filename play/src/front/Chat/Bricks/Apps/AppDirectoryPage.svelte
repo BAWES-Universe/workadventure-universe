@@ -7,6 +7,7 @@
     import AppLogo from "./AppLogo.svelte";
     import AppsShell from "./AppsShell.svelte";
     import { connectApp } from "./ConnectApp";
+    import type { Connectable } from "./Connectable";
     import {
         parseDirectoryDetail,
         type DirectoryApp,
@@ -31,6 +32,14 @@
     export let onConnected: (appId: string) => void;
     /** The App was connected from a key sheet that had been closed meanwhile: the lists learn it, nothing opens */
     export let onConnectedQuietly: (appId: string) => void = () => {};
+    /**
+     * The App of Orbit's own list that Connect goes through instead, when there is one (GitHub through Universe's own GitHub App, which
+     * Orbit no longer starts as a new ready-made connection). A person who already has a ready-made connection of this App keeps
+     * signing in to that one, as before.
+     */
+    export let connectAs: Connectable | undefined = undefined;
+    /** False while Orbit's own list is still being read: Connect waits for it, so it never takes the way that no longer works */
+    export let connectReady = true;
 
     $: text = $LL.chat.brick.apps.directory;
     let detail: DirectoryDetail | undefined;
@@ -74,19 +83,28 @@
 
     /** One tap: the sign-in window opens in this same tap (nothing is awaited before it), and the page waits for its end */
     async function connect() {
-        if (connecting || !app) return;
+        if (connecting || !app || !connectReady) return;
         connecting = true;
         problem = undefined;
         try {
-            const result = await connectApp({
-                kind: "readyMade",
-                key: app.key,
-                name: app.name,
-                blurb: app.blurb,
-                connectionId: app.connectionId,
-                noSignIn: app.connect === "none",
-            });
-            if (gone) return;
+            const result = await connectApp(
+                connectAs && !app.connectionId
+                    ? connectAs
+                    : {
+                          kind: "readyMade",
+                          key: app.key,
+                          name: app.name,
+                          blurb: app.blurb,
+                          connectionId: app.connectionId,
+                          noSignIn: app.connect === "none",
+                      }
+            );
+            if (gone) {
+                // The person left this page while signing in: the lists still learn the connection (GitHub through Universe's own GitHub
+                // App is not read again by the sign-in itself), and nothing opens
+                if (result.status === "connected") onConnectedQuietly(result.appId);
+                return;
+            }
             if (result.status === "connected") onConnected(result.appId);
             else problem = result.status;
         } catch (error) {
@@ -257,6 +275,7 @@
                     <button
                         type="button"
                         class="dp-cta"
+                        disabled={!connectReady}
                         data-testid="appDirectoryConnect"
                         on:click={() => void connect()}>{text.connectApp({ app: name })}</button
                     >

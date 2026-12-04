@@ -31,6 +31,7 @@
     import { connectApp } from "./ConnectApp";
     import {
         isConnectedApp,
+        listedTwinOf,
         matchesSearch,
         parseCatalog,
         parseInstant,
@@ -97,6 +98,10 @@
 
     // The Apps a super admin put on the list by hand, and Instant Apps: kept as they were
     let catalogue: Connectable[] | undefined;
+    // Orbit's own list was asked for and answered (or failed): until then an App's page waits to say how Connect goes
+    let catalogueSettled = false;
+    // Orbit's own list is read again after a connect, and two reads can overlap: only the newest one's answer is kept
+    let catalogueRead = 0;
     let instant: InstantApp[] = [];
     let instantFailed = false;
     let instantRead = 0;
@@ -236,11 +241,19 @@
         return { label: words.badgeConnected(), tone: "ok" };
     }
 
-    function rowBadge(app: DirectoryApp): {
+    /**
+     * The badge at the end of a row of the list. The person's connection behind it and where their connections stand come in as arguments,
+     * so a row learns a connection read after it (GitHub's, from Orbit's own list, can arrive after the list)
+     */
+    function rowBadge(
+        app: DirectoryApp,
+        connectionId: string | null,
+        standings: ReadonlyMap<string, Standing>
+    ): {
         label: string;
         tone: "plain" | "ok" | "key" | "none" | "muted" | "asked" | "warn";
     } {
-        const stands = app.connectionId ? standing.get(app.connectionId) : undefined;
+        const stands = connectionId ? standings.get(connectionId) : undefined;
         if (stands && stands !== "connected") return yourBadge(stands);
         const badge = badgeOf(app, stands === "connected");
         switch (badge) {
@@ -259,11 +272,20 @@
         }
     }
 
+    /**
+     * The person's connection behind a directory row: the one made from it, or else the one made through Orbit's own list when the App
+     * connects that way (GitHub through Universe's own GitHub App), so a GitHub connected from "Connect an App" shows as theirs here too
+     */
+    function connectionOfRow(app: DirectoryApp, list: readonly Connectable[] | undefined): string | null {
+        return app.connectionId ?? listedTwinOf(list, app.key)?.connectionId ?? null;
+    }
+
     /** An App of the list: the page of an App they have, or the one that connects it */
     function openDirectoryApp(app: DirectoryApp) {
-        const stands = app.connectionId ? standing.get(app.connectionId) : undefined;
-        if (app.connectionId && stands) {
-            openAppId = app.connectionId;
+        const connectionId = connectionOfRow(app, catalogue);
+        const stands = connectionId ? standing.get(connectionId) : undefined;
+        if (connectionId && stands) {
+            openAppId = connectionId;
             return;
         }
         openRow = app;
@@ -289,10 +311,15 @@
     }
 
     async function loadCatalogue() {
+        const mineRead = ++catalogueRead;
         try {
-            catalogue = parseCatalog(await botApiService.getAppCatalog());
+            const read = parseCatalog(await botApiService.getAppCatalog());
+            if (mineRead === catalogueRead) catalogue = read;
         } catch (error) {
             console.warn("Could not read the Apps to connect", error);
+        } finally {
+            // Only the newest read decides: an older one ending first never lets Connect go before the newest has answered
+            if (mineRead === catalogueRead) catalogueSettled = true;
         }
     }
 
@@ -328,6 +355,8 @@
                 return;
             }
             await loadMyApps(true);
+            // The list's GitHub row learns a GitHub connected here, through Universe's own GitHub App
+            loadCatalogue().catch((error) => console.error(error));
             openAppId = result.appId;
         } finally {
             // eslint-disable-next-line require-atomic-updates
@@ -401,6 +430,8 @@
         // the list shows it as theirs and a tap opens its own page, never "Sign in" again
         feed.retry();
         loadGroups().catch((error) => console.error(error));
+        // Orbit's own list carries the person's GitHub connection made through Universe's own GitHub App: the GitHub row learns it too
+        loadCatalogue().catch((error) => console.error(error));
     }
 
     function connectedHere(appId: string) {
@@ -443,6 +474,8 @@
         <AppDirectoryPage
             appKey={openKey}
             row={openRow}
+            connectAs={listedTwinOf(catalogue, openKey)}
+            connectReady={catalogueSettled}
             groups={groups?.groups ?? []}
             onBack={() => {
                 openKey = undefined;
@@ -638,7 +671,7 @@
                         name={app.name}
                         logo={app.logo}
                         hint={app.blurb || undefined}
-                        badge={rowBadge(app)}
+                        badge={rowBadge(app, connectionOfRow(app, catalogue), standing)}
                         testId="appsListRow"
                         onTap={() => openDirectoryApp(app)}
                     />
@@ -667,7 +700,7 @@
                         name={app.name}
                         logo={app.logo}
                         hint={app.blurb || undefined}
-                        badge={rowBadge(app)}
+                        badge={rowBadge(app, connectionOfRow(app, catalogue), standing)}
                         testId="appsListRow"
                         onTap={() => openDirectoryApp(app)}
                     />
