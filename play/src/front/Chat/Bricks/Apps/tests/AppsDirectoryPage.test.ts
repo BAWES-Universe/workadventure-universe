@@ -609,6 +609,58 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 );
             });
 
+            it("starts nothing for a person with no GitHub when Orbit's list could not be read, and offers to read it again on the page", async () => {
+                game.getAppCatalog.mockRejectedValue(new Error("offline"));
+                await openGitHubPage();
+                expect(byId("appDirectoryConnect")).toBeNull();
+                expect(byId("appDirectoryListUnknown")?.textContent).toContain("GitHub");
+                expect(game.connect).not.toHaveBeenCalled();
+                // Read again, and this time it answers: the page stays open and its Connect goes through Universe's own GitHub sign-in
+                game.getAppCatalog.mockResolvedValue(ownGitHub());
+                await click("appDirectoryReadListAgain");
+                await settle();
+                expect(byId("appDirectoryPage")).not.toBeNull();
+                expect(byId("appDirectoryListUnknown")).toBeNull();
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
+            });
+
+            it("treats an answer that is not Orbit's list as a list it could not read", async () => {
+                game.getAppCatalog.mockResolvedValue({ nothing: true });
+                await openGitHubPage();
+                expect(byId("appDirectoryConnect")).toBeNull();
+                expect(byId("appDirectoryListUnknown")).not.toBeNull();
+            });
+
+            it("still signs a person's older GitHub connection in again, and connects every other App, when the list could not be read", async () => {
+                game.getAppCatalog.mockRejectedValue(new Error("offline"));
+                game.getAppDirectory.mockResolvedValue({
+                    total: 2,
+                    apps: [githubRow({ connectionId: "old" }), row()],
+                    nextCursor: null,
+                });
+                game.getAppDirectoryApp.mockResolvedValue(
+                    detail({ key: "github", name: "GitHub", connectionId: "old" })
+                );
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsListRow", 0);
+                expect(byId("appDirectoryListUnknown")).toBeNull();
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalledWith(
+                    expect.objectContaining({ kind: "readyMade", key: "github", connectionId: "old" })
+                );
+                page.$destroy();
+                game.connect.mockClear();
+                game.getAppDirectoryApp.mockResolvedValue(detail());
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsListRow", 1);
+                expect(byId("appDirectoryListUnknown")).toBeNull();
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "readyMade", key: "slack" }));
+            });
+
             it("leaves every other App as it was", async () => {
                 game.getAppCatalog.mockResolvedValue(ownGitHub());
                 game.getAppDirectory.mockResolvedValue({ total: 2, apps: [githubRow(), row()], nextCursor: null });
@@ -695,15 +747,6 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 expect(byId("appDirectoryConnect")?.hasAttribute("disabled")).toBe(false);
                 await click("appDirectoryConnect");
                 expect(game.connect).toHaveBeenCalledWith(expect.objectContaining({ kind: "listed", key: "github" }));
-            });
-
-            it("still lets Connect be tapped when Orbit's list could not be read", async () => {
-                game.getAppCatalog.mockRejectedValue(new Error("down"));
-                await openGitHubPage();
-                await click("appDirectoryConnect");
-                expect(game.connect).toHaveBeenCalledWith(
-                    expect.objectContaining({ kind: "readyMade", key: "github" })
-                );
             });
         });
     });
