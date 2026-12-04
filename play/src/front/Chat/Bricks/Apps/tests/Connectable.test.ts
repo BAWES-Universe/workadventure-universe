@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MyApp } from "../Apps";
 import {
+    connectWaitsForList,
     isConnectedApp,
     listedTwinOf,
     matchesSearch,
@@ -157,5 +158,24 @@ describe("GitHub through Universe's own GitHub App, from the directory", () => {
     it("never changes how any other App connects, even one with the same key on Orbit's list", () => {
         expect(listedTwinOf([notion, github], "notion")).toBeUndefined();
         expect(listedTwinOf([notion, github], "slack")).toBeUndefined();
+    });
+});
+
+describe("GitHub's Connect when Orbit's own list could not be read", () => {
+    it("waits for the list for a person with no GitHub connection yet: nothing is started", () => {
+        expect(connectWaitsForList(false, "github", null)).toBe(true);
+        expect(connectWaitsForList(false, "github", undefined)).toBe(true);
+        expect(connectWaitsForList(false, "github", "")).toBe(true);
+    });
+
+    it("connects as before once the list was read, whether it has Universe's own GitHub or not", () => {
+        // listedTwinOf then decides the way: Orbit's own GitHub when the list has it, the ready-made one when it has not
+        expect(connectWaitsForList(true, "github", null)).toBe(false);
+    });
+
+    it("signs an older GitHub connection in again, and connects every other App, whatever the list", () => {
+        expect(connectWaitsForList(false, "github", "old")).toBe(false);
+        expect(connectWaitsForList(false, "slack", null)).toBe(false);
+        expect(connectWaitsForList(false, "notion", null)).toBe(false);
     });
 });

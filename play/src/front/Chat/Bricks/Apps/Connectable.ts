@@ -119,3 +119,14 @@ export function listedTwinOf(catalogue: readonly Connectable[] | undefined, key:
     if (key !== GITHUB_KEY) return undefined;
     return catalogue?.find((app) => app.kind === "listed" && app.key === GITHUB_KEY);
 }
+
+/**
+ * Whether Connect on a directory App has to wait for Orbit's own list to be read before it can start anything: the list was never read
+ * (its read failed), the App is one Orbit may connect through an App of its own list instead (GitHub, see listedTwinOf), and the person has
+ * no connection of it yet. Started then, a new ready-made GitHub connection is refused by Orbit once its own GitHub App is set up, and the
+ * person would read that it failed, so the page says it could not check and offers to read the list again. A list read once is kept (a
+ * later failed read changes nothing), an older connection is signed in again as before, and every other App connects as before.
+ */
+export function connectWaitsForList(listRead: boolean, key: string, connectionId: string | null | undefined): boolean {
+    return !listRead && key === GITHUB_KEY && !connectionId;
+}

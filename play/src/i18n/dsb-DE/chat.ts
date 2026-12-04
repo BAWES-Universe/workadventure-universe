@@ -256,6 +256,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 unchecked:
                     "Pśizjawjenje jo se dokóńcyło, ale njejsmy mógli to tuchylu pśekontrolěrowaś. Wócyń toś tu App za mało znowa.",
                 connectFailed: "{app} njejo se tuchylu dało zwězaś. Wopytaj za mało znowa.",
+                connectUnknown:
+                    "Universe njejo se tuchylu dało pśespytowaś, kak se {app} zwězujo, togodla njejo se nic zachopiło. Wopytaj hyšći raz.",
                 loadAppFailed: "Toś ta App njejo se dała zacytaś.",
                 whatItCan: "Což móžo cyniś",
                 kindLookUp: "Pytaś · {count}",

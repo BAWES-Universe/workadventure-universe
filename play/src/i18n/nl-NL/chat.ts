@@ -342,6 +342,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 stopped: "Het inloggen is niet voltooid. Er is niets gekoppeld.",
                 unchecked: "Het inloggen is klaar, maar we konden het nu niet controleren. Open deze App zo opnieuw.",
                 connectFailed: "{app} koppelen is nu niet gelukt. Probeer het zo opnieuw.",
+                connectUnknown:
+                    "Universe kon nu niet controleren hoe {app} koppelt, dus er is niets gestart. Probeer het opnieuw.",
                 loadAppFailed: "Kon deze App niet laden.",
                 whatItCan: "Wat hij kan doen",
                 kindLookUp: "Opzoeken · {count}",

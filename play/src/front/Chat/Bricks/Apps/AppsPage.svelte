@@ -313,7 +313,9 @@
     async function loadCatalogue() {
         const mineRead = ++catalogueRead;
         try {
+            // An answer that is not the list is a failed read: a list read before is kept, never replaced by nothing
             const read = parseCatalog(await botApiService.getAppCatalog());
+            if (!read) throw new Error("The Apps to connect could not be read");
             if (mineRead === catalogueRead) catalogue = read;
         } catch (error) {
             console.warn("Could not read the Apps to connect", error);
@@ -476,6 +478,8 @@
             row={openRow}
             connectAs={listedTwinOf(catalogue, openKey)}
             connectReady={catalogueSettled}
+            listRead={catalogue !== undefined}
+            onReadListAgain={loadCatalogue}
             groups={groups?.groups ?? []}
             onBack={() => {
                 openKey = undefined;

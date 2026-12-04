@@ -105,6 +105,8 @@ const chat: DeepPartial<Translation["chat"]> = {
                 unchecked:
                     "L'inici de sessió ha acabat, però ara no l'hem pogut comprovar. Torna a obrir aquesta App d'aquí a un moment.",
                 connectFailed: "Ara no s'ha pogut connectar {app}. Torna-ho a provar d'aquí a un moment.",
+                connectUnknown:
+                    "Universe no ha pogut comprovar ara com es connecta {app}, així que no s'ha iniciat res. Torna-ho a provar.",
                 loadAppFailed: "No s'ha pogut carregar aquesta App.",
                 whatItCan: "Què pot fer",
                 kindLookUp: "Consultar · {count}",
