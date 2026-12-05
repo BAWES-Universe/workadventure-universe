@@ -619,9 +619,6 @@
                         title={words.found({ count: $feed.total + shownInstant.length + shownAnother.length })}
                         testId="appsFound"
                     />
-                    {#if anySetup}
-                        <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
-                    {/if}
                 {/if}
             {:else if group === "all"}
                 {#if shownInstant.length > 0}
@@ -731,9 +728,10 @@
                             : words.groupApps({ group: groupName, count: formatCount(groupTotal, $locale) })}
                         testId="appsListTitle"
                     />
-                    {#if anySetup}
-                        <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
-                    {/if}
+                {/if}
+                <!-- Over the rows it explains, even those kept from before a read that failed -->
+                {#if anySetup}
+                    <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
                 {/if}
                 {#each $feed.apps as app (app.key)}
                     <AppListRow

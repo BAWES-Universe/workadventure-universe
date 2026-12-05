@@ -620,6 +620,24 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 expect(before(byId("appsFound"), byId("appsSetupNote"))).toBe(true);
                 expect(before(byId("appsSetupNote"), allById("appsListRow")[0])).toBe(true);
             });
+
+            it("keeps the setup note over rows kept from before a read that failed", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                game.getAppDirectory.mockResolvedValue({
+                    total: 1,
+                    apps: [row({ key: "sap", name: "SAP", connect: "setup" })],
+                    nextCursor: null,
+                });
+                await searchFor("sap");
+                expect(allById("appsListRow")).toHaveLength(1);
+                game.getAppDirectory.mockRejectedValue(new Error("down"));
+                await searchFor("sa");
+                expect(byId("appsListFailed")).not.toBeNull();
+                expect(allById("appsListRow")).toHaveLength(1);
+                expect(before(byId("appsListFailed"), byId("appsSetupNote"))).toBe(true);
+                expect(before(byId("appsSetupNote"), allById("appsListRow")[0])).toBe(true);
+            });
         });
 
         describe("GitHub, once Orbit has Universe's own GitHub App", () => {
