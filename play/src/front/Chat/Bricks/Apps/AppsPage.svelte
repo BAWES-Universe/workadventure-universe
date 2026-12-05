@@ -537,6 +537,9 @@
                     onPick={(key) => (group = key)}
                 />
             {/if}
+            {#if $myAppsFailed && apps !== undefined}
+                <p class="ap-bad" data-testid="appsStale">{text.loadFailed()}</p>
+            {/if}
 
             {#if !searching && group === "all"}
                 {#if apps === undefined}
@@ -616,6 +619,9 @@
                         title={words.found({ count: $feed.total + shownInstant.length + shownAnother.length })}
                         testId="appsFound"
                     />
+                    {#if anySetup}
+                        <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
+                    {/if}
                 {/if}
             {:else if group === "all"}
                 {#if shownInstant.length > 0}
@@ -667,9 +673,36 @@
                 </div>
             {/if}
 
-            <!-- The list -->
+            <!-- The list reads more as it scrolls, so nothing sits under it: what used to be under it comes first -->
+            {#if universes.length > 0 && !searching && group === "all"}
+                <AppSection title={text.yourUniverses()} testId="appsUniverses" />
+                {#each universes as universe (universe.id)}
+                    <AppRow
+                        title={universe.name}
+                        icon={IconPlanet}
+                        hint={universe.apps > 0 ? text.universeApps({ count: universe.apps }) : text.universeNoApps()}
+                        testId="appsUniverseRow"
+                        onTap={() => (openUniverseId = universe.id)}
+                    />
+                {/each}
+            {/if}
+            {#if !searching}
+                <div class="ap-foot">
+                    <AppRow
+                        title={words.dontSee()}
+                        hint={words.dontSeeHint()}
+                        icon={IconPlus}
+                        testId="appsDontSee"
+                        onTap={() => (missing = true)}
+                    />
+                </div>
+            {/if}
+
             {#if group === "popular" && !searching}
                 <AppSection title={words.popular()} testId="appsListTitle" />
+                {#if anySetup}
+                    <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
+                {/if}
                 {#each popularRows as app (app.key)}
                     <AppListRow
                         name={app.name}
@@ -698,6 +731,9 @@
                             : words.groupApps({ group: groupName, count: formatCount(groupTotal, $locale) })}
                         testId="appsListTitle"
                     />
+                    {#if anySetup}
+                        <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
+                    {/if}
                 {/if}
                 {#each $feed.apps as app (app.key)}
                     <AppListRow
@@ -750,7 +786,7 @@
                     testId="appsAddOwn"
                     onTap={() => (addingOwn = true)}
                 />
-            {:else}
+            {:else if searching}
                 <div class="ap-foot">
                     <AppRow
                         title={words.dontSee()}
@@ -760,24 +796,6 @@
                         onTap={() => (missing = true)}
                     />
                 </div>
-            {/if}
-            {#if anySetup}
-                <p class="ap-note" data-testid="appsSetupNote"><span>{words.setupNote()}</span></p>
-            {/if}
-            {#if $myAppsFailed && apps !== undefined}
-                <p class="ap-bad" data-testid="appsStale">{text.loadFailed()}</p>
-            {/if}
-            {#if universes.length > 0 && !searching}
-                <AppSection title={text.yourUniverses()} testId="appsUniverses" />
-                {#each universes as universe (universe.id)}
-                    <AppRow
-                        title={universe.name}
-                        icon={IconPlanet}
-                        hint={universe.apps > 0 ? text.universeApps({ count: universe.apps }) : text.universeNoApps()}
-                        testId="appsUniverseRow"
-                        onTap={() => (openUniverseId = universe.id)}
-                    />
-                {/each}
             {/if}
         </div>
     </AppsShell>
