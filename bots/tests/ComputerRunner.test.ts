@@ -11,8 +11,6 @@ import {
     RESUMED_HEAD,
     WATCH_RULE,
     resumedPrompt,
-    restartedPrompt,
-    RESTARTED_PERSON,
     RESTARTED_SIGNED_OUT,
     restartedPrompt,
     CONTINUE_PROMPT,
