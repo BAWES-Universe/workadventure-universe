@@ -8,6 +8,9 @@ import {
     RESUME_PROMPT,
     RESTARTED_HEAD,
     RESTARTED_PERSON,
+    RESUMED_HEAD,
+    WATCH_RULE,
+    resumedPrompt,
     RESTARTED_SIGNED_OUT,
     restartedPrompt,
     CONTINUE_PROMPT,
@@ -138,6 +141,45 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).toContain('Outputs/job-2');
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).not.toContain('Outputs/job-1');
         expect(jobPrompt({ ...JOB, writes: false })).not.toContain('Outputs/');
+    });
+});
+
+describe('what the agent is told about the screen the person may be watching', () => {
+    const everyPrompt = (): Record<string, string> => ({
+        'the first turn of a job': jobPrompt(JOB),
+        'a look-only job': jobPrompt({ ...JOB, writes: false }),
+        'a job carried on after a pause': resumedPrompt(JOB),
+        'a job carried on after a pause that cut the person off': resumedPrompt(JOB, true),
+        'a hand back': RESUME_PROMPT,
+        'a restart with an ask open': restartedPrompt({ kind: 'signin', what: null, where: null }),
+        'a restart with no ask open': RESTARTED_PERSON,
+    });
+
+    it('says it once in every turn that starts or carries on a job: keep the page in front, and never a blank tab', () => {
+        for (const [when, prompt] of Object.entries(everyPrompt())) {
+            expect([when, prompt.split(WATCH_RULE).length - 1]).toEqual([when, 1]);
+        }
+        expect(WATCH_RULE).toContain('The person may be watching your screen.');
+        expect(WATCH_RULE).toContain('Keep the page you are working on in front.');
+        expect(WATCH_RULE).toContain('Never leave a blank tab in front.');
+    });
+
+    it('names the Home page the computer opens on, by the address Orbit puts it at', () => {
+        expect(WATCH_RULE).toContain('file:///usr/local/share/universe/home/index.html');
+    });
+
+    it('names no vendor and does not call the computer private or safe', () => {
+        expect(WATCH_RULE).not.toMatch(/matrix|agent37|hermes|composio|openai|anthropic|claude|google|private|safe/i);
+    });
+
+    it('leaves the words that must not change as they were: the handover line, how to end, and where a job’s files go', () => {
+        expect(jobPrompt(JOB)).toContain('[[handover KIND | what | where]]');
+        expect(jobPrompt(JOB)).toContain('save it in the folder Outputs/job-1');
+        expect(RESUME_PROMPT.startsWith('The person used this computer and has handed it back.')).toBe(true);
+        expect(RESUME_PROMPT).toContain('[[done]], [[failed]] or [[handover KIND | what | where]].');
+        expect(RESUMED_HEAD.length).toBeGreaterThan(0);
+        expect(RESTARTED_HEAD).toContain('Then ask them the same thing again, ending your reply with exactly this line:');
+        expect(RESTARTED_PERSON).toContain('end your reply with [[handover answer]].');
     });
 });
 
