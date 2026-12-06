@@ -220,6 +220,24 @@ describe('what a viewer may send', () => {
         expect(held[512]).toEqual(release);
     });
 
+    it('a refused ask’s kept input is discarded without counting as sent: the next ask’s press is still kept at the limit', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const release = Buffer.from([5, 0, 0, 10, 0, 20]);
+        filter.setMode('hold');
+        filter.push(press);
+        filter.cut();
+        // the first ask is refused: its press never reached the machine, so the buttons are still as they were (none)
+        filter.discardHeldBeforeCut();
+        for (let i = 0; i < 512; i++) filter.push(down);
+        filter.push(press);
+        filter.push(release);
+        const held = filter.takeHeld();
+        expect(held.slice(512)).toEqual([press, release]);
+    });
+
     it('tells what a viewer sends for the keyboard (keys, pointer, clipboard, size change) from the handshake and from what is always sent on', () => {
         const resize = Buffer.concat([Buffer.from([251, 0, 0, 100, 0, 100, 1, 0]), Buffer.alloc(16)]);
         const extended = Buffer.concat([Buffer.from([6, 0, 0, 0, 0xff, 0xff, 0xff, 0xf8]), Buffer.from('12345678')]);
@@ -992,6 +1010,34 @@ describe('the screen gateway', () => {
             await new Promise((resolve) => setTimeout(resolve, 100));
             expect(socket.readyState).toBe(WebSocket.OPEN);
             expect(keysOnMachine()).toBe(0);
+        });
+
+        it('an older check finishing during a newer stretch does not move the newer stretch’s schedule', async () => {
+            useGateway({ barrierMs: 300 });
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            let finishOld: () => void = () => undefined;
+            let first = true;
+            orbit.check.mockImplementation((ticket: string) => {
+                if (ticket === 'in-1' && first) {
+                    first = false;
+                    return new Promise((resolve) => (finishOld = () => resolve({ ok: true, mode: 'input' })));
+                }
+                return Promise.resolve({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' });
+            });
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-1'));
+            socket.send(textFrame({ t: 'watch' }));
+            await until(() => orbit.release.mock.calls.length >= 1, 4000);
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-2'), 2000);
+            const before = orbit.check.mock.calls.filter((call) => call[0] === 'in-2').length;
+            finishOld();
+            // the newer stretch keeps being checked on its own schedule, and is not closed
+            await until(() => orbit.check.mock.calls.filter((call) => call[0] === 'in-2').length > before, 2000);
+            expect(socket.readyState).toBe(WebSocket.OPEN);
         });
 
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {

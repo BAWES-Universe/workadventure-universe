@@ -90,6 +90,8 @@ export interface InputFilter {
     dropAfterCut(): void;
     /** What was kept up to the mark (all of it when there is none), in order; what was kept after the mark stays kept. */
     takeHeldBeforeCut(): Buffer[];
+    /** Drops what was kept up to the mark without it counting as sent (a refused ask): what was kept after the mark stays kept. */
+    discardHeldBeforeCut(): void;
 }
 
 /**
@@ -176,6 +178,13 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             if (cutAt < 0) return;
             held = held.slice(0, cutAt);
             // The buttons are those of the last pointer event that is still kept, or else the last one sent (what was dropped must not leave its state behind)
+            heldButtons = sentButtons;
+            for (const part of held) if (part[0] === 5) heldButtons = part[1];
+        },
+        discardHeldBeforeCut() {
+            held = cutAt < 0 ? [] : held.slice(cutAt);
+            cutAt = -1;
+            // Nothing of it reached the machine: the buttons are the last sent, then those of what is still kept
             heldButtons = sentButtons;
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
@@ -586,7 +595,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     // The viewer has asked for something else since (the last ask wins): this refusal is for an ask it replaced, so the screen stays and the newer ask goes on below,
                     // with only what was typed for it kept
                     if (pending) {
-                        filter.takeHeldBeforeCut();
+                        filter.discardHeldBeforeCut();
                         return;
                     }
                     filter.takeHeld();
@@ -724,9 +733,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     if (!over && mode === sentMode && grantId === id && shifts === shiftsThen) end(1011, 'The screen could not be checked');
                 })
                 .finally(() => {
-                    // Only the check that is the latest one is cleared: an older one finishing never clears a newer stretch's
-                    if (checking === mine) checking = null;
-                    if (!over && mode === sentMode) schedule(everyFor(mode));
+                    // Only the check that is the latest one is cleared, and only it asks again (for the stretch it was asked for): an older one finishing never moves a newer stretch's schedule
+                    const latest = checking === mine;
+                    if (latest) checking = null;
+                    if (latest && !over && mode === sentMode && grantId === id) schedule(everyFor(mode));
                 }));
         }
         // The first ask of an input socket counts from when the open was asked for, not from when Orbit answered it: an open that took
