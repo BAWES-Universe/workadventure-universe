@@ -375,10 +375,11 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
             const timeoutMs = options.timeoutMs ?? envNumber('BOT_PARSER_TIMEOUT_MS', 45_000, 2000, 600_000);
             const heapMb = Math.max(64, Math.floor((memory / MiB) * 0.75));
             const nodeArgs = [`--max-old-space-size=${heapMb}`, '--no-warnings', ...(options.nodeArgs ?? []), script];
-            // The system's own limit on what the process may allocate (data and heap, buffers included), and on its processor time
+            // The system's own limit on what the process may allocate (data and heap, buffers included), and on its processor time (a soft
+            // limit below the hard one, so the process is sent SIGXCPU, which is told apart as time; equal limits would kill it outright)
             const command = prlimit ? prlimit : process.execPath;
             const args = prlimit
-                ? [`--data=${Math.floor(memory * 1.25)}`, `--cpu=${Math.ceil(timeoutMs / 1000) + 5}`, '--core=0', '--', process.execPath, ...nodeArgs]
+                ? [`--data=${Math.floor(memory * 1.25)}`, `--cpu=${Math.ceil(timeoutMs / 1000) + 5}:${Math.ceil(timeoutMs / 1000) + 8}`, '--core=0', '--', process.execPath, ...nodeArgs]
                 : nodeArgs;
             let child: ChildProcess;
             try {
