@@ -358,20 +358,35 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
          * then what was already sent is proved to have arrived, and only then Orbit is told this stretch of input is over. A watch socket carries on watching; an input socket
          * opened as one has nothing left to do and ends.
          */
-        const demote = async () => {
-            if (mode !== 'input' || over) return;
+        let demoting: Promise<void> | null = null;
+        let watchAsked = false;
+        const demote = (): Promise<void> => {
+            if (mode !== 'input' || over) return demoting ?? Promise.resolve();
             mode = 'watch';
             filter.setMode('watch');
             grantId = null;
             inputTicket = null;
+            // THIS stretch is the one that is closed below, whatever stretch a later take over opens meanwhile
+            const held = unreleased;
+            unreleased = null;
             if (yesDeadline) clearTimeout(yesDeadline);
             yesDeadline = null;
-            // A check that is out was asked while this was input: its yes must not be written after the release below
-            await Promise.race([checking ?? Promise.resolve(), sleep(barrierMs)]);
-            // A socket that closed in the meantime tells Orbit by the machine's own close, if that was clean
-            if (await provedArrived()) tellClosed();
-            if (!watchTicket) end(1000, 'The keyboard was handed back');
-            else schedule(everyFor('watch'));
+            const run = (async () => {
+                // A check that is out was asked while this was input: its yes must not be written after the release below
+                await Promise.race([checking ?? Promise.resolve(), sleep(barrierMs)]);
+                if (await provedArrived()) {
+                    if (held) options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
+                } else if (held && !unreleased) {
+                    // Not proved: the stretch stays open for the machine's clean close to end, or for its lease to run out
+                    unreleased = held;
+                }
+                if (!watchTicket) end(1000, 'The keyboard was handed back');
+                else schedule(everyFor('watch'));
+            })().finally(() => {
+                demoting = null;
+            });
+            demoting = run;
+            return run;
         };
 
         viewer.on('message', (data: RawData, isBinary: boolean) => {
@@ -400,6 +415,12 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         const takeKeyboard = async (given: string) => {
             if (over || mode === 'input' || changing || !watchTicket) return;
             changing = true;
+            // A hand back that is still proving what was sent finishes first: a new stretch never starts under it
+            if (demoting) await demoting.catch(() => undefined);
+            if (over) {
+                changing = false;
+                return;
+            }
             const id = `${base}-${++phase}`;
             const asked = Date.now();
             try {
@@ -421,6 +442,11 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 end(1011, 'The keyboard could not be taken');
             } finally {
                 changing = false;
+                // The viewer asked to go back to watching while the switch was out: it is done now
+                if (watchAsked) {
+                    watchAsked = false;
+                    void demote();
+                }
             }
         };
 
@@ -433,7 +459,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 return end(1008, 'Not allowed');
             }
             if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) void takeKeyboard(message.ticket);
-            else if (message?.t === 'watch') void demote();
+            else if (message?.t === 'watch') {
+                if (changing) watchAsked = true;
+                else void demote();
+            }
             else end(1008, 'Not allowed');
         };
 
