@@ -13,25 +13,47 @@
  *     leave the person's keyboard open longer than Orbit's own input lease (8 s after a check, 10 s after an open), which is how long a
  *     hand back waits before Brick resumes.
  *
+ * 6. One socket can change hands without being opened again (the picture stays, only what the viewer may send changes). The viewer asks with a text
+ *     message on the same socket (the screen's own messages are all binary): {"t":"input","ticket":...} to take the keyboard (Orbit looks again at everything,
+ *     as for an open), {"t":"watch"} to give it back. When Orbit says the keyboard is no longer the person's, the socket goes back to watching by itself.
+ * 7. When an INPUT socket stops carrying the person's input (handed back, closed), the filter is turned to watch FIRST (nothing more is sent on), and then the
+ *     bot server PROVES everything already sent has reached the machine's web server: a WebSocket ping goes after the last input on the same connection and its answer
+ *     can only come after it was read. Only then is Orbit told this socket is closed (`release`), and the hand back stops waiting for its lease. When the proof does
+ *     not come (no answer in time, the machine is not open yet, the connection broke) nothing is told: the lease runs out by itself, as it always did.
+ *
  * Nothing the screen shows or the person types is logged or kept here. A machine that is not running has no link, so nothing here ever
  * wakes one.
  */
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
 export type ScreenMode = 'watch' | 'input';
 
-/** What the gateway needs of Orbit: the two calls of /api/computer/screen. */
+/** What the gateway needs of Orbit: the calls of /api/computer/screen. `socket` names an input socket, so Orbit can end its lease when it says it is closed. */
 export interface ScreenOrbit {
-    open(ticket: string): Promise<{ ok: true; upstream: string; mode: ScreenMode; checkEveryMs: number; maxMs: number } | { ok: false; reason: string }>;
-    check(ticket: string): Promise<{ ok: true; mode: ScreenMode } | { ok: false; reason: string }>;
+    open(ticket: string, socket?: string): Promise<{ ok: true; upstream: string; mode: ScreenMode; checkEveryMs: number; maxMs: number } | { ok: false; reason: string }>;
+    check(ticket: string, socket?: string): Promise<{ ok: true; mode: ScreenMode } | { ok: false; reason: string }>;
+    /** An open watch socket takes the keyboard (the person's input ticket, and the watch ticket the socket was opened with). */
+    switch(ticket: string, from: string, socket: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** The named input socket sent nothing more, and what it sent has arrived. */
+    release(ticket: string, socket: string): Promise<void>;
 }
 
-export function screenOrbitFor(admin: { computerScreenCall(step: 'open' | 'check', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> }): ScreenOrbit {
+export function screenOrbitFor(admin: { computerScreenCall(step: 'open' | 'check' | 'switch' | 'release', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> }): ScreenOrbit {
     return {
-        async open(ticket) {
-            const { status, data } = await admin.computerScreenCall('open', { ticket });
+        async switch(ticket, from, socket) {
+            const { status, data } = await admin.computerScreenCall('switch', { ticket, from, socket });
+            if (status !== 200) throw new Error(`Orbit answered the screen switch with ${status}`);
+            return data.ok === true ? { ok: true } : { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
+        },
+        async release(ticket, socket) {
+            const { status } = await admin.computerScreenCall('release', { ticket, socket });
+            if (status !== 200) throw new Error(`Orbit answered the screen release with ${status}`);
+        },
+        async open(ticket, socket) {
+            const { status, data } = await admin.computerScreenCall('open', { ticket, ...(socket ? { socket } : {}) });
             if (status !== 200) throw new Error(`Orbit answered the screen with ${status}`);
             const mode = data.mode === 'input' ? 'input' : 'watch';
             if (data.ok === true && typeof data.upstream === 'string') {
@@ -39,8 +61,8 @@ export function screenOrbitFor(admin: { computerScreenCall(step: 'open' | 'check
             }
             return { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
         },
-        async check(ticket) {
-            const { status, data } = await admin.computerScreenCall('check', { ticket });
+        async check(ticket, socket) {
+            const { status, data } = await admin.computerScreenCall('check', { ticket, ...(socket ? { socket } : {}) });
             if (status !== 200) throw new Error(`Orbit answered the screen check with ${status}`);
             return data.ok === true ? { ok: true, mode: data.mode === 'input' ? 'input' : 'watch' } : { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'refused' };
         },
@@ -55,6 +77,8 @@ const CUT_TEXT_MAX = 1024 * 1024;
 export interface InputFilter {
     /** Gives the viewer's next bytes; says what to send on to the machine, and whether the socket must close (a message that is not understood). */
     push(chunk: Buffer): { forward: Buffer[]; close: boolean };
+    /** From the next message on, what the viewer may send. A message whose bytes are not all here yet is judged when it is complete. */
+    setMode(mode: ScreenMode): void;
 }
 
 /** Encodings that change the size or form of what the viewer sends. They are asked for by the viewer and would have to be understood here. */
@@ -82,12 +106,16 @@ function withoutFramingEncodings(message: Buffer): Buffer {
  * events (5), clipboard text (6) and size changes (251), and sends the rest on (pixel format, encodings, update requests). A message of a kind not listed here is not understood:
  * the socket closes rather than carrying what cannot be checked.
  */
-export function createInputFilter(mode: ScreenMode): InputFilter {
+export function createInputFilter(initial: ScreenMode): InputFilter {
+    let mode = initial;
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
 
     return {
+        setMode(next) {
+            mode = next;
+        },
         push(chunk) {
             buffer = Buffer.concat([buffer, chunk]);
             const forward: Buffer[] = [];
@@ -192,8 +220,19 @@ const BACKLOG_MAX = 16 * 1024 * 1024;
 /** The most a viewer may have waiting to be sent to the machine (before it is open, or while it takes it in): what the viewer sends is small. */
 const INPUT_BACKLOG_MAX = 2 * 1024 * 1024;
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
+
+/** How often an input socket is asked about (a hand back is seen within about this long). */
+export const INPUT_CHECK_MS = 500;
+/** How long to wait for the machine's web server to answer the ping that proves what was sent has arrived. */
+export const BARRIER_MS = 1500;
+
 export interface ScreenGatewayOptions {
     orbit: ScreenOrbit;
+    /** For tests: how often an input socket is asked about. */
+    inputCheckMs?: number;
+    /** For tests: how long the proof that what was sent has arrived may take. */
+    barrierMs?: number;
     /** For tests: how the machine's socket is opened. */
     connect?: (url: string) => WebSocket;
     /** For tests: how long an input socket stays open after the last "yes" was asked for. */
@@ -213,6 +252,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
     const log = options.log ?? console;
     const connect = options.connect ?? ((url: string) => new WebSocket(url, 'binary', { handshakeTimeout: 15_000, maxPayload: 32 * 1024 * 1024 }));
     const inputYesMs = options.inputYesMs ?? INPUT_YES_MS;
+    const inputCheckMs = options.inputCheckMs ?? INPUT_CHECK_MS;
+    const barrierMs = options.barrierMs ?? BARRIER_MS;
     const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024, handleProtocols: (protocols) => (protocols.has('binary') ? 'binary' : false) });
     const sockets = new Set<WebSocket>();
 
@@ -221,7 +262,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         socket.destroy();
     };
 
-    const carry = (viewer: WebSocket, ticket: string, opened: Extract<Awaited<ReturnType<ScreenOrbit['open']>>, { ok: true }>, askedAt: number) => {
+    const carry = (viewer: WebSocket, ticket: string, opened: Extract<Awaited<ReturnType<ScreenOrbit['open']>>, { ok: true }>, askedAt: number, base: string) => {
         const upstreamUrl = upstreamSocketUrl(opened.upstream);
         if (!upstreamUrl) {
             viewer.close(1011, 'The screen is not available');
@@ -231,15 +272,34 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         }
         const machine = connect(upstreamUrl);
         const filter = createInputFilter(opened.mode);
+        // What this socket may do now. It is opened as `opened.mode`; a watch socket may take the keyboard and give it back without being opened again.
+        let mode: ScreenMode = opened.mode;
+        // The ticket a watch socket was opened with (it keeps being checked with it while watching), and the one its input is under (while it has input)
+        const watchTicket = opened.mode === 'watch' ? ticket : null;
+        let inputTicket = opened.mode === 'input' ? ticket : null;
+        // Each stretch of input has a name of its own: Orbit keeps one lease per name and ends it when that name says it is closed
+        let phase = 0;
+        let grantId: string | null = opened.mode === 'input' ? `${base}-0` : null;
+        // The stretch of input Orbit has not been told is over (cleared by whichever tells it first: the proof in `demote`, or the machine's clean close)
+        let unreleased: { ticket: string; id: string } | null = opened.mode === 'input' ? { ticket, id: `${base}-0` } : null;
+        const tellClosed = (): void => {
+            const held = unreleased;
+            if (!held) return;
+            unreleased = null;
+            options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
+        };
         let over = false;
-        let timer: ReturnType<typeof setInterval> | null = null;
+        let timer: ReturnType<typeof setTimeout> | null = null;
         let limit: ReturnType<typeof setTimeout> | null = null;
         let yesDeadline: ReturnType<typeof setTimeout> | null = null;
-        let checking = false;
+        let checking: Promise<void> | null = null;
+        let changing = false;
         const end = (code: number, why: string) => {
             if (over) return;
             over = true;
-            if (timer) clearInterval(timer);
+            // Nothing the viewer still sends goes on from here, and a lease that was not released stays for Orbit to run out (or for the machine's clean close below to end)
+            filter.setMode('watch');
+            if (timer) clearTimeout(timer);
             if (limit) clearTimeout(limit);
             if (yesDeadline) clearTimeout(yesDeadline);
             for (const socket of [viewer, machine]) {
@@ -261,8 +321,66 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             waitingBytes = 0;
             for (const bytes of waiting.splice(0)) machine.send(bytes);
         });
-        viewer.on('message', (data: RawData) => {
+
+        /**
+         * Whether everything this socket sent to the machine has reached the machine's web server: a ping goes after the last message on the same connection, and its
+         * answer can only come after the server read what was sent before it. False when the machine is not open, the answer does not come in time, or anything fails:
+         * nothing is then told to Orbit, and the lease runs out as it always did.
+         */
+        const provedArrived = (): Promise<boolean> =>
+            new Promise((resolve) => {
+                if (machine.readyState !== WebSocket.OPEN || waiting.length > 0) return resolve(false);
+                const token = randomBytes(8);
+                let done = false;
+                const finish = (ok: boolean) => {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(give);
+                    machine.off('pong', onPong);
+                    resolve(ok);
+                };
+                const onPong = (data: Buffer) => {
+                    if (Buffer.from(data).equals(token)) finish(true);
+                };
+                const give = setTimeout(() => finish(false), barrierMs);
+                machine.on('pong', onPong);
+                try {
+                    machine.ping(token, undefined, (error?: Error) => {
+                        if (error) finish(false);
+                    });
+                } catch {
+                    finish(false);
+                }
+            });
+
+        /**
+         * The keyboard is no longer the person's (handed back, or the socket is going): input is turned off FIRST, in this one step, so nothing the viewer sends after it goes on;
+         * then what was already sent is proved to have arrived, and only then Orbit is told this stretch of input is over. A watch socket carries on watching; an input socket
+         * opened as one has nothing left to do and ends.
+         */
+        const demote = async () => {
+            if (mode !== 'input' || over) return;
+            mode = 'watch';
+            filter.setMode('watch');
+            grantId = null;
+            inputTicket = null;
+            if (yesDeadline) clearTimeout(yesDeadline);
+            yesDeadline = null;
+            // A check that is out was asked while this was input: its yes must not be written after the release below
+            await Promise.race([checking ?? Promise.resolve(), sleep(barrierMs)]);
+            // A socket that closed in the meantime tells Orbit by the machine's own close, if that was clean
+            if (await provedArrived()) tellClosed();
+            if (!watchTicket) end(1000, 'The keyboard was handed back');
+            else schedule(everyFor('watch'));
+        };
+
+        viewer.on('message', (data: RawData, isBinary: boolean) => {
             if (over) return;
+            if (!isBinary) {
+                // The screen's own messages are all binary: a text message is for this gateway
+                control(Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data as Buffer).toString('utf8'));
+                return;
+            }
             const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer);
             const result = filter.push(bytes);
             for (const part of result.forward) {
@@ -277,6 +395,48 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             }
             if (result.close) end(1008, 'Not allowed');
         });
+
+        /** A watch socket takes the keyboard: Orbit looks at everything again, and only its yes turns input on. */
+        const takeKeyboard = async (given: string) => {
+            if (over || mode === 'input' || changing || !watchTicket) return;
+            changing = true;
+            const id = `${base}-${++phase}`;
+            const asked = Date.now();
+            try {
+                const answer = await options.orbit.switch(given, watchTicket, id);
+                if (over) {
+                    // The socket ended while Orbit was asked: nothing was ever sent on, so what Orbit granted is told closed at once
+                    if (answer.ok) await options.orbit.release(given, id).catch(() => undefined);
+                    return;
+                }
+                if (!answer.ok) return end(1008, 'The keyboard is not yours now');
+                mode = 'input';
+                inputTicket = given;
+                grantId = id;
+                unreleased = { ticket: given, id };
+                filter.setMode('input');
+                grantedAt(asked);
+                schedule(everyFor('input'));
+            } catch {
+                end(1011, 'The keyboard could not be taken');
+            } finally {
+                changing = false;
+            }
+        };
+
+        const control = (text: string) => {
+            if (text.length > 2000) return end(1008, 'Not allowed');
+            let message: { t?: unknown; ticket?: unknown } | null = null;
+            try {
+                message = JSON.parse(text) as { t?: unknown; ticket?: unknown };
+            } catch {
+                return end(1008, 'Not allowed');
+            }
+            if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) void takeKeyboard(message.ticket);
+            else if (message?.t === 'watch') void demote();
+            else end(1008, 'Not allowed');
+        };
+
         machine.on('message', (data: RawData) => {
             if (over || viewer.readyState !== WebSocket.OPEN) return;
             if (viewer.bufferedAmount > BACKLOG_MAX) {
@@ -286,46 +446,64 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             viewer.send(data, { binary: true });
         });
         viewer.on('close', () => end(1000, 'Closed'));
-        machine.on('close', () => end(1000, 'The computer closed the screen'));
+        machine.on('close', (code: number) => {
+            // A connection that closed through the close handshake read everything sent before it: an input stretch that was still open is over, and Orbit is told. A cut one proves nothing
+            if (code !== 1006) tellClosed();
+            end(1000, 'The computer closed the screen');
+        });
         viewer.on('error', () => end(1011, 'Error'));
         machine.on('error', () => end(1011, 'The screen could not be reached'));
 
         // An input socket's own deadline, counted from when the last yes was asked for and moved only by a yes. It does not wait for Orbit:
         // a check that never comes back leaves it running, and it closes the socket.
         const grantedAt = (askedFor: number) => {
-            if (opened.mode !== 'input' || over) return;
+            if (mode !== 'input' || over) return;
             if (yesDeadline) clearTimeout(yesDeadline);
             yesDeadline = setTimeout(() => end(1011, 'The screen was not confirmed in time'), Math.max(0, askedFor + inputYesMs - Date.now()));
         };
         grantedAt(askedAt);
 
         // Orbit is asked every few seconds; no answer from it is a no (a screen is never left open on a state nobody can vouch for).
-        // An input socket is asked often enough to be confirmed before its own deadline, whatever interval Orbit names: 60% of the deadline
-        // leaves the rest (2.8 s of 7) for the round trip of a check.
-        const everyMs = Math.max(1000, opened.mode === 'input' ? Math.min(opened.checkEveryMs, Math.round(inputYesMs * 0.6)) : opened.checkEveryMs);
-        const ask = () => {
-            if (checking || over) return;
-            checking = true;
+        // An input socket is asked often (the hand back is seen within a moment) and always often enough to be confirmed before its own deadline, whatever interval Orbit
+        // names: 60% of the deadline leaves the rest (2.8 s of 7) for the round trip of a check.
+        function everyFor(forMode: ScreenMode): number {
+            return forMode === 'input' ? Math.max(250, Math.min(opened.checkEveryMs, Math.round(inputYesMs * 0.6), inputCheckMs)) : Math.max(1000, opened.checkEveryMs);
+        }
+        function schedule(ms: number) {
+            if (over) return;
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(ask, ms);
+        }
+        function ask() {
+            if (over) return;
+            if (checking) return schedule(everyFor(mode));
+            const sentMode = mode;
+            const held = sentMode === 'input' ? inputTicket : watchTicket;
+            const id = sentMode === 'input' ? grantId : null;
+            if (!held) return;
             const asked = Date.now();
-            options.orbit
-                .check(ticket)
+            checking = options.orbit
+                .check(held, id ?? undefined)
                 .then((answer) => {
-                    // The mode a ticket was opened in never goes up: a viewer opened for watching stays watching
-                    if (!answer.ok || (opened.mode === 'input' && answer.mode !== 'input')) end(1008, 'The screen is closed');
-                    else grantedAt(asked);
+                    // What this was asked about is over (it was handed back, or the keyboard was taken, while Orbit was asked): its answer is not for what the socket is now
+                    if (over || mode !== sentMode) return;
+                    if (sentMode === 'input') {
+                        if (answer.ok && answer.mode === 'input') return grantedAt(asked);
+                        // The keyboard is no longer the person's (`not_taken_over`): a watch socket goes back to watching, at once; any other no closes it
+                        if ('reason' in answer && answer.reason === 'not_taken_over' && watchTicket) return void demote();
+                        return end(1008, 'The screen is closed');
+                    }
+                    if (!answer.ok || answer.mode !== 'watch') end(1008, 'The screen is closed');
                 })
                 .catch(() => end(1011, 'The screen could not be checked'))
-                .finally(() => (checking = false));
-        };
+                .finally(() => {
+                    checking = null;
+                    if (!over && mode === sentMode) schedule(everyFor(mode));
+                });
+        }
         // The first ask of an input socket counts from when the open was asked for, not from when Orbit answered it: an open that took
         // a few seconds must still be confirmed before the deadline that began with it.
-        timer = setTimeout(
-            () => {
-                ask();
-                timer = setInterval(ask, everyMs);
-            },
-            opened.mode === 'input' ? Math.max(0, askedAt + everyMs - Date.now()) : everyMs,
-        );
+        schedule(opened.mode === 'input' ? Math.max(0, askedAt + everyFor('input') - Date.now()) : everyFor('watch'));
         limit = setTimeout(() => end(1000, 'The screen was open too long'), Math.max(1000, opened.maxMs));
     };
 
@@ -350,8 +528,9 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             socket.on('error', ignore);
             // Orbit's lease for this ticket starts when it handles the ask, so the input deadline counts from here, not from the answer
             const askedAt = Date.now();
+            const base = randomUUID();
             options.orbit
-                .open(ticket)
+                .open(ticket, `${base}-0`)
                 .then((opened) => {
                     if (!opened.ok) {
                         const resting = 'reason' in opened && opened.reason === 'resting';
@@ -361,7 +540,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     wss.handleUpgrade(request, socket, head, (viewer) => {
                         socket.off('error', ignore);
                         sockets.add(viewer);
-                        carry(viewer, ticket, opened, askedAt);
+                        carry(viewer, ticket, opened, askedAt, base);
                     });
                 })
                 .catch((error: unknown) => {
