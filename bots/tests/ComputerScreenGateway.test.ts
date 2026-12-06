@@ -461,7 +461,7 @@ describe('the screen gateway', () => {
         const { EventEmitter } = await import('node:events');
         const socket = Object.assign(new EventEmitter(), { write: vi.fn(), destroy: vi.fn() });
         let answer: (value: { ok: false; reason: string }) => void = () => undefined;
-        const slow: ScreenOrbit = { open: () => new Promise((resolve) => (answer = resolve as never)), check: async () => ({ ok: true, mode: 'watch' as ScreenMode }) };
+        const slow: ScreenOrbit = { open: () => new Promise((resolve) => (answer = resolve as never)), check: async () => ({ ok: true, mode: 'watch' as ScreenMode }), switch: async () => ({ ok: false, reason: 'x' }), release: async () => undefined };
         const slowGateway = createScreenGateway({ orbit: slow });
         expect(slowGateway.handleUpgrade({ url: '/computer/screen?ticket=t' } as never, socket as never, Buffer.alloc(0))).toBe(true);
         expect(() => socket.emit('error', new Error('read ECONNRESET'))).not.toThrow();
@@ -473,7 +473,7 @@ describe('the screen gateway', () => {
 
     it('does not take, and does not throw on, a request address that cannot be read', () => {
         const socket = { write: vi.fn(), destroy: vi.fn() };
-        const throwing = createScreenGateway({ orbit: { open: async () => ({ ok: false, reason: 'x' }) as never, check: async () => ({ ok: true, mode: 'watch' as ScreenMode }) } });
+        const throwing = createScreenGateway({ orbit: { open: async () => ({ ok: false, reason: 'x' }) as never, check: async () => ({ ok: true, mode: 'watch' as ScreenMode }), switch: async () => ({ ok: false, reason: 'x' }), release: async () => undefined } });
         for (const bad of ['//', '///', 'http://[', '//host:99999999/x']) expect(() => throwing.handleUpgrade({ url: bad } as never, socket as never, Buffer.alloc(0))).not.toThrow();
         throwing.close();
     });
@@ -503,14 +503,15 @@ describe('the screen gateway', () => {
             await handshaken(socket);
             socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
             await until(() => orbit.switch.mock.calls.length === 1);
-            // Orbit has not answered: what is typed now is dropped
+            // Orbit has not answered: what is typed now is kept, and nothing is sent
             typed(socket, 3);
             await new Promise((resolve) => setTimeout(resolve, 100));
             expect(keysOnMachine()).toBe(0);
             yes();
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            // With Orbit's yes the kept keys go first, in order, and then what is typed after it
+            await until(() => keysOnMachine() === 3);
             typed(socket, 2);
-            await until(() => keysOnMachine() === 2);
+            await until(() => keysOnMachine() === 5);
             expect(machineSockets).toHaveLength(1);
             expect(connectedTo).toHaveLength(1);
             // Orbit was asked with the input ticket, for the watch ticket's own socket, under a name of its own
@@ -629,6 +630,97 @@ describe('the screen gateway', () => {
             typed(socket, 2);
             await new Promise((resolve) => setTimeout(resolve, 100));
             expect(keysOnMachine()).toBe(0);
+        });
+
+        it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let no: () => void = () => undefined;
+            orbit.switch.mockImplementation(() => new Promise((resolve) => (no = () => resolve({ ok: false, reason: 'not_taken_over' }))));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            const code = closed(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 4);
+            no();
+            expect(await code).toBe(1008);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(keysOnMachine()).toBe(0);
+        });
+
+        it('a watch and then a new input that come while the keyboard is being taken: the last ask wins, after the stretch just granted is handed back', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let yes: () => void = () => undefined;
+            orbit.switch.mockImplementationOnce(() => new Promise((resolve) => (yes = () => resolve({ ok: true }))));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            yes();
+            // The first stretch is closed, the second is taken, and typing works under it
+            await until(() => orbit.switch.mock.calls.length === 2);
+            await until(() => orbit.release.mock.calls.length >= 1);
+            expect(orbit.switch.mock.calls[1][0]).toBe('in-2');
+            expect(orbit.release.mock.calls[0][1]).toBe(orbit.switch.mock.calls[0][2]);
+            typed(socket, 2);
+            await until(() => keysOnMachine() === 2);
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+        });
+
+        it('an answer to a check asked about an earlier stretch does not hand back, or close, the one that is live now', async () => {
+            useGateway({ barrierMs: 100 });
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            // The first stretch's check is slow and says no, after the second stretch was taken
+            let lateNo: () => void = () => undefined;
+            let slow = true;
+            orbit.check.mockImplementation((ticket: string) => {
+                if (ticket === 'in-1' && slow) {
+                    slow = false;
+                    return new Promise((resolve) => (lateNo = () => resolve({ ok: false, reason: 'not_taken_over' })));
+                }
+                return Promise.resolve({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' });
+            });
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-1'));
+            socket.send(textFrame({ t: 'watch' }));
+            await until(() => orbit.release.mock.calls.length >= 1);
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            await until(() => orbit.switch.mock.calls.length === 2);
+            lateNo();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            typed(socket, 2);
+            await until(() => keysOnMachine() === 2);
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+        });
+
+        it('a machine that closes cleanly while a hand back waits for its last check still gets the stretch told closed', async () => {
+            useGateway({ barrierMs: 600 });
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            let slow = false;
+            orbit.check.mockImplementation((ticket: string) => (slow && ticket === 'in-1' ? new Promise(() => undefined) : Promise.resolve({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' })));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            slow = true;
+            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-1'));
+            // The hand back begins and waits for the check that is out; the machine's connection closes through the close handshake meanwhile
+            socket.send(textFrame({ t: 'watch' }));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            machineSockets[0].close(1000, 'bye');
+            await until(() => orbit.release.mock.calls.length === 1);
+            expect(orbit.release.mock.calls[0][1]).toBe(orbit.switch.mock.calls[0][2]);
         });
 
         it('tells Orbit nothing when it cannot prove what was sent has arrived: the lease runs out by itself', async () => {

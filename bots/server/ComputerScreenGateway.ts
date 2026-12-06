@@ -77,9 +77,17 @@ const CUT_TEXT_MAX = 1024 * 1024;
 export interface InputFilter {
     /** Gives the viewer's next bytes; says what to send on to the machine, and whether the socket must close (a message that is not understood). */
     push(chunk: Buffer): { forward: Buffer[]; close: boolean };
-    /** From the next message on, what the viewer may send. A message whose bytes are not all here yet is judged when it is complete. */
-    setMode(mode: ScreenMode): void;
+    /**
+     * From the next message on, what the viewer may send. A message whose bytes are not all here yet is judged when it is complete.
+     * `hold` is for the moment between asking Orbit for the keyboard and its answer: keys and pointer events are kept, not sent, and `takeHeld` gives them (or they are dropped).
+     */
+    setMode(mode: ScreenMode | 'hold'): void;
+    /** What was kept while in `hold`, in order; empties it. */
+    takeHeld(): Buffer[];
 }
+
+/** The most messages kept while Orbit is asked for the keyboard (a few seconds of typing and mouse moves) */
+const HOLD_MAX = 512;
 
 /** Encodings that change the size or form of what the viewer sends. They are asked for by the viewer and would have to be understood here. */
 const FRAMING_ENCODINGS = new Set([-316, -257]);
@@ -107,7 +115,8 @@ function withoutFramingEncodings(message: Buffer): Buffer {
  * the socket closes rather than carrying what cannot be checked.
  */
 export function createInputFilter(initial: ScreenMode): InputFilter {
-    let mode = initial;
+    let mode: ScreenMode | 'hold' = initial;
+    let held: Buffer[] = [];
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
@@ -115,6 +124,11 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
     return {
         setMode(next) {
             mode = next;
+        },
+        takeHeld() {
+            const out = held;
+            held = [];
+            return out;
         },
         push(chunk) {
             buffer = Buffer.concat([buffer, chunk]);
@@ -180,6 +194,8 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
                     // Watch: nothing the viewer types, moves, pastes or resizes is sent on (keys 4 and 255, pointer 5, clipboard 6, size 251)
                     // A kept message is a copy of its own size: a view would hold the whole chunk it came out of in memory until it was sent
                     if (mode === 'input' || (type !== 4 && type !== 5 && type !== 6 && type !== 251 && type !== 255)) forward.push(Buffer.from(message));
+                    // Hold: keys and pointer events wait for Orbit's answer (clipboard and size changes are never kept)
+                    else if (mode === 'hold' && (type === 4 || type === 5 || type === 255) && held.length < HOLD_MAX) held.push(Buffer.from(message));
                 }
             }
             // The same for what waits for the rest of its message: only those bytes are kept, never the large chunk they arrived in
@@ -289,11 +305,15 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
         };
         let over = false;
+        // The machine's connection closed through the close handshake: it read everything sent before (kept for a stretch that was being proved closed at that moment)
+        let cleanClose = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
         let limit: ReturnType<typeof setTimeout> | null = null;
         let yesDeadline: ReturnType<typeof setTimeout> | null = null;
         let checking: Promise<void> | null = null;
         let changing = false;
+        // The last thing the viewer asked while a switch was out (the latest ask wins): done once the switch settles
+        let pending: { t: 'watch' } | { t: 'input'; ticket: string } | null = null;
         const end = (code: number, why: string) => {
             if (over) return;
             over = true;
@@ -317,7 +337,28 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         // The viewer may not send before the machine is open: what it sends first waits, in order
         const waiting: Buffer[] = [];
         let waitingBytes = 0;
+        // A key or pointer event the viewer sent before the machine was open (the filter hands on whole messages, so the shape tells them from the handshake)
+        const isInputPart = (part: Buffer) => (part[0] === 4 && part.length === 8) || (part[0] === 5 && part.length === 6) || (part[0] === 255 && part.length === 12);
+        const dropQueuedInput = () => {
+            const keep = waiting.filter((part) => !isInputPart(part));
+            waiting.splice(0, waiting.length, ...keep);
+            waitingBytes = keep.reduce((sum, part) => sum + part.length, 0);
+        };
+        /** Sends on to the machine, or keeps it in order until the machine is open. False when there is too much waiting (the socket is ended). */
+        const sendToMachine = (part: Buffer): boolean => {
+            if (machine.readyState === WebSocket.OPEN) {
+                if (machine.bufferedAmount + part.length > INPUT_BACKLOG_MAX) return (end(1013, 'Too much at once'), false);
+                machine.send(part);
+            } else {
+                waitingBytes += part.length;
+                if (waitingBytes > INPUT_BACKLOG_MAX) return (end(1013, 'Too much at once'), false);
+                waiting.push(part);
+            }
+            return true;
+        };
         machine.on('open', () => {
+            // Input that waited for the machine is sent only if the keyboard is still the person's: after a hand back it must never arrive late
+            if (mode !== 'input') dropQueuedInput();
             waitingBytes = 0;
             for (const bytes of waiting.splice(0)) machine.send(bytes);
         });
@@ -359,11 +400,13 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
          * opened as one has nothing left to do and ends.
          */
         let demoting: Promise<void> | null = null;
-        let watchAsked = false;
         const demote = (): Promise<void> => {
             if (mode !== 'input' || over) return demoting ?? Promise.resolve();
             mode = 'watch';
             filter.setMode('watch');
+            filter.takeHeld();
+            // What waited for the machine to open is not sent now (and then the proof below can only hold for what was sent)
+            dropQueuedInput();
             grantId = null;
             inputTicket = null;
             // THIS stretch is the one that is closed below, whatever stretch a later take over opens meanwhile
@@ -374,7 +417,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             const run = (async () => {
                 // A check that is out was asked while this was input: its yes must not be written after the release below
                 await Promise.race([checking ?? Promise.resolve(), sleep(barrierMs)]);
-                if (await provedArrived()) {
+                // Proved by the ping, or because the machine closed cleanly while this waited (it read everything sent before it)
+                if ((await provedArrived()) || cleanClose) {
                     if (held) options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
                 } else if (held && !unreleased) {
                     // Not proved: the stretch stays open for the machine's clean close to end, or for its lease to run out
@@ -398,16 +442,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             }
             const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer);
             const result = filter.push(bytes);
-            for (const part of result.forward) {
-                if (machine.readyState === WebSocket.OPEN) {
-                    if (machine.bufferedAmount + part.length > INPUT_BACKLOG_MAX) return end(1013, 'Too much at once');
-                    machine.send(part);
-                } else {
-                    waitingBytes += part.length;
-                    if (waitingBytes > INPUT_BACKLOG_MAX) return end(1013, 'Too much at once');
-                    waiting.push(part);
-                }
-            }
+            for (const part of result.forward) if (!sendToMachine(part)) return;
             if (result.close) end(1008, 'Not allowed');
         });
 
@@ -421,31 +456,44 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 changing = false;
                 return;
             }
+            // Until Orbit answers, what the person types is kept, not sent; it goes on with the yes and is dropped with a no
+            filter.setMode('hold');
             const id = `${base}-${++phase}`;
             const asked = Date.now();
             try {
                 const answer = await options.orbit.switch(given, watchTicket, id);
                 if (over) {
                     // The socket ended while Orbit was asked: nothing was ever sent on, so what Orbit granted is told closed at once
+                    filter.takeHeld();
                     if (answer.ok) await options.orbit.release(given, id).catch(() => undefined);
                     return;
                 }
-                if (!answer.ok) return end(1008, 'The keyboard is not yours now');
+                if (!answer.ok) {
+                    filter.takeHeld();
+                    return end(1008, 'The keyboard is not yours now');
+                }
                 mode = 'input';
                 inputTicket = given;
                 grantId = id;
                 unreleased = { ticket: given, id };
                 filter.setMode('input');
+                // What was typed while Orbit was asked goes on first, in order
+                for (const part of filter.takeHeld()) sendToMachine(part);
                 grantedAt(asked);
                 schedule(everyFor('input'));
             } catch {
+                filter.takeHeld();
                 end(1011, 'The keyboard could not be taken');
             } finally {
                 changing = false;
-                // The viewer asked to go back to watching while the switch was out: it is done now
-                if (watchAsked) {
-                    watchAsked = false;
-                    void demote();
+                // The viewer asked for something else while the switch was out (the last ask wins): the stretch just granted is handed back first, then the new ask is taken
+                const next = pending;
+                pending = null;
+                if (next && !over) {
+                    void (async () => {
+                        await demote();
+                        if (next.t === 'input') await takeKeyboard(next.ticket);
+                    })();
                 }
             }
         };
@@ -458,9 +506,11 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             } catch {
                 return end(1008, 'Not allowed');
             }
-            if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) void takeKeyboard(message.ticket);
-            else if (message?.t === 'watch') {
-                if (changing) watchAsked = true;
+            if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) {
+                if (changing) pending = { t: 'input', ticket: message.ticket };
+                else void takeKeyboard(message.ticket);
+            } else if (message?.t === 'watch') {
+                if (changing) pending = { t: 'watch' };
                 else void demote();
             }
             else end(1008, 'Not allowed');
@@ -477,7 +527,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         viewer.on('close', () => end(1000, 'Closed'));
         machine.on('close', (code: number) => {
             // A connection that closed through the close handshake read everything sent before it: an input stretch that was still open is over, and Orbit is told. A cut one proves nothing
-            if (code !== 1006) tellClosed();
+            if (code !== 1006) {
+                cleanClose = true;
+                tellClosed();
+            }
             end(1000, 'The computer closed the screen');
         });
         viewer.on('error', () => end(1011, 'Error'));
@@ -515,7 +568,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 .check(held, id ?? undefined)
                 .then((answer) => {
                     // What this was asked about is over (it was handed back, or the keyboard was taken, while Orbit was asked): its answer is not for what the socket is now
-                    if (over || mode !== sentMode) return;
+                    if (over || mode !== sentMode || grantId !== id) return;
                     if (sentMode === 'input') {
                         if (answer.ok && answer.mode === 'input') return grantedAt(asked);
                         // The keyboard is no longer the person's (`not_taken_over`): a watch socket goes back to watching, at once; any other no closes it
@@ -524,7 +577,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     }
                     if (!answer.ok || answer.mode !== 'watch') end(1008, 'The screen is closed');
                 })
-                .catch(() => end(1011, 'The screen could not be checked'))
+                .catch(() => {
+                    // A late failure of a check that was asked about an earlier stretch is not for the one now
+                    if (!over && mode === sentMode && grantId === id) end(1011, 'The screen could not be checked');
+                })
                 .finally(() => {
                     checking = null;
                     if (!over && mode === sentMode) schedule(everyFor(mode));
