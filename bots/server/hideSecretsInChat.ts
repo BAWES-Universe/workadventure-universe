@@ -101,10 +101,22 @@ const AFTER_CREDENTIAL_WORD = new RegExp(
 );
 /** A run cut short with no digit in it is a key only if it mixes capitals and lowercase ("AbCdEfGh…"), not a word ("required…"). Read here, because the pattern's `i` flag makes `[A-Z]` match both. */
 const mixedCase = (run: string): boolean => /[A-Z]/.test(run) && /[a-z]/.test(run);
+/** The file endings a name after a credential word may carry (`key: config/settings2.json`): a path is not a credential. */
+const FILE_PATH = new RegExp(
+    '^(?:(?:\\.{1,2}|~)?/)?(?:[A-Za-z0-9._~-]{1,40}/){0,8}[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,59}\\.(?:json|ya?ml|toml|ini|cfg|conf|env|txt|md|csv|tsv|log|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|html?|css|[cm]?[jt]sx?|py|rb|go|rs|java|php|sh|sql|zip|tar|gz|pem|pub|key|lock|xml|svelte|vue)$',
+    'i'
+);
+/** Whether a run is a file path (a known ending, and no piece of it shaped like a key: a long piece with a digit and both cases is hidden even with `.json` after it). */
+function isFilePath(run: string): boolean {
+    const bare = run.replace(/[.,;:!?)"'”’}\]]+$/u, '');
+    if (!FILE_PATH.test(bare)) return false;
+    return !bare.split(/[/._~-]+/).some((piece) => piece.length >= 16 && /\d/.test(piece) && /[a-z]/.test(piece) && /[A-Z]/.test(piece));
+}
 /** Whether the run after a credential word is a credential and not an id, a version or a name: not `INV-2026-0042`, `v2.0.1-beta`, `user_id_2fa`. */
 function isCredentialRun(run: string): boolean {
     const bare = run.replace(/(?:…|\.{3})$/u, '');
     if (!/\d/.test(bare) && !mixedCase(bare)) return false;
+    if (isFilePath(bare)) return false; // a file path: `config/settings2.json`
     if (/^[A-Za-z]{2,6}-\d[\d-]{1,20}$/.test(bare)) return false; // an invoice or ticket id
     if (/^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(bare)) return false; // a version
     if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(bare)) return false; // a snake_case name
@@ -293,8 +305,8 @@ function hidePiece(text: string): string {
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
-    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], undefined, (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
-    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], undefined, (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);

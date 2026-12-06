@@ -609,3 +609,38 @@ describe('hideSecrets: the Opus re-read (6 Dec)', () => {
         expect(hideSecrets(text)).toBe(expected);
     });
 });
+
+describe('hideSecrets: a file path after a credential word (Sentry, 6 Dec)', () => {
+    it.each([
+        'key: config/settings2.json',
+        'The key: config/settings2.json is used',
+        'token: src/auth/Login2.ts here',
+        'password: notes/final2.txt',
+        'secret: docs/README2.md',
+        'key: ./config/app2.yaml',
+        'key: ~/keys/id_rsa2.pub',
+        'the key file is settings2.json',
+        'token file: tokens_v2.csv',
+    ])('a file path is not hidden: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['key: Zx81aQ92mLp0Rt5v', `key: ${HIDDEN}`],
+        ['password: Zx81/aQ92mLp0Rt5v==', `password: ${HIDDEN}`],
+        ['key: Zx81aQ92mLp0Rt5vKb3Wn7.json', `key: ${HIDDEN}`],
+        ['token: Zx81aQ92mLp0Rt5v/Kb3Wn7Yc4Xd9', `token: ${HIDDEN}`],
+        ['key: abc123DEFghi456JKL.txt', `key: ${HIDDEN}`],
+    ])('a key that only looks a little like a path is still hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it('a file path is also shown whole when the reply is streamed', () => {
+        for (const size of [1, 3, 7]) {
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < 'Open key: config/settings2.json now'.length; i += size) shown += hider.push('Open key: config/settings2.json now'.slice(i, i + size));
+            expect(shown + hider.finish(), `pieces of ${size}`).toBe('Open key: config/settings2.json now');
+        }
+    });
+});
