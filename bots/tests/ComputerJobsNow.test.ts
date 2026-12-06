@@ -98,6 +98,54 @@ describe('the note a Brick gets about its computer jobs', () => {
         expect(endedJobWords({ title: 'Form', status: 'failed', endedBy: null, endedAt: null, files: [], why: null }, NOW)).toBe('“Form”: stopped at a step it could not get past.');
     });
 
+    // 5 Dec (Khalid): the Brick brings up sending or paying only where it was part of the job, and answers from the record when asked
+    it('ended jobs say what they sent or paid only where that was part of the job', () => {
+        const job = { title: 'Visa form', status: 'done' as const, endedBy: null, endedAt: min(0), files: [], why: null };
+        expect(
+            endedJobWords(
+                {
+                    ...job,
+                    outward: true,
+                    wentOut: [
+                        { kind: 'details', state: 'done', where: 'evisa.example' },
+                        { kind: 'submit', state: 'done', where: 'evisa.example' },
+                        { kind: 'pay', state: 'unknown', where: null },
+                    ],
+                },
+                NOW
+            )
+        ).toBe('“Visa form”: finished just now. It left no files. What it sent, filled in or paid: their details filled in at evisa.example; submitted at evisa.example; not sure the payment went through.');
+        expect(endedJobWords({ ...job, outward: true, wentOut: [] }, NOW)).toBe('“Visa form”: finished just now. It left no files. Nothing was sent or paid.');
+        // A render: nothing is said about sending or paying at all
+        expect(endedJobWords({ ...job, title: 'Blender live view', files: ['eevee.png'], outward: false, wentOut: [] }, NOW)).toBe('“Blender live view”: finished just now. Files it left: eevee.png.');
+        expect(JOBS_NOW_RULES).toContain('Never add on your own that nothing was sent or paid.');
+    });
+
+    it('reads what an ended job sent or paid only as far as it is well formed', () => {
+        const read = computerJobsNowOf({
+            live: [],
+            ended: [
+                {
+                    title: 'Visa form',
+                    status: 'done',
+                    endedBy: null,
+                    endedAt: null,
+                    files: [],
+                    why: null,
+                    outward: true,
+                    wentOut: [{ kind: 'send', state: 'done', where: 'x' }, { kind: 'sold', state: 'done' }, { kind: 'pay', state: 'planned' }, 'junk', { kind: 'pay', state: 'unknown', where: 5 }],
+                },
+                { title: 'Render', status: 'done', endedBy: null, endedAt: null, files: [], why: null, outward: 'yes' },
+            ],
+        });
+        expect(read?.ended[0].wentOut).toEqual([
+            { kind: 'send', state: 'done', where: 'x' },
+            { kind: 'pay', state: 'unknown', where: null },
+        ]);
+        expect(read?.ended[0].outward).toBe(true);
+        expect(read?.ended[1]).toMatchObject({ wentOut: [], outward: false });
+    });
+
     it('nothing at all: it says so plainly', () => {
         const note = computerJobsNote({ live: [], ended: [] }, NOW);
         expect(note).toContain('Nothing is working, waiting or in line on your computer right now.');
@@ -121,7 +169,7 @@ describe('the note a Brick gets about its computer jobs', () => {
         });
         expect(read).toEqual({
             live: [{ title: 'Visa form', status: 'running', queuedFor: null, waitingFor: null, control: 'brick', stepDone: 2, stepTotal: 6, stepLabel: 'Page 2', startedAt: Date.parse('2026-11-26T09:40:00.000Z') }],
-            ended: [{ title: 'Airbnb Bangkok search', status: 'done', endedBy: null, endedAt: Date.parse('2026-11-26T09:34:00.000Z'), files: ['a.csv'], why: null }],
+            ended: [{ title: 'Airbnb Bangkok search', status: 'done', endedBy: null, endedAt: Date.parse('2026-11-26T09:34:00.000Z'), files: ['a.csv'], why: null, wentOut: [], outward: false }],
         });
     });
 
