@@ -84,6 +84,10 @@ export interface InputFilter {
     setMode(mode: ScreenMode | 'hold'): void;
     /** What was kept while in `hold`, in order; empties it. */
     takeHeld(): Buffer[];
+    /** Marks the end of what was typed for the ask that is out now: what is kept after this is for a later ask (set once, until `takeHeldBeforeCut`). */
+    cut(): void;
+    /** What was kept up to the mark (all of it when there is none), in order; what was kept after the mark stays kept. */
+    takeHeldBeforeCut(): Buffer[];
 }
 
 /**
@@ -138,6 +142,8 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
     let held: Buffer[] = [];
     // The buttons of the last pointer event that was kept while holding (a later one that changes them must be kept, whatever the limit)
     let heldButtons = 0;
+    // Where what was kept for the ask that is out ends (-1: nothing was asked after it)
+    let cutAt = -1;
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
@@ -150,6 +156,17 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             const out = held;
             held = [];
             heldButtons = 0;
+            cutAt = -1;
+            return out;
+        },
+        cut() {
+            if (cutAt < 0) cutAt = held.length;
+        },
+        takeHeldBeforeCut() {
+            if (cutAt < 0) return this.takeHeld();
+            const out = held.slice(0, cutAt);
+            held = held.slice(cutAt);
+            cutAt = -1;
             return out;
         },
         push(chunk) {
@@ -433,7 +450,6 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             if (mode !== 'input' || over) return demoting ?? Promise.resolve();
             mode = 'watch';
             filter.setMode('watch');
-            filter.takeHeld();
             // What waited for the machine to open is not sent now (and then the proof below can only hold for what was sent)
             dropQueuedInput();
             grantId = null;
@@ -509,7 +525,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 unreleased = { ticket: given, id };
                 filter.setMode('input');
                 // What was typed while Orbit was asked goes on first, in order
-                for (const part of filter.takeHeld()) sendToMachine(part);
+                // (only what was typed before the viewer's later ask, if there was one: the rest is for that ask and waits for its own yes)
+                for (const part of filter.takeHeldBeforeCut()) sendToMachine(part);
                 grantedAt(asked);
                 schedule(everyFor('input'));
             } catch {
@@ -521,6 +538,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 const next = pending;
                 pending = null;
                 if (next && !over) {
+                    // What was typed after a "watch" is not kept: the person's page was not sending then
+                    if (next.t === 'watch') filter.takeHeld();
                     // The stretch just granted is handed back (input off in that one step); a new ask goes on at once and waits for the proof itself, keeping what is typed meanwhile
                     void demote();
                     if (next.t === 'input') void takeKeyboard(next.ticket);
@@ -537,10 +556,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 return end(1008, 'Not allowed');
             }
             if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) {
-                if (changing) pending = { t: 'input', ticket: message.ticket };
+                if (changing) (filter.cut(), (pending = { t: 'input', ticket: message.ticket }));
                 else void takeKeyboard(message.ticket);
             } else if (message?.t === 'watch') {
-                if (changing) pending = { t: 'watch' };
+                if (changing) (filter.cut(), (pending = { t: 'watch' }));
                 else void demote();
             }
             else end(1008, 'Not allowed');

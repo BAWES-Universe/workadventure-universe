@@ -694,6 +694,52 @@ describe('the screen gateway', () => {
             await until(() => keysOnMachine() === 3);
         });
 
+        it('keys typed after a later ask while the first switch is out wait for that ask’s own yes: they are not sent under the first one, and are dropped when the second is refused', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let yes: () => void = () => undefined;
+            orbit.switch.mockImplementationOnce(() => new Promise((resolve) => (yes = () => resolve({ ok: true }))));
+            orbit.switch.mockResolvedValue({ ok: false, reason: 'not_taken_over' });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            const code = closed(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 2);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            typed(socket, 3);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            yes();
+            // Only what was typed for the first ask goes on with its yes
+            await until(() => keysOnMachine() === 2);
+            await until(() => orbit.switch.mock.calls.length === 2);
+            expect(await code).toBe(1008);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(keysOnMachine()).toBe(2);
+        });
+
+        it('keys typed after a later ask go on with that ask’s yes', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let yes: () => void = () => undefined;
+            orbit.switch.mockImplementationOnce(() => new Promise((resolve) => (yes = () => resolve({ ok: true }))));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 2);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            typed(socket, 3);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            yes();
+            await until(() => keysOnMachine() === 5);
+        });
+
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {
             useGateway();
             orbit.open.mockResolvedValue(opened('watch'));
