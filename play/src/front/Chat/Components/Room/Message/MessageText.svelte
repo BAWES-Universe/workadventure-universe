@@ -28,7 +28,9 @@
         const renderer = new marked.Renderer();
         renderer.link = (href: string, title: string, text: string) => {
             const titleAttr = title ? `title="${title}"` : "";
-            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${text}</a>`;
+            // A picture inside a link is already drawn as a link: keep only its words, so links never nest
+            const words = brick ? text.replace(/<\/?a\b[^>]*>/gi, "") : text;
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${words}</a>`;
         };
         // A picture a Brick writes is a link to it, never a request for it
         if (brick) renderer.image = brickImageLink;
