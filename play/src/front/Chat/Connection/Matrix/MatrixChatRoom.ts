@@ -61,6 +61,7 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
@@ -865,11 +866,20 @@ export class MatrixChatRoom
      */
     async sendMessageConfirmed(message: string): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
-            body: message,
-            msgtype: MsgType.Text,
-            formatted_body: message,
-        });
+        const before = new Set(this.matrixRoom.getPendingEvents());
+        try {
+            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+                body: message,
+                msgtype: MsgType.Text,
+                formatted_body: message,
+            });
+        } catch (error) {
+            // The event the chat kept for a try again is dropped: only the person's own next try may send these words
+            for (const eventId of dropFailedSend(this.matrixRoom, this.matrixRoom.client, before, message)) {
+                this.notSentEvents.delete(eventId);
+            }
+            throw error;
+        }
     }
 
     private getMessageContent(message: string): RoomMessageEventContent {
