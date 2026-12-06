@@ -311,7 +311,9 @@ export async function meterOfficeFile(
             });
             zip.on('entry', (entry: YauzlEntry) => {
                 if (settled) return;
-                if (entry.fileName.toString().endsWith('/')) {
+                // Only an entry with nothing in it is passed over: SheetJS unpacks an entry before it looks at its name, so a "folder" that holds
+                // data is counted like any other part
+                if (entry.fileName.toString().endsWith('/') && entry.uncompressedSize === 0 && entry.compressedSize === 0) {
                     zip.readEntry();
                     return;
                 }

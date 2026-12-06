@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { readDocument } from '../services/filereading/DocumentReaders';
+import { ByteBudget, meterOfficeFile } from '../services/filereading/ZipInspector';
 import { wordHtmlToText } from '../services/filereading/WordReader';
 import type { ReadJob } from '../services/filereading/types';
 import { linkPara, makeDocx, makeZip, oleBytes, para } from './helpers/office';
@@ -247,4 +248,28 @@ describe('A tab name and a formula are the file\'s own words and stay on one lin
         expect(lines.some((line) => line.startsWith('=== Sheet: Fake'))).toBe(false);
         expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(2500);
     }, 30_000);
+});
+
+describe('What is gathered is bounded before it is laid out', () => {
+    it('lists the tabs it did not read once the text could never all be shown, and says why', async () => {
+        const long = 'x'.repeat(1500);
+        const tabs = Array.from({ length: 30 }, (_, i) => ({ name: `Tab ${i + 1}`, rows: Array.from({ length: 60 }, (_, r) => [`r${r}`, long]) }));
+        const out = await readDocument(job('spreadsheet', { maxChars: 20_000 }), workbook(tabs));
+        expect((out.text ?? '').length).toBeLessThanOrEqual(20_000);
+        const index = (out.text ?? '').slice(0, 20_000);
+        expect(index).toContain('Workbook: 30 tabs found');
+        expect(index).toMatch(/Tab 30 — not read: the text limit was already reached/);
+        expect(out.truncated).toBe(true);
+    }, 60_000);
+
+    it('meters a "folder" entry that holds data, like any other part of an Office file', async () => {
+        const hidden = Buffer.from(
+            makeZip([
+                { name: '[Content_Types].xml', data: '<Types/>' },
+                { name: 'xl/worksheets/extra/', data: Buffer.alloc(40 * 1024 * 1024, 0x20) },
+            ])
+        );
+        const bounds = { maxEntries: 100, maxEntryBytes: 8 * 1024 * 1024, deadline: Date.now() + 30_000 };
+        await expect(meterOfficeFile(hidden, bounds, new ByteBudget(64 * 1024 * 1024))).rejects.toMatchObject({ outcome: 'safety_limit' });
+    }, 60_000);
 });

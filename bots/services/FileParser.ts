@@ -213,10 +213,11 @@ export class FileParser {
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
         try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
             await FileParser.validateUrl(url);
             // Taken before the download: a full pool refuses here and nothing is held in memory for it
             ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
-            const buffer = await FileParser.fetchBuffer(url);
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal);
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
                 { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
@@ -333,7 +334,7 @@ export class FileParser {
      * Uses redirect: 'manual' and validates each hop to prevent redirect
      * chains from pivoting to internal or private addresses.
      */
-    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024): Promise<ArrayBuffer> {
+    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal): Promise<ArrayBuffer> {
         const loaded = FileParser.loaded.getStore();
         if (loaded) {
             const file = loaded.get(url);
@@ -345,9 +346,13 @@ export class FileParser {
         const MAX_BYTES = maxBytes; // 25MB cap by default (same as BotClient)
         let currentUrl = url;
         for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+            // A caller that no longer wants the file (Forget) ends the download, and what it holds in the pool is given back
+            if (signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
             await FileParser.validateUrl(currentUrl);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), FILE_PARSER_TIMEOUT_MS);
+            const onCallerAbort = () => controller.abort();
+            signal?.addEventListener('abort', onCallerAbort, { once: true });
             try {
                 const response = await fetch(currentUrl, {
                     redirect: 'manual',
@@ -390,8 +395,12 @@ export class FileParser {
                     offset += chunk.byteLength;
                 }
                 return combined.buffer as ArrayBuffer;
+            } catch (error) {
+                if (signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+                throw error;
             } finally {
                 clearTimeout(timer);
+                signal?.removeEventListener('abort', onCallerAbort);
             }
         }
         throw new Error(`Too many redirects (${MAX_REDIRECTS}) fetching ${url}`);

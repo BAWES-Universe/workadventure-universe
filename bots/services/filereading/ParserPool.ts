@@ -384,7 +384,7 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
             let child: ChildProcess;
             try {
                 // No secrets: nothing of the bot server's environment goes in
-                child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: options.env ?? { NODE_ENV: 'production', PATH: process.env.PATH ?? '' } });
+                child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: options.env ?? childEnvironment() });
             } catch {
                 reject(new PoolRefusal('crashed', 'the file reader could not be started'));
                 return;
@@ -472,4 +472,16 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
 /** Reads in the calling process: for tests only. It has none of the pool's protection, so the bot server never uses it. */
 export function inlineExecutor(readDocument: (job: ReadJob, bytes: Uint8Array) => Promise<ReadOutput>): Executor {
     return (job, bytes) => readDocument(job, bytes);
+}
+
+/**
+ * What the parser process is given to run with: nothing of the bot server's environment, apart from the reader's own limit settings
+ * (BOT_ZIP_MAX_*, BOT_OFFICE_MAX_*), plain numbers an operator set for exactly this process, which it reads again there.
+ */
+export function childEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { NODE_ENV: 'production', PATH: source.PATH ?? '' };
+    for (const [key, value] of Object.entries(source)) {
+        if (/^BOT_(ZIP|OFFICE)_MAX_[A-Z_]+$/.test(key) && value !== undefined && /^\d{1,6}$/.test(value)) env[key] = value;
+    }
+    return env;
 }

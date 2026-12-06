@@ -10,10 +10,23 @@ export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
         const { PDFParse } = await import('pdf-parse');
         const parser = new PDFParse({ data: new Uint8Array(bytes) });
         let pageCount = 0;
+        let timedOut = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            const info = await parser.getInfo();
-            pageCount = info.total || 0;
-            const textResult = await parser.getText();
+            // The time left for this file ends the extraction, so a slow PDF inside an archive cannot take the text already read from
+            // the files before it (the process limit stays as the backstop)
+            const budget = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    reject(new ReadRefusal('timeout', 'it took too long to read'));
+                }, Math.max(1, job.timeLimitMs));
+            });
+            const extract = async () => {
+                const info = await parser.getInfo();
+                pageCount = info.total || 0;
+                return parser.getText();
+            };
+            const textResult = await Promise.race([extract(), budget]);
             const text = textResult.text?.trim() || '';
             if (!text) {
                 return {
@@ -33,7 +46,10 @@ export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                 metadata: { pageCount },
             };
         } finally {
-            await parser.destroy();
+            if (timer) clearTimeout(timer);
+            // After a timeout the extraction may still be running: it is let go of, not waited for
+            if (timedOut) void parser.destroy().catch(() => undefined);
+            else await parser.destroy();
         }
     } catch (error: any) {
         if (error instanceof ReadRefusal) throw error;

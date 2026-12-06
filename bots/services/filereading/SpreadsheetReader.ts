@@ -29,7 +29,7 @@ function isOle(bytes: Uint8Array): boolean {
     return bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
 }
 
-type TabState = 'read' | 'empty' | 'hidden' | 'veryHidden' | 'unreadable' | 'noCellsInPreview';
+type TabState = 'read' | 'empty' | 'hidden' | 'veryHidden' | 'unreadable' | 'noCellsInPreview' | 'beyondLimit';
 
 interface Tab {
     n: number;
@@ -46,6 +46,8 @@ interface Tab {
     linksCut?: boolean;
     merged?: number;
     shownRows?: number;
+    /** The last row looked at, when the text collected so far ended the preview before the row limit. */
+    stoppedAtRow?: number;
     /** What the text limit did to it: nothing, cut part way, or never reached. */
     fate?: 'shown' | 'cut' | 'notReached';
     lines?: string[];
@@ -107,7 +109,7 @@ function linkTargetOf(cell: any): string | undefined {
     return formula?.[1];
 }
 
-function readTab(sheet: any, XLSX: any, n: number, name: string): Tab {
+function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: number): Tab {
     const limits = READ_LIMITS.sheet;
     const ref: string | undefined = sheet['!ref'];
     const fullRef: string | undefined = sheet['!fullref'] ?? ref;
@@ -124,10 +126,17 @@ function readTab(sheet: any, XLSX: any, n: number, name: string): Tab {
     let linkCount = 0;
     let columnsCut = false;
     let shownRows = 0;
+    let collected = 0;
+    let stoppedAtRow: number | undefined;
     const lastShownRow = Math.min(shown.e.r, limits.previewRows - 1);
     const lastColumn = Math.min(shown.e.c, limits.maxColumns - 1);
     if (shown.e.c > lastColumn) columnsCut = true;
     for (let r = Math.max(0, shown.s.r); r <= lastShownRow; r++) {
+        // Text beyond what could ever be shown is not collected: a small file can hold cells that repeat to a very large text
+        if (collected > charBudget) {
+            stoppedAtRow = r;
+            break;
+        }
         const cells: string[] = [];
         let last = -1;
         for (let c = Math.max(0, shown.s.c); c <= lastColumn; c++) {
@@ -151,7 +160,9 @@ function readTab(sheet: any, XLSX: any, n: number, name: string): Tab {
         if (last < 0) continue;
         shownRows += 1;
         // The columns start where the range does: a row's cells are in the order of the columns, empty ones kept as gaps
-        lines.push(`R${r + 1}: ${cells.slice(0, last + 1).join(' | ')}`);
+        const line = `R${r + 1}: ${cells.slice(0, last + 1).join(' | ')}`;
+        collected += line.length + 1;
+        lines.push(line);
     }
     if (lines.length === 0) {
         // Nothing in the rows shown: empty only when the file says its range stops there too
@@ -169,7 +180,8 @@ function readTab(sheet: any, XLSX: any, n: number, name: string): Tab {
         state: 'read',
         range,
         lastRow,
-        more,
+        more: more || stoppedAtRow !== undefined,
+        stoppedAtRow,
         columnsCut,
         links: linkCount,
         linksCut: linkCount > links.length,
@@ -191,12 +203,14 @@ function tabIndexLine(tab: Tab): string {
             return `${head} — hidden tab (can't be unhidden in Excel's menu), not read`;
         case 'unreadable':
             return `${head} — could not be read`;
+        case 'beyondLimit':
+            return `${head} — not read: the text limit was already reached by the tabs before it`;
         case 'noCellsInPreview':
             return `${head} — no cells in rows 1–${READ_LIMITS.sheet.previewRows}, but the file's range goes to row ${tab.lastRow} (${tab.range}): more rows may exist, not read`;
         default: {
             const cut = tab.fate === 'cut' ? ' · cut at the text limit' : tab.fate === 'notReached' ? ' · not shown: text limit reached' : '';
             const rows = tab.more
-                ? `first ${READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
+                ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
                 : `all ${tab.shownRows} rows with data shown`;
             const cols = tab.columnsCut ? ` · only the first ${READ_LIMITS.sheet.maxColumns} columns` : '';
             const links = tab.links ? ` · ${tab.links} ${tab.links === 1 ? 'link' : 'links'}` : '';
@@ -269,6 +283,9 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         } as any);
 
         const hiddenOf = (index: number): number => Number((workbook as any).Workbook?.Sheets?.[index]?.Hidden ?? 0);
+        // Never more text is gathered than twice what may be shown (and not less than a floor), whatever the cells expand to
+        const collectCap = Math.max(maxChars * 2, 100_000);
+        let collected = 0;
         const tabs: Tab[] = workbook.SheetNames.map((rawName: string, index: number) => {
             const n = index + 1;
             // A tab's name is the file's own words: one line, no marks that reorder text, so it can't pose as a heading of its own
@@ -276,8 +293,12 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             const hidden = hiddenOf(index);
             if (hidden === 1) return { n, name, state: 'hidden' as const };
             if (hidden === 2) return { n, name, state: 'veryHidden' as const };
+            // What the tabs before it already gave is more than could ever be shown: this one is listed, not read
+            if (collected > collectCap) return { n, name, state: 'beyondLimit' as const };
             try {
-                return readTab(workbook.Sheets[rawName], XLSX, n, name);
+                const tab = readTab(workbook.Sheets[rawName], XLSX, n, name, collectCap);
+                collected += (tab.lines ?? []).reduce((sum, line) => sum + line.length + 1, 0);
+                return tab;
             } catch {
                 return { n, name, state: 'unreadable' as const };
             }
@@ -312,7 +333,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         const { counts } = summaryLine(tabs);
         const truncated =
             text.length > maxChars ||
-            tabs.some((tab) => tab.state === 'noCellsInPreview' || (tab.state === 'read' && (tab.more || tab.columnsCut || tab.linksCut || tab.fate !== 'shown')));
+            tabs.some((tab) => tab.state === 'noCellsInPreview' || tab.state === 'beyondLimit' || (tab.state === 'read' && (tab.more || tab.columnsCut || tab.linksCut || tab.fate !== 'shown')));
         if (dataTabs === 0 && counts.hidden === 0 && counts.other === 0) {
             return {
                 type: 'document',

@@ -4,6 +4,7 @@
  * outcomes reach the Brick as plain words, and that ZIP reading can be switched off on its own.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import * as XLSX from 'xlsx';
 
@@ -141,7 +142,7 @@ describe('files read in a parser process', () => {
             expect(out.text).toMatch(/took longer than the time allowed. That is not a sign the file is too big/);
         }, 20_000);
 
-        it('a read that hit the memory limit says it needs more memory than is safe', async () => {
+        it.skipIf(!['/usr/bin/prlimit', '/bin/prlimit'].some((path) => existsSync(path)) && !existsSync('/proc/self/statm'))('a read that hit the memory limit says it needs more memory than is safe', async () => {
             withExecutor('hog.cjs', { timeoutMs: 15_000 });
             serve(makeDocx(para('x')));
             const out = await FileParser.parseFile('https://cdn.example.com/f.docx', DOCX, 1000);

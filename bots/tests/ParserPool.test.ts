@@ -4,12 +4,16 @@
  * executor to show the queue's rules without waiting on anything.
  */
 import { describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { ParserPool, PoolRefusal, processExecutor, type Executor, type PoolConfig } from '../services/filereading/ParserPool';
+import { childEnvironment, ParserPool, PoolRefusal, processExecutor, type Executor, type PoolConfig } from '../services/filereading/ParserPool';
 import type { ReadJob } from '../services/filereading/types';
 
 const JOB: ReadJob = { kind: 'word', mimeType: 'x', maxChars: 1000, timeLimitMs: 5000 };
 const BYTES = new Uint8Array([1, 2, 3]);
+// The memory tests need a real guard to stand on: the system's own (prlimit) or the watchdog that reads /proc (Linux)
+const hasPrlimit = ['/usr/bin/prlimit', '/bin/prlimit'].some((path) => existsSync(path));
+const hasWatchdog = existsSync('/proc/self/statm');
 const fixture = (name: string) => join(__dirname, 'fixtures', 'parser', name);
 
 function config(over: Partial<PoolConfig> & { executor: Executor }): PoolConfig {
@@ -180,7 +184,7 @@ describe('the parser process', () => {
         expect(Date.now() - started).toBeLessThan(5000);
     }, 20_000);
 
-    it('ends a process that takes buffers past its memory limit', async () => {
+    it.skipIf(!hasPrlimit && !hasWatchdog)('ends a process that takes buffers past its memory limit', async () => {
         const exec = processExecutor({ script: fixture('hog.cjs'), timeoutMs: 15_000, memoryBytes: 256 * MiB, watchEveryMs: 25 });
         await expect(exec(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'safety_limit' });
     }, 30_000);
@@ -190,7 +194,7 @@ describe('the parser process', () => {
         await expect(exec(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'safety_limit' });
     }, 40_000);
 
-    it('holds the limit with the system alone (no watchdog) where the system has prlimit', async () => {
+    it.skipIf(!hasPrlimit)('holds the limit with the system alone (no watchdog) where the system has prlimit', async () => {
         const exec = processExecutor({ script: fixture('hog.cjs'), timeoutMs: 15_000, memoryBytes: 256 * MiB, watchEveryMs: 60_000 });
         await expect(exec(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'safety_limit' });
     }, 30_000);
@@ -227,4 +231,18 @@ describe('the parser process', () => {
         expect(pool.stats().outcomes).toMatchObject({ timeout: 1, ok: 1 });
         expect(pool.stats()).toMatchObject({ running: 0, ticketsOut: 0, heldBytes: 0 });
     }, 20_000);
+});
+
+describe('what the parser process is given to run with', () => {
+    it('gets the reader\'s own limit settings and nothing else of the bot server\'s environment', () => {
+        const env = childEnvironment({
+            PATH: '/usr/bin',
+            BOT_SERVICE_TOKEN: 'secret',
+            BOT_ZIP_MAX_MEMBER_MB: '1',
+            BOT_OFFICE_MAX_TOTAL_MB: '64',
+            BOT_ZIP_MAX_ENTRIES: 'not a number',
+            BOT_ZIP_READING: 'off',
+        });
+        expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1', BOT_OFFICE_MAX_TOTAL_MB: '64' });
+    });
 });
