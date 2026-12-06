@@ -2,6 +2,7 @@
  * The readers by kind. Every one is a pure function of a file's bytes: no fetching, no writing, no following a link, no secrets in
  * reach. This is the only thing the parser process runs (and what tests run in place of it).
  */
+import { readArchive } from './ArchiveReader';
 import { readPdf } from './PdfReader';
 import { readPresentation } from './PresentationReader';
 import { readSpreadsheet } from './SpreadsheetReader';
@@ -16,6 +17,8 @@ export async function readDocument(job: ReadJob, bytes: Uint8Array): Promise<Rea
             return readSpreadsheet(bytes, job);
         case 'presentation':
             return readPresentation(bytes, job);
+        case 'archive':
+            return readArchive(bytes, job);
         case 'pdf':
             return readPdf(bytes, job);
         default:

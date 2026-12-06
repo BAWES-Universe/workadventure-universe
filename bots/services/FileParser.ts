@@ -28,6 +28,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
+import { zipReadingOn } from './filereading/limits';
 import { ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
@@ -156,6 +157,20 @@ export class FileParser {
         // Presentations (.pptx/.ppsx, and legacy .ppt which is declined)
         if (mt === PPTX_MIME || mt === PPSX_MIME || mt === PPT_MIME) {
             return FileParser.readWithPool('presentation', url, base, maxChars, options);
+        }
+
+        // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
+        if (mt === 'application/zip' || mt === 'application/x-zip-compressed' || mt === 'application/x-zip') {
+            if (!zipReadingOn()) {
+                return {
+                    ...base,
+                    type: 'document',
+                    text: "[Couldn't read this ZIP file: reading ZIP files is switched off for now. Ask them to send the files one by one]",
+                    summary: 'ZIP file — reading is switched off',
+                    outcome: 'unsupported',
+                };
+            }
+            return FileParser.readWithPool('archive', url, base, maxChars, options);
         }
 
         // Web pages (HTML) — extract with Readability + Turndown

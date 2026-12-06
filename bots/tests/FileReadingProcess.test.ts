@@ -67,6 +67,17 @@ describe('files read in a parser process', () => {
         ['a workbook', XLSX_MIME, sheet],
         ['a PDF', 'application/pdf', () => makePdf('Hello from a PDF page')],
         ['a legacy Word file', 'application/msword', () => oleBytes()],
+        [
+            'a ZIP of a Word file, a workbook, a PDF and text',
+            'application/zip',
+            () =>
+                makeZip([
+                    { name: 'a.docx', data: Buffer.from(makeDocx(para('Inside the zip'))) },
+                    { name: 'b.xlsx', data: Buffer.from(sheet()) },
+                    { name: 'c.pdf', data: Buffer.from(makePdf('Page text in the zip')) },
+                    { name: 'd.txt', data: 'notes' },
+                ]),
+        ],
     ];
 
     it.each(files)('gives the same words in the parser process as in the test process: %s', async (_name, mime, make) => {
@@ -84,6 +95,15 @@ describe('files read in a parser process', () => {
         expect(viaProcess.text).not.toBe(undefined);
     }, 30_000);
 
+    it('reads every file inside a ZIP, a PDF among them, in the parser process', async () => {
+        serve(files[4][2]());
+        const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
+        expect(out.text).toContain('=== [1/4] a.docx (Word) ===\nInside the zip');
+        expect(out.text).toContain('Ada | 91');
+        expect(out.text).toMatch(/Page text in the zip/);
+        expect(out.metadata).toMatchObject({ entryCount: 4, entriesRead: 4 });
+    }, 30_000);
+
     it('reads a presentation in the process too (unchanged readers)', async () => {
         const deck = makeZip([
             { name: '[Content_Types].xml', data: '<Types/>' },
@@ -96,6 +116,16 @@ describe('files read in a parser process', () => {
         const out = await FileParser.parseFile('https://cdn.example.com/f.pptx', PPTX, 50_000);
         expect(out.text).toContain('Slide 1');
         expect(out.text).toContain('Bullet text');
+    }, 30_000);
+
+    it('switches ZIP reading off on its own, with a plain line, and leaves the other files alone', async () => {
+        process.env.BOT_ZIP_READING = 'off';
+        const zipped = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
+        expect(zipped.outcome).toBe('unsupported');
+        expect(zipped.text).toMatch(/reading ZIP files is switched off for now/);
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        serve(makeDocx(para('still read')));
+        expect((await FileParser.parseFile('https://cdn.example.com/f.docx', DOCX, 50_000)).text).toBe('still read');
     }, 30_000);
 
     describe('what the Brick is told when the reader protects the server', () => {
