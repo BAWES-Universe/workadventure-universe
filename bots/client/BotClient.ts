@@ -102,6 +102,8 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
+const MAX_STREAM_HIDERS = 64;
 
 export class BotClient {
     // Static set of all bot user IDs - shared across all bot instances
@@ -2218,6 +2220,7 @@ export class BotClient {
     /** The streamed replies being written, each read as one text so a key that arrives in two pieces is not shown in the first. */
     private streamHiders?: Map<string, StreamHider>;
 
+
     /**
      * Send a streaming response chunk to the space.
      * Used by bot behaviors to stream AI-generated text token-by-token
@@ -2248,7 +2251,11 @@ export class BotClient {
             let hider = hiders.get(key);
             if (reset) hider?.reset();
             if (token) {
-                hider ??= new StreamHider();
+                if (!hider) {
+                    // A reply that was cut off or replaced never sends its last piece: the oldest are let go of so they cannot pile up for the life of the process
+                    while (hiders.size >= MAX_STREAM_HIDERS) hiders.delete(hiders.keys().next().value as string);
+                    hider = new StreamHider();
+                }
                 hiders.set(key, hider);
                 token = hider.push(token);
                 if (!token && !isFinal && !isError && !reset) return;

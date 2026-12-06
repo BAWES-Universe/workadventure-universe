@@ -220,3 +220,119 @@ describe('StreamHider', () => {
         expect(hider.push('three four ')).toBe('three four ');
     });
 });
+
+describe('hideSecrets: marks around a credential, env-style names (third read)', () => {
+    it.each([
+        '**Token:** Zx81aQ92mLp0Rt5v',
+        'Token: **Zx81aQ92mLp0Rt5v**',
+        '**Password:** hunter2xyz',
+        '- **Password**: hunter2xyz',
+        '| Token | Zx81aQ92mLp0Rt5v |',
+        '`token`: Zx81aQ92mLp0Rt5v',
+        '**Your verification code:** 482913',
+        'Your verification code: **482913**',
+        '<strong>Password:</strong> hunter2xyz',
+        'Verification code: <b>482913</b>',
+        'password -> hunter2xyz',
+        'Your token is as follows: Zx81aQ92mLp0Rt5v',
+        'password for admin: Zx81aQ92mLp0Rt5v',
+        'tokens: Zx81aQ92mLp0Rt5v',
+        'Code: 482913',
+        'access_token: Zx81aQ92mLp0Rt5v',
+        'DB_PASSWORD=hunter2xyz',
+        'STRIPE_SECRET=a1B2c3D4e5F6g7',
+        'OPENAI_API_KEY=Zx81aQ92mLp0Rt5v',
+        'my_token = Zx81aQ92mLp0Rt5v',
+        'Your passw0rd is Zx81aQ92mLp0Rt5v',
+        'Código de verificación: 482913',
+        'your PIN is 1234',
+        'Basic dXNlcjpwYXNzd29yZDEyMw== sent',
+    ])('hides the value in: %s', (text) => {
+        const out = hideSecrets(text);
+        expect(out).toContain(HIDDEN);
+        expect(out).not.toMatch(/Zx81aQ92|hunter2|482913|a1B2c3D4|1234|dXNlcjpw/);
+    });
+
+    it('the HTML body of a message is cleaned too', () => {
+        const out = hideSecretsInContent({ msgtype: 'm.text', body: 'Verification code: 482913', formatted_body: 'Verification code: <b>482913</b>' });
+        expect(out.body).not.toContain('482913');
+        expect(out.formatted_body).not.toContain('482913');
+    });
+
+    it.each([
+        'Basic 2026-12-06 plan',
+        'The Basic 100-user plan costs less',
+        'password is required!',
+        'password is invalid!',
+        'Your password is wrong!',
+        'password: 8-character minimum',
+        'access code 2024-12-06 expired',
+        'reset password 2026 policy',
+        'pin code 560001',
+        'Your code is 1200 lines long',
+        '2026 is the best code I wrote',
+        'Key: INV-2026-0042',
+        'key v2.0.1-beta ships',
+        'the key is user_id_2fa',
+        're_run_job2',
+        'npm_run_build2 is the script',
+        'Group 👨‍👩‍👧 here, nothing secret',
+    ])('leaves ordinary text alone: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it('keeps an emoji sequence next to a hidden code', () => {
+        expect(hideSecrets('Group 👨‍👩‍👧 here, your code is 482913')).toBe(`Group 👨‍👩‍👧 here, your code is ${HIDDEN}`);
+    });
+
+    it('a key block longer than a piece, and a credential word at the edge of a piece, are still hidden', () => {
+        const block = ['-----BEGIN PRIVATE KEY-----', ...Array.from({ length: 30 }, () => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC29zzzzzzzz'), '-----END PRIVATE KEY-----'].join('\n');
+        const out = hideSecrets(`${'a '.repeat(15990)}${block}`);
+        expect(out).not.toMatch(/MIIEvQ|zzzzzzzz/);
+        const edge = hideSecrets(`${'a'.repeat(31981)} token: Zx9Qw8Er7Ty6 end`);
+        expect(edge).not.toContain('Zx9Qw8Er7Ty6');
+    });
+});
+
+describe('StreamHider: third read', () => {
+    const run = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it.each([1, 4])('never shows the first characters of an AWS, Google or SendGrid key (pieces of %i)', (size) => {
+        for (const key of ['AKIAIOSFODNNABCDEFGH', 'AIzaSyDabcdefghijklmnopqrstuvwx', 'SG.abcdefghijkl.mnopqrstuvwxyz']) {
+            const hider = new StreamHider();
+            let shown = '';
+            const text = `Here is ${key} ok`;
+            for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+            expect(shown, key).not.toMatch(/AKIA|AIza|SG\./);
+            expect(shown + hider.finish()).toBe(`Here is ${HIDDEN} ok`);
+        }
+    });
+
+    it('the body of a key block that began long ago is never streamed', () => {
+        const block = ['-----BEGIN PRIVATE KEY-----', ...Array.from({ length: 30 }, (_, i) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC${i}zzzzzzzz`), '-----END PRIVATE KEY-----'].join('\n');
+        const shown = run(`${'lorem ipsum dolor sit amet '.repeat(700)}\n${block}\nafter`, 20);
+        expect(shown).not.toMatch(/MIIEvQ|zzzzzzzz/);
+        expect(shown.endsWith('after')).toBe(true);
+    });
+
+    it('a long reply with no blanks, and a long run of one word, are read in time', () => {
+        const started = Date.now();
+        run('你好世界，这是一个测试。'.repeat(1700), 2);
+        run(`token ${'a'.repeat(60000)}`, 4);
+        run(`${'.'.repeat(40000)}x`, 1000);
+        expect(Date.now() - started).toBeLessThan(8000);
+    });
+
+    it('a reset clears a lost stream', () => {
+        const hider = new StreamHider();
+        hider.push('one two ');
+        hider.reset();
+        expect(hider.push('three four ')).toBe('three four ');
+        expect(hider.all()).toBe('three four ');
+    });
+});

@@ -55,6 +55,7 @@ const LOOSE_KEYS = keysOf(LOOSE_PREFIXES, false);
 
 /** Whether the run after a LOOSE prefix looks like a key and not a word: a digit; or, uncut, a long run of both cases. A run cut short needs a digit or a capital. */
 function looksLikeKeyRun(run: string, cut: boolean): boolean {
+    if (!cut && /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(run)) return false; // `re_run_job2`, `npm_run_build2`: a snake_case name
     if (/\d/.test(run)) return true;
     if (cut) return /[A-Z]/.test(run);
     return run.length >= 24 && /[a-z]/.test(run) && /[A-Z]/.test(run);
@@ -72,10 +73,17 @@ const CODE_SPANS = /```[\s\S]*?```|`[^`\n]*`/g;
 
 /** The words that say a credential follows ("key", "token", "password", "secret", "passcode", "credentials", and the same in Arabic). */
 const CREDENTIAL_WORD =
-    '(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|private[ _-]?key|key|token|secret|passwords?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
+    '(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
-    '(?:\\s{0,3}[:=]\\s{0,3}|\\s+(?:is|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)\\s{0,3}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})';
+    '(?:\\s{0,3}(?:[:=]|->|=>)\\s{0,3}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)\\s{0,3}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})';
+/**
+ * Marks a chat writes around a word or its value: bold, strike, code ticks, table bars, `<b>` and `<strong>`: `**Token:** abc…`, `| Token | abc… |`.
+ * Bounded, so it is read in linear time.
+ */
+const DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}';
+/** "password for admin: …", "token for the API: …" (a few words between the credential word and its value). */
+const FOR_WHOM = '(?:\\s+for\\s+[\\p{L}\\p{N}_.@-]{1,30}){0,1}';
 const OPEN = '[\'"`“‘]?';
 const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
 
@@ -85,17 +93,27 @@ const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
  * digit); "key starting pl_7Hq2Xk9" and "token: a1B2c3D4e5" are.
  */
 const AFTER_CREDENTIAL_WORD = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(${CREDENTIAL_WORD}${LINK}${OPEN})(` +
+    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${DECOR}${FOR_WHOM}${DECOR}${LINK}${DECOR}${OPEN})(` +
         `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,256}|${CRED_RUN}{4,64}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
         `|${CRED_RUN}{6,64}(?=${ELLIPSIS})${ELLIPSIS})`,
     'giu'
 );
 /** A run cut short with no digit in it is a key only if it mixes capitals and lowercase ("AbCdEfGh…"), not a word ("required…"). Read here, because the pattern's `i` flag makes `[A-Z]` match both. */
 const mixedCase = (run: string): boolean => /[A-Z]/.test(run) && /[a-z]/.test(run);
+/** Whether the run after a credential word is a credential and not an id, a version or a name: not `INV-2026-0042`, `v2.0.1-beta`, `user_id_2fa`. */
+function isCredentialRun(run: string): boolean {
+    const bare = run.replace(/(?:…|\.{3})$/u, '');
+    if (!/\d/.test(bare) && !mixedCase(bare)) return false;
+    if (/^[A-Za-z]{2,6}-\d[\d-]{1,20}$/.test(bare)) return false; // an invoice or ticket id
+    if (/^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(bare)) return false; // a version
+    if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(bare)) return false; // a snake_case name
+    if (/^\d{1,3}-[A-Za-z]+$/.test(bare)) return false; // "8-character"
+    return true;
+}
 
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}_])((?:passwords?|passwd|pwd|passcode|كلمة المرور|كلمة السر)(?:\\s{0,3}[:=]\\s{0,3}|\\s+is\\s+)${OPEN})((?=\\S${AHEAD}[\\d!@#$%^&*])\\S{6,})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|pwd|passcode|كلمة المرور|كلمة السر)${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>)\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{6,})`,
     'giu'
 );
 
@@ -111,44 +129,56 @@ const URL_LOGIN = /\b([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
 const DIGIT = '\\p{Nd}';
-/** The words that say a number is a login code. */
+/** The words that say a number is a login code (English, French, Spanish). A "reset password 2026" or a "pin code 560001" (a postal code) is not one. */
 const CODE_WORD =
-    '(?:(?:verification|confirmation|security|login|log-in|sign-in|signin|one[- ]time|auth(?:entication)?|access|reset|2fa|mfa|activation|sms|email|authenticator)\\s+(?:code|pin|password|passcode)|passcode|pin\\s+code)';
+    '(?:(?:(?:verification|confirmation|security|login|log-in|sign-in|signin|one[- ]time|auth(?:entication)?|access|reset|2fa|mfa|activation|sms|email|authenticator)\\s+(?:code|pin|passcode)|c[oó]digo\\s+de\\s+(?:verificaci[oó]n|seguridad|acceso)|code\\s+de\\s+(?:v[eé]rification|s[eé]curit[eé]|connexion))|passcode)';
 /** What sits between the word and the code: spaces, a colon, a dash, a bracket, a quote, "is", "was". Nothing else, so "code was asked for in 2026" is not one. */
 const CODE_LINK = '(?:[\\s:=\\-–—()"\'“]|is|was){1,6}';
-const CODE_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{4,8}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])`;
+/** Not the start of a date (`2024-12-06`, `2024/12/06`, `2024.12.06`) or a longer number. */
+const CODE_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{4,8}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])(?![-/.]${DIGIT})`;
+/** Six digits, or three and three: the shape of a code when only "your code" says it is one ("your code is 1200 lines long" is not). */
+const SIX_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{6}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])(?![-/.]${DIGIT})`;
+/** A PIN: 4 to 8 digits after "your PIN". */
+const PIN_DIGITS = `(?<![${DIGIT}])${DIGIT}{4,8}(?![${DIGIT}])(?![-/.]${DIGIT})`;
 /** Words that make "code" something else: an error code, a zip code, a promo code, an order code, source code. */
 const NOT_A_LOGIN_CODE = '(?<!\\b(?:error|status|zip|area|postal|post|promo|coupon|country|source|exit|response|dial|discount|html|http|color|colour|barcode|qr|tax|bank|branch|sort|swift|order|sku|booking|tracking|product|line|item|invoice)\\s)';
 /**
- * A login code by its words: "your verification code is 482913", "code: 482-913", "your code is 482913", "the code to log in is 482913", "the code we sent is
- * 482913", "OTP: 482913", "رمز التحقق الخاص بك هو 482913", "رمزك هو 482913". A bare "code" counts only when it is the person's own ("your code") or says it is for
- * signing in: "the code is 1200 lines long", "use code 2024" and "the code is 90210" are not.
+ * A login code by the words that name it ("your verification code is 482913", "OTP: 482913", "code to sign in is 482913", "رمز التحقق الخاص بك هو 482913",
+ * "Código de verificación: 482913"), marks around them allowed (`**Your verification code:** 482913`).
  */
 const CODE_AFTER_WORD = new RegExp(
-    `(?<![\\p{L}\\p{N}_])(` +
-        `${CODE_WORD}${CODE_LINK}` +
-        `|${NOT_A_LOGIN_CODE}\\b(?:your|my)\\s+code\\s{0,3}(?:is|was|:|=)\\s{0,3}` +
-        `|\\bcode\\s+(?:to\\s+(?:log|sign)[ -]?(?:in|on)|we\\s+(?:just\\s+)?sent(?:\\s+you)?|I\\s+(?:just\\s+)?sent(?:\\s+you)?)\\s{0,3}(?:is|was|:|=)?\\s{0,3}` +
-        `|otp\\s{0,3}(?:is|was|:|=)\\s{0,3}` +
+    `(?<![\\p{L}\\p{N}])(` +
+        `${CODE_WORD}${DECOR}${CODE_LINK}${DECOR}` +
+        `|\\bcode\\s+(?:to\\s+(?:log|sign)[ -]?(?:in|on)|we\\s+(?:just\\s+)?sent(?:\\s+you)?|I\\s+(?:just\\s+)?sent(?:\\s+you)?)\\s{0,3}(?:is|was|:|=)?${DECOR}` +
+        `|otp${DECOR}\\s{0,3}(?:is|was|:|=)${DECOR}` +
         `|(?:رمز|كود)\\s+(?:التحقق|الدخول|التفعيل|الأمان|التأكيد|المرور)(?:\\s+[\\p{Script=Arabic}]{1,12}){0,3}[\\s:]{0,3}(?:هو[\\s:]{0,3})?` +
         `|(?:رمزك|كودك)[\\s:]{0,3}(?:هو[\\s:]{0,3})?)` +
         `(${CODE_DIGITS})`,
     'giu'
 );
+/** "your code is 482913", "Code: 482913" (6 digits: a bare "code" with fewer is a line count or a year) and "your PIN is 1234". */
+const CODE_AFTER_BARE = new RegExp(
+    `(?<![\\p{L}\\p{N}])(` +
+        `${NOT_A_LOGIN_CODE}\\b(?:(?:your|my)\\s+code|code)${DECOR}\\s{0,3}(?:is|was|:|=)${DECOR}\\s{0,3})(${SIX_DIGITS})`,
+    'giu'
+);
+const PIN_AFTER_WORD = new RegExp(`(?<![\\p{L}\\p{N}])((?:your|my)\\s+pin${DECOR}\\s{0,3}(?:is|was|:|=)${DECOR}\\s{0,3})(${PIN_DIGITS})`, 'giu');
 const OTP_SIX = new RegExp(`(?<![\\p{L}\\p{N}_])(otp\\s{1,3})((?<![${DIGIT}])${DIGIT}{6}(?![${DIGIT}]))`, 'giu');
-/** "482913 is your verification code". */
+/** "482913 is your verification code" (only "your" or "my", or the full login words, make it one: "2026 is the best code I wrote" is not). */
 const CODE_BEFORE_WORD = new RegExp(
-    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:your|the|my)\\s+(?:[\\p{L}-]+\\s+){0,2}(?:code|otp|pin|passcode))`,
+    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:(?:your|my)\\s+(?:[\\p{L}-]+\\s+){0,2}(?:code|otp|pin|passcode)|the\\s+(?:verification|confirmation|security|login|one-time|authentication)\\s+(?:code|passcode)))`,
     'giu'
 );
 
 /** `Authorization: Bearer abc…`, `Authorization: Basic …`, `Authorization: <a run of 12 or more>`; the name stays. */
 const AUTH_LINE = /\b(Authorization|Proxy-Authorization)\s{0,3}[:=]\s{0,3}(?:(?:Bearer|Basic|Token)\s{1,3})?[^\s'"]{12,}/gi;
-/** `Bearer abc123…`: a run with a digit, 8 or more (so "Basic plan" and "bearer of the news" stay). */
-const BEARER_RUN = /\b(Bearer|Basic)\s{1,3}(?=[A-Za-z0-9._~+/=-]{0,256}\d)[A-Za-z0-9._~+/=-]{8,}/g;
+/** `Bearer abc123…`: a run with a digit, 8 or more (so "bearer of the news" stays). */
+const BEARER_RUN = /\b(Bearer)\s{1,3}(?=[A-Za-z0-9._~+/=-]{0,256}\d)[A-Za-z0-9._~+/=-]{8,}/g;
+/** `Basic dXNlcjpwYXNz`: base64 (no dash), 12 or more with a digit and a letter, so "Basic plan" and "Basic 2026-12-06" stay. */
+const BASIC_RUN = /\b(Basic)\s{1,3}(?=[A-Za-z0-9+/]{0,256}\d)(?=[A-Za-z0-9+/]{0,256}[A-Za-z])[A-Za-z0-9+/]{12,256}={0,2}(?![A-Za-z0-9+/=-])/g;
 
-/** Characters that take no room and split a key to the eye: zero-width spaces and joiners, the word joiner, the byte order mark. */
-const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]/g;
+/** Characters that take no room and split a key to the eye: zero-width spaces and joiners, the word joiner, the byte order mark. Only those next to a letter, a digit or a key's mark are read out (a joiner inside an emoji sequence is not next to one). */
+const INVISIBLE = /(?<=[A-Za-z0-9_\-.:=…])[\u200B-\u200D\u2060\uFEFF]+|[\u200B-\u200D\u2060\uFEFF]+(?=[A-Za-z0-9_\-.:=…])/g;
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
@@ -193,6 +223,7 @@ function hidePiece(text: string): string {
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
+    out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
@@ -204,9 +235,11 @@ function hidePiece(text: string): string {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
-    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => /\d/.test(g[2]) || mixedCase(g[2].replace(/(?:…|\.{3})$/u, '')));
+    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
+    out = replaceAll(out, CODE_AFTER_BARE, (g) => g[1]);
+    out = replaceAll(out, PIN_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, OTP_SIX, (g) => g[1]);
     out = replaceAll(out, CODE_BEFORE_WORD);
     return out;
@@ -228,6 +261,9 @@ export function hideSecrets(text: string): string {
         if (to < plain.length) {
             const blank = Math.max(plain.lastIndexOf(' ', to), plain.lastIndexOf('\n', to));
             if (blank > from) to = blank;
+            // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
+            const unsafe = unsafeFrom(plain.slice(from, to));
+            if (unsafe > 0) to = from + unsafe;
         }
         hidden += hidePiece(plain.slice(from, to));
         from = to;
@@ -243,22 +279,35 @@ export function hideSecrets(text: string): string {
  */
 /** Whether a last word, with its sentence marks taken off, may still become a key, a token or a code with what comes next. */
 function couldBeginSecret(word: string): boolean {
-    const bare = word.replace(/[.,;:!?)"'”’\]]+$/u, '');
+    // A long run with no blank is read by its end (a key is short; a run of 60,000 letters is read in the same time as one of 200)
+    const tail = word.length > 200 ? word.slice(-200) : word;
+    let end = tail.length;
+    while (end > 0 && '.,;:!?)"\'”’]'.includes(tail[end - 1])) end--;
+    const bare = tail.slice(0, end);
     if (!bare) return false;
     if (/[\d_\-@=٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
-    return KEY_STARTS.some((start) => start.startsWith(bare));
+    // A word that begins like a provider's key (`AKIA…`, `AIza…`, `SG.…`) waits for its end: its first characters are already a leak
+    return KEY_STARTS.some((start) => start.startsWith(bare) || bare.startsWith(start));
 }
 const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES];
 
 /** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
 const TRIGGER =
-    /\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|private[ _-]?key|key|token|secret|passwords?|passwd|pwd|passcode|credentials?|bearer|basic|authorization|otp|code|pin)\b|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
+    /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|credentials?|bearer|basic|authorization|otp|code|pin|c[oó]digo)(?![\p{L}\p{N}])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
 const DIGIT_REACH = 60;
+
+/** Where a piece of a long text must not be cut: before an opened key block, or before a credential word whose value has not come yet (0 when it can be cut anywhere). */
+function unsafeFrom(text: string): number {
+    const begin = text.lastIndexOf('-----BEGIN');
+    if (begin > 0 && text.indexOf('-----END', begin) === -1) return begin;
+    const cut = holdFrom(text);
+    return cut > 0 && cut < text.length ? cut : 0;
+}
 
 /** Where the part of `text` that is not yet safe to show begins (the length of the text when all of it is). */
 function holdFrom(text: string): number {
@@ -278,8 +327,8 @@ function holdFrom(text: string): number {
     return from;
 }
 
-/** A streamed reply longer than this is read with a window of context, not whole (a chat reply is far shorter). */
-const LONG_REPLY = 16_000;
+/** A streamed reply longer than this is read with a window of context, not whole, so the work for each piece does not grow with the reply (reading it whole at every piece is quadratic). */
+const LONG_REPLY = 3_000;
 /** How much of what was already shown a long reply is read again with what follows, so a secret's trigger is still in sight. */
 const CONTEXT_BACK = 400;
 
@@ -333,7 +382,11 @@ export class StreamHider {
             // Read from a little before what was already shown, so the words before a secret are in sight; only what is new is let out
             let start = Math.max(0, this.shownRaw - CONTEXT_BACK);
             const blank = Math.max(text.lastIndexOf(' ', start), text.lastIndexOf('\n', start)) + 1;
-            if (start > 0 && blank > 0 && blank <= start) start = blank;
+            // (a run with no blank for a long way is read from where the window begins, not from its start: the work must not grow with the run)
+            if (start > 0 && blank > 0 && blank <= start && start - blank <= CONTEXT_BACK) start = blank;
+            // A key block that began before the window and is not closed yet is read from its first line, whatever its length
+            const begin = text.lastIndexOf('-----BEGIN', this.shownRaw);
+            if (begin >= 0 && begin < start && text.indexOf('-----END', begin) === -1) start = begin;
             const shownBefore = hideSecrets(text.slice(start, this.shownRaw));
             const hidden = hideSecrets(text.slice(start));
             if (!hidden.startsWith(shownBefore)) {

@@ -63,4 +63,14 @@ describe('what the bot says on the map', () => {
         const bodies = sendPrivateEvent.mock.calls.map((call: any[]) => call[2].botAsk.body);
         expect(bodies).toEqual(['Your key [hidden] is off', '{"card":"re_XWcA8Yvo1234"}']);
     });
+
+    it('replies that never end do not pile up', async () => {
+        const { client } = await made();
+        for (let i = 0; i < 300; i++) client.sendStreamMessage('space-1', `cut-off-${i}`, 'some words ', false);
+        expect((client as any).streamHiders.size).toBeLessThanOrEqual(64);
+        // The newest is still being read
+        client.sendStreamMessage('space-1', 'cut-off-299', 'and a key re_XWcA8Yvo1234 ', false);
+        client.sendStreamMessage('space-1', 'cut-off-299', '', true);
+        expect((client as any).streamHiders.has('space-1:cut-off-299')).toBe(false);
+    });
 });
