@@ -66,6 +66,11 @@ export interface ComputerReport {
     /** Files handed over to be put in the chat as cards. */
     handed: HandedFile[];
     givenBack: boolean;
+    /**
+     * Sending or paying was part of the job (Orbit: a record of something to send, fill in, upload, submit or pay, or a wait at such a step). Only then does an ending with nothing
+     * of that kind say "nothing was sent or paid": after a render or a search on its own computer the line answers a question nobody asked. True when Orbit does not say (an older Orbit keeps the old words).
+     */
+    outward: boolean;
     /** Whole micros of a refund Orbit has promised and not paid yet (0 when none, or from an older Orbit): said as pending, never as given back. */
     refundPendingMicros: number;
     /** Only for `late`: the Apps (display names, in the order they were confirmed) that went out after all. Empty for every other kind. */
@@ -188,6 +193,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         files: Array.isArray(report.files) ? report.files.filter((name): name is string => typeof name === 'string' && name.length > 0) : [],
         handed: handedOf(report.handed),
         givenBack: report.givenBack === true,
+        outward: report.outward !== false,
         refundPendingMicros: typeof report.refundPendingMicros === 'number' && Number.isFinite(report.refundPendingMicros) && report.refundPendingMicros > 0 ? Math.round(report.refundPendingMicros) : 0,
         apps,
         appsTotal,
@@ -246,15 +252,20 @@ const UNSURE_NOUN: Record<string, string> = { send: 'message', publish: 'publish
 
 /**
  * What reached other places, from the record only: what is known to have gone, what was tried and is not known, and (only then) that the record
- * shows nothing went. A job that was only to look says that instead.
+ * shows nothing went. A job that was only to look says that instead. An ending of a job that sending or paying was never part of (`outward` false)
+ * says nothing about it: the empty string (5 Dec, Khalid: "nothing was sent or paid" after a render read as if the computer time cost nothing).
  */
-export function receiptOf(report: Pick<ComputerReport, 'effects' | 'writes'> & { refundPendingMicros?: number }, quiet: 'ended' | 'waiting' = 'ended'): string {
+export function receiptOf(report: Pick<ComputerReport, 'effects' | 'writes'> & { outward?: boolean; refundPendingMicros?: number }, quiet: 'ended' | 'waiting' = 'ended'): string {
     const said = receiptWords(report, quiet);
     // A refund Orbit has promised and not paid is said as pending, after what the record proves: it is not said as given back
-    return report.refundPendingMicros && report.refundPendingMicros > 0 ? `${said} ${moneyText(report.refundPendingMicros)} refund pending.` : said;
+    const refund = report.refundPendingMicros && report.refundPendingMicros > 0 ? `${moneyText(report.refundPendingMicros)} refund pending.` : '';
+    return [said, refund].filter(Boolean).join(' ');
 }
 
-function receiptWords(report: Pick<ComputerReport, 'effects' | 'writes'>, quiet: 'ended' | 'waiting'): string {
+/** The receipt as the next sentence of a message: a space and the receipt, or nothing when there is nothing to say. */
+const thenReceipt = (receipt: string): string => (receipt ? ` ${receipt}` : '');
+
+function receiptWords(report: Pick<ComputerReport, 'effects' | 'writes'> & { outward?: boolean }, quiet: 'ended' | 'waiting'): string {
     const done = report.effects.filter((effect) => effect.state === 'done').map((effect) => (DONE_WORDS[effect.kind] ?? (() => 'Something was done.'))(effect.where));
     const unsure = report.effects
         .filter((effect) => effect.state === 'unknown')
@@ -262,7 +273,9 @@ function receiptWords(report: Pick<ComputerReport, 'effects' | 'writes'>, quiet:
     const parts = [...done, ...unsure];
     if (parts.length > 0) return parts.join(' ');
     if (!report.writes) return 'I only looked, so nothing was sent, filled in or changed.';
-    return quiet === 'waiting' ? 'Nothing has been sent or paid yet.' : 'My record shows nothing was sent or paid.';
+    if (quiet === 'waiting') return 'Nothing has been sent or paid yet.';
+    // Said only where sending or paying was part of the job; when Orbit does not say, as before
+    return report.outward === false ? '' : 'My record shows nothing was sent or paid.';
 }
 
 const STEP_NAME: Record<Waiting, string> = {
@@ -291,7 +304,7 @@ export function reportText(report: ComputerReport): string {
             // What it made is said to be on its way, never that it is attached: the file card is the proof, and what could not go is said after, in its own message
             const attached = report.handed.length > 0 ? ` It made ${list(report.handed.map((file) => file.name))}, and I'm sending ${report.handed.length === 1 ? 'it' : 'them'} below.` : '';
             const saved = report.files.length > 0 ? ` ${report.handed.length > 0 ? 'It also saved' : 'It saved'} ${list(report.files.slice(0, 3))}${report.files.length > 3 ? ` and ${report.files.length - 3} more` : ''} on its computer.` : '';
-            return `${name} is done. ${receiptOf(report)}${attached}${saved}`;
+            return `${name} is done.${thenReceipt(receiptOf(report))}${attached}${saved}`;
         }
         case 'needs': {
             const next = NEEDS_NEXT[report.waitingFor ?? 'answer'];
@@ -307,17 +320,17 @@ export function reportText(report: ComputerReport): string {
             const why = report.why ? ` ${capital(sentence(report.why))}` : '';
             // A refund that is still pending is said in the receipt as pending: the try is not said to be given back until it is
             const back = report.givenBack && report.refundPendingMicros <= 0 ? " This try won't count against your month." : '';
-            return `I couldn't finish ${name}.${why} ${receiptOf(report)} My computer kept what I had ready.${back} Want me to try again, or would you rather do that step yourself?`;
+            return `I couldn't finish ${name}.${why}${thenReceipt(receiptOf(report))} My computer kept what I had ready.${back} Want me to try again, or would you rather do that step yourself?`;
         }
         case 'unanswered': {
             const step = report.waitedFor ? `the ${STEP_NAME[report.waitedFor]}` : 'a step that needed you';
-            return `${name} stopped waiting for you. I waited at ${step} and nobody came, so my computer went to rest. ${receiptOf(report)} Everything is saved: tell me when you're ready and I'll pick it up from there.`;
+            return `${name} stopped waiting for you. I waited at ${step} and nobody came, so my computer went to rest.${thenReceipt(receiptOf(report))} Everything is saved: tell me when you're ready and I'll pick it up from there.`;
         }
         case 'month':
-            return `My computer time for this month ran out partway through ${name}. What I'd done is saved. ${receiptOf(report)} To go on, tap Ask for more in Usage, then ask me to carry on.`;
+            return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))} To go on, tap Ask for more in Usage, then ask me to carry on.`;
         case 'rule': {
             const said = report.why ? ` You said: “${report.why.replace(/[.!?]+$/, '')}”.` : '';
-            return `I stopped ${name} because of a rule you set.${said} ${receiptOf(report)} My computer kept what I had ready.`;
+            return `I stopped ${name} because of a rule you set.${said}${thenReceipt(receiptOf(report))} My computer kept what I had ready.`;
         }
         // A job Orbit paused by itself mid-job (decisions 23 Nov, section 1): said once, with no number and no price; nothing of it is lost and it carries on by itself
         case 'paused':

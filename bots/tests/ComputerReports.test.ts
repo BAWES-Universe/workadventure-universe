@@ -22,6 +22,7 @@ const base: ComputerReport = {
     files: [],
     handed: [],
     givenBack: false,
+    outward: true,
     refundPendingMicros: 0,
     apps: [],
     appsTotal: 0,
@@ -218,6 +219,60 @@ describe('what Brick says when a computer job ends or waits', () => {
     it('says nothing about effects it was not given: a receipt of nothing is only said for a job that wrote', () => {
         expect(receiptOf({ effects: [], writes: true }, 'waiting')).toBe('Nothing has been sent or paid yet.');
     });
+
+    // 5 Dec (Khalid): "nothing was sent or paid" after an 18-minute render read as if the computer time cost nothing. It is said only where sending or paying was part of the job.
+    describe('a job that sending or paying was never part of', () => {
+        const render = (over: Partial<ComputerReport>) => report({ title: 'Blender live view', outward: false, ...over });
+
+        it('finishes without the line, and the rest reads as one message with single spaces', () => {
+            expect(reportText(render({}))).toBe('Blender live view is done.');
+            expect(
+                reportText(
+                    render({
+                        handed: [
+                            { id: 'f1', name: 'eevee.png', bytes: 10, mime: 'image/png' },
+                            { id: 'f2', name: 'REPORT.md', bytes: 10, mime: 'text/markdown' },
+                        ],
+                        files: ['server.log', 'index.html', 'state.json', 'a', 'b'],
+                    })
+                )
+            ).toBe("Blender live view is done. It made eevee.png and REPORT.md, and I'm sending them below. It also saved server.log, index.html and state.json and 2 more on its computer.");
+            expect(reportText(render({ files: ['still.png'] }))).toBe('Blender live view is done. It saved still.png on its computer.');
+        });
+
+        it('fails, stops waiting, runs out of time or meets a rule without it, and nothing else changes', () => {
+            expect(reportText(render({ kind: 'failed', why: 'the Blender download kept stopping halfway' }))).toBe(
+                "I couldn't finish Blender live view. The Blender download kept stopping halfway. My computer kept what I had ready. Want me to try again, or would you rather do that step yourself?"
+            );
+            expect(reportText(render({ kind: 'failed', givenBack: true }))).toBe(
+                "I couldn't finish Blender live view. My computer kept what I had ready. This try won't count against your month. Want me to try again, or would you rather do that step yourself?"
+            );
+            expect(reportText(render({ kind: 'unanswered', waitedFor: 'answer' }))).toBe(
+                "Blender live view stopped waiting for you. I waited at the question and nobody came, so my computer went to rest. Everything is saved: tell me when you're ready and I'll pick it up from there."
+            );
+            expect(reportText(render({ kind: 'month' }))).toBe("My computer time for this month ran out partway through Blender live view. What I'd done is saved. To go on, tap Ask for more in Usage, then ask me to carry on.");
+            expect(reportText(render({ kind: 'rule', why: 'no more than an hour' }))).toBe('I stopped Blender live view because of a rule you set. You said: “no more than an hour”. My computer kept what I had ready.');
+            for (const kind of ['done', 'failed', 'unanswered', 'month', 'rule'] as const) {
+                const text = reportText(render({ kind }));
+                expect(text, kind).not.toMatch(/sent or paid/);
+                expect(text, kind).not.toMatch(/ {2}/);
+            }
+        });
+
+        it('still says everything that protects the person: what went out, what is not known, a look-only job, a wait to pay, and a pending refund', () => {
+            expect(reportText(render({ effects: [{ kind: 'send', state: 'done', where: 'the embassy desk' }] }))).toBe('Blender live view is done. Sent to the embassy desk.');
+            expect(reportText(render({ kind: 'failed', effects: [{ kind: 'pay', state: 'unknown', where: 'shop.example' }] }))).toContain("I'm not sure the payment at shop.example went through, so check it before you rely on it.");
+            expect(reportText(render({ writes: false }))).toBe('Blender live view is done. I only looked, so nothing was sent, filled in or changed.');
+            expect(reportText(render({ kind: 'needs', seq: 1, waitingFor: 'pay' }))).toContain('Nothing has been sent or paid yet.');
+            expect(reportText(render({ refundPendingMicros: 50_000 }))).toBe('Blender live view is done. $0.05 refund pending.');
+            expect(receiptOf({ effects: [], writes: true, outward: false })).toBe('');
+        });
+
+        it('keeps the line where sending or paying was part of the job, and when Orbit does not say', () => {
+            expect(reportText(report({ outward: true }))).toBe('Visa form is done. My record shows nothing was sent or paid.');
+            expect(receiptOf({ effects: [], writes: true })).toBe('My record shows nothing was sent or paid.');
+        });
+    });
 });
 
 describe('reading what Orbit gives', () => {
@@ -233,6 +288,10 @@ describe('reading what Orbit gives', () => {
         expect(computerReportOf({ ...base, kind: 'needs', seq: 1, waitingFor: 'bogus' })).toBeNull();
         expect(computerReportOf({ ...base, kind: 'needs', seq: 1, waitingFor: 'pay' })).toMatchObject({ kind: 'needs', seq: 1, waitingFor: 'pay' });
         expect(computerReportOf({ ...base, matrixUserId: null })?.matrixUserId).toBeNull();
+        // Whether sending or paying was part of the job: only an explicit false drops the line (an older Orbit sends nothing, and keeps the old words)
+        expect(computerReportOf({ ...base, outward: false })?.outward).toBe(false);
+        expect(computerReportOf({ ...base, outward: undefined })?.outward).toBe(true);
+        expect(computerReportOf({ ...base, outward: 'no' })?.outward).toBe(true);
     });
 
     it('reads Orbit’s list through the admin service, and tells Orbit a report was told with its number only for a wait', async () => {
