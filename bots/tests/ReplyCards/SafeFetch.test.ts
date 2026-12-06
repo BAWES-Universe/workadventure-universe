@@ -50,6 +50,9 @@ beforeAll(async () => {
         } else if (path === '/redirect-nowhere') {
             res.writeHead(302);
             res.end();
+        } else if (path === '/to-ip') {
+            res.writeHead(302, { location: `https://127.0.0.1:${port}/ok` });
+            res.end();
         } else if (path === '/loop') {
             res.writeHead(302, { location: '/loop' });
             res.end();
@@ -105,6 +108,20 @@ describe('SafeFetcher', () => {
     it('refuses a name that goes to a private address, with the real rule', async () => {
         // localhost is 127.0.0.1 / ::1: the production rule must stop it at connect time
         expect(await reasonOf(new SafeFetcher(undefined, cert).fetch(url('/ok'), html))).toBe('private_address');
+    });
+
+    it.each(['https://127.0.0.1:1/ok', 'https://[::1]:1/ok', 'https://10.0.0.5/ok', 'https://169.254.169.254/latest', 'https://2130706433/ok', 'https://0x7f.1/ok', 'https://[::ffff:7f00:1]/ok'])(
+        'refuses an address written as numbers before connecting: %s',
+        async (address) => {
+            expect(await reasonOf(new SafeFetcher(undefined, cert).fetch(address, html))).toBe('private_address');
+        }
+    );
+
+    it('refuses a redirect to an address written as numbers', async () => {
+        let first = true;
+        const fetcher = new SafeFetcher((address) => (first ? ((first = false), true) : address !== '127.0.0.1'), cert);
+        // the first hop (localhost) is allowed; /to-ip sends it on to 127.0.0.1
+        expect(await reasonOf(fetcher.fetch(url('/to-ip'), html))).toBe('private_address');
     });
 
     it('checks the address on every hop: a redirect to a refused address is refused', async () => {

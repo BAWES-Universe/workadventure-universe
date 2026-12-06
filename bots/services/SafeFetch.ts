@@ -10,6 +10,7 @@
  * - Nothing about the request or the answer is ever logged: the caller gets a reason code.
  */
 import { lookup as dnsLookup } from 'dns';
+import { isIP } from 'net';
 import { request as httpsRequest } from 'https';
 import type { LookupAddress } from 'dns';
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib';
@@ -100,6 +101,9 @@ export class SafeFetcher {
         }
         if (parsed.protocol !== 'https:') return Promise.reject(new SafeFetchError('not_https'));
         if (parsed.username || parsed.password || !parsed.hostname) return Promise.reject(new SafeFetchError('bad_url'));
+        // Node does not call a custom lookup for an address written as numbers (10.0.0.5, [::1]): check it here, before connecting
+        const literal = parsed.hostname.replace(/^\[|\]$/g, '');
+        if (isIP(literal) !== 0 && !this.allowed(literal)) return Promise.reject(new SafeFetchError('private_address'));
         const left = deadline - Date.now();
         if (left <= 0) return Promise.reject(new SafeFetchError('timeout'));
 
