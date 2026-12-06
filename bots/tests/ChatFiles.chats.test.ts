@@ -195,7 +195,7 @@ describe('a file in a direct message (#1508)', () => {
         await (service as any).replyNow(BOT, person, '', [attachment], { roomId: '!room' });
         await flush();
         await chatFileKeeper.idle();
-        expect(parse).toHaveBeenCalledWith(UPLOADED, 'application/pdf', 2_000_000);
+        expect(parse).toHaveBeenCalledWith(UPLOADED, 'application/pdf', 2_000_000, expect.objectContaining({ priority: 'background' }));
         expect(admin.keepBotFileText).toHaveBeenCalledWith(expect.anything(), 'f3', { from: 0, text: 'the whole book', last: true });
         parse.mockRestore();
     });

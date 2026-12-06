@@ -1,0 +1,347 @@
+/**
+ * A spreadsheet (.xlsx, .xlsm, legacy .xls) read into a preview that says exactly what it shows.
+ *
+ * The text starts with the workbook's tabs, every one by name in their order: empty ones, hidden ones and ones that could not be
+ * read are listed as such, never left out. Each tab that has cells then shows its first rows with the row number of each and its
+ * link addresses as plain text. A tab that goes on past the preview says so ("more rows may exist"), and the preview never
+ * calls itself the whole sheet: what was found, what was extracted and what was cut stay three different things.
+ *
+ * The file is read, never run: a formula is shown as written, a link is shown and never opened, a hidden tab is named and not
+ * read (the person sent the file; what they hid in it is not theirs to have the Brick share).
+ */
+import { describeLink } from './LinkText';
+import { ByteBudget, meterOfficeFile } from './ZipInspector';
+import { READ_LIMITS } from './limits';
+import { ReadRefusal, type ReadJob, type ReadOutcome, type ReadOutput } from './types';
+
+const LABEL = 'spreadsheet';
+
+function refused(reason: string, summary: string, outcome: ReadOutcome): ReadOutput {
+    return { type: 'document', text: `[Couldn't read this ${LABEL}: ${reason}]`, summary, outcome };
+}
+
+function isZip(bytes: Uint8Array): boolean {
+    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+}
+
+function isOle(bytes: Uint8Array): boolean {
+    return bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+}
+
+type TabState = 'read' | 'empty' | 'hidden' | 'veryHidden' | 'unreadable' | 'noCellsInPreview';
+
+interface Tab {
+    n: number;
+    name: string;
+    state: TabState;
+    /** The cells' range as the file states it, e.g. A1:H300. */
+    range?: string;
+    /** The last row of the range, 1-based, as the file states it. */
+    lastRow?: number;
+    /** More rows than the preview shows may exist. */
+    more?: boolean;
+    columnsCut?: boolean;
+    links?: number;
+    linksCut?: boolean;
+    merged?: number;
+    shownRows?: number;
+    /** What the text limit did to it: nothing, cut part way, or never reached. */
+    fate?: 'shown' | 'cut' | 'notReached';
+    lines?: string[];
+}
+
+/** A cell as the one line of text it reads as. Never throws. */
+function cellText(cell: any): string {
+    if (!cell || cell.t === 'z') return '';
+    let text: string;
+    if (cell.v === undefined || cell.v === null) {
+        // A formula nobody has calculated: its text is shown, not run
+        return cell.f ? `=${String(cell.f)} (no stored result)` : '';
+    }
+    if (cell.v instanceof Date || cell.t === 'd') {
+        const date = cell.v instanceof Date ? cell.v : new Date(cell.v);
+        if (Number.isNaN(date.getTime())) return String(cell.w ?? '');
+        const iso = date.toISOString();
+        // The sheet's own clock is in the UTC fields; a date with no time of day is shown as a date
+        text = iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+    } else if (cell.t === 'b') {
+        text = cell.v ? 'TRUE' : 'FALSE';
+    } else if (cell.t === 'e') {
+        text = String(cell.w ?? cell.v);
+    } else if (cell.t === 'n') {
+        text = String(cell.w ?? cell.v);
+    } else {
+        text = String(cell.v);
+    }
+    text = text.replace(/\s*[\r\n]+\s*/g, ' / ').trim();
+    const max = READ_LIMITS.sheet.maxCellChars;
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function letters(column: number): string {
+    let n = column + 1;
+    let out = '';
+    while (n > 0) {
+        const rem = (n - 1) % 26;
+        out = String.fromCharCode(65 + rem) + out;
+        n = Math.floor((n - 1) / 26);
+    }
+    return out;
+}
+
+function cellAt(sheet: any, row: number, column: number): any {
+    const data = sheet['!data'];
+    if (data) return data[row]?.[column];
+    return sheet[`${letters(column)}${row + 1}`];
+}
+
+/** A link's target for a cell: its hyperlink, or the address in a HYPERLINK formula. */
+function linkTargetOf(cell: any): string | undefined {
+    const target = cell?.l?.Target;
+    if (typeof target === 'string' && target) return target;
+    const formula = typeof cell?.f === 'string' ? /^\s*HYPERLINK\(\s*"([^"]+)"/i.exec(cell.f) : null;
+    return formula?.[1];
+}
+
+function readTab(sheet: any, XLSX: any, n: number, name: string): Tab {
+    const limits = READ_LIMITS.sheet;
+    const ref: string | undefined = sheet['!ref'];
+    const fullRef: string | undefined = sheet['!fullref'] ?? ref;
+    if (!fullRef) return { n, name, state: 'empty' };
+    const full = XLSX.utils.decode_range(fullRef);
+    const lastRow = full.e.r + 1;
+    const more = lastRow > limits.previewRows;
+    const range = fullRef;
+    const merged = Array.isArray(sheet['!merges']) ? sheet['!merges'].length : 0;
+    if (!ref) return { n, name, state: 'noCellsInPreview', range, lastRow, more: true, merged };
+    const shown = XLSX.utils.decode_range(ref);
+    const lines: string[] = [];
+    const links: string[] = [];
+    let linkCount = 0;
+    let columnsCut = false;
+    let shownRows = 0;
+    const lastShownRow = Math.min(shown.e.r, limits.previewRows - 1);
+    const lastColumn = Math.min(shown.e.c, limits.maxColumns - 1);
+    if (shown.e.c > lastColumn) columnsCut = true;
+    for (let r = Math.max(0, shown.s.r); r <= lastShownRow; r++) {
+        const cells: string[] = [];
+        let last = -1;
+        for (let c = Math.max(0, shown.s.c); c <= lastColumn; c++) {
+            const cell = cellAt(sheet, r, c);
+            const text = cellText(cell);
+            cells.push(text);
+            if (text) last = cells.length - 1;
+            const target = cell ? linkTargetOf(cell) : undefined;
+            if (target) {
+                const link = describeLink(target);
+                if (link && link.kind !== 'inside') {
+                    linkCount += 1;
+                    if (links.length < limits.maxLinksPerTab) {
+                        const where = `${letters(c)}${r + 1}`;
+                        const shownTarget = link.kind === 'unsafe' ? 'link not shown: not a web address' : link.kind === 'relative' ? `link to ${link.text}, not opened` : link.text;
+                        links.push(`${where} → ${shownTarget}`);
+                    }
+                }
+            }
+        }
+        if (last < 0) continue;
+        shownRows += 1;
+        // The columns start where the range does: a row's cells are in the order of the columns, empty ones kept as gaps
+        lines.push(`R${r + 1}: ${cells.slice(0, last + 1).join(' | ')}`);
+    }
+    if (lines.length === 0) {
+        // Nothing in the rows shown: empty only when the file says its range stops there too
+        return more
+            ? { n, name, state: 'noCellsInPreview', range, lastRow, more: true, merged }
+            : { n, name, state: 'empty', range, lastRow, merged };
+    }
+    if (links.length > 0) {
+        lines.push(`Links in this tab: ${linkCount}${linkCount > links.length ? ` (the first ${links.length} listed)` : ''}`);
+        for (const link of links) lines.push(`  ${link}`);
+    }
+    return {
+        n,
+        name,
+        state: 'read',
+        range,
+        lastRow,
+        more,
+        columnsCut,
+        links: linkCount,
+        linksCut: linkCount > links.length,
+        merged,
+        shownRows,
+        lines,
+    };
+}
+
+function tabIndexLine(tab: Tab): string {
+    const head = `${tab.n}. ${tab.name}`;
+    const merged = tab.merged ? ` · ${tab.merged} merged ${tab.merged === 1 ? 'range' : 'ranges'}` : '';
+    switch (tab.state) {
+        case 'empty':
+            return `${head} — empty`;
+        case 'hidden':
+            return `${head} — hidden tab, not read`;
+        case 'veryHidden':
+            return `${head} — hidden tab (can't be unhidden in Excel's menu), not read`;
+        case 'unreadable':
+            return `${head} — could not be read`;
+        case 'noCellsInPreview':
+            return `${head} — no cells in rows 1–${READ_LIMITS.sheet.previewRows}, but the file's range goes to row ${tab.lastRow} (${tab.range}): more rows may exist, not read`;
+        default: {
+            const cut = tab.fate === 'cut' ? ' · cut at the text limit' : tab.fate === 'notReached' ? ' · not shown: text limit reached' : '';
+            const rows = tab.more
+                ? `first ${READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
+                : `all ${tab.shownRows} rows with data shown`;
+            const cols = tab.columnsCut ? ` · only the first ${READ_LIMITS.sheet.maxColumns} columns` : '';
+            const links = tab.links ? ` · ${tab.links} ${tab.links === 1 ? 'link' : 'links'}` : '';
+            return `${head} — ${tab.range} · ${rows}${cols}${links}${merged}${cut}`;
+        }
+    }
+}
+
+function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty: number; hidden: number; other: number } } {
+    const counts = { read: 0, empty: 0, hidden: 0, other: 0 };
+    for (const tab of tabs) {
+        if (tab.state === 'read') counts.read += 1;
+        else if (tab.state === 'empty') counts.empty += 1;
+        else if (tab.state === 'hidden' || tab.state === 'veryHidden') counts.hidden += 1;
+        else counts.other += 1;
+    }
+    const parts = [`${counts.read} with data shown`];
+    if (counts.empty) parts.push(`${counts.empty} empty`);
+    if (counts.hidden) parts.push(`${counts.hidden} hidden, not read`);
+    if (counts.other) parts.push(`${counts.other} not fully read`);
+    return {
+        head: `Workbook: ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found (${parts.join(', ')}). Each tab with data shows its first ${READ_LIMITS.sheet.previewRows} rows, marked R<row number>; a tab that goes on says so. This is a preview: what is shown below is what was extracted, not a claim that it was all reviewed.`,
+        counts,
+    };
+}
+
+/** Lay out the text for the fates the tabs have now; returns it with where each tab's section starts. */
+function layout(tabs: Tab[]): { text: string; starts: Map<number, number> } {
+    const listed = tabs.slice(0, READ_LIMITS.sheet.maxTabsListed);
+    const index = listed.map(tabIndexLine);
+    if (tabs.length > listed.length) index.push(`… and ${tabs.length - listed.length} more tabs not listed here (limit ${READ_LIMITS.sheet.maxTabsListed})`);
+    const top = `${summaryLine(tabs).head}\n\nTabs:\n${index.join('\n')}`;
+    const parts: string[] = [top];
+    const starts = new Map<number, number>();
+    let length = top.length;
+    for (const tab of tabs) {
+        if (tab.state !== 'read' || tab.fate === 'notReached') continue;
+        const section = `=== Sheet: ${tab.name} ===\n${(tab.lines ?? []).join('\n')}`;
+        length += 2;
+        starts.set(tab.n, length);
+        length += section.length;
+        parts.push(section);
+    }
+    return { text: parts.join('\n\n'), starts };
+}
+
+/** Read a workbook; `budget` is shared when it sits inside an archive. */
+export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: ByteBudget): Promise<ReadOutput> {
+    const maxChars = job.maxChars;
+    try {
+        if (bytes.length === 0) return refused('the file is empty', 'Spreadsheet (empty)', 'invalid');
+        const zipBased = isZip(bytes);
+        const deadline = Date.now() + job.timeLimitMs;
+        const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        if (zipBased) {
+            // What a workbook unpacks to is counted as it unpacks, before the library that unpacks it for itself is given it
+            const limits = READ_LIMITS.office;
+            await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, budget ?? new ByteBudget(limits.maxTotalBytes));
+        }
+
+        const XLSX = await import('xlsx');
+        const workbook = XLSX.read(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+            type: 'array',
+            cellDates: true,
+            // Only the rows shown, and one more to know that the tab goes on
+            sheetRows: READ_LIMITS.sheet.previewRows + 1,
+            dense: true,
+            cellStyles: false,
+            cellHTML: false,
+        } as any);
+
+        const hiddenOf = (index: number): number => Number((workbook as any).Workbook?.Sheets?.[index]?.Hidden ?? 0);
+        const tabs: Tab[] = workbook.SheetNames.map((name: string, index: number) => {
+            const n = index + 1;
+            const hidden = hiddenOf(index);
+            if (hidden === 1) return { n, name, state: 'hidden' as const };
+            if (hidden === 2) return { n, name, state: 'veryHidden' as const };
+            try {
+                return readTab(workbook.Sheets[name], XLSX, n, name);
+            } catch {
+                return { n, name, state: 'unreadable' as const };
+            }
+        });
+
+        // The text limit decides what is shown: fix each section's fate until the index and the text agree
+        let text = layout(tabs).text;
+        for (let round = 0; round < 6; round++) {
+            const { text: laid, starts } = layout(tabs);
+            text = laid;
+            let changed = false;
+            let cutAt = Number.POSITIVE_INFINITY;
+            for (const tab of tabs) {
+                if (tab.state !== 'read') continue;
+                const start = starts.get(tab.n);
+                const section = `=== Sheet: ${tab.name} ===\n${(tab.lines ?? []).join('\n')}`;
+                let fate: Tab['fate'] = 'shown';
+                if (start === undefined || start >= maxChars) fate = 'notReached';
+                else if (start + section.length > maxChars) fate = 'cut';
+                // Once one section is cut, later ones are not reached
+                if (cutAt !== Number.POSITIVE_INFINITY && fate === 'shown') fate = 'notReached';
+                if (fate !== 'shown' && cutAt === Number.POSITIVE_INFINITY) cutAt = start ?? 0;
+                if (tab.fate !== fate) {
+                    tab.fate = fate;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+        }
+
+        const dataTabs = tabs.filter((tab) => tab.state === 'read').length;
+        const { counts } = summaryLine(tabs);
+        const truncated =
+            text.length > maxChars ||
+            tabs.some((tab) => tab.state === 'noCellsInPreview' || (tab.state === 'read' && (tab.more || tab.columnsCut || tab.linksCut || tab.fate !== 'shown')));
+        if (dataTabs === 0 && counts.hidden === 0 && counts.other === 0) {
+            return {
+                type: 'document',
+                text: '[Spreadsheet — no extractable data]',
+                summary: `Spreadsheet (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, no data)`,
+                metadata: { sheetCount: tabs.length, rowCount: 0 },
+            };
+        }
+        const rowCount = tabs.reduce((sum, tab) => sum + (tab.lastRow ?? 0), 0);
+        const shownText = text.length > maxChars ? text.slice(0, maxChars) : text;
+        const notes = [
+            `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found`,
+            `${counts.read} extracted (first ${READ_LIMITS.sheet.previewRows} rows each)`,
+            ...(counts.empty ? [`${counts.empty} empty`] : []),
+            ...(counts.hidden ? [`${counts.hidden} hidden, not read`] : []),
+            ...(counts.other ? [`${counts.other} not fully read`] : []),
+        ];
+        return {
+            type: 'document',
+            text: shownText,
+            summary: `Spreadsheet (${notes.join(', ')}; ${shownText.length} chars${truncated ? ', preview cut' : ''})`,
+            truncated,
+            metadata: { sheetCount: tabs.length, rowCount },
+        };
+    } catch (error: any) {
+        if (error instanceof ReadRefusal) return refused(error.message, 'Spreadsheet could not be read safely', error.outcome);
+        const message = String(error?.message || 'Unknown error');
+        if (/password|encrypt/i.test(message)) {
+            return refused('it is password-protected. Ask them for an unprotected copy', 'Password-protected spreadsheet — not readable', 'unsupported');
+        }
+        return refused(message, 'Failed to parse spreadsheet', 'invalid');
+    }
+}
+
+/** What an OLE container (an old .xls, or a locked .xlsx) is. Exposed for the archive reader's labels. */
+export function looksLikeOle(bytes: Uint8Array): boolean {
+    return isOle(bytes);
+}

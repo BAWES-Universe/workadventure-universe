@@ -53,6 +53,7 @@ import type { BotAvailability } from '../matrix/BotStatusNotes';
 import type { Router } from 'express';
 import * as path from 'path';
 import * as Sentry from '@sentry/node';
+import { LoadMeter } from '../services/filereading/LoadMeter';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
@@ -487,6 +488,9 @@ async function start() {
         console.log(`[BotServer] Server ID: ${BOT_SERVER_ID}`);
         console.log(`[BotServer] Admin API URL: ${ADMIN_API_URL || 'Not configured'}`);
         console.log(`[BotServer] Redis: ${REDIS_HOST}:${REDIS_PORT} (DB ${REDIS_DB_NUMBER})`);
+
+        // The load meter runs from the start, so there is a record of how long the thread is held up before and after any file is read
+        LoadMeter.shared();
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();

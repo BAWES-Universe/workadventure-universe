@@ -2650,7 +2650,8 @@ export abstract class BaseBehavior {
             if (!fileMime) {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
-            return FileParser.parseFile(fileUrl, fileMime, readChars);
+            // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
+            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
         }));
 
         // Sanitize extracted text to neutralize embedded boundary markers
