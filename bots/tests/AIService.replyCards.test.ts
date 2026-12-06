@@ -134,3 +134,30 @@ describe('a call to show_cards', () => {
         expect(results[0].result.success).toBe(false);
     });
 });
+
+describe('a reply written again', () => {
+    const drain = async (service: AIService, isRetry: boolean) => {
+        vi.spyOn(service, 'streamBotResponse').mockImplementation(async function* () {
+            /* nothing to say: only what happens to the cards before it starts matters */
+        });
+        const run = [
+            'b1', 1, 'hello', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, isRetry,
+        ] as unknown as Parameters<AIService['generateBotResponseStream']>;
+        for await (const chunk of service.generateBotResponseStream(...run)) void chunk;
+    };
+
+    it('drops the cards of the discarded attempt, so the new attempt can show its own', async () => {
+        const { service, memory } = serviceWithMemory();
+        memory.pendingCards = { body: 'Two lamps to look at.' } as PendingCards;
+        expect(memory.pendingCards).toBeDefined();
+        await drain(service, true);
+        expect(memory.pendingCards).toBeUndefined();
+    });
+
+    it('keeps them when it is a first attempt', async () => {
+        const { service, memory } = serviceWithMemory();
+        memory.pendingCards = { body: 'x' } as PendingCards;
+        await drain(service, false);
+        expect(memory.pendingCards).toBeDefined();
+    });
+});

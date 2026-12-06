@@ -1303,6 +1303,8 @@ export class AIService {
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
+        // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
+        if (isRetry && memory) delete memory.pendingCards;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
