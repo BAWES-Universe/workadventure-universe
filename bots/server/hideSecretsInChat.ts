@@ -31,7 +31,7 @@ const STRICT_PREFIXES: readonly string[] = [
     'sk-ant-', 'sk-or-', 'sk-proj-', 'sk_live_', 'sk_test_', 'pk_live_', 'pk_test_', 'rk_live_', 'rk_test_', 'whsec_', 'glpat-', 'AIza', 'ya29.', 'cjt_',
     'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_', 'github_pat_', 'xoxb-', 'xoxp-', 'xoxa-', 'xoxs-', 'AKIA', 'SG.', 'lin_api_',
 ];
-const LOOSE_PREFIXES: readonly string[] = ['re_', 'tvly-', 'pplx-', 'xai-', 'gsk_', 'hf_', 'r8_', 'npm_', 'shpat_', 'fc-', 'sk-'];
+const LOOSE_PREFIXES: readonly string[] = ['re_', 'tvly-', 'pplx-', 'xai-', 'gsk_', 'hf_', 'r8_', 'npm_', 'shpat_', 'sk-'];
 
 const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -45,11 +45,11 @@ const ELLIPSIS = '(?:…|\\.{3})';
 const AHEAD = '{0,64}';
 
 /**
- * A key: its prefix and a run of 6 or more; or, cut short with an ellipsis, a run of 2 or more (the first characters of a key, as a Brick quotes
+ * A key: its prefix and a run of 6 or more; or, cut short with an ellipsis, a run of 2 or more (4 for a loose prefix) (the first characters of a key, as a Brick quotes
  * them to name it). A STRICT prefix alone before an ellipsis ("pk_live_…") is a cut key too.
  */
-const keysOf = (prefixes: readonly string[], bare: boolean): RegExp =>
-    new RegExp(`${START}((?:${prefixes.map(escape).join('|')}))(${RUN}{6,}|[A-Za-z0-9]{2,}(?=${ELLIPSIS})${bare ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
+const keysOf = (prefixes: readonly string[], strict: boolean): RegExp =>
+    new RegExp(`${START}((?:${prefixes.map(escape).join('|')}))(${RUN}{6,}|[A-Za-z0-9]{${strict ? 2 : 4},}(?=${ELLIPSIS})${strict ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
 const STRICT_KEYS = keysOf(STRICT_PREFIXES, true);
 const LOOSE_KEYS = keysOf(LOOSE_PREFIXES, false);
 
@@ -86,10 +86,12 @@ const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
  */
 const AFTER_CREDENTIAL_WORD = new RegExp(
     `(?<![\\p{L}\\p{N}_])(${CREDENTIAL_WORD}${LINK}${OPEN})(` +
-        `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,}|${CRED_RUN}{4,}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
-        `|(?=${CRED_RUN}${AHEAD}[A-Z])(?=${CRED_RUN}${AHEAD}[a-z])${CRED_RUN}{6,}(?=${ELLIPSIS})${ELLIPSIS})`,
+        `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,256}|${CRED_RUN}{4,64}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
+        `|${CRED_RUN}{6,64}(?=${ELLIPSIS})${ELLIPSIS})`,
     'giu'
 );
+/** A run cut short with no digit in it is a key only if it mixes capitals and lowercase ("AbCdEfGh…"), not a word ("required…"). Read here, because the pattern's `i` flag makes `[A-Z]` match both. */
+const mixedCase = (run: string): boolean => /[A-Z]/.test(run) && /[a-z]/.test(run);
 
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
@@ -115,19 +117,21 @@ const CODE_WORD =
 /** What sits between the word and the code: spaces, a colon, a dash, a bracket, a quote, "is", "was". Nothing else, so "code was asked for in 2026" is not one. */
 const CODE_LINK = '(?:[\\s:=\\-–—()"\'“]|is|was){1,6}';
 const CODE_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{4,8}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])`;
-/** Words that make "code" something else: an error code, a zip code, a promo code, a country code, source code. */
-const NOT_A_LOGIN_CODE = '(?<!\\b(?:error|status|zip|area|postal|post|promo|coupon|country|source|exit|response|dial|discount|html|http|color|colour|barcode|qr|tax|bank|branch|sort|swift)\\s)';
+/** Words that make "code" something else: an error code, a zip code, a promo code, an order code, source code. */
+const NOT_A_LOGIN_CODE = '(?<!\\b(?:error|status|zip|area|postal|post|promo|coupon|country|source|exit|response|dial|discount|html|http|color|colour|barcode|qr|tax|bank|branch|sort|swift|order|sku|booking|tracking|product|line|item|invoice)\\s)';
 /**
- * A login code by its words: "your verification code is 482913", "code: 482-913", "رمز التحقق الخاص بك هو 482913", a bare "code" only with "is" or a colon
- * ("your code is 482913", "the code to log in is 482913"), "use code 482913", "OTP: 482913", "OTP 482913" (six digits).
+ * A login code by its words: "your verification code is 482913", "code: 482-913", "your code is 482913", "the code to log in is 482913", "the code we sent is
+ * 482913", "OTP: 482913", "رمز التحقق الخاص بك هو 482913", "رمزك هو 482913". A bare "code" counts only when it is the person's own ("your code") or says it is for
+ * signing in: "the code is 1200 lines long", "use code 2024" and "the code is 90210" are not.
  */
 const CODE_AFTER_WORD = new RegExp(
     `(?<![\\p{L}\\p{N}_])(` +
         `${CODE_WORD}${CODE_LINK}` +
-        `|${NOT_A_LOGIN_CODE}\\bcode(?:\\s+to\\s+[a-z ]{1,20})?\\s{0,3}(?:is|was|:|=)\\s{0,3}` +
-        `|(?:use|enter|type|input|paste)\\s+(?:the\\s+|this\\s+|your\\s+)?code\\s+` +
+        `|${NOT_A_LOGIN_CODE}\\b(?:your|my)\\s+code\\s{0,3}(?:is|was|:|=)\\s{0,3}` +
+        `|\\bcode\\s+(?:to\\s+(?:log|sign)[ -]?(?:in|on)|we\\s+(?:just\\s+)?sent(?:\\s+you)?|I\\s+(?:just\\s+)?sent(?:\\s+you)?)\\s{0,3}(?:is|was|:|=)?\\s{0,3}` +
         `|otp\\s{0,3}(?:is|was|:|=)\\s{0,3}` +
-        `|(?:رمز|كود)(?:\\s+[\\p{Script=Arabic}]{1,12}){0,4}[\\s:]{0,3}(?:هو[\\s:]{0,3})?)` +
+        `|(?:رمز|كود)\\s+(?:التحقق|الدخول|التفعيل|الأمان|التأكيد|المرور)(?:\\s+[\\p{Script=Arabic}]{1,12}){0,3}[\\s:]{0,3}(?:هو[\\s:]{0,3})?` +
+        `|(?:رمزك|كودك)[\\s:]{0,3}(?:هو[\\s:]{0,3})?)` +
         `(${CODE_DIGITS})`,
     'giu'
 );
@@ -200,7 +204,7 @@ function hidePiece(text: string): string {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
-    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1]);
+    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => /\d/.test(g[2]) || mixedCase(g[2].replace(/(?:…|\.{3})$/u, '')));
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, OTP_SIX, (g) => g[1]);
@@ -241,52 +245,105 @@ export function hideSecrets(text: string): string {
 function couldBeginSecret(word: string): boolean {
     const bare = word.replace(/[.,;:!?)"'”’\]]+$/u, '');
     if (!bare) return false;
-    if (/[\d_\-@=\u0660-\u0669]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
+    if (/[\d_\-@=٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
     return KEY_STARTS.some((start) => start.startsWith(bare));
 }
 const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES];
 
-/** A streamed reply longer than this is read a segment at a time (a chat reply is far shorter). */
-const LONG_REPLY = 16_000;
+/** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
+const TRIGGER =
+    /\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|private[ _-]?key|key|token|secret|passwords?|passwd|pwd|passcode|credentials?|bearer|basic|authorization|otp|code|pin)\b|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
+/** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
+const TRIGGER_REACH = 120;
+/** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
+const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
+/** How far after a digit run its words may come. */
+const DIGIT_REACH = 60;
 
+/** Where the part of `text` that is not yet safe to show begins (the length of the text when all of it is). */
+function holdFrom(text: string): number {
+    const blank = Math.max(text.lastIndexOf(' '), text.lastIndexOf('\n'), text.lastIndexOf('\t')) + 1;
+    let from = couldBeginSecret(text.slice(blank)) ? blank : text.length;
+    // What follows a trigger or a run of digits may still turn out to be a secret: it waits until enough has come after it
+    const window = text.slice(-(TRIGGER_REACH + 40));
+    const base = text.length - window.length;
+    for (const found of window.matchAll(TRIGGER)) {
+        const at = base + (found.index ?? 0);
+        if (text.length - at <= TRIGGER_REACH) from = Math.min(from, at);
+    }
+    for (const found of window.matchAll(DIGIT_RUN)) {
+        const at = base + (found.index ?? 0);
+        if (text.length - at <= DIGIT_REACH) from = Math.min(from, at);
+    }
+    return from;
+}
+
+/** A streamed reply longer than this is read with a window of context, not whole (a chat reply is far shorter). */
+const LONG_REPLY = 16_000;
+/** How much of what was already shown a long reply is read again with what follows, so a secret's trigger is still in sight. */
+const CONTEXT_BACK = 400;
+
+/**
+ * A reply that is written piece by piece (the map's streamed chat): what has come so far is read as one text, and the end of it that could still turn
+ * out to be (or be part of) a secret is held back: a last word with a digit, `_` or `-` or the start of a key's prefix, and everything since a credential
+ * word, a header scheme, a link's `://`, a key block or a run of digits for as long as a secret could still follow. The rest goes out at once, so ordinary
+ * words are not held up. The held part comes out with the pieces that follow it, hidden if it was a secret. What was let out is never taken back: should
+ * a later piece show that it held a secret anyway, the rest waits for the end, where `all()` is the reply's whole text to put in its final message.
+ */
 export class StreamHider {
     private raw = '';
     private out = '';
     private lost = false;
+    /** How much of the raw text has been shown (as `out`), for a long reply that is read with a window of context. */
+    private shownRaw = 0;
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
         this.raw += piece;
         if (this.lost) return '';
-        const blank = Math.max(this.raw.lastIndexOf(' '), this.raw.lastIndexOf('\n'), this.raw.lastIndexOf('\t')) + 1;
-        // The last word waits for what follows only when it could be the beginning of a secret (it has a digit, an underscore or a dash, or it is the start of a
-        // key's prefix); any other word, and any text that ends at a blank, goes out at once
-        const end = couldBeginSecret(this.raw.slice(blank)) ? blank : this.raw.length;
-        if (end === 0) return '';
-        return this.show(this.raw.slice(0, end));
+        // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
+        const cut = holdFrom(this.raw);
+        return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
     }
 
-    /** What is left at the end of the reply (the words held back at its last blank). */
+    /** The rest at the end of the reply, when its final message carries no text of its own. */
     finish(): string {
         return this.lost ? '' : this.show(this.raw);
     }
 
+    /** The whole reply with every secret hidden: what its final message says, replacing what was streamed. */
+    all(): string {
+        return hideSecrets(this.raw);
+    }
+
+    /** Whether any text came in. */
+    get started(): boolean {
+        return this.raw.length > 0;
+    }
+
     reset(): void {
-        this.cursor = 0;
         this.raw = '';
         this.out = '';
         this.lost = false;
+        this.shownRaw = 0;
     }
-
-    /** Where the part already let out of a very long reply ends in the raw text (a reply past `LONG_REPLY` is read a segment at a time, so the work stays linear). */
-    private cursor = 0;
 
     private show(text: string): string {
         if (text.length > LONG_REPLY) {
-            const segment = hideSecrets(text.slice(this.cursor));
-            this.cursor = text.length;
-            this.out += segment;
-            return segment;
+            // Read from a little before what was already shown, so the words before a secret are in sight; only what is new is let out
+            let start = Math.max(0, this.shownRaw - CONTEXT_BACK);
+            const blank = Math.max(text.lastIndexOf(' ', start), text.lastIndexOf('\n', start)) + 1;
+            if (start > 0 && blank > 0 && blank <= start) start = blank;
+            const shownBefore = hideSecrets(text.slice(start, this.shownRaw));
+            const hidden = hideSecrets(text.slice(start));
+            if (!hidden.startsWith(shownBefore)) {
+                this.lost = true;
+                return '';
+            }
+            this.shownRaw = text.length;
+            const more = hidden.slice(shownBefore.length);
+            this.out += more;
+            return more;
         }
         const hidden = hideSecrets(text);
         if (!hidden.startsWith(this.out)) {
@@ -295,6 +352,7 @@ export class StreamHider {
         }
         const more = hidden.slice(this.out.length);
         this.out = hidden;
+        this.shownRaw = text.length;
         return more;
     }
 }

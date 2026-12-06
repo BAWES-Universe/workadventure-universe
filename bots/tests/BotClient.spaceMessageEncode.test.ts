@@ -44,13 +44,23 @@ describe('what the bot says on the map', () => {
 
     it('a key that arrives in two pieces is never shown in the first, and the final text is cleaned', async () => {
         const { client, said } = await made();
-        for (const piece of ['The key re_XW', 'cA8Yvo1234 was ', 'revoked. Code is ', '482913 now']) client.sendStreamMessage('space-1', 'r1', piece, false);
-        client.sendStreamMessage('space-1', 'r1', '', true, 'The key re_XWcA8Yvo1234 was revoked. Code is 482913 now');
+        for (const piece of ['The key re_XW', 'cA8Yvo1234 was ', 'revoked. Login code is ', '482913 now']) client.sendStreamMessage('space-1', 'r1', piece, false);
+        client.sendStreamMessage('space-1', 'r1', '', true, 'The key re_XWcA8Yvo1234 was revoked. Login code is 482913 now');
         const all = said();
         expect(JSON.stringify(all)).not.toMatch(/XWcA8Yvo|482913|re_XW/);
-        const streamed = all.filter((one) => !one.isFinal).map((one) => one.token).join('') + all.at(-1)!.token;
-        // A word that could still become a key or a code ("482913" before its end) waits; the final text, which replaces the streamed one, is whole
-        expect(streamed).toBe('The key [hidden] was revoked. Code is [hidden] now');
-        expect(all.at(-1)!.finalContent).toBe('The key [hidden] was revoked. Code is [hidden] now');
+        // What could still be a secret waits (after "key" and "code" for a stretch), so only the plain start was streamed; the final text, which replaces it, is whole
+        const streamed = all.filter((one) => !one.isFinal).map((one) => one.token).join('');
+        expect(streamed).toBe('The ');
+        expect(all.at(-1)!.finalContent).toBe('The key [hidden] was revoked. Login code is [hidden] now');
+    });
+
+    it('a reply for one person is cleaned, and a card is left as it is', async () => {
+        const { client } = await made();
+        const sendPrivateEvent = vi.fn(() => true);
+        Object.assign(client, { spaceUserIdOf: () => 'user-7', sendPrivateEvent });
+        client.sendAskEvent('space-1', 7, { kind: 'reply', id: 'p1', revision: 0, body: 'Your key re_XWcA8Yvo1234 is off' });
+        client.sendAskEvent('space-1', 7, { kind: 'card', id: 'c1', revision: 0, body: '{"card":"re_XWcA8Yvo1234"}' });
+        const bodies = sendPrivateEvent.mock.calls.map((call: any[]) => call[2].botAsk.body);
+        expect(bodies).toEqual(['Your key [hidden] is off', '{"card":"re_XWcA8Yvo1234"}']);
     });
 });

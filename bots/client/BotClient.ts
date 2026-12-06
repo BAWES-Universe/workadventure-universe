@@ -2253,8 +2253,9 @@ export class BotClient {
                 token = hider.push(token);
                 if (!token && !isFinal && !isError && !reset) return;
             }
-            // The words held back at the last blank come out with the end of a reply that has no final text of its own
-            if (isFinal && !finalContent && hider) token = `${token ?? ''}${hider.finish()}`;
+            // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
+            // empty on purpose stays empty (the words went into cards)
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
             if (isFinal || isError) hiders.delete(key);
             if (finalContent) finalContent = hideSecrets(finalContent);
             if (errorMessage) errorMessage = hideSecrets(errorMessage);
@@ -2542,6 +2543,8 @@ export class BotClient {
     sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
+        // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
+        if (event.kind === 'reply') event = { ...event, body: hideSecrets(event.body) };
         return this.sendPrivateEvent(spaceName, receiverUserId, {
             $case: 'botAsk',
             botAsk: { botId: this.config.botId, botName: this.config.name, ...event },

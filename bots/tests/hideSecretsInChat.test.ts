@@ -26,13 +26,15 @@ describe('hideSecrets: what is hidden', () => {
         ['an Arabic login code', 'رمز التحقق 482913 صالح', `رمز التحقق ${HIDDEN} صالح`],
         ['an Arabic login code in Arabic digits', 'رمز التحقق ٤٨٢٩١٣', `رمز التحقق ${HIDDEN}`],
         ['a bare "code is"', 'your code is 482913', `your code is ${HIDDEN}`],
-        ['use code', 'Use code 482913 to sign in', `Use code ${HIDDEN} to sign in`],
+        ['a code to sign in', 'Use the code to sign in: 482913', `Use the code to sign in: ${HIDDEN}`],
+        ['the code we sent', 'The code we sent is 482913.', `The code we sent is ${HIDDEN}.`],
         ['the code to log in', 'The code to log in is 482913.', `The code to log in is ${HIDDEN}.`],
         ['a code with a letter in front', 'Google verification code is G-482913', `Google verification code is ${HIDDEN}`],
         ['an Arabic code with words between', 'رمز التحقق الخاص بك هو 482913', `رمز التحقق الخاص بك هو ${HIDDEN}`],
         ['a code in Arabic-Indic digits after "your code is"', 'your code is ٤٨٢٩١٣', `your code is ${HIDDEN}`],
         ['an OTP of six digits', 'Your OTP 482913 expires', `Your OTP ${HIDDEN} expires`],
-        ['the first two characters of a key', 'The key re_XW… was revoked', `The key ${HIDDEN} was revoked`],
+        ['the first four characters of a key', 'The key re_XWcA… was revoked', `The key ${HIDDEN} was revoked`],
+        ['the first two characters of a strict key', 'The key ghp_aB… was revoked', `The key ${HIDDEN} was revoked`],
         ['a GitHub token cut after four', 'ghp_aB3… leaked', `${HIDDEN} leaked`],
         ['a bare strict prefix with an ellipsis', 'It began pk_live_… and ended', `It began ${HIDDEN} and ended`],
         ['a cut key with no digit after "API key:"', 'API key: AbCdEfGh… was shown', `API key: ${HIDDEN} was shown`],
@@ -81,6 +83,11 @@ describe('hideSecrets: what stays', () => {
         'Use `my_var3Able` and `ab_Test123` and key_Points2Remember in the sketch.',
         'Our otp 2026 roadmap is out',
         'Source code is 482913 lines long',
+        'The code is 1200 lines long. The code: 3000 rows processed. Use code 2024 to get started.',
+        'The code is 90210 for Beverly Hills. Order code is 482913. SKU code: 12345678. Your booking code is 482913.',
+        'رمز البريد في الرياض 12345 ورمز المنتج رقم 2024 وكود الخصم هو 2025',
+        'The password is required... Your token expired... Your key is missing... The secret ingredient...',
+        'Call re_10… or fc-12… Barcelona or fc-AB… today',
         'Group 👨‍👩‍👧 and family 👩‍💻 kept whole',
     ])('leaves %j as it is', (said) => {
         expect(hideSecrets(said)).toBe(said);
@@ -156,11 +163,16 @@ describe('what a Brick is told', () => {
 });
 
 describe('StreamHider', () => {
-    it('lets words out at once, holds back a last word that could still become a secret, and never shows a key that arrived in two pieces', () => {
+    it('holds back what could still turn out to be a secret, shows plain words at once, and never shows a key that arrived in two pieces', () => {
         const hider = new StreamHider();
-        const out = ['The key re_XW', 'cA8Yvo1234 is ', 'off. Hello', ' there'].map((piece) => hider.push(piece));
-        expect(out).toEqual(['The key ', `${HIDDEN} is `, 'off. Hello', ' there']);
-        expect(out.join('') + hider.finish()).toBe(`The key ${HIDDEN} is off. Hello there`);
+        // Plain words go out at once
+        expect(hider.push('Hello there ')).toBe('Hello there ');
+        expect(hider.push('my friend')).toBe('my friend');
+        // After a credential word, what follows waits while a secret could still be coming
+        const shown = ['. The key re_XW', 'cA8Yvo1234 is ', 'off now, and that is all of it, so we carry on with plain words for a good while longer than the reach of a key, ok.'].map((piece) => hider.push(piece));
+        expect(shown.join('')).not.toMatch(/re_XW|cA8Yvo/);
+        expect(`Hello there my friend${shown.join('')}${hider.finish()}`).toBe(`Hello there my friend. The key ${HIDDEN} is off now, and that is all of it, so we carry on with plain words for a good while longer than the reach of a key, ok.`);
+        expect(hider.all()).toContain(`The key ${HIDDEN} is off now`);
     });
 
     it.each([
@@ -168,11 +180,15 @@ describe('StreamHider', () => {
         ['a prefix split from its key', ['the key re', '_XWcA8Yvo1234 is off'], `the key ${HIDDEN} is off`],
         ['a key split three ways', ['the key r', 'e_XWc', 'A8Yvo1234 is off'], `the key ${HIDDEN} is off`],
         ['plain words are never held up', ['Hello ', 'there', ' friend'], 'Hello there friend'],
+        ['a bearer value in three pieces', ['Send Bearer ', 'abcdef', 'ghijk1234 now'], `Send Bearer ${HIDDEN} now`],
+        ['a password in three pieces', ['password: hunter', '2', '!x ok'], `password: ${HIDDEN} ok`],
+        ['a login in a link', ['open https://user', ':pa55word@host.example/x'], `open https://${HIDDEN}@host.example/x`],
+        ['a code that is named after it', ['482913 ', 'is your verification code'], `${HIDDEN} is your verification code`],
     ])('%s: never shown in a piece, and whole at the end', (_what, pieces, whole) => {
         const hider = new StreamHider();
         const shown = pieces.map((piece) => hider.push(piece));
         expect(shown.join('') + hider.finish()).toBe(whole);
-        expect(shown.join('')).not.toMatch(/482|913|XWc|re_|e_XW/);
+        expect(shown.join('')).not.toMatch(/482|913|XWc|re_|e_XW|abcdef|hunter|pa55|user:/);
     });
 
     it('a very long reply is still cleaned, and read in time', () => {
@@ -184,6 +200,17 @@ describe('StreamHider', () => {
         expect(Date.now() - started).toBeLessThan(3000);
         expect(shown).not.toContain('XWcA8Yvo');
         expect(shown.startsWith(`word0 key ${HIDDEN} `)).toBe(true);
+    });
+
+    it('past 16,000 characters the words before a secret are still in sight (a token, a code and a bearer value split across pieces)', () => {
+        const hider = new StreamHider();
+        let shown = hider.push('plain words go out. '.repeat(850));
+        for (const piece of ['the token is ', 'abcd1234efgh ', 'and the verification code is ', '482913 ', 'then Bearer ', 'abcdef123456 done ', 'plain end '.repeat(40)]) shown += hider.push(piece);
+        shown += hider.finish();
+        expect(shown).not.toMatch(/abcd1234|482913|abcdef123456/);
+        expect(shown).toContain(`the token is ${HIDDEN}`);
+        expect(shown).toContain(`verification code is ${HIDDEN}`);
+        expect(shown).toContain(`Bearer ${HIDDEN}`);
     });
 
     it('a reset starts a new text', () => {
