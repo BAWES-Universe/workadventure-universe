@@ -411,11 +411,38 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             waiting.splice(0, waiting.length, ...keep);
             waitingBytes = keep.reduce((sum, part) => sum + part.length, 0);
         };
+        // What the machine was last sent as pressed (keys by their code, and the pointer's buttons and place): a hand back lets all of it go, so nothing stays down while the screen goes on watching
+        const keysDown = new Map<string, Buffer>();
+        let pointerDown: Buffer | null = null;
+        const noteSent = (part: Buffer) => {
+            if (part[0] === 4 && part.length === 8) {
+                if (part[1] !== 0) keysDown.set(part.subarray(4, 8).toString('hex'), Buffer.from(part));
+                else keysDown.delete(part.subarray(4, 8).toString('hex'));
+            } else if (part[0] === 255 && part.length === 12) {
+                if (part.readUInt16BE(2) !== 0) keysDown.set(`q${part.subarray(4, 12).toString('hex')}`, Buffer.from(part));
+                else keysDown.delete(`q${part.subarray(4, 12).toString('hex')}`);
+            } else if (part[0] === 5 && part.length === 6) pointerDown = part[1] !== 0 ? Buffer.from(part) : null;
+        };
+        /** Lets go of every key and button the machine was sent as pressed (in the machine's own order, before the proof that it was read). */
+        const releaseAllPressed = () => {
+            const lifted: Buffer[] = [];
+            for (const part of keysDown.values()) {
+                const up = Buffer.from(part);
+                if (up[0] === 4) up[1] = 0;
+                else up.writeUInt16BE(0, 2);
+                lifted.push(up);
+            }
+            keysDown.clear();
+            if (pointerDown) lifted.push(Buffer.from([5, 0, pointerDown[2], pointerDown[3], pointerDown[4], pointerDown[5]]));
+            pointerDown = null;
+            if (machine.readyState === WebSocket.OPEN) for (const up of lifted) machine.send(up);
+        };
         /** Sends on to the machine, or keeps it in order until the machine is open. False when there is too much waiting (the socket is ended). */
         const sendToMachine = (part: Buffer): boolean => {
             if (machine.readyState === WebSocket.OPEN) {
                 if (machine.bufferedAmount + part.length > INPUT_BACKLOG_MAX) return (end(1013, 'Too much at once'), false);
                 machine.send(part);
+                noteSent(part);
             } else {
                 waitingBytes += part.length;
                 if (waitingBytes > INPUT_BACKLOG_MAX) return (end(1013, 'Too much at once'), false);
@@ -427,7 +454,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             // Input that waited for the machine is sent only if the keyboard is still the person's: after a hand back it must never arrive late
             if (mode !== 'input') dropQueuedInput();
             waitingBytes = 0;
-            for (const bytes of waiting.splice(0)) machine.send(bytes);
+            for (const bytes of waiting.splice(0)) {
+                machine.send(bytes);
+                noteSent(bytes);
+            }
         });
 
         /**
@@ -474,6 +504,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             filter.setMode('watch');
             // What waited for the machine to open is not sent now (and then the proof below can only hold for what was sent)
             dropQueuedInput();
+            // Whatever is still pressed on the machine is let go now: the viewer's own releases from here on are not sent on
+            releaseAllPressed();
             grantId = null;
             inputTicket = null;
             // THIS stretch is the one that is closed below, whatever stretch a later take over opens meanwhile

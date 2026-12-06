@@ -853,6 +853,34 @@ describe('the screen gateway', () => {
             await until(() => keysOnMachine() === 1);
         });
 
+        it('a hand back lets go of every key and button that was pressed, before the proof it was read: nothing stays down while the screen goes on watching', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket === 'in-1' ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            const keyUp = Buffer.from([4, 0, 0, 0, 0, 0, 0, 65]);
+            const other = Buffer.from([4, 1, 0, 0, 0, 0, 0, 66]);
+            socket.send(key);
+            socket.send(other);
+            // the second key is let go by the person before the hand back
+            socket.send(Buffer.from([4, 0, 0, 0, 0, 0, 0, 66]));
+            socket.send(pointer);
+            await until(() => machineReceived.some((part) => part.equals(pointer)));
+            socket.send(textFrame({ t: 'watch' }));
+            // The key still pressed (65) and the button are let go; the key already let go (66) is not let go twice
+            await until(() => machineReceived.some((part) => part.equals(keyUp)));
+            await until(() => machineReceived.some((part) => part.equals(Buffer.from([5, 0, 0, 10, 0, 20]))));
+            expect(machineReceived.filter((part) => part.equals(Buffer.from([4, 0, 0, 0, 0, 0, 0, 66])))).toHaveLength(1);
+            // What the person lets go after the hand back is not sent on
+            socket.send(keyUp);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(machineReceived.filter((part) => part.equals(keyUp))).toHaveLength(1);
+        });
+
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {
             useGateway();
             orbit.open.mockResolvedValue(opened('watch'));
