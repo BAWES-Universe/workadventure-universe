@@ -198,6 +198,32 @@ describe('what a viewer may send', () => {
         expect(held[512]).toEqual(release);
     });
 
+    it('a hand back that let go of the buttons itself is the baseline for the next take over: a press at the limit is kept, and so is its release', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const release = Buffer.from([5, 0, 0, 10, 0, 20]);
+        // A drag was sent on and the person's button is still down when the keyboard is handed back
+        expect(filter.push(press).forward).toEqual([press]);
+        // The gateway lets go of the button on the machine itself
+        filter.releasedButtons();
+        filter.setMode('hold');
+        for (let i = 0; i < 512; i++) filter.push(down);
+        filter.push(press);
+        filter.push(release);
+        const held = filter.takeHeld();
+        expect(held).toHaveLength(514);
+        expect(held.slice(512)).toEqual([press, release]);
+        // What is kept now still holds its own state
+        filter.setMode('hold');
+        filter.push(press);
+        filter.releasedButtons();
+        for (let i = 0; i < 600; i++) filter.push(down);
+        filter.push(release);
+        expect(filter.takeHeld().at(-1)).toEqual(release);
+    });
+
     it('what was kept for the next ask keeps its own button state when holding starts again: its release is kept at the limit', () => {
         const filter = createInputFilter('input');
         shake(filter);
@@ -1018,7 +1044,9 @@ describe('the screen gateway', () => {
             orbit.switch.mockResolvedValue({ ok: true });
             let finishOld: () => void = () => undefined;
             let first = true;
+            const askedAt: number[] = [];
             orbit.check.mockImplementation((ticket: string) => {
+                if (ticket === 'in-2') askedAt.push(Date.now());
                 if (ticket === 'in-1' && first) {
                     first = false;
                     return new Promise((resolve) => (finishOld = () => resolve({ ok: true, mode: 'input' })));
@@ -1032,11 +1060,12 @@ describe('the screen gateway', () => {
             socket.send(textFrame({ t: 'watch' }));
             await until(() => orbit.release.mock.calls.length >= 1, 4000);
             socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
-            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-2'), 2000);
-            const before = orbit.check.mock.calls.filter((call) => call[0] === 'in-2').length;
+            await until(() => askedAt.length >= 1, 2000);
+            // The newer stretch asks every 250 ms: the older check finishes just before its next ask, and that ask must still come on time (a moved schedule would make it ~450 ms)
+            await new Promise((resolve) => setTimeout(resolve, 200 - (Date.now() - askedAt[0])));
             finishOld();
-            // the newer stretch keeps being checked on its own schedule, and is not closed
-            await until(() => orbit.check.mock.calls.filter((call) => call[0] === 'in-2').length > before, 2000);
+            await until(() => askedAt.length >= 2, 2000);
+            expect(askedAt[1] - askedAt[0]).toBeLessThan(360);
             expect(socket.readyState).toBe(WebSocket.OPEN);
         });
 

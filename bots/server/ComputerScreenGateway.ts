@@ -92,6 +92,8 @@ export interface InputFilter {
     takeHeldBeforeCut(): Buffer[];
     /** Drops what was kept up to the mark without it counting as sent (a refused ask): what was kept after the mark stays kept. */
     discardHeldBeforeCut(): void;
+    /** The gateway let go of the buttons on the machine itself (a hand back): the last sent state is none, whatever the viewer's last pointer event said. */
+    releasedButtons(): void;
 }
 
 /**
@@ -185,6 +187,12 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
             // Nothing of it reached the machine: the buttons are the last sent, then those of what is still kept
+            heldButtons = sentButtons;
+            for (const part of held) if (part[0] === 5) heldButtons = part[1];
+        },
+        releasedButtons() {
+            sentButtons = 0;
+            // Only the baseline of what is kept next changes; what is kept now still holds its own state
             heldButtons = sentButtons;
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
@@ -456,6 +464,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             keysDown.clear();
             if (pointerDown) lifted.push(Buffer.from([5, 0, pointerDown[2], pointerDown[3], pointerDown[4], pointerDown[5]]));
             pointerDown = null;
+            // The machine's buttons are none now: the filter's baseline for the next take over is that, not the viewer's last pointer event
+            filter.releasedButtons();
             if (machine.readyState === WebSocket.OPEN) for (const up of lifted) machine.send(up);
         };
         /** Sends on to the machine, or keeps it in order until the machine is open. False when there is too much waiting (the socket is ended). */
