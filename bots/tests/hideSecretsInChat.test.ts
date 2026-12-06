@@ -413,3 +413,147 @@ describe('hideSecrets and StreamHider: fourth read', () => {
         expect(shown).toContain(HIDDEN);
     });
 });
+
+describe('hideSecrets: the Opus security read (6 Dec)', () => {
+    const streamed = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+    const ZW = '​';
+
+    it('a long run of zero-width characters is read in linear time, whole and streamed', () => {
+        let started = Date.now();
+        expect(hideSecrets(`a${ZW.repeat(60_000)}b`)).toBe(`a${ZW.repeat(60_000)}b`);
+        expect(Date.now() - started).toBeLessThan(500);
+        // Streamed in small pieces the work grows in line with the text (twice the characters, about twice the time; a quadratic read takes four times)
+        started = Date.now();
+        streamed(`a${ZW.repeat(20_000)}b`, 4);
+        const half = Date.now() - started;
+        started = Date.now();
+        streamed(`a${ZW.repeat(40_000)}b`, 4);
+        const whole = Date.now() - started;
+        expect(whole).toBeLessThan(half * 3 + 400);
+        expect(whole).toBeLessThan(8000);
+        // still read through: a key split by invisible characters is found
+        expect(hideSecrets(`key re_XW${ZW}${ZW}cA8Yvo1234 ok`)).toBe(`key ${HIDDEN} ok`);
+    });
+
+    it.each([
+        ['sk\\_live\\_Ab12Cd34Ef56Gh78', 'Use sk\\_live\\_Ab12Cd34Ef56Gh78 for it', `Use ${HIDDEN} for it`],
+        ['ghp\\_', 'It is ghp\\_1234567890abcdefghijABCDEFGHIJ1234 now', `It is ${HIDDEN} now`],
+        ['re\\_', 'The key re\\_XWcA8Yvo1234 was found', `The key ${HIDDEN} was found`],
+        ['dashes', 'sk\\-ant\\-api03\\-Ab12Cd34Ef56Gh78 leaked', `${HIDDEN} leaked`],
+    ])('a key written with Markdown escapes is hidden: %s', (_name, text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+        for (const size of [1, 3]) expect(streamed(text, size), `pieces of ${size}`).toBe(expected);
+    });
+
+    it.each([
+        ['{"api_key": "Zx81aQ92mLp0Rt5v"}', `{"api_key": "${HIDDEN}"}`],
+        ['{"apiKey":"Zx81aQ92mLp0Rt5v","name":"Main"}', `{"apiKey":"${HIDDEN}","name":"Main"}`],
+        ['{"client_secret": "Zx81aQ92mLp0Rt5v"}', `{"client_secret": "${HIDDEN}"}`],
+        ['{"password": "hunter2x!"}', `{"password": "${HIDDEN}"}`],
+        ["{'token': 'Zx81aQ92mLp0Rt5v'}", `{'token': '${HIDDEN}'}`],
+    ])('a key in JSON is hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each([
+        ['Your key ends in 8Yvo', `Your key ends in ${HIDDEN}`],
+        ['the key ending 3PqLmN was revoked', `the key ending ${HIDDEN} was revoked`],
+        ['The tail is …3PqLmN2kT only', `The tail is ${HIDDEN} only`],
+        ['The tail is ...3PqLmN2kT only', `The tail is ${HIDDEN} only`],
+    ])('the end of a key is hidden too: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['The key ends in the cloud', 'Wait... Then we go', 'it ends in 2026'])('plain "ends" and ellipsis text stays: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['The email from Google contains the code 482913', `The email from Google contains the code ${HIDDEN}`],
+        ["Here's the code from Apple: 482913", `Here's the code from Apple: ${HIDDEN}`],
+        ['Enter 482913 to sign in', `Enter ${HIDDEN} to sign in`],
+        ['Your verification code is K7Q2ZP', `Your verification code is ${HIDDEN}`],
+        ['Your verification code is 4 8 2 9 1 3', `Your verification code is ${HIDDEN}`],
+        ['Your recovery code is 4k8d-9fh2-7xq1', `Your recovery code is ${HIDDEN}`],
+    ])('a login code in another wording is hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['the code of conduct 2026 applies', 'Enter 12 items to sign off', 'the zip code 560001 is in Kerala', 'the error code 404040 means missing'])('plain code text stays: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['Open https://app.example.com/magic/Zx81aQ92mLp0Rt5vAb12Cd34 to sign in', `Open https://app.example.com/magic/${HIDDEN} to sign in`],
+        ['Reset: https://app.example.com/reset-password/Zx81aQ92mLp0Rt5vAb12Cd34', `Reset: https://app.example.com/reset-password/${HIDDEN}`],
+        ['https://app.example.com/verify/Ab12Cd34Ef56Gh78Ij90Kl12', `https://app.example.com/verify/${HIDDEN}`],
+    ])('a sign-in link with its secret in the path keeps the path and hides the secret: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['https://example.com/login/dashboard-settings-page', 'https://example.com/auth/overview', 'https://example.com/verify/help'])('ordinary links stay: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['pass: Xk9#aZ2!', `pass: ${HIDDEN}`],
+        ['pw: Xk9#aZ2!', `pw: ${HIDDEN}`],
+        ['Passwort: Xk9#aZ2!', `Passwort: ${HIDDEN}`],
+        ['contraseña: Xk9#aZ2!', `contraseña: ${HIDDEN}`],
+        ['mot de passe : Xk9#aZ2!', `mot de passe : ${HIDDEN}`],
+        ['Password — Xk9#aZ2!', `Password — ${HIDDEN}`],
+        ['password: Xk9#a', `password: ${HIDDEN}`],
+        ['| Password | Xk9#aZ2! |', `| Password | ${HIDDEN} |`],
+        ['Password:\nXk9#aZ2!', `Password:\n${HIDDEN}`],
+    ])('a password in another wording is hidden whole: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it('a code whose words come after a long name is not shown live', () => {
+        const text = 'Here: 482913 is your abcdefghij-abcdefghi abcdefghij-abcdefghi code. Thanks for waiting a while';
+        for (const size of [1, 5]) {
+            const shown = streamed(text, size);
+            expect(shown, `pieces of ${size}`).not.toMatch(/482913/);
+        }
+        expect(hideSecrets(text)).not.toMatch(/482913/);
+    });
+
+    it('a text with no blank is not cut inside a key even after a long run of key-like characters', () => {
+        const out = hideSecrets(`${'a'.repeat(31_995)}=re_XWcA8Yvo1234 and more`);
+        expect(out).not.toMatch(/XWcA8Yvo/);
+    });
+
+    it.each([
+        'I saved data_Q4Sales2026.xlsx',
+        'report_Final2026v2.pdf is ready',
+        'see #web_Summit2026Kuwait for it',
+        'Visit SG.gov.sg for details',
+        'Model tokens: gpt-4o-mini-2024',
+        'key 2026Q4-report-final',
+        'PIN code: 560001',
+    ])('normal text is not hidden by mistake: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it('hostile texts for the new patterns are read in time', () => {
+        const started = Date.now();
+        for (const text of ['the code '.repeat(25_000), 'your ab ab code from Apple '.repeat(8000), 'key ending '.repeat(20_000), '/magic/'.repeat(30_000), '…a1B'.repeat(50_000), 'password: '.repeat(20_000), 'pass: ' + 'x'.repeat(200_000), 'enter 1234 '.repeat(20_000), 'a\\_'.repeat(60_000)]) hideSecrets(text);
+        expect(Date.now() - started).toBeLessThan(4000);
+    });
+
+    it('a question card is cleaned in its title, choices and lines, and an approval card is left as it is', () => {
+        const card = { msgtype: 'm.notice', body: 'Which one?', 'universe.ask': { v: 1, kind: 'question', id: 'q1', title: 'Use key re_XWcA8Yvo1234?', choices: [{ id: 'c1', label: 'Key re_XWcA8Yvo1234', line: 'login code is 482913' }, { id: 'c2', label: 'Other' }] } };
+        const cleaned = hideSecretsInContent(card) as typeof card;
+        const field = cleaned['universe.ask'] as { title: string; choices: Array<{ label: string; line?: string }> };
+        expect(field.title).toBe(`Use key ${HIDDEN}?`);
+        expect(field.choices[0]).toMatchObject({ label: `Key ${HIDDEN}`, line: `login code is ${HIDDEN}` });
+        expect(field.choices[1].label).toBe('Other');
+        const approval = { msgtype: 'm.notice', body: 'Send it?', 'universe.ask': { v: 1, kind: 'approval', id: 'a1', title: 'Send re_XWcA8Yvo1234' } };
+        expect(hideSecretsInContent(approval)).toBe(approval);
+    });
+});

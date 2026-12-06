@@ -38,7 +38,7 @@ const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '
 /** The characters a key's run is made of. */
 const RUN = '[A-Za-z0-9_\\-.]';
 /** Where a key may begin: not inside a word, an address or a longer name. */
-const START = '(?<![A-Za-z0-9_@./\\-])';
+const START = '(?<![A-Za-z0-9_@./#\\-])';
 const ELLIPSIS = '(?:…|\\.{3})';
 
 /** What a pattern may look ahead over: bounded, so a long text of look-alikes is read in linear time (a pattern that scans to the end at every try is quadratic). */
@@ -67,11 +67,12 @@ function looksLikeKeyRun(run: string, cut: boolean): boolean {
  * `my_var3Able`, `ab_Test123`); a name outside code that is shaped so is hidden, which is the safe side.
  */
 const SHAPED_KEY_CUT = new RegExp(`${START}[a-z]{2,6}_(?=[A-Za-z0-9]{0,40}\\d)(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{4,}(?=${ELLIPSIS})(?:${ELLIPSIS})`, 'g');
-const SHAPED_KEY = new RegExp(`${START}[a-z]{2,6}_(?=[A-Za-z0-9]{0,40}\\d[A-Za-z0-9]{0,40}\\d)(?=[A-Za-z0-9]{0,40}[a-z])(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{6,}(?![A-Za-z0-9_-]{0,64}@)`, 'g');
+const SHAPED_KEY = new RegExp(`${START}[a-z]{2,6}_(?=[A-Za-z0-9]{0,40}\\d[A-Za-z0-9]{0,40}\\d)(?=[A-Za-z0-9]{0,40}[a-z])(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{6,}(?![A-Za-z0-9])(?![A-Za-z0-9_-]{0,64}@)(?!\\.[A-Za-z0-9]{1,5}\\b)`, 'g');
 /** Code spans and fenced blocks of a text (the places a name is code, not a key). */
 const CODE_SPANS = /```[\s\S]*?```|`[^`\n]*`/g;
 
 /** The words that say a credential follows ("key", "token", "password", "secret", "passcode", "credentials", and the same in Arabic). */
+const QCLOSE = '["\'`”’]?';
 const CREDENTIAL_WORD =
     '(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
@@ -93,7 +94,7 @@ const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
  * digit); "key starting pl_7Hq2Xk9" and "token: a1B2c3D4e5" are.
  */
 const AFTER_CREDENTIAL_WORD = new RegExp(
-    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${DECOR}${FOR_WHOM}${DECOR}${LINK}${DECOR}${OPEN})(` +
+    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}${LINK}${DECOR}${OPEN})(` +
         `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,256}(?:${CRED_RUN}*[A-Za-z0-9_~+/=\\-])?|${CRED_RUN}{4,64}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
         `|${CRED_RUN}{6,64}(?=${ELLIPSIS})${ELLIPSIS})`,
     'giu'
@@ -108,14 +109,29 @@ function isCredentialRun(run: string): boolean {
     if (/^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(bare)) return false; // a version
     if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(bare)) return false; // a snake_case name
     if (/^\d{1,3}-[A-Za-z]+$/.test(bare)) return false; // "8-character"
+    // A slug or a model name (`gpt-4o-mini-2024`, `2026Q4-report-final`): three or more dashed parts, one of them a plain lowercase word
+    if (/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/.test(bare) && bare.split('-').some((part) => /^[a-z]{3,}$/.test(part))) return false;
     return true;
 }
 
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|pwd|passcode|كلمة المرور|كلمة السر)${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>)\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{6,})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|pw|pass|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
     'giu'
 );
+
+/** "your key ends in 8Yvo", "key ending 3PqLmN": the last characters of a key are a leak too (a plain word or a year after "ends in" is not one). */
+const KEY_ENDS = new RegExp(
+    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${QCLOSE}${DECOR}\\s{1,3}(?:ending|ended|ends?)(?![A-Za-z])(?:\\s{1,3}(?:in|with|on))?${DECOR}${OPEN})([A-Za-z0-9_~+/=-]{3,64})`,
+    'giu'
+);
+/** A key's tail quoted with a leading ellipsis: `…3PqLmN2kT`: a run with a digit, a capital and a lowercase letter. */
+const KEY_TAIL = /(?<![\p{L}\p{N}…])(?:…|\.\.\.)(?=[A-Za-z0-9_-]{0,63}\d)(?=[A-Za-z0-9_-]{0,63}[A-Z])(?=[A-Za-z0-9_-]{0,63}[a-z])[A-Za-z0-9_-]{6,64}(?![A-Za-z0-9_-])/gu;
+/** A sign-in, reset or invite link carries its secret in the path: `/magic/<token>`, `/reset-password/<token>`; the path stays, the token goes. */
+const PATH_TOKEN =
+    /(\/(?:magic(?:-?link)?|reset(?:-?password)?|verify(?:-?email)?|confirm(?:-?email)?|sign-?in|log-?in|auth|invite|activate|unsubscribe|token|session|recover(?:y)?)\/)([A-Za-z0-9._~-]{16,200})(?![A-Za-z0-9._~-])/gi;
+/** Whether a run in a path reads as a token: a digit, or a mix of capitals and lowercase (a word like `dashboard-settings-page` is not one). */
+const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run) && /[a-z]/.test(run));
 
 /** A query value that is a secret: `?token=…`, `&api_key=…`, `&signature=…`; the name stays, the value goes. (`code=` is a promo or country code as often as a secret: only a long one.) */
 const SECRET_QUERY =
@@ -135,13 +151,13 @@ const CODE_WORD =
 /** What sits between the word and the code: spaces, a colon, a dash, a bracket, a quote, "is", "was". Nothing else, so "code was asked for in 2026" is not one. */
 const CODE_LINK = '(?:[\\s:=\\-–—()"\'“]|is|was){1,6}';
 /** Not the start of a date (`2024-12-06`, `2024/12/06`, `2024.12.06`) or a longer number. */
-const CODE_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{4,8}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])(?![-/.]${DIGIT})`;
+const CODE_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{4,8}|${DIGIT}{3}[- ]${DIGIT}{3}|${DIGIT}(?: ${DIGIT}){3,7})(?![${DIGIT}])(?![-/.]${DIGIT})`;
 /** Six digits, or three and three: the shape of a code when only "your code" says it is one ("your code is 1200 lines long" is not). */
 const SIX_DIGITS = `(?:[A-Z]{1,2}-)?(?<![${DIGIT}])(?:${DIGIT}{6}|${DIGIT}{3}[- ]${DIGIT}{3})(?![${DIGIT}])(?![-/.]${DIGIT})`;
 /** A PIN: 4 to 8 digits after "your PIN". */
 const PIN_DIGITS = `(?<![${DIGIT}])${DIGIT}{4,8}(?![${DIGIT}])(?![-/.]${DIGIT})`;
 /** Words that make "code" something else: an error code, a zip code, a promo code, an order code, source code. */
-const NOT_A_LOGIN_CODE = '(?<!\\b(?:error|status|zip|area|postal|post|promo|coupon|country|source|exit|response|dial|discount|html|http|color|colour|barcode|qr|tax|bank|branch|sort|swift|order|sku|booking|tracking|product|line|item|invoice)\\s)';
+const NOT_A_LOGIN_CODE = '(?<!\\b(?:pin|error|status|zip|area|postal|post|promo|coupon|country|source|exit|response|dial|discount|html|http|color|colour|barcode|qr|tax|bank|branch|sort|swift|order|sku|booking|tracking|product|line|item|invoice)\\s)';
 /**
  * A login code by the words that name it ("your verification code is 482913", "OTP: 482913", "code to sign in is 482913", "رمز التحقق الخاص بك هو 482913",
  * "Código de verificación: 482913"), marks around them allowed (`**Your verification code:** 482913`).
@@ -162,11 +178,24 @@ const CODE_AFTER_BARE = new RegExp(
         `${NOT_A_LOGIN_CODE}\\b(?:(?:your|my)\\s+code|code)${DECOR}\\s{0,3}(?:is|was|:|=)${DECOR}\\s{0,3})(${SIX_DIGITS})`,
     'giu'
 );
+/** A code in another wording: "contains the code 482913", "the code from Apple: 482913", "Enter 482913 to sign in", "recovery code is 4k8d-9fh2", "code is K7Q2ZP". */
+const CODE_IN_SENTENCE = new RegExp(
+    `(?<![\\p{L}\\p{N}])((?:\\b(?:the|your|my|this)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}${NOT_A_LOGIN_CODE}code(?:\\s{1,3}(?:from|for|sent|by)\\s{1,3}[\\p{L}][\\p{L} .'-]{0,30}?)?${DECOR}\\s{0,3}[:=]?${DECOR}\\s{0,3}))(${SIX_DIGITS})`,
+    'giu'
+);
+const CODE_ENTER = new RegExp(
+    `(?<=\\b(?:enter|use|type|input)\\s{1,3})(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:to|in order to)\\s+(?:sign|log|verify|confirm|activate|reset|continue|complete))`,
+    'giu'
+);
+const CODE_LETTERS = new RegExp(
+    `(?<![\\p{L}\\p{N}])(${CODE_WORD.replace('(?:verification|', '(?:recovery|backup|verification|')}${DECOR}${CODE_LINK}${DECOR})((?=[A-Za-z0-9-]{0,24}\\d)(?=[A-Za-z0-9-]{0,24}[A-Za-z])[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3})(?![A-Za-z0-9])`,
+    'giu'
+);
 const PIN_AFTER_WORD = new RegExp(`(?<![\\p{L}\\p{N}])((?:your|my)\\s+pin${DECOR}\\s{0,3}(?:is|was|:|=)${DECOR}\\s{0,3})(${PIN_DIGITS})`, 'giu');
 const OTP_SIX = new RegExp(`(?<![\\p{L}\\p{N}_])(otp\\s{1,3})((?<![${DIGIT}])${DIGIT}{6}(?![${DIGIT}]))`, 'giu');
 /** "482913 is your verification code" (only "your" or "my", or the full login words, make it one: "2026 is the best code I wrote" is not). */
 const CODE_BEFORE_WORD = new RegExp(
-    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:(?:your|my)\\s+(?:[\\p{L}-]+\\s+){0,2}(?:code|otp|pin|passcode)|the\\s+(?:verification|confirmation|security|login|one-time|authentication)\\s+(?:code|passcode)))`,
+    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:(?:your|my)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}(?:code|otp|pin|passcode)|the\\s+(?:verification|confirmation|security|login|one-time|authentication)\\s+(?:code|passcode)))`,
     'giu'
 );
 
@@ -178,7 +207,19 @@ const BEARER_RUN = /\b(Bearer)\s{1,3}(?=[A-Za-z0-9._~+/=-]{0,256}\d)[A-Za-z0-9._
 const BASIC_RUN = /\b(Basic)\s{1,3}(?=[A-Za-z0-9+/]{0,256}\d)(?=[A-Za-z0-9+/]{0,256}[A-Za-z])[A-Za-z0-9+/]{12,256}={0,2}(?![A-Za-z0-9+/=-])/g;
 
 /** Characters that take no room and split a key to the eye: zero-width spaces and joiners, the word joiner, the byte order mark. Only those next to a letter, a digit or a key's mark are read out (a joiner inside an emoji sequence is not next to one). */
-const INVISIBLE = /(?<=[A-Za-z0-9_\-.:=…])[\u200B-\u200D\u2060\uFEFF]+|[\u200B-\u200D\u2060\uFEFF]+(?=[A-Za-z0-9_\-.:=…])/g;
+const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]+/g;
+const KEY_EDGE = /[A-Za-z0-9_\-.:=…]/;
+/** A Markdown escape inside a key (`sk\_live\_…`): a backslash between a word character and `_` or `-`. */
+const ESCAPED = /(?<=[A-Za-z0-9])\\(?=[_-])/g;
+/** The text as it is read for keys: invisible characters next to a key's characters taken out (read in one pass, so a long run of them costs no more than any other text) and Markdown escapes read as plain. */
+function readable(text: string): string {
+    const plain = text.replace(INVISIBLE, (run, at: number, whole: string) => {
+        const before = at > 0 ? whole[at - 1] : '';
+        const after = whole[at + run.length] ?? '';
+        return (before && KEY_EDGE.test(before)) || (after && KEY_EDGE.test(after)) ? '' : run;
+    });
+    return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
+}
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
@@ -202,7 +243,7 @@ function replaceAll(
     pattern: RegExp,
     keep: (groups: string[]) => string = () => '',
     when: (groups: string[], at: number) => boolean = () => true,
-    after = ''
+    after: string | ((groups: string[]) => string) = ''
 ): string {
     const own = new RegExp(pattern.source, pattern.flags);
     return text.replace(own, (...args) => {
@@ -210,7 +251,7 @@ function replaceAll(
         const groups = args.slice(0, -2) as string[];
         if (!when(groups, args[args.length - 2] as number)) return groups[0];
         hiddenSoFar++;
-        return `${keep(groups)}${HIDDEN}${after}`;
+        return `${keep(groups)}${HIDDEN}${typeof after === 'function' ? after(groups) : after}`;
     });
 }
 
@@ -229,21 +270,28 @@ function hidePiece(text: string): string {
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
+    out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]));
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
     out = replaceAll(out, KNOWN_TOKENS);
-    out = replaceAll(out, STRICT_KEYS);
+    // A web address is not a SendGrid key (`SG.gov.sg`): after `SG.` a key's run is long
+    out = replaceAll(out, STRICT_KEYS, undefined, (g) => g[1] !== 'SG.' || g[2].length >= 16 || g[3] !== undefined);
     out = replaceAll(out, LOOSE_KEYS, () => '', (g) => looksLikeKeyRun(g[2], g[3] !== undefined));
     out = replaceAll(out, SHAPED_KEY_CUT);
+    out = replaceAll(out, KEY_TAIL);
     if (out.includes('_')) {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
-    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1]);
+    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], undefined, (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_BARE, (g) => g[1]);
+    out = replaceAll(out, CODE_IN_SENTENCE, (g) => g[1]);
+    out = replaceAll(out, CODE_ENTER);
+    out = replaceAll(out, CODE_LETTERS, (g) => g[1]);
     out = replaceAll(out, PIN_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, OTP_SIX, (g) => g[1]);
     out = replaceAll(out, CODE_BEFORE_WORD);
@@ -258,7 +306,7 @@ function hidePiece(text: string): string {
 export function hideSecrets(text: string): string {
     if (typeof text !== 'string' || text.length < 4) return text;
     // A key split by invisible characters is read without them; the text is only changed when something was found
-    const plain = text.replace(INVISIBLE, '');
+    const plain = readable(text);
     // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
     const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
@@ -274,6 +322,13 @@ export function hideSecrets(text: string): string {
                 let back = to;
                 while (back > floor && KEY_CHAR.test(whole[back - 1]) && KEY_CHAR.test(whole[back])) back--;
                 if (back > floor) to = back;
+                else {
+                    // A run of key-like characters longer than that: the piece is stretched to the end of the run instead (bounded), so a key that follows it is never cut
+                    const cap = Math.min(whole.length, to + PIECE);
+                    let forward = to;
+                    while (forward < cap && KEY_CHAR.test(whole[forward])) forward++;
+                    if (forward < cap) to = forward;
+                }
             }
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
@@ -299,7 +354,7 @@ function couldBeginSecret(word: string): boolean {
     while (end > 0 && '.,;:!?)"\'”’]'.includes(tail[end - 1])) end--;
     const bare = tail.slice(0, end);
     if (!bare) return false;
-    if (/[\d_\-@=٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
+    if (/[\d_\-@=\\٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
     // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`): it waits for the next piece
     // (one that ends in a sentence mark is finished: `pl.` is not the start of `pl_7Hq2Xk9`)
     if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{2,6}$/.test(tail)) return true;
@@ -318,7 +373,7 @@ const LINK_REACH = 210;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
-const DIGIT_REACH = 60;
+const DIGIT_REACH = 80;
 
 /** Where a piece of a long text must not be cut: before an opened key block, or before a credential word whose value has not come yet (0 when it can be cut anywhere). */
 function unsafeFrom(text: string): number {
@@ -330,7 +385,11 @@ function unsafeFrom(text: string): number {
 
 /** Where the part of `text` that is not yet safe to show begins (the length of the text when all of it is). */
 function holdFrom(text: string): number {
-    const blank = Math.max(text.lastIndexOf(' '), text.lastIndexOf('\n'), text.lastIndexOf('\t')) + 1;
+    // (the last blank is looked for in the last stretch only: the work for each piece must not grow with a long reply that has no blank)
+    const tailAt = Math.max(0, text.length - 400);
+    const tailText = tailAt > 0 ? text.slice(tailAt) : text;
+    const blankIn = Math.max(tailText.lastIndexOf(' '), tailText.lastIndexOf('\n'), tailText.lastIndexOf('\t'));
+    const blank = blankIn >= 0 ? tailAt + blankIn + 1 : tailAt;
     let from = couldBeginSecret(text.slice(blank)) ? blank : text.length;
     // What follows a trigger or a run of digits may still turn out to be a secret: it waits until enough has come after it
     const window = text.slice(-(LINK_REACH + 40));
@@ -339,10 +398,14 @@ function holdFrom(text: string): number {
         const at = base + (found.index ?? 0);
         if (text.length - at <= (found[0] === '://' ? LINK_REACH : TRIGGER_REACH)) from = Math.min(from, at);
     }
+    // Digits wait with whatever is held after them: their words (`... is your code`) are among it, and are not in sight until it is let out
+    const heldAt = from;
     for (const found of window.matchAll(DIGIT_RUN)) {
         const at = base + (found.index ?? 0);
-        if (text.length - at <= DIGIT_REACH) from = Math.min(from, at);
+        if (heldAt - at <= DIGIT_REACH) from = Math.min(from, at);
     }
+    // A hold that begins inside a word begins at the word: the start of a key is never let out while its digits are held
+    for (let back = 0; from > 0 && from < text.length && back < 200 && !/\s/.test(text[from - 1]); back++) from--;
     return from;
 }
 
@@ -364,10 +427,16 @@ export class StreamHider {
     private lost = false;
     /** How much of the raw text has been shown (as `out`), for a long reply that is read with a window of context. */
     private shownRaw = 0;
+    /** Where each `-----BEGIN` is in the raw text (found as it comes in, so a long reply is not searched again at every piece). */
+    private begins: number[] = [];
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
+        const before = this.raw.length;
         this.raw += piece;
+        for (let at = this.raw.indexOf('-----BEGIN', Math.max(0, before - 9)); at !== -1; at = this.raw.indexOf('-----BEGIN', at + 1)) {
+            if (!this.begins.includes(at)) this.begins.push(at);
+        }
         if (this.lost) return '';
         // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
         const cut = holdFrom(this.raw);
@@ -394,17 +463,27 @@ export class StreamHider {
         this.out = '';
         this.lost = false;
         this.shownRaw = 0;
+        this.begins = [];
     }
 
     private show(text: string): string {
         if (text.length > LONG_REPLY) {
             // Read from a little before what was already shown, so the words before a secret are in sight; only what is new is let out
             let start = Math.max(0, this.shownRaw - CONTEXT_BACK);
-            const blank = Math.max(text.lastIndexOf(' ', start), text.lastIndexOf('\n', start)) + 1;
             // (a run with no blank for a long way is read from where the window begins, not from its start: the work must not grow with the run)
-            if (start > 0 && blank > 0 && blank <= start && start - blank <= CONTEXT_BACK) start = blank;
+            if (start > 0) {
+                const back = text.slice(Math.max(0, start - CONTEXT_BACK), start);
+                const blankIn = Math.max(back.lastIndexOf(' '), back.lastIndexOf('\n'));
+                if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
+            }
             // A key block that began before the window and is not closed yet, or that closes in text not shown yet, is read from its first line, whatever its length
-            const begin = text.lastIndexOf('-----BEGIN', this.shownRaw);
+            let begin = -1;
+            for (let i = this.begins.length - 1; i >= 0; i--) {
+                if (this.begins[i] <= this.shownRaw) {
+                    begin = this.begins[i];
+                    break;
+                }
+            }
             if (begin >= 0 && begin < start) {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
@@ -438,6 +517,33 @@ export function holdsSecret(text: string): boolean {
 }
 
 /**
+ * A question card's words (its title, and each choice's label and line) with every credential hidden. An approval card is left as it is: it shows exactly
+ * what will be sent. Anything that is not a question card comes back as it is (the same object when nothing changed).
+ */
+export function hideSecretsInAsk<T>(field: T): T {
+    if (!field || typeof field !== 'object') return field;
+    const card = field as Record<string, unknown>;
+    if (card.kind !== 'question') return field;
+    let changed = false;
+    const next: Record<string, unknown> = { ...card };
+    const clean = (value: unknown): unknown => {
+        if (typeof value !== 'string') return value;
+        const cleaned = hideSecrets(value);
+        if (cleaned !== value) changed = true;
+        return cleaned;
+    };
+    next.title = clean(card.title);
+    if (Array.isArray(card.choices)) {
+        next.choices = card.choices.map((choice) => {
+            if (!choice || typeof choice !== 'object') return choice;
+            const one = choice as Record<string, unknown>;
+            return { ...one, label: clean(one.label), ...(one.line !== undefined ? { line: clean(one.line) } : {}) };
+        });
+    }
+    return changed ? (next as T) : field;
+}
+
+/**
  * A Matrix message content with its words cleaned: `body`, `formatted_body` and the words of an edit. Nothing else of the content is touched
  * (an event id, a media address or a card's fields are never prose, and some are long runs that look like keys). A content with no words is returned as is.
  */
@@ -453,6 +559,14 @@ export function hideSecretsInContent<T extends Record<string, unknown>>(content:
         const cleaned = hideSecrets(value);
         if (cleaned !== value) {
             next[field] = cleaned;
+            changed = true;
+        }
+    }
+    const ask = content['universe.ask'];
+    if (ask) {
+        const cleanedAsk = hideSecretsInAsk(ask);
+        if (cleanedAsk !== ask) {
+            next['universe.ask'] = cleanedAsk;
             changed = true;
         }
     }

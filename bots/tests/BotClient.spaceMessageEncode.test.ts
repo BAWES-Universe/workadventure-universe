@@ -87,6 +87,20 @@ describe('what the bot says on the map', () => {
         expect(last.finalContent).toBe('token: [hidden] ok');
     });
 
+    it('a question card sent for one person has its title and choices cleaned, and an approval card is left as it is', async () => {
+        const { client } = await made();
+        const sendPrivateEvent = vi.fn(() => true);
+        Object.assign(client, { spaceUserIdOf: () => 'user-7', sendPrivateEvent });
+        const question = { v: 1, kind: 'question', id: 'q1', revision: 0, title: 'Use key re_XWcA8Yvo1234?', choices: [{ id: 'c1', label: 'Key re_XWcA8Yvo1234', line: 'login code is 482913' }] };
+        const approval = { v: 1, kind: 'approval', id: 'a1', revision: 0, title: 'Send re_XWcA8Yvo1234' };
+        client.sendAskEvent('space-1', 7, { kind: 'card', id: 'q1', revision: 0, body: JSON.stringify(question) });
+        client.sendAskEvent('space-1', 7, { kind: 'card', id: 'a1', revision: 0, body: JSON.stringify(approval) });
+        const bodies = sendPrivateEvent.mock.calls.map((call: any[]) => call[2].botAsk.body as string);
+        expect(bodies[0]).not.toMatch(/XWcA8Yvo|482913/);
+        expect(JSON.parse(bodies[0]).choices[0].label).toBe('Key [hidden]');
+        expect(bodies[1]).toBe(JSON.stringify(approval));
+    });
+
     it('replies that never end do not pile up', async () => {
         const { client } = await made();
         for (let i = 0; i < 300; i++) client.sendStreamMessage('space-1', `cut-off-${i}`, 'some words ', false);

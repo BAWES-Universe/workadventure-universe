@@ -5,7 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
-import { StreamHider, hideSecrets } from '../server/hideSecretsInChat';
+import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
 import jwt from 'jsonwebtoken';
@@ -2572,6 +2572,16 @@ export class BotClient {
         if (!receiverUserId) return false;
         // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
         if (event.kind === 'reply') event = { ...event, body: hideSecrets(event.body) };
+        // A question card's title and choices are words too; an approval card shows exactly what will be sent, and is left as it is
+        else if (event.kind === 'card') {
+            try {
+                const parsed = JSON.parse(event.body) as unknown;
+                const cleaned = hideSecretsInAsk(parsed);
+                if (cleaned !== parsed) event = { ...event, body: JSON.stringify(cleaned) };
+            } catch {
+                // not JSON: left as it is
+            }
+        }
         return this.sendPrivateEvent(spaceName, receiverUserId, {
             $case: 'botAsk',
             botAsk: { botId: this.config.botId, botName: this.config.name, ...event },
