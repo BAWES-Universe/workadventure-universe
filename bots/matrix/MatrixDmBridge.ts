@@ -23,6 +23,8 @@ import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
+import { REPLY_BLOCKS_FIELD, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
+import type { ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
@@ -55,6 +57,8 @@ export function chatRefusedForGood(error: unknown): boolean {
 
 /** The field of a reply that names the bot's room: the game shows a card under it to go there. */
 export const ROOM_LINK_KEY = 'universe.room_link';
+/** The longest a card's picture may take to be stored in the chat before the card goes without it. */
+const CARD_PICTURE_STORE_MS = 3000;
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
@@ -2623,23 +2627,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // take-back key or the person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            // Reply cards (`show_cards`): the pictures are stored in this chat first, within a short time; a picture that is not ready is a tile. The
+            // field rides on the words event itself: the words never go separately, and nothing is sent or edited later to add a picture
+            const cardsField = reply.text && reply.cards ? await this.cardsField(botUserId, reply.text, reply.cards) : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...cardsField,
                     ...reportField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...reportField });
-            } else if (reply.text && reportsHere.length > 0) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
+            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }
@@ -3837,6 +3845,54 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not read an attachment:', (error as Error)?.message ?? error);
             return { text: caption, attachments: [], failed: true };
+        }
+    }
+
+    /**
+     * The `universe.blocks` field of a reply's cards, with each thumbnail stored in this chat as its own media (an `mxc://` reference that only
+     * the members of the chat can open, as for any chat picture). A picture that is not stored within the time left is left out and its tile
+     * shows. The finished field is read back with the parser the game uses: if it would not draw, the words go alone. Never throws.
+     */
+    private async cardsField(botUserId: string, text: string, cards: ReplyCardsToSend): Promise<Record<string, ReplyBlocks>> {
+        try {
+            const blocks = JSON.parse(JSON.stringify(cards.blocks)) as ReplyBlocks;
+            const stored = await Promise.all(
+                cards.pictures.map(async (picture) => {
+                    try {
+                        const mxc = await Promise.race([
+                            this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg'),
+                            new Promise<null>((resolve) => setTimeout(() => resolve(null), CARD_PICTURE_STORE_MS)),
+                        ]);
+                        return typeof mxc === 'string' && mxc ? { picture, mxc } : null;
+                    } catch {
+                        return null;
+                    }
+                })
+            );
+            for (const entry of stored) {
+                if (!entry) continue;
+                const card = blocks.segments[entry.picture.segment]?.card;
+                const item = card && card.kind === 'shortlist' ? card.items[entry.picture.item] : undefined;
+                if (item) item.picture = { source: 'page', media: entry.mxc };
+            }
+            let read = parseReplyBlocks(text, blocks);
+            // A picture reference that does not read back would drop the card: the cards go without pictures instead
+            if (read.dropped.length > 0 || !read.hasCards) {
+                const bare = JSON.parse(JSON.stringify(cards.blocks)) as ReplyBlocks;
+                read = parseReplyBlocks(text, bare);
+                if (read.dropped.length > 0 || !read.hasCards) {
+                    console.log(`[ReplyCards] card_dropped:${read.dropped[0] ?? 'no_cards'}`);
+                    return {};
+                }
+                console.log(`[ReplyCards] picture_refused:reference`);
+                return { [REPLY_BLOCKS_FIELD]: bare };
+            }
+            const missed = cards.pictures.length - stored.filter(Boolean).length;
+            if (missed > 0) console.log(`[ReplyCards] picture_refused:not_stored=${missed}`);
+            return { [REPLY_BLOCKS_FIELD]: blocks };
+        } catch {
+            console.log('[ReplyCards] card_dropped:build_failed');
+            return {};
         }
     }
 

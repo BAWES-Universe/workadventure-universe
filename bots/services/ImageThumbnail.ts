@@ -1,0 +1,221 @@
+/**
+ * Turns a picture found on a web page into the small, still thumbnail a card shows, or refuses it.
+ *
+ * Nothing the page sent is kept as it came: the type is read from the file's own first bytes (never from its name or what
+ * the server said) and must match what the server said, SVG and anything else that is not a PNG, JPEG, GIF or WebP is refused,
+ * the size is read from the header before anything is decoded (so a small file that unpacks to a huge picture is refused
+ * first), the picture is decoded and drawn again onto a fresh white canvas (an animation becomes its first frame, the
+ * camera's turn is applied by the decoder, and every piece of metadata is gone), and only a small JPEG is written.
+ *
+ * The decoding runs in a child process of its own, never in the bot server: a damaged file can crash a native decoder outright
+ * (a PNG with a good header and garbage after it ends the whole process with a segmentation fault), and a picture from a web
+ * page is the one input here that nobody we know has made. The child has a wall clock and, where the system has `prlimit`, a CPU
+ * limit; whatever it does, the server only ever sees "refused".
+ */
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { MAX_PICTURE_SIDE_PX } from '../../libs/shared-utils/src/ReplyCards/limits';
+
+export type PictureRefusal =
+    | 'unsupported_type'
+    | 'type_mismatch'
+    | 'bad_header'
+    | 'too_many_pixels'
+    | 'too_small'
+    | 'banner_shape'
+    | 'decode_failed';
+
+export class PictureRefused extends Error {
+    constructor(public readonly reason: PictureRefusal) {
+        super(reason);
+        this.name = 'PictureRefused';
+    }
+}
+
+/** The longest side of the thumbnail we write, in pixels (the card draws it in a 64 px box, so this is four times that). */
+export const THUMBNAIL_SIDE_PX = 256;
+if (THUMBNAIL_SIDE_PX > MAX_PICTURE_SIDE_PX) throw new Error('The thumbnail may not pass the card picture limit');
+/** A picture taller or wider than this many pixels, or with more than this many in all, is refused before it is decoded. */
+export const MAX_INPUT_SIDE_PX = 8192;
+export const MAX_INPUT_PIXELS = 12_000_000;
+/** Smaller than this on either side is an icon or a tracking pixel, not a product photo. */
+export const MIN_INPUT_SIDE_PX = 100;
+/** A strip wider than this against its height (or the other way round) is a banner, not a photo. */
+export const MAX_ASPECT_RATIO = 3;
+const JPEG_QUALITY = 80;
+/** The child's wall clock, and its CPU seconds where `prlimit` exists. */
+export const DECODE_TIMEOUT_MS = 5_000;
+const DECODE_CPU_SECONDS = 5;
+const PRLIMIT = '/usr/bin/prlimit';
+
+/**
+ * What the child runs: the picture on its input, a thumbnail on its output (8 bytes first: width and height, 32 bits each). It
+ * is plain JavaScript given with `-e`, so it needs no file of ours at a path that differs between a build and a source run.
+ */
+const CHILD_SOURCE = `
+const { createCanvas, loadImage } = require(process.argv[1]);
+const side = Number(process.argv[2]);
+const quality = Number(process.argv[3]);
+const chunks = [];
+process.stdin.on('data', (chunk) => chunks.push(chunk));
+process.stdin.on('end', async () => {
+  try {
+    const decoded = await loadImage(Buffer.concat(chunks));
+    const scale = Math.min(1, side / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
+    const canvas = createCanvas(width, height);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, height);
+    context.drawImage(decoded, 0, 0, width, height);
+    const jpeg = canvas.toBuffer('image/jpeg', quality);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(width, 0);
+    head.writeUInt32BE(height, 4);
+    process.stdout.write(Buffer.concat([head, jpeg]), () => process.exit(0));
+  } catch (error) {
+    process.exit(2);
+  }
+});
+`;
+
+/** Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is `decode_failed`. */
+function decodeInChild(input: Buffer, timeoutMs: number): Promise<Thumbnail> {
+    return new Promise((resolve, reject) => {
+        const fail = () => reject(new PictureRefused('decode_failed'));
+        const args = ['-e', CHILD_SOURCE, require.resolve('@napi-rs/canvas'), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
+        const limited = existsSync(PRLIMIT);
+        const child = limited
+            ? spawn(PRLIMIT, [`--cpu=${DECODE_CPU_SECONDS}`, '--', process.execPath, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
+            : spawn(process.execPath, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+        const out: Buffer[] = [];
+        let size = 0;
+        let done = false;
+        const end = (action: () => void) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            action();
+        };
+        const timer = setTimeout(() => {
+            child.kill('SIGKILL');
+            end(fail);
+        }, timeoutMs);
+        child.on('error', () => end(fail));
+        child.stdin.on('error', () => undefined);
+        child.stdout.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            // A thumbnail is a few kilobytes; much more is not ours
+            if (size > 2_000_000) {
+                child.kill('SIGKILL');
+                end(fail);
+                return;
+            }
+            out.push(chunk);
+        });
+        child.on('close', (code, signal) =>
+            end(() => {
+                const data = Buffer.concat(out);
+                if (code !== 0 || signal || data.length <= 8) return fail();
+                const width = data.readUInt32BE(0);
+                const height = data.readUInt32BE(4);
+                const jpeg = data.subarray(8);
+                if (sniffType(jpeg) !== 'jpeg' || width < 1 || height < 1 || Math.max(width, height) > THUMBNAIL_SIDE_PX) return fail();
+                resolve({ data: jpeg, mime: 'image/jpeg', width, height });
+            })
+        );
+        child.stdin.end(input);
+    });
+}
+
+export type PictureType = 'png' | 'jpeg' | 'gif' | 'webp';
+
+const DECLARED: Record<string, PictureType> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpeg',
+    'image/jpg': 'jpeg',
+    'image/pjpeg': 'jpeg',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+};
+
+/** The type the file's own bytes say it is, or undefined. */
+export function sniffType(data: Buffer): PictureType | undefined {
+    if (data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+    if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'jpeg';
+    if (data.length >= 6 && /^GIF8[79]a$/.test(data.subarray(0, 6).toString('latin1'))) return 'gif';
+    if (data.length >= 12 && data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
+    return undefined;
+}
+
+/** The picture's width and height as its header says, without decoding it. */
+export function headerSize(data: Buffer, type: PictureType): { width: number; height: number } | undefined {
+    try {
+        if (type === 'png') {
+            if (data.subarray(12, 16).toString('latin1') !== 'IHDR') return undefined;
+            return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
+        }
+        if (type === 'gif') return { width: data.readUInt16LE(6), height: data.readUInt16LE(8) };
+        if (type === 'jpeg') {
+            let offset = 2;
+            while (offset + 9 < data.length) {
+                if (data[offset] !== 0xff) return undefined;
+                const marker = data[offset + 1];
+                if (marker === 0xff) {
+                    offset += 1;
+                    continue;
+                }
+                // Start of frame (baseline, extended, progressive, lossless), but not DHT (c4), JPG (c8) or DAC (cc)
+                if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+                    return { height: data.readUInt16BE(offset + 5), width: data.readUInt16BE(offset + 7) };
+                }
+                if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+                    offset += 2;
+                    continue;
+                }
+                offset += 2 + data.readUInt16BE(offset + 2);
+            }
+            return undefined;
+        }
+        // WebP: lossy ("VP8 "), lossless ("VP8L") or extended ("VP8X")
+        const chunk = data.subarray(12, 16).toString('latin1');
+        if (chunk === 'VP8X') return { width: 1 + data.readUIntLE(24, 3), height: 1 + data.readUIntLE(27, 3) };
+        if (chunk === 'VP8L') {
+            const bits = data.readUInt32LE(21);
+            return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+        }
+        if (chunk === 'VP8 ') return { width: data.readUInt16LE(26) & 0x3fff, height: data.readUInt16LE(28) & 0x3fff };
+        return undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export interface Thumbnail {
+    /** A JPEG, longest side `THUMBNAIL_SIDE_PX` at most. */
+    data: Buffer;
+    mime: 'image/jpeg';
+    width: number;
+    height: number;
+}
+
+/**
+ * The thumbnail of a picture, or a `PictureRefused` saying why not. `declaredType` is the content type the server gave:
+ * it must agree with the file's own bytes.
+ */
+export async function makeThumbnail(input: Buffer, declaredType: string): Promise<Thumbnail> {
+    const type = sniffType(input);
+    if (!type) throw new PictureRefused('unsupported_type');
+    if (DECLARED[declaredType.toLowerCase()] !== type) throw new PictureRefused('type_mismatch');
+    const size = headerSize(input, type);
+    if (!size || size.width < 1 || size.height < 1) throw new PictureRefused('bad_header');
+    if (size.width > MAX_INPUT_SIDE_PX || size.height > MAX_INPUT_SIDE_PX || size.width * size.height > MAX_INPUT_PIXELS) {
+        throw new PictureRefused('too_many_pixels');
+    }
+    if (size.width < MIN_INPUT_SIDE_PX || size.height < MIN_INPUT_SIDE_PX) throw new PictureRefused('too_small');
+    if (size.width / size.height > MAX_ASPECT_RATIO || size.height / size.width > MAX_ASPECT_RATIO) {
+        throw new PictureRefused('banner_shape');
+    }
+    return decodeInChild(input, DECODE_TIMEOUT_MS);
+}

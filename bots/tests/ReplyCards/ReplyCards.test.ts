@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cardsForReply, latencyBucket, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
+import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
+import type { Thumbnail } from '../../services/ImageThumbnail';
+
+afterEach(() => vi.unstubAllEnvs());
+
+const thumb: Thumbnail = { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 };
+const finderAnswering = (answers: PictureResult[]) => ({ findAll: vi.fn(async () => answers) }) as unknown as CardPictureFinder & { findAll: ReturnType<typeof vi.fn> };
+
+const lamps = {
+    kind: 'shortlist',
+    title: '3 desk lamps',
+    compare: true,
+    items: [
+        { title: 'Lumo Fold Lamp', source: 'Lumo Store', price: 'KWD 14.500', link: 'https://lumo-store.example/fold' },
+        { title: 'Mush Mini', source: 'Atelier Home', link: 'https://atelier-home.example/mush' },
+        { title: 'Classic Arm Lamp' },
+    ],
+};
+const pieces = (card: unknown = lamps) => ({ pieces: [{ text: 'Here are three lamps worth a look.' }, { card }, { text: ' Tell me which one you like.' }] });
+
+describe('the switch and the tool', () => {
+    it('is off unless the switch is exactly "true"', () => {
+        expect(replyCardsEnabled({})).toBe(false);
+        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: '1' })).toBe(false);
+        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: 'TRUE' })).toBe(false);
+        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: 'true' })).toBe(true);
+    });
+
+    it('offers only the kinds the game can draw, and has no picture field anywhere', () => {
+        const definition = showCardsDefinition();
+        expect(definition.function.name).toBe(SHOW_CARDS_TOOL);
+        expect(OFFERED_CARD_KINDS).toEqual(['shortlist']);
+        expect(JSON.stringify(definition)).not.toContain('"picture"');
+        expect(JSON.stringify(definition)).toContain('"enum":["shortlist"]');
+    });
+});
+
+describe('readPieces', () => {
+    it('reads words and cards in order', () => {
+        const read = readPieces(pieces());
+        expect(read.ok).toBe(true);
+        expect((read as { pieces: unknown[] }).pieces).toHaveLength(3);
+    });
+
+    it.each([
+        ['nothing', {}],
+        ['an empty list', { pieces: [] }],
+        ['not a list', { pieces: 'words' }],
+        ['too many pieces', { pieces: Array.from({ length: 22 }, () => ({ text: 'a' })) }],
+        ['a piece with both keys', { pieces: [{ text: 'a', card: lamps }] }],
+        ['a piece with no key', { pieces: [{}] }],
+        ['a text that is not text', { pieces: [{ text: 5 }] }],
+        ['a card that is a list', { pieces: [{ card: [] }] }],
+        ['a piece that is a string', { pieces: ['hello'] }],
+    ])('refuses %s with a sentence the model can act on', (_name, args) => {
+        const read = readPieces(args as Record<string, unknown>);
+        expect(read.ok).toBe(false);
+        expect(typeof (read as { error: string }).error).toBe('string');
+    });
+
+    it('refuses a kind that is not offered, however well it is formed', () => {
+        for (const kind of ['compare', 'steps', 'made', 'x']) {
+            expect(readPieces({ pieces: [{ card: { kind, items: [] } }] }).ok).toBe(false);
+        }
+    });
+
+    it('refuses any card where the model gave a picture', () => {
+        const withPicture = { ...lamps, items: [{ title: 'A', picture: { source: 'page', media: 'x' } }] };
+        const read = readPieces({ pieces: [{ card: withPicture }] });
+        expect(read.ok).toBe(false);
+        expect((read as { error: string }).error).toMatch(/picture/i);
+    });
+});
+
+describe('runShowCards', () => {
+    it('builds one reply: the words are the body, the cards ride beside it, and the tool ends the turn with the body as the line', async () => {
+        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'not_product_page' }, { miss: 'no_link' }]);
+        const outcome = await runShowCards(pieces(), finder);
+        expect(outcome.result.success).toBe(true);
+        expect(outcome.result.sharedLine).toBe(outcome.cards?.body);
+        expect(outcome.cards?.body).toContain('Here are three lamps worth a look.');
+        expect(outcome.cards?.body).toContain('Lumo Fold Lamp');
+        // The body is exactly the segments joined, so the game can verify it
+        expect(outcome.cards?.blocks.segments.map((segment) => segment.text).join('')).toBe(outcome.cards?.body);
+        expect(outcome.cards?.pictures).toEqual([{ segment: 1, item: 0, thumbnail: thumb }]);
+        expect(outcome.report).toMatchObject({ cards: 1, items: 3, pictures: 1, misses: { not_product_page: 1, no_link: 1 } });
+    });
+
+    it('asks the finder only for the items, with their titles and links, in order', async () => {
+        const finder = finderAnswering([{ miss: 'budget' }, { miss: 'budget' }, { miss: 'budget' }]);
+        await runShowCards(pieces(), finder);
+        expect(finder.findAll).toHaveBeenCalledWith([
+            { segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' },
+            { segment: 1, item: 1, title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
+            { segment: 1, item: 2, title: 'Classic Arm Lamp', link: undefined },
+        ]);
+    });
+
+    it('does not send cards the shared parser refuses: the model is told, and nothing goes out', async () => {
+        const finder = finderAnswering([]);
+        const outcome = await runShowCards(pieces({ ...lamps, items: [{ title: 'Lamp', link: 'http://insecure.example/x' }] }), finder);
+        expect(outcome.result.success).toBe(false);
+        expect(outcome.result.sharedLine).toBeUndefined();
+        expect(outcome.cards).toBeUndefined();
+        expect(finder.findAll).not.toHaveBeenCalled();
+        expect(Object.keys(outcome.report.misses).length).toBeGreaterThan(0);
+    });
+
+    it('does not fetch anything for a reply it refuses at the pieces', async () => {
+        const finder = finderAnswering([]);
+        const outcome = await runShowCards({ pieces: [] }, finder);
+        expect(outcome.result.success).toBe(false);
+        expect(finder.findAll).not.toHaveBeenCalled();
+    });
+
+    it('never puts a word, an address or a picture in the report line', async () => {
+        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'title_mismatch' }, { miss: 'no_link' }]);
+        const outcome = await runShowCards(pieces(), finder);
+        const line = reportLine(outcome.report);
+        expect(line).toMatch(/^\[ReplyCards\] cards=1 items=3 pictures=1 picture_refused:title_mismatch=1 picture_refused:no_link=1 latency=<\d/);
+        for (const secret of ['Lumo', 'lamp', 'example', 'https', 'KWD']) expect(line.toLowerCase()).not.toContain(secret.toLowerCase());
+    });
+
+    it('names a card that was not built as dropped, not as a refused picture', async () => {
+        const outcome = await runShowCards(pieces({ ...lamps, items: [{ title: 'Lamp', link: 'http://insecure.example/x' }] }), finderAnswering([]));
+        expect(reportLine(outcome.report)).toMatch(/^\[ReplyCards\] cards=0 items=0 pictures=0 card_dropped:\w+=1 latency=/);
+    });
+
+    it('buckets a latency', () => {
+        expect([100, 700, 1500, 3000, 9000].map(latencyBucket)).toEqual(['<0.5s', '<1s', '<2s', '<4s', '>=4s']);
+    });
+});
+
+describe('cardsForReply', () => {
+    const make = async () => (await runShowCards(pieces(), finderAnswering([{ thumbnail: thumb }, { miss: 'no_link' }, { miss: 'no_link' }]))).cards!;
+
+    it('sends nothing for a turn that made no cards', () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        expect(cardsForReply(undefined, 'hello')).toEqual({});
+    });
+
+    it('sends the cards with the very words that were built', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const pending = await make();
+        const sent = cardsForReply(pending, pending.body);
+        expect(sent.cards?.blocks).toEqual(pending.blocks);
+        expect(sent.cards?.pictures).toHaveLength(1);
+    });
+
+    it('keeps the cards when words were added after them, as a last segment', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const pending = await make();
+        const sent = cardsForReply(pending, `${pending.body}\n\nOne job is still running.`);
+        const segments = sent.cards?.blocks.segments ?? [];
+        expect(segments[segments.length - 1]).toEqual({ text: '\n\nOne job is still running.' });
+        expect(segments.length).toBe(pending.blocks.segments.length + 1);
+    });
+
+    it('goes as words alone when the words changed anywhere but the end', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const pending = await make();
+        expect(cardsForReply(pending, `Sorry. ${pending.body}`)).toEqual({ reason: 'text_changed' });
+        expect(cardsForReply(pending, pending.body.slice(0, -3))).toEqual({ reason: 'text_changed' });
+        expect(cardsForReply(pending, 'something else')).toEqual({ reason: 'text_changed' });
+    });
+
+    it('goes as words alone when the switch is off now, even if it was on when the tool ran', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const pending = await make();
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'false');
+        expect(cardsForReply(pending, pending.body)).toEqual({ reason: 'switch_off' });
+    });
+});

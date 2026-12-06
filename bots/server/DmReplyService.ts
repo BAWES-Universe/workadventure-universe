@@ -12,6 +12,7 @@
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { cardsForReply, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -167,6 +168,8 @@ export interface DmReply {
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
     artifacts?: ArtifactCard[];
+    /** Reply cards (`show_cards`): the `universe.blocks` field the words carry, and the pictures to store in the chat first. */
+    cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
@@ -638,6 +641,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            // Cards of a turn that failed are never sent with a later reply
+            delete turnMemory.pendingCards;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -828,6 +833,9 @@ export class DmReplyService extends BaseBehavior {
         const playerMemory = memory.getMemory(botId, playerId);
         const media = playerMemory?.pendingMedia?.splice(0) ?? [];
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
+        // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
+        const pendingCards = playerMemory?.pendingCards;
+        if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         const newJob = playerMemory?.pendingNewJob;
@@ -845,6 +853,9 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         replyText = withJobLines(replyText, lines);
+        // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
+        const cardsOutcome = cardsForReply(pendingCards, replyText);
+        if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
         const claimOffer = this.offerClaim(bricks, botId, person.uuid);
@@ -875,6 +886,7 @@ export class DmReplyService extends BaseBehavior {
             keep,
             mediaSent,
             ...(roomLink ? { roomLink } : {}),
+            ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),

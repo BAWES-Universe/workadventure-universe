@@ -1,0 +1,159 @@
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { describe, expect, it } from 'vitest';
+import { PictureRefused, headerSize, makeThumbnail, sniffType, THUMBNAIL_SIDE_PX } from '../../services/ImageThumbnail';
+
+type Format = 'png' | 'jpeg' | 'webp';
+function picture(width: number, height: number, format: Format = 'png', paint = '#c04020'): Buffer {
+    const canvas = createCanvas(width, height);
+    const context = canvas.getContext('2d');
+    context.fillStyle = paint;
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = '#2040c0';
+    context.fillRect(0, 0, Math.ceil(width / 4), Math.ceil(height / 4));
+    return canvas.toBuffer(`image/${format}` as 'image/png');
+}
+
+/** A JPEG with an EXIF block that says "turn it 90 degrees" (orientation 6), put right after the start marker. */
+function withOrientation(jpeg: Buffer, orientation: number): Buffer {
+    const tiff = Buffer.concat([
+        Buffer.from('MM\0*\0\0\0\b', 'latin1'),
+        Buffer.from([0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]),
+    ]);
+    const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+    const length = Buffer.alloc(2);
+    length.writeUInt16BE(body.length + 2);
+    return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1]), length, body, jpeg.subarray(2)]);
+}
+
+function gif(width: number, height: number): Buffer {
+    // The smallest valid GIF89a with one pixel of data; the header says the size we want
+    const base = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+    base.writeUInt16LE(width, 6);
+    base.writeUInt16LE(height, 8);
+    return base;
+}
+
+const reasonOf = async (promise: Promise<unknown>) => {
+    try {
+        await promise;
+    } catch (error) {
+        return error instanceof PictureRefused ? error.reason : `other:${String(error)}`;
+    }
+    return 'none';
+};
+
+describe('sniffType / headerSize', () => {
+    it('reads the type from the first bytes and the size from the header', () => {
+        expect(sniffType(picture(300, 200, 'png'))).toBe('png');
+        expect(sniffType(picture(300, 200, 'jpeg'))).toBe('jpeg');
+        expect(sniffType(picture(300, 200, 'webp'))).toBe('webp');
+        expect(sniffType(gif(10, 10))).toBe('gif');
+        expect(headerSize(picture(300, 200, 'png'), 'png')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(picture(300, 200, 'jpeg'), 'jpeg')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(picture(300, 200, 'webp'), 'webp')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(gif(321, 123), 'gif')).toEqual({ width: 321, height: 123 });
+    });
+
+    it('does not take a name or text for a picture', () => {
+        expect(sniffType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBeUndefined();
+        expect(sniffType(Buffer.from('GIF89'))).toBeUndefined();
+        expect(sniffType(Buffer.alloc(0))).toBeUndefined();
+    });
+
+    it('does not throw on a cut header', () => {
+        expect(headerSize(Buffer.from([0xff, 0xd8, 0xff]), 'jpeg')).toBeUndefined();
+        expect(headerSize(picture(300, 200, 'png').subarray(0, 14), 'png')).toBeUndefined();
+    });
+});
+
+describe('makeThumbnail', () => {
+    it('makes a small JPEG with the longest side at most the thumbnail side', async () => {
+        const thumb = await makeThumbnail(picture(1200, 900), 'image/png');
+        expect(thumb.mime).toBe('image/jpeg');
+        expect(sniffType(thumb.data)).toBe('jpeg');
+        expect(Math.max(thumb.width, thumb.height)).toBe(THUMBNAIL_SIDE_PX);
+        expect(thumb.width).toBe(256);
+        expect(thumb.height).toBe(192);
+        const read = await loadImage(thumb.data);
+        expect([read.width, read.height]).toEqual([256, 192]);
+    });
+
+    it('does not make a small picture bigger', async () => {
+        const thumb = await makeThumbnail(picture(200, 150, 'jpeg'), 'image/jpeg');
+        expect([thumb.width, thumb.height]).toEqual([200, 150]);
+    });
+
+    it.each<[Format, string]>([
+        ['png', 'image/png'],
+        ['jpeg', 'image/jpeg'],
+        ['webp', 'image/webp'],
+    ])('takes a %s', async (format, declared) => {
+        const thumb = await makeThumbnail(picture(400, 400, format), declared);
+        expect(thumb.width).toBe(256);
+    });
+
+    it('turns a photo the camera held sideways, so the sides it is sized by are the right ones', async () => {
+        // 400 wide, 200 high on disk, orientation 6 = shown 200 wide, 400 high
+        const sideways = withOrientation(picture(400, 200, 'jpeg'), 6);
+        const thumb = await makeThumbnail(sideways, 'image/jpeg');
+        expect(thumb.height).toBe(256);
+        expect(thumb.width).toBe(128);
+    });
+
+    it('keeps no metadata: no EXIF block and no text in what is written', async () => {
+        const thumb = await makeThumbnail(withOrientation(picture(400, 400, 'jpeg'), 1), 'image/jpeg');
+        expect(thumb.data.includes(Buffer.from('Exif'))).toBe(false);
+        expect(thumb.data.includes(Buffer.from('Photoshop'))).toBe(false);
+    });
+
+    it('lays a transparent picture on white', async () => {
+        const canvas = createCanvas(300, 300);
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, 300, 300);
+        const thumb = await makeThumbnail(canvas.toBuffer('image/png'), 'image/png');
+        const read = await loadImage(thumb.data);
+        const probe = createCanvas(read.width, read.height);
+        const probeContext = probe.getContext('2d');
+        probeContext.drawImage(read, 0, 0);
+        const [r, g, b] = probeContext.getImageData(10, 10, 1, 1).data;
+        expect(r).toBeGreaterThan(240);
+        expect(g).toBeGreaterThan(240);
+        expect(b).toBeGreaterThan(240);
+    });
+
+    it('refuses an SVG, text and an unknown file', async () => {
+        expect(await reasonOf(makeThumbnail(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"></svg>'), 'image/svg+xml'))).toBe(
+            'unsupported_type'
+        );
+        expect(await reasonOf(makeThumbnail(Buffer.from('hello'), 'image/png'))).toBe('unsupported_type');
+    });
+
+    it('refuses a file whose bytes are not what the server said', async () => {
+        expect(await reasonOf(makeThumbnail(picture(300, 300, 'png'), 'image/jpeg'))).toBe('type_mismatch');
+        expect(await reasonOf(makeThumbnail(picture(300, 300, 'png'), 'text/html'))).toBe('type_mismatch');
+    });
+
+    it('refuses an icon-sized picture and a banner strip', async () => {
+        expect(await reasonOf(makeThumbnail(picture(64, 64), 'image/png'))).toBe('too_small');
+        expect(await reasonOf(makeThumbnail(picture(1200, 150), 'image/png'))).toBe('banner_shape');
+        expect(await reasonOf(makeThumbnail(picture(150, 1200), 'image/png'))).toBe('banner_shape');
+    });
+
+    it('reads the size from the header and refuses a huge picture before decoding anything', async () => {
+        // A real 300x300 PNG whose header claims 30000 x 30000: it is refused on the header alone
+        const lying = picture(300, 300);
+        lying.writeUInt32BE(30000, 16);
+        lying.writeUInt32BE(30000, 20);
+        expect(await reasonOf(makeThumbnail(lying, 'image/png'))).toBe('too_many_pixels');
+        expect(await reasonOf(makeThumbnail(gif(60000, 60000), 'image/gif'))).toBe('too_many_pixels');
+        const wide = picture(300, 300);
+        wide.writeUInt32BE(5000, 16);
+        wide.writeUInt32BE(5000, 20);
+        expect(await reasonOf(makeThumbnail(wide, 'image/png'))).toBe('too_many_pixels');
+    });
+
+    it('refuses a file that has a good header and cannot be decoded', async () => {
+        const broken = Buffer.concat([picture(300, 300).subarray(0, 40), Buffer.alloc(40, 7)]);
+        expect(await reasonOf(makeThumbnail(broken, 'image/png'))).toBe('decode_failed');
+    });
+});

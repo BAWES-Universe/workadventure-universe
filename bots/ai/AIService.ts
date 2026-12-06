@@ -41,6 +41,8 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
+import { SHOW_CARDS_TOOL, isShowCardsTool, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { CardPictureFinder } from '../services/CardPictures';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -4100,6 +4102,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
+        // Tool: answer with words and a card (reply cards). A Brick's direct messages only, and only while BOT_REPLY_CARDS_ENABLED=true.
+        if (channel === 'dm' && !botClient && replyCardsEnabled()) tools.push(showCardsDefinition());
+
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
         if ((botClient || channel === 'dm') && botId && asking?.signedIn && this.approvals?.asksQuestions) {
@@ -5494,7 +5499,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (isShowCardsTool(toolCall.name) && (!replyCardsEnabled() || channel !== 'dm' || !!botClient || forOthers)) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -5901,6 +5906,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
+                    case SHOW_CARDS_TOOL:
+                        result = await this.showCards(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            botId,
+                            playerId,
+                            validToolCalls.length === 1
+                        );
+                        break;
+
                     case ASK_PERSON_TOOL:
                         result = await this.askPerson(
                             botId,
@@ -6138,6 +6152,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private toolNotRun(verdict: Extract<GateDecision, { kind: 'refuse' }>): { error: string } {
         return { error: `${verdict.line} This was not done, and it cannot be done another way. Tell the person.` };
     }
+
+    /**
+     * The model answers with words and cards (reply cards). The reply is the body the cards were built with, said as it is: the result
+     * carries it as the line everyone reads, so the turn ends there with no second model call. The cards wait in the turn's memory until
+     * the reply is sent. Never throws; a reply that cannot be cards is told to the model, which answers in words.
+     */
+    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean): Promise<Record<string, unknown>> {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return { success: false, error: 'Cards cannot be shown here. Answer in words.' };
+        // What the model needs from another call of this round (an App's answer, a file) is lost when the turn ends with the cards
+        if (!alone) return { success: false, error: 'Call show_cards alone, as your last step. Answer in words, or call it again by itself.' };
+        if (memory.pendingCards) return { success: false, error: 'Cards were already shown in this reply. Write nothing more.' };
+        const outcome = await runShowCards(args, this.cardPictures);
+        console.log(reportLine(outcome.report));
+        if (outcome.cards) memory.pendingCards = outcome.cards;
+        return outcome.result;
+    }
+
+    private readonly cardPictures = new CardPictureFinder();
 
     /**
      * The model asks which way to go (#1661): a card with the choices, in a direct message or, in a bubble, to the person
