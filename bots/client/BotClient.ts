@@ -2219,6 +2219,8 @@ export class BotClient {
 
     /** The streamed replies being written, each read as one text so a key that arrives in two pieces is not shown in the first. */
     private streamHiders?: Map<string, StreamHider>;
+    /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
+    private letGoStreams?: Set<string>;
 
 
     /**
@@ -2248,14 +2250,32 @@ export class BotClient {
         if (steps === undefined) {
             const key = `${spaceName}:${responseId}`;
             const hiders = (this.streamHiders ??= new Map<string, StreamHider>());
+            const letGo = (this.letGoStreams ??= new Set<string>());
             let hider = hiders.get(key);
-            if (reset) hider?.reset();
-            if (token) {
+            if (reset) {
+                hider?.reset();
+                // A reply that starts over has no earlier text to protect: it may be read afresh
+                letGo.delete(key);
+            }
+            if (letGo.has(key)) {
+                // This reply's filter was let go of to make room: with the text it held gone, nothing more of it is said (a new piece read afresh could show what the old filter held back).
+                // Its final text, if it comes with one, is cleaned whole below
+                if (!isFinal && !isError) return;
+                letGo.delete(key);
+                token = '';
+            } else if (token) {
                 if (!hider) {
-                    // A reply that was cut off or replaced never sends its last piece: the oldest are let go of so they cannot pile up for the life of the process
-                    while (hiders.size >= MAX_STREAM_HIDERS) hiders.delete(hiders.keys().next().value as string);
+                    // A reply that was cut off or replaced never sends its last piece: the one used longest ago is let go of so they cannot pile up for the life of the process
+                    while (hiders.size >= MAX_STREAM_HIDERS) {
+                        const oldest = hiders.keys().next().value as string;
+                        hiders.delete(oldest);
+                        letGo.add(oldest);
+                        while (letGo.size > MAX_STREAM_HIDERS * 16) letGo.delete(letGo.values().next().value as string);
+                    }
                     hider = new StreamHider();
                 }
+                // Moved to the end each piece, so the one let go of is the one that has been quiet longest, not a reply still being written
+                hiders.delete(key);
                 hiders.set(key, hider);
                 token = hider.push(token);
                 if (!token && !isFinal && !isError && !reset) return;

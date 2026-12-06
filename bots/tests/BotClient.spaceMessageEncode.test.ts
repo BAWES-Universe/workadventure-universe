@@ -64,6 +64,29 @@ describe('what the bot says on the map', () => {
         expect(bodies).toEqual(['Your key [hidden] is off', '{"card":"re_XWcA8Yvo1234"}']);
     });
 
+    it('a reply still being written keeps its filter when others pile up; one let go of says no more until it ends', async () => {
+        const { client, said } = await made();
+        // The first reply is long-running and keeps writing between the others, so it is never the one used longest ago
+        client.sendStreamMessage('space-1', 'live', 'token: ', false);
+        for (let i = 0; i < 200; i++) {
+            client.sendStreamMessage('space-1', `cut-off-${i}`, 'some words ', false);
+            if (i % 10 === 0) client.sendStreamMessage('space-1', 'live', 'plain ', false);
+        }
+        expect((client as any).streamHiders.has('space-1:live')).toBe(true);
+        client.sendStreamMessage('space-1', 'live', 'abcdef123456 ', false);
+        expect(JSON.stringify(said())).not.toContain('abcdef123456');
+        // A reply whose filter was let go of (the first cut-off one) says nothing more, instead of being read afresh with nothing before it
+        const before = said().length;
+        client.sendStreamMessage('space-1', 'cut-off-0', 'token: ', false);
+        client.sendStreamMessage('space-1', 'cut-off-0', 'abcdef123456 ', false);
+        expect(said().length).toBe(before);
+        // At its end it is closed, and its final text is cleaned whole
+        client.sendStreamMessage('space-1', 'cut-off-0', '', true, 'token: abcdef123456 ok');
+        const last = said().at(-1)!;
+        expect(last.isFinal).toBe(true);
+        expect(last.finalContent).toBe('token: [hidden] ok');
+    });
+
     it('replies that never end do not pile up', async () => {
         const { client } = await made();
         for (let i = 0; i < 300; i++) client.sendStreamMessage('space-1', `cut-off-${i}`, 'some words ', false);

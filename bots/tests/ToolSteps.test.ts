@@ -45,8 +45,10 @@ describe('a step never shows part of a key, token or login code (mock "tell once
         const steps = new ReplySteps();
         // Even a detail that reached the line by a route that skipped the reader is cleaned when the field is made
         steps.start([{ id: 'b', doing: 'Using a tool', done: 'Used a tool', detail: 'token: Zx81aQ92mLp0Rt5v', group: 'tool:x', kind: 'write' } as never]);
-        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92/);
-        expect(JSON.stringify(steps.field())).toContain('[hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92|mLp0Rt5v/);
+        // Nothing of the token stays next to the mark: the detail is the word and the mark, exactly
+        expect(JSON.stringify(steps.field())).toContain('token: [hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/\[hidden\][A-Za-z0-9]/);
     });
 });
 

@@ -167,11 +167,12 @@ describe('StreamHider', () => {
         const hider = new StreamHider();
         // Plain words go out at once
         expect(hider.push('Hello there ')).toBe('Hello there ');
-        expect(hider.push('my friend')).toBe('my friend');
+        // A last short lowercase word waits for what follows it: `pl` may be the first part of `pl_7Hq2Xk9`
+        expect(hider.push('my friend')).toBe('my ');
         // After a credential word, what follows waits while a secret could still be coming
         const shown = ['. The key re_XW', 'cA8Yvo1234 is ', 'off now, and that is all of it, so we carry on with plain words for a good while longer than the reach of a key, ok.'].map((piece) => hider.push(piece));
         expect(shown.join('')).not.toMatch(/re_XW|cA8Yvo/);
-        expect(`Hello there my friend${shown.join('')}${hider.finish()}`).toBe(`Hello there my friend. The key ${HIDDEN} is off now, and that is all of it, so we carry on with plain words for a good while longer than the reach of a key, ok.`);
+        expect(`Hello there my ${shown.join('')}${hider.finish()}`).toBe(`Hello there my friend. The key ${HIDDEN} is off now, and that is all of it, so we carry on with plain words for a good while longer than the reach of a key, ok.`);
         expect(hider.all()).toContain(`The key ${HIDDEN} is off now`);
     });
 
@@ -344,5 +345,71 @@ describe('hideSecrets: a key at the end of a sentence', () => {
         ['It was ghp_1234567890abcdefghijABCDEFGHIJ1234... gone', `It was ${HIDDEN}... gone`],
     ])('keeps the punctuation: %s', (text, expected) => {
         expect(hideSecrets(text)).toBe(expected);
+    });
+});
+
+describe('hideSecrets and StreamHider: fourth read', () => {
+    const run = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it('a long accepted value is hidden to its end, not to its first 256 characters', () => {
+        const out = hideSecrets(`token: ${'a1'.repeat(160)} done`);
+        expect(out).toBe(`token: ${HIDDEN} done`);
+    });
+
+    it('a password is read whole before any part of it is hidden', () => {
+        expect(hideSecrets('password: Ab12Cd34?Tail')).toBe(`password: ${HIDDEN}`);
+        expect(hideSecrets('password is required!')).toBe('password is required!');
+    });
+
+    it('a private key block longer than a piece is hidden to its end, whichever piece holds the body', () => {
+        const body = Array.from({ length: 1200 }, (_, i) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC${i}zzzzzzzz`).join('\n');
+        const out = hideSecrets(`-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\nafter`);
+        expect(out).not.toMatch(/MIIEvQ|zzzzzzzz|BEGIN/);
+        expect(out.endsWith('after')).toBe(true);
+    });
+
+    it('a long text with no blank is never cut inside a key', () => {
+        const text = `${'。'.repeat(31_996)}re_XWcA8Yvo1234`;
+        expect(hideSecrets(text)).toBe(`${'。'.repeat(31_996)}${HIDDEN}`);
+        for (const before of [31_990, 31_995, 31_997, 31_999]) {
+            const cut = hideSecrets(`${'。'.repeat(before)}re_XWcA8Yvo1234 and more`);
+            expect(cut).not.toMatch(/XWcA8Yvo/);
+        }
+    });
+
+    it('a blank-separated key at the boundary of two pieces is still hidden', () => {
+        const text = `${'word '.repeat(6399)}re_XWcA8Yvo1234 end`;
+        expect(hideSecrets(text)).not.toMatch(/XWcA8Yvo/);
+    });
+
+    it.each([1, 3, 5])('a made-up key prefix is held until its key is known (pieces of %i)', (size) => {
+        const text = 'The new one is pl_7Hq2Xk9m1 ok';
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        expect(shown).not.toMatch(/pl|7Hq/);
+        expect(shown + hider.finish()).toBe(`The new one is ${HIDDEN} ok`);
+    });
+
+    it('a streamed key block whose closing line arrives with text after it is hidden whole', () => {
+        const hider = new StreamHider();
+        let shown = hider.push('plain '.repeat(600));
+        const lines = Array.from({ length: 12 }, (_, i) => `MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC${i}zzzzzzzzzz`).join('\n');
+        shown += hider.push(`-----BEGIN PRIVATE KEY-----\n${lines}\nQwerty0123456789\n`);
+        shown += hider.push(`-----END PRIVATE KEY-----\nafter ${'and plain words follow '.repeat(8)}`);
+        shown += hider.finish();
+        expect(shown).not.toMatch(/Qwerty|0123456789|BEGIN|zzzzzzzz|END PRIVATE/);
+        expect(shown).toContain('and plain words follow');
+    });
+
+    it.each([1, 7, 50])('a link login that is longer than 120 characters is not shown before its @ (pieces of %i)', (size) => {
+        const shown = run(`Open https://alice:${'a'.repeat(150)}@host.example/path now`, size);
+        expect(shown).not.toMatch(/alice|aaaaaaaa/);
+        expect(shown).toContain(HIDDEN);
     });
 });

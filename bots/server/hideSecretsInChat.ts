@@ -94,7 +94,7 @@ const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
  */
 const AFTER_CREDENTIAL_WORD = new RegExp(
     `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${DECOR}${FOR_WHOM}${DECOR}${LINK}${DECOR}${OPEN})(` +
-        `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,256}|${CRED_RUN}{4,64}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
+        `(?=${CRED_RUN}${AHEAD}\\d)(?=${CRED_RUN}${AHEAD}[A-Za-z])(?:${CRED_RUN}{8,256}(?:${CRED_RUN}*[A-Za-z0-9_~+/=\\-])?|${CRED_RUN}{4,64}(?=${ELLIPSIS}))(?:${ELLIPSIS})?` +
         `|${CRED_RUN}{6,64}(?=${ELLIPSIS})${ELLIPSIS})`,
     'giu'
 );
@@ -182,6 +182,10 @@ const INVISIBLE = /(?<=[A-Za-z0-9_\-.:=…])[\u200B-\u200D\u2060\uFEFF]+|[\u200B
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
+/** A character a key, a token or a link with a login in it is made of (for not cutting a long text inside one), and how far back a run of them is followed. */
+const KEY_CHAR = /[A-Za-z0-9_\-.…@:/?=&%+~]/;
+const KEY_REACH = 600;
+
 let hiddenSoFar = 0;
 
 /** How many parts `hideSecrets` hid, in total since the bot server started: a count for the logs, never what was hidden. */
@@ -235,8 +239,9 @@ function hidePiece(text: string): string {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
-    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
+    // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1]);
+    out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_BARE, (g) => g[1]);
     out = replaceAll(out, PIN_AFTER_WORD, (g) => g[1]);
@@ -254,18 +259,27 @@ export function hideSecrets(text: string): string {
     if (typeof text !== 'string' || text.length < 4) return text;
     // A key split by invisible characters is read without them; the text is only changed when something was found
     const plain = text.replace(INVISIBLE, '');
+    // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
+    const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
-    for (let from = 0; from < plain.length; ) {
-        let to = Math.min(plain.length, from + PIECE);
+    for (let from = 0; from < whole.length; ) {
+        let to = Math.min(whole.length, from + PIECE);
         // Cut at the last blank of the piece, so a key (which holds none) is never cut in two; one long run with no blank is cut where it is
-        if (to < plain.length) {
-            const blank = Math.max(plain.lastIndexOf(' ', to), plain.lastIndexOf('\n', to));
+        if (to < whole.length) {
+            const blank = Math.max(whole.lastIndexOf(' ', to), whole.lastIndexOf('\n', to));
             if (blank > from) to = blank;
+            else {
+                // No blank in the whole piece (a long text in a script that has none): never cut inside a run of a key's characters, move the cut back to where it begins
+                const floor = Math.max(from + 1, to - KEY_REACH);
+                let back = to;
+                while (back > floor && KEY_CHAR.test(whole[back - 1]) && KEY_CHAR.test(whole[back])) back--;
+                if (back > floor) to = back;
+            }
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
-            const unsafe = unsafeFrom(plain.slice(from, to));
+            const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
         }
-        hidden += hidePiece(plain.slice(from, to));
+        hidden += hidePiece(whole.slice(from, to));
         from = to;
     }
     return hidden === plain ? text : hidden;
@@ -286,6 +300,9 @@ function couldBeginSecret(word: string): boolean {
     const bare = tail.slice(0, end);
     if (!bare) return false;
     if (/[\d_\-@=٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
+    // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`): it waits for the next piece
+    // (one that ends in a sentence mark is finished: `pl.` is not the start of `pl_7Hq2Xk9`)
+    if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{2,6}$/.test(tail)) return true;
     // A word that begins like a provider's key (`AKIA…`, `AIza…`, `SG.…`) waits for its end: its first characters are already a leak
     return KEY_STARTS.some((start) => start.startsWith(bare) || bare.startsWith(start));
 }
@@ -296,6 +313,8 @@ const TRIGGER =
     /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|credentials?|bearer|basic|authorization|otp|code|pin|c[oó]digo)(?![\p{L}\p{N}])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
+/** A link's login may run 200 characters before its `@` (URL_LOGIN): its text is held that long. */
+const LINK_REACH = 210;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
@@ -314,11 +333,11 @@ function holdFrom(text: string): number {
     const blank = Math.max(text.lastIndexOf(' '), text.lastIndexOf('\n'), text.lastIndexOf('\t')) + 1;
     let from = couldBeginSecret(text.slice(blank)) ? blank : text.length;
     // What follows a trigger or a run of digits may still turn out to be a secret: it waits until enough has come after it
-    const window = text.slice(-(TRIGGER_REACH + 40));
+    const window = text.slice(-(LINK_REACH + 40));
     const base = text.length - window.length;
     for (const found of window.matchAll(TRIGGER)) {
         const at = base + (found.index ?? 0);
-        if (text.length - at <= TRIGGER_REACH) from = Math.min(from, at);
+        if (text.length - at <= (found[0] === '://' ? LINK_REACH : TRIGGER_REACH)) from = Math.min(from, at);
     }
     for (const found of window.matchAll(DIGIT_RUN)) {
         const at = base + (found.index ?? 0);
@@ -384,9 +403,12 @@ export class StreamHider {
             const blank = Math.max(text.lastIndexOf(' ', start), text.lastIndexOf('\n', start)) + 1;
             // (a run with no blank for a long way is read from where the window begins, not from its start: the work must not grow with the run)
             if (start > 0 && blank > 0 && blank <= start && start - blank <= CONTEXT_BACK) start = blank;
-            // A key block that began before the window and is not closed yet is read from its first line, whatever its length
+            // A key block that began before the window and is not closed yet, or that closes in text not shown yet, is read from its first line, whatever its length
             const begin = text.lastIndexOf('-----BEGIN', this.shownRaw);
-            if (begin >= 0 && begin < start && text.indexOf('-----END', begin) === -1) start = begin;
+            if (begin >= 0 && begin < start) {
+                const end = text.indexOf('-----END', begin);
+                if (end === -1 || end >= this.shownRaw) start = begin;
+            }
             const shownBefore = hideSecrets(text.slice(start, this.shownRaw));
             const hidden = hideSecrets(text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
