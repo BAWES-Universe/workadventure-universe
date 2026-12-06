@@ -740,6 +740,29 @@ describe('the screen gateway', () => {
             await until(() => keysOnMachine() === 5);
         });
 
+        it('a check of the watch ticket that was out when the keyboard started changing hands is not taken for the new state, even if Orbit saw the switch first', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let answerCheck: () => void = () => undefined;
+            orbit.check.mockImplementationOnce(() => new Promise((resolve) => (answerCheck = () => resolve({ ok: true, mode: 'input' }))));
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            let yes: () => void = () => undefined;
+            orbit.switch.mockImplementation(() => new Promise((resolve) => (yes = () => resolve({ ok: true }))));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            await until(() => orbit.check.mock.calls.length === 1);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            // Orbit answered the older check after the switch: with the new mode
+            answerCheck();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+            yes();
+            typed(socket, 1);
+            await until(() => keysOnMachine() === 1);
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+        });
+
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {
             useGateway();
             orbit.open.mockResolvedValue(opened('watch'));

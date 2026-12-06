@@ -359,6 +359,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         let yesDeadline: ReturnType<typeof setTimeout> | null = null;
         let checking: Promise<void> | null = null;
         let changing = false;
+        // Counts every change of hands (a take over started, a hand back): a check that was asked before one is not about what the socket is now
+        let shifts = 0;
         // The last thing the viewer asked while a switch was out (the latest ask wins): done once the switch settles
         let pending: { t: 'watch' } | { t: 'input'; ticket: string } | null = null;
         const end = (code: number, why: string) => {
@@ -449,6 +451,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         const demote = (): Promise<void> => {
             if (mode !== 'input' || over) return demoting ?? Promise.resolve();
             mode = 'watch';
+            shifts += 1;
             filter.setMode('watch');
             // What waited for the machine to open is not sent now (and then the proof below can only hold for what was sent)
             dropQueuedInput();
@@ -495,6 +498,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         const takeKeyboard = async (given: string) => {
             if (over || mode === 'input' || changing || !watchTicket) return;
             changing = true;
+            shifts += 1;
             // The page has the keyboard on from now: what the person types is kept from this moment, also while a hand back is still proving what it sent
             // Until Orbit answers it is kept, not sent; it goes on with the yes and is dropped with a no
             filter.setMode('hold');
@@ -611,13 +615,14 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             const sentMode = mode;
             const held = sentMode === 'input' ? inputTicket : watchTicket;
             const id = sentMode === 'input' ? grantId : null;
+            const shiftsThen = shifts;
             if (!held) return;
             const asked = Date.now();
             checking = options.orbit
                 .check(held, id ?? undefined)
                 .then((answer) => {
                     // What this was asked about is over (it was handed back, or the keyboard was taken, while Orbit was asked): its answer is not for what the socket is now
-                    if (over || mode !== sentMode || grantId !== id) return;
+                    if (over || mode !== sentMode || grantId !== id || shifts !== shiftsThen) return;
                     if (sentMode === 'input') {
                         if (answer.ok && answer.mode === 'input') return grantedAt(asked);
                         // The keyboard is no longer the person's (`not_taken_over`): a watch socket goes back to watching, at once; any other no closes it
@@ -628,7 +633,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 })
                 .catch(() => {
                     // A late failure of a check that was asked about an earlier stretch is not for the one now
-                    if (!over && mode === sentMode && grantId === id) end(1011, 'The screen could not be checked');
+                    if (!over && mode === sentMode && grantId === id && shifts === shiftsThen) end(1011, 'The screen could not be checked');
                 })
                 .finally(() => {
                     checking = null;
