@@ -640,6 +640,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             const held = sentMode === 'input' ? inputTicket : watchTicket;
             const id = sentMode === 'input' ? grantId : null;
             const shiftsThen = shifts;
+            const busyThen = changing || !!demoting;
             if (!held) return;
             const asked = Date.now();
             checking = options.orbit
@@ -653,7 +654,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                         if ('reason' in answer && answer.reason === 'not_taken_over' && watchTicket) return void demote();
                         return end(1008, 'The screen is closed');
                     }
-                    if (!answer.ok || answer.mode !== 'watch') end(1008, 'The screen is closed');
+                    // While the keyboard changes hands (asked then, or answered then) a mode other than watch can be Orbit having seen the change first: only a no closes it
+                    if (!answer.ok || (answer.mode !== 'watch' && !(busyThen || changing || demoting))) end(1008, 'The screen is closed');
                 })
                 .catch(() => {
                     // A late failure of a check that was asked about an earlier stretch is not for the one now
