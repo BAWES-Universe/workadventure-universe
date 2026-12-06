@@ -644,3 +644,19 @@ describe('hideSecrets: a file path after a credential word (Sentry, 6 Dec)', () 
         }
     });
 });
+
+describe('hideSecrets: a lowercase key with underscores (Sentry, 6 Dec)', () => {
+    it.each([
+        ['token: xtk_0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b', `token: ${HIDDEN}`],
+        ['token: abcdef_0123456789', `token: ${HIDDEN}`],
+        ['secret: deadbeef_01234567', `secret: ${HIDDEN}`],
+        ['key: sk_demo_Qw7Lm2Zx9Rt4Vb8Nc3Kd', `key: ${HIDDEN}`],
+        ['The key is pat_a1b2c3d4e5f6g7h8i9j0', `The key is ${HIDDEN}`],
+    ])('a key shaped so is hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['the key is user_id_2fa', 'key: max_retries_3', 'token: access_token_v2', 'key: my_key_2024', 'key: is_enabled_1', 'the key is api_v2_key'])('a name with a short number is not hidden: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+});

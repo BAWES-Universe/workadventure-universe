@@ -119,7 +119,8 @@ function isCredentialRun(run: string): boolean {
     if (isFilePath(bare)) return false; // a file path: `config/settings2.json`
     if (/^[A-Za-z]{2,6}-\d[\d-]{1,20}$/.test(bare)) return false; // an invoice or ticket id
     if (/^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]{1,16})?$/.test(bare)) return false; // a version
-    if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(bare)) return false; // a snake_case name
+    // a snake_case name (`user_id_2fa`, `max_retries_3`): short, and no piece of it a long run with a digit (`sbp_0a1b2c3d…`, `abcdef_0123456789` are keys)
+    if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(bare) && bare.length < 24 && !bare.split('_').some((piece) => piece.length >= 8 && /\d/.test(piece))) return false;
     if (/^\d{1,3}-[A-Za-z]+$/.test(bare)) return false; // "8-character"
     // A slug or a model name (`gpt-4o-mini-2024`, `2026Q4-report-final`): three or more dashed parts, one of them a plain lowercase word
     if (/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/.test(bare) && bare.split('-').some((part) => /^[a-z]{3,}$/.test(part))) return false;
