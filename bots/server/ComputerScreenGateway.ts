@@ -144,6 +144,8 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
     let held: Buffer[] = [];
     // The buttons of the last pointer event that was kept while holding (a later one that changes them must be kept, whatever the limit)
     let heldButtons = 0;
+    // The buttons of the last pointer event that went on to the machine (what a held one is compared with when nothing is kept before it)
+    let sentButtons = 0;
     // Where what was kept for the ask that is out ends (-1: nothing was asked after it)
     let cutAt = -1;
     let buffer = Buffer.alloc(0);
@@ -152,12 +154,14 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
 
     return {
         setMode(next) {
+            if (next === 'hold' && mode !== 'hold') heldButtons = sentButtons;
             mode = next;
         },
+        // What is dropped here never reached the machine: the buttons go back to what it was last sent
         takeHeld() {
             const out = held;
             held = [];
-            heldButtons = 0;
+            heldButtons = sentButtons;
             cutAt = -1;
             return out;
         },
@@ -167,15 +171,18 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
         dropAfterCut() {
             if (cutAt < 0) return;
             held = held.slice(0, cutAt);
-            // The buttons are those of the last pointer event that is still kept (what was dropped must not leave its state behind)
-            heldButtons = 0;
+            // The buttons are those of the last pointer event that is still kept, or else the last one sent (what was dropped must not leave its state behind)
+            heldButtons = sentButtons;
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         takeHeldBeforeCut() {
-            if (cutAt < 0) return this.takeHeld();
-            const out = held.slice(0, cutAt);
-            held = held.slice(cutAt);
+            const out = cutAt < 0 ? held : held.slice(0, cutAt);
+            held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
+            // These are sent on: the machine's buttons are theirs now, and what is still kept is compared from there
+            for (const part of out) if (part[0] === 5) sentButtons = part[1];
+            heldButtons = sentButtons;
+            for (const part of held) if (part[0] === 5) heldButtons = part[1];
             return out;
         },
         push(chunk) {
@@ -241,7 +248,10 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
                     if (type === 2) message = withoutFramingEncodings(message);
                     // Watch: nothing the viewer types, moves, pastes or resizes is sent on (keys 4 and 255, pointer 5, clipboard 6, size 251)
                     // A kept message is a copy of its own size: a view would hold the whole chunk it came out of in memory until it was sent
-                    if (mode === 'input' || (type !== 4 && type !== 5 && type !== 6 && type !== 251 && type !== 255)) forward.push(Buffer.from(message));
+                    if (mode === 'input' || (type !== 4 && type !== 5 && type !== 6 && type !== 251 && type !== 255)) {
+                        if (type === 5) sentButtons = message[1];
+                        forward.push(Buffer.from(message));
+                    }
                     // Hold: keys and pointer events wait for Orbit's answer (clipboard and size changes are never kept)
                     else if (mode === 'hold' && (type === 4 || type === 5 || type === 255)) {
                         // A key down (4: byte 1; QEMU form 255: the flag in bytes 2 and 3) or a pointer move with the same buttons is what may be dropped past the limit

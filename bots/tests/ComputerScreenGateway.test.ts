@@ -177,6 +177,27 @@ describe('what a viewer may send', () => {
         expect(held[512]).toEqual(release);
     });
 
+    it('a button that was sent on by an earlier take over is the baseline for the next one: its release is kept at the limit', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const release = Buffer.from([5, 0, 0, 10, 0, 20]);
+        // The first take over: the press is kept, and sent on with Orbit's yes
+        filter.setMode('hold');
+        filter.push(press);
+        expect(filter.takeHeldBeforeCut()).toEqual([press]);
+        // The next one: 512 keys, then the ask is replaced; what is dropped leaves nothing, and the release is still kept
+        filter.setMode('hold');
+        for (let i = 0; i < 512; i++) filter.push(down);
+        filter.cut();
+        filter.dropAfterCut();
+        filter.push(release);
+        const held = filter.takeHeld();
+        expect(held).toHaveLength(513);
+        expect(held[512]).toEqual(release);
+    });
+
     it('tells what a viewer sends for the keyboard (keys, pointer, clipboard, size change) from the handshake and from what is always sent on', () => {
         const resize = Buffer.concat([Buffer.from([251, 0, 0, 100, 0, 100, 1, 0]), Buffer.alloc(16)]);
         const extended = Buffer.concat([Buffer.from([6, 0, 0, 0, 0xff, 0xff, 0xff, 0xf8]), Buffer.from('12345678')]);
