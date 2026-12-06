@@ -364,6 +364,17 @@ describe('the file receipt', () => {
         expect(raw.rows).toBe(7);
     });
 
+    it('does not count an http(s) prefix with no host as a web address, and still counts one with a query and a fragment', async () => {
+        const file = await built({
+            name: 'Odd',
+            format: 'xlsx',
+            rows: [['https://?'], ['http://'], ['https://#x'], ['https://:80'], ['https://ok.example/a?b=1&c=2#d'], ['http://localhost:3000/x']],
+        });
+        // The cells and the rows stay; only two of them are an address
+        expect(file.receipt?.tabs[0]).toEqual({ name: 'Odd', rowsWithData: 6, hyperlinkCells: 0, webAddressTextCells: 2 });
+        expect(readBook(file).Sheets.Odd.A1.v).toBe('https://?');
+    });
+
     it('counts a real hyperlink cell, from the sheet handed to the writer, and the second reader and the raw package agree', async () => {
         // The tool never makes one today, so the counter is shown a sheet that has them, the way a later step will write them
         const book = XLSX.utils.book_new();

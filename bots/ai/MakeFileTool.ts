@@ -259,8 +259,20 @@ function buildCsv(rows: Cell[][]): Buffer {
     return Buffer.from('﻿' + rows.map((row) => row.map(csvField).join(',')).join('\r\n') + '\r\n', 'utf8');
 }
 
-/** A whole text cell that is only a web address, so a URL written inside a sentence is not one. */
+/** A whole text cell that looks like only a web address, so a URL written inside a sentence is not one. */
 const WEB_ADDRESS_ONLY = /^https?:\/\/\S+$/i;
+
+/** A cell that is only a web address: the whole text, and one a URL parser reads with a host ("https://?" is not one). */
+function isWebAddressText(text: string): boolean {
+    const trimmed = text.trim();
+    if (!WEB_ADDRESS_ONLY.test(trimmed)) return false;
+    try {
+        const url = new URL(trimmed);
+        return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname !== '';
+    } catch {
+        return false;
+    }
+}
 
 /**
  * One tab's counts, taken from the sheet object the writer is given (its cells as they will be written). A real hyperlink is a cell that
@@ -281,7 +293,7 @@ export function receiptOfSheet(XLSX: typeof XLSXTypes, name: string, sheet: XLSX
             const hasLink = !!cell.l && typeof cell.l === 'object' && typeof cell.l.Target === 'string' && cell.l.Target !== '';
             if (hasText || hasNumber || hasLink) rows.add(r);
             if (hasLink) hyperlinks++;
-            if (hasText && WEB_ADDRESS_ONLY.test((cell.v as string).trim())) addresses++;
+            if (hasText && isWebAddressText(cell.v as string)) addresses++;
         }
         return { name, rowsWithData: rows.size, hyperlinkCells: hyperlinks, webAddressTextCells: addresses };
     } catch {
