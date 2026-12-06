@@ -106,6 +106,7 @@ Environment variables for the Play service (frontend and pusher).
 | `EMBEDDED_DOMAINS_WHITELIST` | No | Comma-separated list of domains allowed for embedded iframes |
 | `CARDS_ENABLED` | No | Enable Cards embedded application. Defaults to false |
 | `TLDRAW_ENABLED` | No | Enable tldraw embedded whiteboard. Defaults to false |
+| `REPLY_CARDS_ENABLED` | No | Draw the cards (a shortlist with pictures) in a Brick's direct-message reply. Defaults to false: the words show alone |
 | `PEER_VIDEO_LOW_BANDWIDTH` | No | Low bandwidth threshold for peer video (in kbps) |
 | `PEER_VIDEO_RECOMMENDED_BANDWIDTH` | No | Recommended bandwidth for peer video (in kbps) |
 | `PEER_SCREEN_SHARE_LOW_BANDWIDTH` | No | Low bandwidth threshold for screen sharing (in kbps) |
