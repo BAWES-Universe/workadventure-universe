@@ -64,6 +64,27 @@ describe('ParserPool admission and queue', () => {
         for (let i = 0; i < 6; i++) expect(() => pool.admit({ owner: 'one-bot', priority: 'interactive', reserveBytes: 1024 })).not.toThrow();
     });
 
+    it('lets ten small files of one message in on an idle pool, and holds each for what it really is', () => {
+        const pool = new ParserPool(config({ executor: gate().executor, maxTickets: 16, maxPerOwner: 4 }));
+        const tickets = Array.from({ length: 10 }, () => pool.admit({ owner: 'one-bot', priority: 'interactive' }));
+        tickets.forEach((ticket) => ticket.setBytes(40 * 1024));
+        expect(pool.stats().heldBytes).toBe(10 * 40 * 1024);
+        tickets.forEach((ticket) => ticket.release());
+        expect(pool.stats().heldBytes).toBe(0);
+    });
+
+    it('refuses a download part way when what has arrived no longer fits the pool, and gives it back', () => {
+        const pool = new ParserPool(config({ executor: gate().executor, maxHeldBytes: 30 * 1024 * 1024 }));
+        const a = pool.admit({ owner: 'a', priority: 'interactive' });
+        const b = pool.admit({ owner: 'b', priority: 'interactive' });
+        a.setBytes(20 * 1024 * 1024);
+        expect(() => b.setBytes(15 * 1024 * 1024)).toThrow(/busy/);
+        expect(pool.stats().refused.bytes_limit).toBe(1);
+        b.release();
+        a.release();
+        expect(pool.stats().heldBytes).toBe(0);
+    });
+
     it('holds the bytes of every ticket against a limit, from admission (before the download) until release', () => {
         const pool = new ParserPool(config({ executor: gate().executor, maxHeldBytes: 60 * 1024 * 1024 }));
         const first = pool.admit({ owner: 'a', priority: 'interactive', reserveBytes: 25 * 1024 * 1024 });
@@ -202,6 +223,16 @@ describe('the parser process', () => {
     it('tells a crash from the other outcomes, and an unusable answer from a real one', async () => {
         await expect(processExecutor({ script: fixture('crash.cjs'), prlimitPath: null })(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'crashed' });
         await expect(processExecutor({ script: fixture('garbage.cjs') })(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'crashed' });
+    }, 20_000);
+
+    it('says how a crashed process ended, and that a parser that cannot start never started (no text from the process)', async () => {
+        const crash = await processExecutor({ script: fixture('crash.cjs'), prlimitPath: null })(JOB, BYTES, {}).catch((e) => e);
+        expect(crash.detail).toMatchObject({ phase: 'run', signal: 'SIGABRT' });
+        expect(JSON.stringify(crash)).not.toContain('stack');
+        const badFlag = await processExecutor({ script: fixture('echo.cjs'), prlimitPath: null, nodeArgs: ['--no-such-node-flag'] })(JOB, BYTES, {}).catch((e) => e);
+        expect(badFlag).toMatchObject({ outcome: 'crashed', detail: { phase: 'run', exitCode: 9 } });
+        const noProgram = await processExecutor({ script: fixture('echo.cjs'), prlimitPath: '/nonexistent/prlimit' })(JOB, BYTES, {}).catch((e) => e);
+        expect(noProgram).toMatchObject({ outcome: 'crashed', detail: { phase: 'start' } });
     }, 20_000);
 
     it('stops a process that writes more than the output limit', async () => {

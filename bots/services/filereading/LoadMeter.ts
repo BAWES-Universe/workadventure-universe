@@ -29,18 +29,33 @@ export class LoadMeter {
     }
 
     private histogram: IntervalHistogram;
+    /** What the timed report to the operators reads: its own window, so a harness's reset and the report never reset each other. */
+    private reportHistogram: IntervalHistogram;
 
     constructor(private readonly pool: () => ParserPool = () => ParserPool.shared()) {
         this.histogram = monitorEventLoopDelay({ resolution: 10 });
         this.histogram.enable();
+        this.reportHistogram = monitorEventLoopDelay({ resolution: 10 });
+        this.reportHistogram.enable();
+    }
+
+    /** The thread's delay since the last time this was asked, and a new window begins. */
+    takeReportWindow(): LoadSnapshot['eventLoopDelayMs'] {
+        const delay = LoadMeter.delayOf(this.reportHistogram);
+        this.reportHistogram.reset();
+        return delay;
+    }
+
+    private static delayOf(h: IntervalHistogram): LoadSnapshot['eventLoopDelayMs'] {
+        const past = (ns: number) => Math.max(0, Math.round((ns / NS_PER_MS - BEAT_MS) * 10) / 10);
+        return { p50: past(h.percentile(50)), p95: past(h.percentile(95)), p99: past(h.percentile(99)), max: past(h.max), samples: h.count };
     }
 
     /** The load now. `reset` starts a new window for the event loop's delay (a harness reads one window per run). */
     snapshot(reset = false): LoadSnapshot {
         const h = this.histogram;
         const usage = process.memoryUsage();
-        const past = (ns: number) => Math.max(0, Math.round((ns / NS_PER_MS - BEAT_MS) * 10) / 10);
-        const delay = { p50: past(h.percentile(50)), p95: past(h.percentile(95)), p99: past(h.percentile(99)), max: past(h.max), samples: h.count };
+        const delay = LoadMeter.delayOf(h);
         if (reset) h.reset();
         return {
             takenAt: new Date().toISOString(),
@@ -53,5 +68,6 @@ export class LoadMeter {
 
     stop(): void {
         this.histogram.disable();
+        this.reportHistogram.disable();
     }
 }

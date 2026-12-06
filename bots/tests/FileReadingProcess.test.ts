@@ -105,6 +105,15 @@ describe('files read in a parser process', () => {
         expect(out.metadata).toMatchObject({ entryCount: 4, entriesRead: 4 });
     }, 30_000);
 
+    it('reads ten small files of one message, none told "busy" on an idle server', async () => {
+        for (let i = 0; i < 10; i++) serve(makeDocx(para(`file number ${i}`)));
+        const outs = await Promise.all(
+            Array.from({ length: 10 }, (_, i) => FileParser.parseFile(`https://cdn.example.com/${i}.docx`, DOCX, 1000, { owner: 'one-bot', priority: 'interactive' }))
+        );
+        expect(outs.map((out) => out.outcome)).toEqual(Array(10).fill(undefined));
+        expect(outs.every((out) => /^file number \d$/.test(out.text ?? ''))).toBe(true);
+    }, 60_000);
+
     it('reads a presentation in the process too (unchanged readers)', async () => {
         const deck = makeZip([
             { name: '[Content_Types].xml', data: '<Types/>' },

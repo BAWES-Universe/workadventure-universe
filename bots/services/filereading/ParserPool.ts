@@ -22,15 +22,32 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { READ_LIMITS } from './limits';
-import type { ReadJob, ReadOutcome, ReadOutput } from './types';
+import type { ReadJob, ReadOutcome, ReadOutput, ReaderKind } from './types';
 
 export type Priority = 'interactive' | 'background';
+
+/** How a read that did not finish ended, for whoever watches the server: never the file's name or text, never what the process said. */
+export interface RefusalDetail {
+    /** Whether the parser process never started, or started and did not finish. */
+    phase?: 'start' | 'run';
+    exitCode?: number | null;
+    signal?: string | null;
+}
+
+/** A read that did not give an answer, as the operators are told of it (counts and bands only). */
+export interface ReadFailure extends RefusalDetail {
+    outcome: 'crashed' | 'timeout' | 'safety_limit';
+    kind: ReaderKind;
+    sizeBytes: number;
+    ms: number;
+}
 
 /** Why the pool did not read a file. `outcome` is what the person is told about. */
 export class PoolRefusal extends Error {
     constructor(
         public readonly outcome: ReadOutcome,
-        message: string
+        message: string,
+        public readonly detail: RefusalDetail = {}
     ) {
         super(message);
         this.name = 'PoolRefusal';
@@ -54,6 +71,8 @@ export interface PoolConfig {
     /** A read's clock limit. */
     timeoutMs: number;
     executor: Executor;
+    /** Told of each read that ended in a crash, a timeout or a safety limit (the operators' log and Sentry). Never given text or names; never allowed to break a read. */
+    onFailure?: (failure: ReadFailure) => void;
 }
 
 const MiB = 1024 * 1024;
@@ -67,6 +86,8 @@ function envNumber(name: string, fallback: number, min: number, max: number): nu
 
 /** The largest file the bot server downloads (BotClient and FileParser.fetchBuffer), reserved when a ticket is taken. */
 export const DOWNLOAD_CAP_BYTES = 25 * MiB;
+/** What a ticket holds before its file starts to arrive: the file's size is not known, and it is added to as the file comes in. */
+export const ADMIT_RESERVE_BYTES = 1 * MiB;
 
 export interface PoolStats {
     slots: number;
@@ -115,9 +136,9 @@ export class Ticket {
         public heldBytes: number
     ) {}
 
-    /** The file's real size, once it is known: what is held shrinks to it. */
+    /** What the file's bytes come to, as they arrive or once they are all here: what is held follows it, up or down. Refuses ('busy') when the pool cannot hold that much. */
     setBytes(bytes: number): void {
-        this.pool.adjust(this, bytes);
+        this.pool.resize(this, bytes);
     }
 
     /** Wait for a slot and read the file there. */
@@ -195,10 +216,11 @@ export class ParserPool {
 
     /**
      * Take a ticket before downloading a file. Refuses at once (PoolRefusal 'busy') when the pool is full, never waits here.
-     * `reserveBytes` is held until the real size is known (`setBytes`).
+     * A small first reserve is held, and grows with the bytes as they arrive (`setBytes`), so ten small files in one message
+     * never use up what one big one could.
      */
     admit(request: { owner: string; priority: Priority; reserveBytes?: number }): Ticket {
-        const reserve = Math.max(1, request.reserveBytes ?? DOWNLOAD_CAP_BYTES);
+        const reserve = Math.max(1, request.reserveBytes ?? ADMIT_RESERVE_BYTES);
         const refuse = (why: string): never => {
             this.refusals[why] = (this.refusals[why] ?? 0) + 1;
             throw new PoolRefusal('busy', 'the file reader is busy right now');
@@ -216,10 +238,15 @@ export class ParserPool {
     }
 
     /** @internal */
-    adjust(ticket: Ticket, bytes: number): void {
+    resize(ticket: Ticket, bytes: number): void {
         if (ticket.isReleased || !this.tickets.has(ticket)) return;
-        const next = Math.max(1, Math.min(bytes, ticket.heldBytes));
-        this.held -= ticket.heldBytes - next;
+        const next = Math.max(1, Math.min(bytes, DOWNLOAD_CAP_BYTES));
+        const delta = next - ticket.heldBytes;
+        if (delta > 0 && this.held + delta > this.config.maxHeldBytes) {
+            this.refusals.bytes_limit = (this.refusals.bytes_limit ?? 0) + 1;
+            throw new PoolRefusal('busy', 'the file reader is busy right now');
+        }
+        this.held += delta;
         ticket.heldBytes = next;
     }
 
@@ -273,6 +300,7 @@ export class ParserPool {
         if (this.waits.length > 500) this.waits.shift();
         const startedAt = Date.now();
         let outcome: string = 'ok';
+        let detail: RefusalDetail = {};
         try {
             const output = await this.config.executor(job, bytes, {
                 signal,
@@ -284,13 +312,26 @@ export class ParserPool {
             return output;
         } catch (error) {
             outcome = error instanceof PoolRefusal ? error.outcome : 'crashed';
+            if (error instanceof PoolRefusal) detail = error.detail;
             throw error;
         } finally {
             this.running -= 1;
             this.outcomes[outcome] = (this.outcomes[outcome] ?? 0) + 1;
+            if (outcome === 'crashed' || outcome === 'timeout' || outcome === 'safety_limit') {
+                this.tellFailure({ outcome, kind: job.kind, sizeBytes: ticket.heldBytes, ms: Date.now() - startedAt, phase: detail.phase ?? 'run', exitCode: detail.exitCode, signal: detail.signal });
+            }
             this.runs.push(Date.now() - startedAt);
             if (this.runs.length > 500) this.runs.shift();
             this.pump();
+        }
+    }
+
+    /** What the watch is told is only what ended a read and how big the file was in a band: and a watch that fails is never the read's trouble. */
+    private tellFailure(failure: ReadFailure): void {
+        try {
+            this.config.onFailure?.(failure);
+        } catch {
+            /* the report is lost, the read is not */
         }
     }
 
@@ -386,7 +427,7 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
                 // No secrets: nothing of the bot server's environment goes in
                 child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: options.env ?? childEnvironment() });
             } catch {
-                reject(new PoolRefusal('crashed', 'the file reader could not be started'));
+                reject(new PoolRefusal('crashed', 'the file reader could not be started', { phase: 'start' }));
                 return;
             }
             let ended: ReadOutcome | null = null;
@@ -432,12 +473,12 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
             child.stderr?.on('data', (chunk: Buffer) => {
                 if (errText.length < 2000) errText += chunk.toString('utf8').slice(0, 2000 - errText.length);
             });
-            child.on('error', () => finish(() => reject(new PoolRefusal('crashed', 'the file reader could not be started'))));
+            child.on('error', () => finish(() => reject(new PoolRefusal('crashed', 'the file reader could not be started', { phase: 'start' }))));
             child.on('close', (code, signal) =>
                 finish(() => {
                     if (ended === 'cancelled') return reject(new PoolRefusal('cancelled', 'the read was cancelled'));
-                    if (ended === 'timeout') return reject(new PoolRefusal('timeout', 'the file reader ran out of time'));
-                    if (ended === 'safety_limit') return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here'));
+                    if (ended === 'timeout') return reject(new PoolRefusal('timeout', 'the file reader ran out of time', { phase: 'run', exitCode: code, signal }));
+                    if (ended === 'safety_limit') return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here', { phase: 'run', exitCode: code, signal }));
                     const text = Buffer.concat(out).toString('utf8').trim();
                     if (code === 0 && text) {
                         try {
@@ -445,17 +486,17 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
                             if (answer.ok) return resolve(answer.output as ReadOutput);
                             return reject(new PoolRefusal(answer.outcome as ReadOutcome, String(answer.message ?? 'the file could not be read')));
                         } catch {
-                            return reject(new PoolRefusal('crashed', 'the file reader gave no usable answer'));
+                            return reject(new PoolRefusal('crashed', 'the file reader gave no usable answer', { phase: 'run', exitCode: code, signal }));
                         }
                     }
                     // The CPU limit ran out: that is time, not a crash and not memory
-                    if (signal === 'SIGXCPU') return reject(new PoolRefusal('timeout', 'it took too long to read'));
+                    if (signal === 'SIGXCPU') return reject(new PoolRefusal('timeout', 'it took too long to read', { phase: 'run', exitCode: code, signal }));
                     // Ended without an answer: out of memory (the system's limit or the heap's) is told from a crash by what it said, never by the
                     // signal alone (a native crash ends the same way)
                     if (/heap out of memory|allocation failed|ENOMEM|bad_alloc|Cannot allocate|out of memory/i.test(errText)) {
-                        return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here'));
+                        return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here', { phase: 'run', exitCode: code, signal }));
                     }
-                    return reject(new PoolRefusal('crashed', 'the file reader stopped without an answer'));
+                    return reject(new PoolRefusal('crashed', 'the file reader stopped without an answer', { phase: 'run', exitCode: code, signal }));
                 })
             );
 

@@ -265,14 +265,30 @@ export function assertOneReading(data: Buffer): void {
         }
     }
     if (eocd < 0) throw refuse();
-    const onDisk = data.readUInt16LE(eocd + 8);
-    const total = data.readUInt16LE(eocd + 10);
-    const size = data.readUInt32LE(eocd + 12);
-    const offset = data.readUInt32LE(eocd + 16);
-    const zip64 = total === 0xffff || size === 0xffffffff || offset === 0xffffffff;
+    let onDisk = data.readUInt16LE(eocd + 8);
+    let total = data.readUInt16LE(eocd + 10);
+    let size = data.readUInt32LE(eocd + 12);
+    let offset = data.readUInt32LE(eocd + 16);
+    let end = eocd;
+    if (total === 0xffff || size === 0xffffffff || offset === 0xffffffff) {
+        // ZIP64: the real numbers are in the ZIP64 end record, which the locator just before the end record points to. They are read
+        // here the same way, so a file whose ZIP64 numbers disagree with its own list is refused like any other
+        if (eocd < 20 || data.readUInt32LE(eocd - 20) !== 0x07064b50) throw refuse();
+        const recordAt = Number(data.readBigUInt64LE(eocd - 20 + 8));
+        if (!Number.isSafeInteger(recordAt) || recordAt + 56 > data.length || data.readUInt32LE(recordAt) !== 0x06064b50) throw refuse();
+        const big = (at: number) => {
+            const value = data.readBigUInt64LE(at);
+            if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw refuse();
+            return Number(value);
+        };
+        onDisk = big(recordAt + 24);
+        total = big(recordAt + 32);
+        size = big(recordAt + 40);
+        offset = big(recordAt + 48);
+        end = recordAt;
+    }
     if (onDisk !== total) throw refuse();
-    if (zip64) return;
-    if (offset + size > eocd) throw refuse();
+    if (offset + size > end) throw refuse();
     let at = offset;
     let count = 0;
     while (at < offset + size) {

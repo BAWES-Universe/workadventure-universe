@@ -217,7 +217,7 @@ export class FileParser {
             await FileParser.validateUrl(url);
             // Taken before the download: a full pool refuses here and nothing is held in memory for it
             ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
-            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal);
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
                 { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
@@ -334,7 +334,7 @@ export class FileParser {
      * Uses redirect: 'manual' and validates each hop to prevent redirect
      * chains from pivoting to internal or private addresses.
      */
-    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal): Promise<ArrayBuffer> {
+    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
         const loaded = FileParser.loaded.getStore();
         if (loaded) {
             const file = loaded.get(url);
@@ -381,6 +381,13 @@ export class FileParser {
                     const { done, value } = await reader.read();
                     if (done) break;
                     total += value.byteLength;
+                    // The pool is told as the file arrives, and may refuse it part way (the download then stops)
+                    try {
+                        onBytes?.(total);
+                    } catch (refused) {
+                        await reader.cancel().catch(() => undefined);
+                        throw refused;
+                    }
                     if (total > MAX_BYTES) {
                         await reader.cancel();
                         throw new Error(`File too large (over ${MAX_BYTES / 1024 / 1024}MB)`);

@@ -250,6 +250,9 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                     member.skipped = error.outcome === 'timeout' ? 'the time limit was reached while reading it' : 'it unpacks to more than the limit for this archive';
                     // The bound that ended this file ends the reading when it is the archive's whole budget
                     if (budget.remaining === 0) stopped = 'the limit for the whole archive was reached before this file';
+                } else if (/too (many|few) bytes/i.test(String((error as Error)?.message ?? ''))) {
+                    // The unpacking library's own words for it; what the file holds does not match what its header says
+                    member.skipped = 'its header gives a size it does not have, so it is not trusted';
                 } else {
                     member.skipped = 'it could not be read (damaged, or not what its name says)';
                 }

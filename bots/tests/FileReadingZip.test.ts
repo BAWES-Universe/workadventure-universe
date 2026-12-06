@@ -8,6 +8,7 @@ import { readDocument } from '../services/filereading/DocumentReaders';
 import { allocate } from '../services/filereading/ArchiveReader';
 import type { ReadJob } from '../services/filereading/types';
 import { makeDocx, makeZip, oleBytes, para } from './helpers/office';
+import { assertOneReading } from '../services/filereading/ZipInspector';
 import * as XLSX from 'xlsx';
 
 const job = (kind: ReadJob['kind'], over: Partial<ReadJob> = {}): ReadJob => ({ kind, mimeType: 'application/zip', maxChars: 50_000, timeLimitMs: 20_000, ...over });
@@ -146,13 +147,21 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
             { name: 'fine.txt', data: 'short and honest' },
         ]);
         const out = await readDocument(archive(), lie);
-        expect(out.text).toMatch(/\[1\] liar\.txt — not read: (it could not be read|it unpacks to more|a part of it unpacks)/);
+        expect(out.text).toMatch(/\[1\] liar\.txt — not read: (its header gives a size it does not have|it could not be read|it unpacks to more|a part of it unpacks)/);
         expect(out.text).toContain('short and honest');
         const big = makeZip([{ name: 'big.txt', data: 'z'.repeat(6 * 1024 * 1024) }, { name: 'small.txt', data: 'tiny' }]);
         const outBig = await readDocument(archive(), big);
         expect(outBig.text).toMatch(/\[1\] big\.txt — not read: over the 5 MiB limit for one file inside an archive/);
         expect(outBig.text).toContain('tiny');
     }, 60_000);
+
+    it('says a file whose header gives a size it does not have is that, not "damaged"', async () => {
+        const lie = makeZip([{ name: 'liar.txt', data: 'y'.repeat(200_000), declaredSize: 100 }, { name: 'fine.txt', data: 'short and honest' }]);
+        const out = await readDocument(archive(), lie);
+        expect(out.text).toMatch(/\[1\] liar\.txt — not read: (its header gives a size it does not have|it unpacks to more)/);
+        expect(out.text).not.toMatch(/\[1\] liar\.txt — not read: it could not be read \(damaged/);
+        expect(out.text).toContain('short and honest');
+    });
 
     it('charges what an Office file inside unpacks to against the archive total, and refuses an expanding one', async () => {
         // A real Word file with words in it, and a 20 MiB part that holds nothing: small to send, large to unpack
@@ -254,4 +263,57 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(out.text).toMatch(/reading stopped before the rest/);
         expect(out.text).not.toMatch(/no extractable text content/);
     }, 60_000);
+});
+
+/** The same file with its end record moved into ZIP64 records (what some writers do whatever the size): `lie` changes the count the ZIP64 record gives. */
+function asZip64(zip: Uint8Array, lie = 0): Buffer {
+    const data = Buffer.from(zip);
+    let eocd = data.length - 22;
+    while (data.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+    const total = data.readUInt16LE(eocd + 10);
+    const size = data.readUInt32LE(eocd + 12);
+    const offset = data.readUInt32LE(eocd + 16);
+    const record = Buffer.alloc(56);
+    record.writeUInt32LE(0x06064b50, 0);
+    record.writeBigUInt64LE(44n, 4);
+    record.writeUInt16LE(45, 12);
+    record.writeUInt16LE(45, 14);
+    record.writeBigUInt64LE(BigInt(total + lie), 24);
+    record.writeBigUInt64LE(BigInt(total + lie), 32);
+    record.writeBigUInt64LE(BigInt(size), 40);
+    record.writeBigUInt64LE(BigInt(offset), 48);
+    const locator = Buffer.alloc(20);
+    locator.writeUInt32LE(0x07064b50, 0);
+    locator.writeBigUInt64LE(BigInt(eocd), 8);
+    locator.writeUInt32LE(1, 16);
+    const tail = Buffer.from(data.subarray(eocd));
+    tail.writeUInt16LE(0xffff, 8);
+    tail.writeUInt16LE(0xffff, 10);
+    return Buffer.concat([data.subarray(0, eocd), record, locator, tail]);
+}
+
+describe('an Office file written with ZIP64 records is checked like any other', () => {
+    const docx = makeDocx(para('Words'));
+
+    it('is accepted when its ZIP64 numbers agree with its own list, and refused when they do not', () => {
+        expect(() => assertOneReading(asZip64(docx))).not.toThrow();
+        expect(() => assertOneReading(asZip64(docx, 1))).toThrow(/does not agree with itself/);
+    });
+
+    it('is refused when the ZIP64 end record is missing or points nowhere', () => {
+        const good = asZip64(docx);
+        const noLocator = Buffer.from(good);
+        noLocator.writeUInt32LE(0, noLocator.length - 22 - 20);
+        expect(() => assertOneReading(noLocator)).toThrow(/does not agree with itself/);
+        const nowhere = Buffer.from(good);
+        nowhere.writeBigUInt64LE(BigInt(nowhere.length * 4), nowhere.length - 22 - 20 + 8);
+        expect(() => assertOneReading(nowhere)).toThrow(/does not agree with itself/);
+    });
+
+    it('is read in full when it is honest, and refused before any library sees it when it is not', async () => {
+        const honest = await readDocument(job('word', { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), asZip64(docx));
+        expect(honest.text).toContain('Words');
+        const lying = await readDocument(job('word', { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), asZip64(docx, 1));
+        expect(lying.outcome).toBe('invalid');
+    });
 });
