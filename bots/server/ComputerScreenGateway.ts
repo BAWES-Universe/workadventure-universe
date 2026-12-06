@@ -86,6 +86,8 @@ export interface InputFilter {
     takeHeld(): Buffer[];
     /** Marks the end of what was typed for the ask that is out now: what is kept after this is for a later ask (set once, until `takeHeldBeforeCut`). */
     cut(): void;
+    /** Drops what was kept after the mark (the ask it was typed for was replaced by a later one). */
+    dropAfterCut(): void;
     /** What was kept up to the mark (all of it when there is none), in order; what was kept after the mark stays kept. */
     takeHeldBeforeCut(): Buffer[];
 }
@@ -161,6 +163,9 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
         },
         cut() {
             if (cutAt < 0) cutAt = held.length;
+        },
+        dropAfterCut() {
+            if (cutAt >= 0) held = held.slice(0, cutAt);
         },
         takeHeldBeforeCut() {
             if (cutAt < 0) return this.takeHeld();
@@ -551,6 +556,11 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             }
         };
 
+        // A new ask while the switch is out: what was typed for an ask it replaces is dropped (Orbit never approved that one), and what comes after is for the new one
+        const supersede = () => {
+            if (pending) filter.dropAfterCut();
+            else filter.cut();
+        };
         const control = (text: string) => {
             if (text.length > 2000) return end(1008, 'Not allowed');
             let message: { t?: unknown; ticket?: unknown } | null = null;
@@ -560,10 +570,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 return end(1008, 'Not allowed');
             }
             if (message?.t === 'input' && typeof message.ticket === 'string' && message.ticket.length > 0 && message.ticket.length <= 1000) {
-                if (changing) (filter.cut(), (pending = { t: 'input', ticket: message.ticket }));
+                if (changing) (supersede(), (pending = { t: 'input', ticket: message.ticket }));
                 else void takeKeyboard(message.ticket);
             } else if (message?.t === 'watch') {
-                if (changing) (filter.cut(), (pending = { t: 'watch' }));
+                if (changing) (supersede(), (pending = { t: 'watch' }));
                 else void demote();
             }
             else end(1008, 'Not allowed');

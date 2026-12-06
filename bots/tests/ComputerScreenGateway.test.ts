@@ -720,6 +720,34 @@ describe('the screen gateway', () => {
             expect(keysOnMachine()).toBe(2);
         });
 
+        it('input typed for an ask that a later ask replaced is dropped: only what was typed for the last ask goes on with its yes', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let yes: () => void = () => undefined;
+            orbit.switch.mockImplementationOnce(() => new Promise((resolve) => (yes = () => resolve({ ok: true }))));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 1);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            typed(socket, 4);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-3' }));
+            typed(socket, 2);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            yes();
+            // 1 for the first ask and 2 for the last: the 4 typed for the ask that was replaced are never sent
+            await until(() => orbit.switch.mock.calls.length === 2);
+            await until(() => keysOnMachine() === 3);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            expect(keysOnMachine()).toBe(3);
+            expect(orbit.switch.mock.calls[1][0]).toBe('in-3');
+        });
+
         it('keys typed after a later ask go on with that ask’s yes', async () => {
             useGateway();
             orbit.open.mockResolvedValue(opened('watch'));
