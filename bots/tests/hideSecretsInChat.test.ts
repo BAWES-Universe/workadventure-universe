@@ -557,3 +557,54 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
         expect(hideSecretsInContent(approval)).toBe(approval);
     });
 });
+
+describe('hideSecrets: the Opus re-read (6 Dec)', () => {
+    const streamed = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it.each([
+        '482913 is your Microsoft-authenticator code.',
+        '482913 is your Microsoft account security code.',
+        '482913 is your Microsoft-authenticator verification code, valid for ten minutes',
+    ])('a code before a long name is hidden, in the final text and live: %s', (text) => {
+        expect(hideSecrets(text)).toMatch(new RegExp(`^${HIDDEN.replace(/[[\]]/g, '\\$&')} is your`));
+        expect(hideSecrets(text)).not.toMatch(/482913/);
+        for (const size of [1, 6]) expect(streamed(`Here: ${text} Thanks for waiting a while, more words follow.`, size), `pieces of ${size}`).not.toMatch(/482913/);
+    });
+
+    it.each([
+        '| Test | pass | 12/12 |',
+        '| Status | pass | 2026-12-06 |',
+        'Tests pass: 42/42',
+        'Boarding pass: AB1234',
+        'Bus pass: 2026-12-31',
+        'Your API key ends on Monday',
+        'Your token ends in December',
+        'The trial key ends on 2026-12-31',
+        'See /invite/team-onboarding-2026 for it',
+        'Go to /auth/callback-handler-v2 next',
+        'Read /token/overview-guide-2026 first',
+        'Open /login/Settings2026Page now',
+        'Read …Settings2026 section',
+        'The HS code 851712 applies',
+        'the code 404040 is in line 12',
+    ])('normal text stays: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['pass: Xk9#aZ2!', `pass: ${HIDDEN}`],
+        ['pw=Xk9#aZ2!', `pw=${HIDDEN}`],
+        ['Your backup codes: 4k8d-9fh2-7xq1', `Your backup codes: ${HIDDEN}`],
+        ['recovery codes: 4k8d-9fh2', `recovery codes: ${HIDDEN}`],
+        ['Password:\n\nXk9#aZ2!', `Password:\n\n${HIDDEN}`],
+        ['Password:\n  Xk9#aZ2!', `Password:\n  ${HIDDEN}`],
+        ['Your key ends in 3PqLmN2', `Your key ends in ${HIDDEN}`],
+    ])('what is still hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+});

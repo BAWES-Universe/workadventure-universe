@@ -116,22 +116,31 @@ function isCredentialRun(run: string): boolean {
 
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|pw|pass|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
     'giu'
 );
 
 /** "your key ends in 8Yvo", "key ending 3PqLmN": the last characters of a key are a leak too (a plain word or a year after "ends in" is not one). */
 const KEY_ENDS = new RegExp(
-    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${QCLOSE}${DECOR}\\s{1,3}(?:ending|ended|ends?)(?![A-Za-z])(?:\\s{1,3}(?:in|with|on))?${DECOR}${OPEN})([A-Za-z0-9_~+/=-]{3,64})`,
+    `(?<![\\p{L}\\p{N}])(${CREDENTIAL_WORD}${QCLOSE}${DECOR}\\s{1,3}(?:ending|ended|ends?)(?![A-Za-z])(?:\\s{1,3}(?:in|with))?${DECOR}${OPEN})([A-Za-z0-9_~+/=-]{3,64})`,
     'giu'
 );
 /** A key's tail quoted with a leading ellipsis: `…3PqLmN2kT`: a run with a digit, a capital and a lowercase letter. */
 const KEY_TAIL = /(?<![\p{L}\p{N}…])(?:…|\.\.\.)(?=[A-Za-z0-9_-]{0,63}\d)(?=[A-Za-z0-9_-]{0,63}[A-Z])(?=[A-Za-z0-9_-]{0,63}[a-z])[A-Za-z0-9_-]{6,64}(?![A-Za-z0-9_-])/gu;
 /** A sign-in, reset or invite link carries its secret in the path: `/magic/<token>`, `/reset-password/<token>`; the path stays, the token goes. */
 const PATH_TOKEN =
-    /(\/(?:magic(?:-?link)?|reset(?:-?password)?|verify(?:-?email)?|confirm(?:-?email)?|sign-?in|log-?in|auth|invite|activate|unsubscribe|token|session|recover(?:y)?)\/)([A-Za-z0-9._~-]{16,200})(?![A-Za-z0-9._~-])/gi;
+    /(\/(?:magic(?:-?link)?|reset(?:-?password)?|verify(?:-?email)?|confirm(?:-?email)?|sign-?in|log-?in|auth|invite|activate|unsubscribe|token|session|recover(?:y)?)\/)([A-Za-z0-9._~-]{20,200})(?![A-Za-z0-9._~-])/gi;
 /** Whether a run in a path reads as a token: a digit, or a mix of capitals and lowercase (a word like `dashboard-settings-page` is not one). */
 const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run) && /[a-z]/.test(run));
+
+/**
+ * `pass: Xk9#aZ2!`, `pw=…`: the short words only with a colon or an equals sign, never a result ("Tests pass: 42/42", "Boarding pass: AB1234", a table's "| pass |"),
+ * and never a count, a fraction or a date.
+ */
+const PASSWORD_SHORT = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
+    'giu'
+);
 
 /** A query value that is a secret: `?token=…`, `&api_key=…`, `&signature=…`; the name stays, the value goes. (`code=` is a promo or country code as often as a secret: only a long one.) */
 const SECRET_QUERY =
@@ -147,7 +156,7 @@ const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]
 const DIGIT = '\\p{Nd}';
 /** The words that say a number is a login code (English, French, Spanish). A "reset password 2026" or a "pin code 560001" (a postal code) is not one. */
 const CODE_WORD =
-    '(?:(?:(?:verification|confirmation|security|login|log-in|sign-in|signin|one[- ]time|auth(?:entication)?|access|reset|2fa|mfa|activation|sms|email|authenticator)\\s+(?:code|pin|passcode)|c[oó]digo\\s+de\\s+(?:verificaci[oó]n|seguridad|acceso)|code\\s+de\\s+(?:v[eé]rification|s[eé]curit[eé]|connexion))|passcode)';
+    '(?:(?:(?:verification|confirmation|security|login|log-in|sign-in|signin|one[- ]time|auth(?:entication)?|access|reset|2fa|mfa|activation|sms|email|authenticator)\\s+(?:codes?|pins?|passcode)|c[oó]digo\\s+de\\s+(?:verificaci[oó]n|seguridad|acceso)|code\\s+de\\s+(?:v[eé]rification|s[eé]curit[eé]|connexion))|passcode)';
 /** What sits between the word and the code: spaces, a colon, a dash, a bracket, a quote, "is", "was". Nothing else, so "code was asked for in 2026" is not one. */
 const CODE_LINK = '(?:[\\s:=\\-–—()"\'“]|is|was){1,6}';
 /** Not the start of a date (`2024-12-06`, `2024/12/06`, `2024.12.06`) or a longer number. */
@@ -180,7 +189,7 @@ const CODE_AFTER_BARE = new RegExp(
 );
 /** A code in another wording: "contains the code 482913", "the code from Apple: 482913", "Enter 482913 to sign in", "recovery code is 4k8d-9fh2", "code is K7Q2ZP". */
 const CODE_IN_SENTENCE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:\\b(?:the|your|my|this)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}${NOT_A_LOGIN_CODE}code(?:\\s{1,3}(?:from|for|sent|by)\\s{1,3}[\\p{L}][\\p{L} .'-]{0,30}?)?${DECOR}\\s{0,3}[:=]?${DECOR}\\s{0,3}))(${SIX_DIGITS})`,
+    `(?<![\\p{L}\\p{N}])((?:\\b(?:contain(?:s|ed|ing)?|sent|sends?|sending|received?|got|here(?:['’]s| is)|use|enter|type)\\s{1,3}(?:you\\s{1,3})?(?:the|your|my|this)\\s+(?:[\\p{L}-]{1,40}\\s+){0,2}${NOT_A_LOGIN_CODE}code(?:\\s{1,3}(?:from|for|sent|by)\\s{1,3}[\\p{L}][\\p{L} .'-]{0,30}?)?${DECOR}\\s{0,3}[:=]?${DECOR}\\s{0,3}))(${SIX_DIGITS})`,
     'giu'
 );
 const CODE_ENTER = new RegExp(
@@ -195,7 +204,7 @@ const PIN_AFTER_WORD = new RegExp(`(?<![\\p{L}\\p{N}])((?:your|my)\\s+pin${DECOR
 const OTP_SIX = new RegExp(`(?<![\\p{L}\\p{N}_])(otp\\s{1,3})((?<![${DIGIT}])${DIGIT}{6}(?![${DIGIT}]))`, 'giu');
 /** "482913 is your verification code" (only "your" or "my", or the full login words, make it one: "2026 is the best code I wrote" is not). */
 const CODE_BEFORE_WORD = new RegExp(
-    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:(?:your|my)\\s+(?:[\\p{L}-]{1,20}\\s+){0,2}(?:code|otp|pin|passcode)|the\\s+(?:verification|confirmation|security|login|one-time|authentication)\\s+(?:code|passcode)))`,
+    `(?<![${DIGIT}:/.-])(${CODE_DIGITS})(?![:/.-])(?=\\s+(?:is|was)\\s+(?:(?:your|my)\\s+(?:[\\p{L}-]{1,40}\\s+){0,3}(?:code|otp|pin|passcode)|the\\s+(?:verification|confirmation|security|login|one-time|authentication)\\s+(?:code|passcode)))`,
     'giu'
 );
 
@@ -270,7 +279,7 @@ function hidePiece(text: string): string {
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
-    out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]));
+    out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
     out = replaceAll(out, KNOWN_TOKENS);
@@ -278,14 +287,15 @@ function hidePiece(text: string): string {
     out = replaceAll(out, STRICT_KEYS, undefined, (g) => g[1] !== 'SG.' || g[2].length >= 16 || g[3] !== undefined);
     out = replaceAll(out, LOOSE_KEYS, () => '', (g) => looksLikeKeyRun(g[2], g[3] !== undefined));
     out = replaceAll(out, SHAPED_KEY_CUT);
-    out = replaceAll(out, KEY_TAIL);
+    out = replaceAll(out, KEY_TAIL, undefined, (g) => !/^…?(?:\.\.\.)?[A-Z][a-z]{3,}/.test(g[0]));
     if (out.includes('_')) {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], undefined, (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
-    out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => isCredentialRun(g[2]));
+    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], undefined, (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_BARE, (g) => g[1]);
@@ -373,7 +383,7 @@ const LINK_REACH = 210;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
-const DIGIT_REACH = 80;
+const DIGIT_REACH = 160;
 
 /** Where a piece of a long text must not be cut: before an opened key block, or before a credential word whose value has not come yet (0 when it can be cut anywhere). */
 function unsafeFrom(text: string): number {
