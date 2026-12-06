@@ -37,7 +37,19 @@ const FORBID_TAGS = [
 ];
 
 /** Attributes that name an address to load, or a style that can. */
-const FORBID_ATTR = ["srcset", "src", "background", "poster", "ping", "data", "action", "formaction", "xlink:href", "dynsrc", "lowsrc"];
+const FORBID_ATTR = [
+    "srcset",
+    "src",
+    "background",
+    "poster",
+    "ping",
+    "data",
+    "action",
+    "formaction",
+    "xlink:href",
+    "dynsrc",
+    "lowsrc",
+];
 
 /** The one inline style the chat itself writes on a link. Any other style could name a picture to load (`background: url(...)`). */
 const OWN_LINK_STYLE = /^\s*color:\s*white;?\s*$/i;
@@ -89,7 +101,9 @@ export function brickImageLink(href: string | null, _title: string | null, descr
     const url = webAddress(href);
     if (!url) return description;
     const words = description.trim() !== "" ? description : escapeHtml(linkWords("", url));
-    return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer" style="color: white;">${words}</a>`;
+    return `<a href="${escapeHtml(
+        url.href
+    )}" target="_blank" rel="noopener noreferrer" style="color: white;">${words}</a>`;
 }
 
 /** Replaces every `<img>` of some HTML with a link to its address (or its description, inside a link already), in an inert template that loads nothing. */
