@@ -157,6 +157,26 @@ describe('what a viewer may send', () => {
         expect(closed).toBe(true);
     });
 
+    it('what is dropped for a replaced ask leaves no button state behind: a later release is still kept at the limit', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        filter.setMode('hold');
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const release = Buffer.from([5, 0, 0, 10, 0, 20]);
+        for (let i = 0; i < 511; i++) filter.push(down);
+        filter.push(press);
+        // The ask for these is replaced: a release typed for it is dropped, and so is the state it left
+        filter.cut();
+        filter.push(release);
+        filter.dropAfterCut();
+        // The next ask's release must be kept: the machine would otherwise be left with the button down
+        filter.push(release);
+        const held = filter.takeHeld();
+        expect(held).toHaveLength(513);
+        expect(held[512]).toEqual(release);
+    });
+
     it('tells what a viewer sends for the keyboard (keys, pointer, clipboard, size change) from the handshake and from what is always sent on', () => {
         const resize = Buffer.concat([Buffer.from([251, 0, 0, 100, 0, 100, 1, 0]), Buffer.alloc(16)]);
         const extended = Buffer.concat([Buffer.from([6, 0, 0, 0, 0xff, 0xff, 0xff, 0xf8]), Buffer.from('12345678')]);

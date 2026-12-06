@@ -165,7 +165,11 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             if (cutAt < 0) cutAt = held.length;
         },
         dropAfterCut() {
-            if (cutAt >= 0) held = held.slice(0, cutAt);
+            if (cutAt < 0) return;
+            held = held.slice(0, cutAt);
+            // The buttons are those of the last pointer event that is still kept (what was dropped must not leave its state behind)
+            heldButtons = 0;
+            for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         takeHeldBeforeCut() {
             if (cutAt < 0) return this.takeHeld();
