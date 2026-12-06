@@ -155,12 +155,8 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
     }, 60_000);
 
     it('charges what an Office file inside unpacks to against the archive total, and refuses an expanding one', async () => {
-        const expanding = Buffer.from(
-            makeZip([
-                { name: '[Content_Types].xml', data: '<Types/>' },
-                { name: 'word/document.xml', data: Buffer.alloc(20 * 1024 * 1024, 0x20) },
-            ])
-        );
+        // A real Word file with words in it, and a 20 MiB part that holds nothing: small to send, large to unpack
+        const expanding = Buffer.from(makeDocx(para('Real words'), {}, [{ name: 'customXml/pad.xml', data: Buffer.alloc(20 * 1024 * 1024, 0x20) }]));
         const zip = makeZip([
             { name: 'a.docx', data: expanding },
             { name: 'b.docx', data: expanding },
@@ -169,7 +165,12 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         ]);
         const out = await readDocument(archive(), zip);
         // Three of these unpack to 60 MiB together: the archive's 50 MiB ends the reading before the end of it
-        expect(out.text).toMatch(/not read: .*(unpacks to more|limit for the whole archive)/);
+        const text = out.text ?? '';
+        expect(text).toMatch(/\[1\] a\.docx — extracted/);
+        expect(text).toMatch(/\[2\] b\.docx — extracted/);
+        // The member that takes the archive past its total is refused for that reason, and nothing after it is opened
+        expect(text).toMatch(/\[3\] c\.docx — not read: .*(more than is safe|unpacks to more)/);
+        expect(text).toMatch(/\[4\] after\.txt — not read: the limit for the whole archive was reached before this file/);
         expect(out.truncated).toBe(true);
     }, 60_000);
 
@@ -202,5 +203,55 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(text).toContain('Deck 1 slide 1');
         expect(text).not.toContain('Deck 2 slide 1');
         expect(out.metadata).toMatchObject({ entryCount: 2, entriesRead: 1 });
+        // ...and the reason is the archive's total, not that the deck was damaged
+        expect(text).toMatch(/\[2\] deck2\.pptx — not read: (?!it could not be read)/);
+    }, 60_000);
+    it('keeps a text file whose words look like a diagnostic, and says an empty one is empty rather than damaged', async () => {
+        const out = await readDocument(archive(), makeZip([
+            { name: 'log.txt', data: "[Failed to connect]\nthen it worked" },
+            { name: 'empty.txt', data: '' },
+        ]));
+        const text = out.text ?? '';
+        expect(text).toMatch(/\[1\] log\.txt — extracted/);
+        expect(text).toContain('[Failed to connect]\nthen it worked');
+        expect(text).toMatch(/\[2\] empty\.txt — not read: it is empty/);
+    });
+
+    it('keeps the type of a file with an odd name on one line of the list', async () => {
+        const out = await readDocument(archive(), makeZip([{ name: 'data.ab\u2028cd', data: 'x' }]));
+        const lines = (out.text ?? '').split('\n');
+        expect(lines.filter((line) => line.startsWith('[1] ')).length).toBe(1);
+        expect(lines.some((line) => line.startsWith('cd'))).toBe(false);
+    });
+
+    it('gives the places in the list that match the text, even where the list and the text pull each other', async () => {
+        for (const maxChars of [900, 1000, 1100, 1250, 1500]) {
+            const out = await readDocument(archive(maxChars), makeZip([{ name: 'a.txt', data: 'x'.repeat(100) + 'END' }]));
+            const text = out.text ?? '';
+            const place = /starts at character ([\d,]+)/.exec(text);
+            if (!place) continue;
+            const at = Number(place[1].replace(/,/g, ''));
+            expect(text.slice(at, at + 3)).toBe('xxx');
+        }
+    });
+    it('says a slide part over its limit is over a safety limit, not damaged', async () => {
+        const deck = makeZip([
+            { name: '[Content_Types].xml', data: '<Types/>' },
+            { name: 'ppt/slides/slide1.xml', data: Buffer.alloc(6 * 1024 * 1024, 0x20) },
+        ]);
+        const out = await readDocument(job('presentation'), deck);
+        expect(out.outcome).toBe('safety_limit');
+        expect(out.text).toMatch(/too large to read here/);
+    }, 60_000);
+    it('does not call a deck empty when reading stopped before its later slides', async () => {
+        const empty = '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>';
+        const deck = makeZip([
+            { name: '[Content_Types].xml', data: '<Types/>' },
+            ...Array.from({ length: 1003 }, (_, k) => ({ name: `ppt/slides/slide${k + 1}.xml`, data: empty })),
+        ]);
+        const out = await readDocument(job('presentation'), deck);
+        expect(out.truncated).toBe(true);
+        expect(out.text).toMatch(/reading stopped before the rest/);
+        expect(out.text).not.toMatch(/no extractable text content/);
     }, 60_000);
 });

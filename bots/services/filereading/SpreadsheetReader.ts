@@ -166,8 +166,8 @@ function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: num
     }
     if (lines.length === 0) {
         // Nothing in the rows shown: empty only when the file says its range stops there too
-        return more
-            ? { n, name, state: 'noCellsInPreview', range, lastRow, more: true, merged }
+        return more || columnsCut
+            ? { n, name, state: 'noCellsInPreview', range, lastRow, more: more || stoppedAtRow !== undefined, columnsCut, merged }
             : { n, name, state: 'empty', range, lastRow, merged };
     }
     if (links.length > 0) {
@@ -206,6 +206,7 @@ function tabIndexLine(tab: Tab): string {
         case 'beyondLimit':
             return `${head} — not read: the text limit was already reached by the tabs before it`;
         case 'noCellsInPreview':
+            if (tab.columnsCut && !tab.more) return `${head} — no cells in the first ${READ_LIMITS.sheet.maxColumns} columns, but the file's range is ${tab.range}: data may sit in the columns after them`;
             return `${head} — no cells in rows 1–${READ_LIMITS.sheet.previewRows}, but the file's range goes to row ${tab.lastRow} (${tab.range}): more rows may exist, not read`;
         default: {
             const cut = tab.fate === 'cut' ? ' · cut at the text limit' : tab.fate === 'notReached' ? ' · not shown: text limit reached' : '';
@@ -222,7 +223,7 @@ function tabIndexLine(tab: Tab): string {
 function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty: number; hidden: number; other: number } } {
     const counts = { read: 0, empty: 0, hidden: 0, other: 0 };
     for (const tab of tabs) {
-        if (tab.state === 'read') counts.read += 1;
+        if (tab.state === 'read' && tab.fate !== 'notReached') counts.read += 1;
         else if (tab.state === 'empty') counts.empty += 1;
         else if (tab.state === 'hidden' || tab.state === 'veryHidden') counts.hidden += 1;
         else counts.other += 1;
@@ -238,10 +239,21 @@ function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty
 }
 
 /** Lay out the text for the fates the tabs have now; returns it with where each tab's section starts. */
-function layout(tabs: Tab[]): { text: string; starts: Map<number, number> } {
-    const listed = tabs.slice(0, READ_LIMITS.sheet.maxTabsListed);
-    const index = listed.map(tabIndexLine);
-    if (tabs.length > listed.length) index.push(`… and ${tabs.length - listed.length} more tabs not listed here (limit ${READ_LIMITS.sheet.maxTabsListed})`);
+function layout(tabs: Tab[], maxChars: number): { text: string; starts: Map<number, number> } {
+    // Every tab is named while the list fits in its share of the text (the rest is said, with how many); a fixed number of names
+    // would drop a tab that fits and keep one that does not
+    const indexBudget = Math.max(2000, Math.floor(maxChars * 0.4));
+    const index: string[] = [];
+    let used = 0;
+    let listedCount = 0;
+    for (const tab of tabs.slice(0, READ_LIMITS.sheet.maxTabsListed)) {
+        const line = tabIndexLine(tab);
+        if (used + line.length + 1 > indexBudget && listedCount > 0) break;
+        index.push(line);
+        used += line.length + 1;
+        listedCount += 1;
+    }
+    if (tabs.length > listedCount) index.push(`… and ${tabs.length - listedCount} more tabs not listed here (the list is limited to its share of the text)`);
     const top = `${summaryLine(tabs).head}\n\nTabs:\n${index.join('\n')}`;
     const parts: string[] = [top];
     const starts = new Map<number, number>();
@@ -305,9 +317,12 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         });
 
         // The text limit decides what is shown: fix each section's fate until the index and the text agree
-        let text = layout(tabs).text;
-        for (let round = 0; round < 6; round++) {
-            const { text: laid, starts } = layout(tabs);
+        let text = layout(tabs, maxChars).text;
+        const rank = { shown: 0, cut: 1, notReached: 2 } as const;
+        // A fate only ever gets worse (shown, then cut, then not reached), so this ends; each round lays the text out again until the
+        // index and the text agree
+        for (let round = 0; round < tabs.length * 2 + 4; round++) {
+            const { text: laid, starts } = layout(tabs, maxChars);
             text = laid;
             let changed = false;
             let cutAt = Number.POSITIVE_INFINITY;
@@ -321,7 +336,11 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                 // Once one section is cut, later ones are not reached
                 if (cutAt !== Number.POSITIVE_INFINITY && fate === 'shown') fate = 'notReached';
                 if (fate !== 'shown' && cutAt === Number.POSITIVE_INFINITY) cutAt = start ?? 0;
-                if (tab.fate !== fate) {
+                if (tab.fate === undefined) {
+                    tab.fate = fate;
+                    if (fate !== 'shown') changed = true;
+                }
+                if (rank[fate ?? 'shown'] > rank[tab.fate ?? 'shown']) {
                     tab.fate = fate;
                     changed = true;
                 }
@@ -337,7 +356,8 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         if (dataTabs === 0 && counts.hidden === 0 && counts.other === 0) {
             return {
                 type: 'document',
-                text: '[Spreadsheet — no extractable data]',
+                // The tabs are still named, so the Brick can tell a workbook of empty tabs from a file with nothing in it
+                text: `[Spreadsheet — no extractable data]\n\n${layout(tabs, maxChars).text}`.slice(0, maxChars),
                 summary: `Spreadsheet (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, no data)`,
                 metadata: { sheetCount: tabs.length, rowCount: 0 },
             };

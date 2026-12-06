@@ -2542,7 +2542,8 @@ export abstract class BaseBehavior {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
                 // All of it was read for the reply; or only part, so the whole file is read again afterwards
-                const readAgain = textual && !!file.parsed?.truncated && maxTextChars > readChars;
+                // A read the file reader was too busy to do for the reply is also made again afterwards, where the keeper's own retries apply
+                const readAgain = textual && maxTextChars > 0 && (file.parsed?.outcome === 'busy' || (!!file.parsed?.truncated && maxTextChars > readChars));
                 return {
                     call: where.call!,
                     personRef: where.personRef,

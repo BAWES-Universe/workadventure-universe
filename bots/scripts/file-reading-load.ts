@@ -1,6 +1,8 @@
 /**
  * A load harness for file reading on a bot server: the same script, run against the code before and after the parser pool, so the
- * two can be compared like for like (`npx tsx scripts/file-reading-load.ts [scenario…]`, from bots/).
+ * two can be compared like for like, from bots/: first `npx tsx scripts/file-reading-load.ts prepare` (makes the files, once), then
+ * `npx tsx scripts/file-reading-load.ts [scenario…]`. With no name or several, each scenario runs in a process of its own, so one's
+ * memory peaks never show in another's numbers.
  *
  * It plays a bot server in one process: ordinary traffic (a heartbeat timer and a local HTTP "chat" that answers every 20 ms, whose
  * lateness is what every conversation on a real server would feel) runs all the while files are read through `FileParser.parseFile`
@@ -258,9 +260,24 @@ async function run(name: string): Promise<void> {
         console.log(`made the files in ${DIR}`);
         process.exit(0);
     }
-    for (const name of names.length ? names : Object.keys(SCENARIOS)) {
-        if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`);
-        await run(name);
+    const wanted = names.length ? names : Object.keys(SCENARIOS);
+    for (const name of wanted) if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`);
+    if (wanted.length > 1) {
+        const { spawnSync } = await import('node:child_process');
+        for (const name of wanted) {
+            const done = spawnSync(process.execPath, [...process.execArgv, process.argv[1], name], { stdio: 'inherit' });
+            if (done.status !== 0) process.exit(done.status ?? 1);
+        }
+        process.exit(0);
+    }
+    try {
+        await run(wanted[0]);
+    } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+            console.error('The made-up files are missing: run `npx tsx scripts/file-reading-load.ts prepare` first.');
+            process.exit(1);
+        }
+        throw error;
     }
     process.exit(0);
 })();

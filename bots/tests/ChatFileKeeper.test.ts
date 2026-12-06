@@ -194,8 +194,7 @@ describe('keeping the files people send (#1508)', () => {
         parse = vi.fn(async () => answers.shift()!);
         keeper = new ChatFileKeeper(parse as never, 1, [20, 20]);
         await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
-        await keeper.idle();
-        await new Promise((resolve) => setTimeout(resolve, 80));
+        // idle() also waits for the ask-again timers, so no sleeping is needed here
         await keeper.idle();
         expect(parse).toHaveBeenCalledTimes(2);
         expect(admin.keepBotFileText).not.toHaveBeenCalledWith(call, 'f1', { failed: true });
@@ -206,7 +205,6 @@ describe('keeping the files people send (#1508)', () => {
         parse = vi.fn(async (): Promise<ParsedFile> => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' }));
         keeper = new ChatFileKeeper(parse as never, 1, [10]);
         await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } })]);
-        await new Promise((resolve) => setTimeout(resolve, 80));
         await keeper.idle();
         expect(parse).toHaveBeenCalledTimes(2);
         expect(admin.keepBotFileText).not.toHaveBeenCalled();

@@ -194,7 +194,9 @@ export class ChatFileKeeper {
                     if (!wanted()) return;
                     // The file reader was busy, which says nothing about the file: ask again later, and do not mark its text as failed
                     if (busy && n < this.busyRetryAfterMs.length) {
+                        this.retrying += 1;
                         const timer = setTimeout(() => {
+                            this.retrying -= 1;
                             if (wanted()) attempt(n + 1);
                         }, this.busyRetryAfterMs[n]);
                         timer.unref?.();
@@ -278,9 +280,12 @@ export class ChatFileKeeper {
         }
     }
 
-    /** Resolves once every read waiting or running has finished (for tests). */
+    /** Reads that were told the file reader was busy and are waiting to ask again. */
+    private retrying = 0;
+
+    /** Resolves once every read waiting, running or waiting to ask again has finished (for tests). */
     async idle(): Promise<void> {
-        while (this.reading > 0 || this.reads.length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+        while (this.reading > 0 || this.reads.length > 0 || this.retrying > 0) await new Promise((resolve) => setTimeout(resolve, 5));
     }
 }
 

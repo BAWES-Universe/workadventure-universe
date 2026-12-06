@@ -112,8 +112,10 @@ export interface ZipListing {
     total: number;
     /** The entries looked at, in the archive's order, up to the bound. */
     entries: ZipEntryInfo[];
-    /** The listing stopped at the bound: more entries exist than are shown. */
+    /** The listing stopped before the end: more entries exist than are shown. */
     more: boolean;
+    /** Why it stopped: the entry limit, or the time. Null when it listed them all. */
+    stoppedBy: 'entries' | 'time' | null;
 }
 
 /** The entries of an archive from its central directory, up to a bound. Nothing is unpacked. */
@@ -122,14 +124,14 @@ export function listEntries(zip: YauzlZip, bounds: Pick<ZipBounds, 'maxEntries' 
         const entries: ZipEntryInfo[] = [];
         const total = zip.entryCount;
         if (total === 0) {
-            resolve({ total: 0, entries, more: false });
+            resolve({ total: 0, entries, more: false, stoppedBy: null });
             return;
         }
         let settled = false;
-        const finish = (more: boolean) => {
+        const finish = (more: boolean, stoppedBy: 'entries' | 'time' | null = null) => {
             if (settled) return;
             settled = true;
-            resolve({ total, entries, more });
+            resolve({ total, entries, more, stoppedBy: more ? stoppedBy : null });
         };
         zip.on('error', (error: Error) => {
             if (settled) return;
@@ -141,11 +143,11 @@ export function listEntries(zip: YauzlZip, bounds: Pick<ZipBounds, 'maxEntries' 
             if (settled) return;
             entries.push(describeEntry(entry, entries.length + 1));
             if (entries.length >= bounds.maxEntries) {
-                finish(total > entries.length);
+                finish(total > entries.length, 'entries');
                 return;
             }
             if (Date.now() > bounds.deadline) {
-                finish(true);
+                finish(true, 'time');
                 return;
             }
             zip.readEntry();

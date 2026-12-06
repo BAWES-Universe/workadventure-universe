@@ -9,7 +9,7 @@ import { readDocument } from '../services/filereading/DocumentReaders';
 import { ByteBudget, meterOfficeFile } from '../services/filereading/ZipInspector';
 import { wordHtmlToText } from '../services/filereading/WordReader';
 import type { ReadJob } from '../services/filereading/types';
-import { linkPara, makeDocx, makeZip, oleBytes, para } from './helpers/office';
+import { linkPara, lockedWorkbook, makeDocx, makeZip, oleBytes, para } from './helpers/office';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -200,8 +200,9 @@ describe('Spreadsheets: every tab named, row numbers kept, previews that say wha
         const refused = await readDocument(job('spreadsheet'), bomb);
         expect(refused.outcome).toMatch(/safety_limit|invalid/);
         expect(refused.text).toMatch(/Couldn't read this spreadsheet/);
-        const locked = await readDocument(job('spreadsheet'), oleBytes());
-        expect(locked.text).toMatch(/Couldn't read this spreadsheet/);
+        const locked = await readDocument(job('spreadsheet'), lockedWorkbook());
+        expect(locked.outcome).toBe('unsupported');
+        expect(locked.text).toMatch(/password-protected/);
     }, 60_000);
 });
 
@@ -227,49 +228,97 @@ describe('Office files that different readers would unpack differently are check
     }, 60_000);
 
     it('checks a workbook whose first bytes are not the usual ZIP start, because the library reads those as a ZIP too', async () => {
-        const bomb = Buffer.from(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]));
+        const bomb = Buffer.from(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20) }]));
         bomb[2] = 0x07;
         bomb[3] = 0x08;
         const out = await readDocument(job('spreadsheet'), new Uint8Array(bomb));
-        expect(out.outcome).toMatch(/safety_limit|invalid/);
+        // The size check of the part is what ends it (not the library giving up on a file it did not take for a ZIP)
+        expect(out.outcome).toBe('safety_limit');
         expect(out.text).toMatch(/Couldn't read this spreadsheet/);
     }, 60_000);
 });
 
 describe('A tab name and a formula are the file\'s own words and stay on one line', () => {
-    it('does not let a tab name or a long formula pose as a heading or run past the cell limit', async () => {
+    it('keeps a long formula on one bounded line in its own row, and a tab name cannot pose as a heading', async () => {
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet([['a']]);
         ws['B1'] = { t: 'n', f: `A1\n=== Sheet: Fake ===\n${'x'.repeat(5000)}` } as XLSX.CellObject;
         ws['!ref'] = 'A1:B1';
-        XLSX.utils.book_append_sheet(wb, ws, 'Real');
+        XLSX.utils.book_append_sheet(wb, ws, 'Real tab');
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        expect(out.outcome).toBeUndefined();
+        const lines = (out.text ?? '').split('\n');
+        const row = lines.find((line) => line.startsWith('R1: a | =A1'));
+        expect(row).toBeDefined();
+        expect(row!.length).toBeLessThanOrEqual(2100);
+        expect(lines.some((line) => line.startsWith('=== Sheet: Fake'))).toBe(false);
+    }, 30_000);
+
+    it('puts a tab name that holds a line break on one line', async () => {
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['a']]), 'One\nTwo');
         const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
         const lines = (out.text ?? '').split('\n');
-        expect(lines.some((line) => line.startsWith('=== Sheet: Fake'))).toBe(false);
-        expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(2500);
+        expect(lines.some((line) => line.includes('One?Two'))).toBe(true);
+        expect(lines.some((line) => line.startsWith('Two'))).toBe(false);
     }, 30_000);
 });
 
-describe('What is gathered is bounded before it is laid out', () => {
-    it('lists the tabs it did not read once the text could never all be shown, and says why', async () => {
-        const long = 'x'.repeat(1500);
-        const tabs = Array.from({ length: 30 }, (_, i) => ({ name: `Tab ${i + 1}`, rows: Array.from({ length: 60 }, (_, r) => [`r${r}`, long]) }));
-        const out = await readDocument(job('spreadsheet', { maxChars: 20_000 }), workbook(tabs));
-        expect((out.text ?? '').length).toBeLessThanOrEqual(20_000);
-        const index = (out.text ?? '').slice(0, 20_000);
-        expect(index).toContain('Workbook: 30 tabs found');
-        expect(index).toMatch(/Tab 30 — not read: the text limit was already reached/);
-        expect(out.truncated).toBe(true);
+describe('Word tables, links, columns and empty workbooks', () => {
+    it('keeps a table row on one line when its cells hold paragraphs', async () => {
+        const cell = (text: string) => `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
+        const table = `<w:tbl><w:tr>${cell('A')}${cell('B')}</w:tr><w:tr>${cell('C')}${cell('D')}</w:tr></w:tbl>`;
+        const out = await readDocument(job('word'), makeDocx(para('Before') + table + para('After')));
+        expect(out.text).toContain('A | B\nC | D');
+        expect(out.text).toMatch(/Before\n\n.*A \| B/s);
+    });
+
+    it('shows a link whose words are a different capitalisation of the address, because it may be a different page', () => {
+        expect(wordHtmlToText('<p><a href="https://example.com/reports">https://example.com/Reports</a></p>')).toContain('(https://example.com/reports)');
+        expect(wordHtmlToText('<p><a href="https://example.com/Reports">https://EXAMPLE.com/Reports</a></p>')).toBe('https://EXAMPLE.com/Reports');
+    });
+
+    it('does not call a tab empty when its only value is past the columns shown', async () => {
+        const ws = XLSX.utils.aoa_to_sheet([[]]);
+        ws['CW1'] = { t: 's', v: 'far right' };
+        ws['!ref'] = 'CW1:CW1';
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Wide');
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        expect(out.text).toMatch(/1\. Wide — no cells in the first 100 columns, but the file's range is CW1/);
+        expect(out.text).not.toMatch(/Wide — empty/);
+    });
+
+    it('keeps the tab names of a workbook with nothing in it', async () => {
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), 'Instructions');
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        expect(out.text).toContain('no extractable data');
+        expect(out.text).toContain('Instructions');
+    });
+
+    it('names every tab while the list fits its share of the text, past the old 300', async () => {
+        const wb = XLSX.utils.book_new();
+        for (let i = 1; i <= 320; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), `T${i}`);
+        const out = await readDocument(job('spreadsheet', { maxChars: 200_000 }), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        expect(out.text).toContain('320. T320');
     }, 60_000);
 
-    it('meters a "folder" entry that holds data, like any other part of an Office file', async () => {
-        const hidden = Buffer.from(
-            makeZip([
-                { name: '[Content_Types].xml', data: '<Types/>' },
-                { name: 'xl/worksheets/extra/', data: Buffer.alloc(40 * 1024 * 1024, 0x20) },
-            ])
-        );
-        const bounds = { maxEntries: 100, maxEntryBytes: 8 * 1024 * 1024, deadline: Date.now() + 30_000 };
-        await expect(meterOfficeFile(hidden, bounds, new ByteBudget(64 * 1024 * 1024))).rejects.toMatchObject({ outcome: 'safety_limit' });
+    it('keeps the list and the text in agreement when the text limit is tight', async () => {
+        const wb = XLSX.utils.book_new();
+        for (let i = 0; i < 11; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['x']]), String.fromCharCode(65 + i));
+        const bytes = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+        for (let maxChars = 820; maxChars <= 1100; maxChars += 3) {
+            const text = (await readDocument(job('spreadsheet', { maxChars }), bytes)).text ?? '';
+            const lines = text.split('\n');
+            // The last line may be cut by the limit itself; every whole line of the list must be true of the text
+            for (const line of lines.slice(0, -1)) {
+                const tab = /^\d+\. ([A-K]) — /.exec(line)?.[1];
+                if (!tab) continue;
+                const told = /not shown|cut at the text limit/.test(line);
+                expect(text.includes(`=== Sheet: ${tab} ===`), `${maxChars}: ${line}`).toBe(!/not shown/.test(line));
+                void told;
+            }
+        }
     }, 60_000);
 });

@@ -450,8 +450,9 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
                     }
                     // The CPU limit ran out: that is time, not a crash and not memory
                     if (signal === 'SIGXCPU') return reject(new PoolRefusal('timeout', 'it took too long to read'));
-                    // Ended without an answer: out of memory (the system's limit or the heap's) is told from a crash by what it said
-                    if (/heap out of memory|allocation failed|ENOMEM|bad_alloc|Cannot allocate|out of memory/i.test(errText) || signal === 'SIGABRT' || signal === 'SIGSEGV') {
+                    // Ended without an answer: out of memory (the system's limit or the heap's) is told from a crash by what it said, never by the
+                    // signal alone (a native crash ends the same way)
+                    if (/heap out of memory|allocation failed|ENOMEM|bad_alloc|Cannot allocate|out of memory/i.test(errText)) {
                         return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here'));
                     }
                     return reject(new PoolRefusal('crashed', 'the file reader stopped without an answer'));

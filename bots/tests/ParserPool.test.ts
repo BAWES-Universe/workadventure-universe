@@ -74,7 +74,7 @@ describe('ParserPool admission and queue', () => {
         first.setBytes(1024);
         expect(() => pool.admit({ owner: 'c', priority: 'interactive', reserveBytes: 25 * 1024 * 1024 })).not.toThrow();
         first.release();
-        expect(pool.stats().heldBytes).toBeLessThan(60 * 1024 * 1024);
+        expect(pool.stats().heldBytes).toBe(50 * 1024 * 1024);
     });
 
     it('runs one read at a time with one slot; the next starts when the first ends', async () => {
@@ -200,7 +200,7 @@ describe('the parser process', () => {
     }, 30_000);
 
     it('tells a crash from the other outcomes, and an unusable answer from a real one', async () => {
-        await expect(processExecutor({ script: fixture('crash.cjs'), prlimitPath: null })(JOB, BYTES, {})).rejects.toMatchObject({ outcome: expect.stringMatching(/crashed|safety_limit/) });
+        await expect(processExecutor({ script: fixture('crash.cjs'), prlimitPath: null })(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'crashed' });
         await expect(processExecutor({ script: fixture('garbage.cjs') })(JOB, BYTES, {})).rejects.toMatchObject({ outcome: 'crashed' });
     }, 20_000);
 

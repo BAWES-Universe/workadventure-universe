@@ -41,6 +41,13 @@ export function withLink(label: string, rawTarget: string | undefined | null): s
     if (!link || link.kind === 'inside') return label;
     if (link.kind === 'unsafe') return `${label} (link not shown: not a web address)`;
     if (link.kind === 'relative') return `${label} (link to ${link.text}, not opened)`;
-    const same = label.trim().replace(/^mailto:|^tel:/i, '').toLowerCase() === link.text.toLowerCase();
+    const words = label.trim().replace(/^mailto:|^tel:/i, '');
+    // The scheme and host do not care about case, the rest of an address does: /Reports and /reports can be different pages
+    const same = link.kind === 'web' ? sameWebAddress(words, link.text) : words.toLowerCase() === link.text.toLowerCase();
     return same ? label : `${label} (${link.text})`;
+}
+
+function sameWebAddress(a: string, b: string): boolean {
+    const fold = (address: string) => address.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i, (head) => head.toLowerCase());
+    return fold(a) === fold(b);
 }

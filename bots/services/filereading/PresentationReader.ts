@@ -131,6 +131,16 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob, budget?:
 
         const text = sections.join('\n\n').trim();
         const hasContent = sections.some((section) => section.includes('\n') || /^Slide \d+: /.test(section));
+        if (!hasContent && stoppedEarly) {
+            // Not the same as an empty deck: the slides that were looked at had no text, but some were never looked at
+            return {
+                type: 'document',
+                text: '[PowerPoint presentation — no text in the slides read so far, and reading stopped before the rest]',
+                summary: `PowerPoint presentation (${slideCount} slides, reading stopped early, no text found yet)`,
+                truncated: true,
+                metadata: { slideCount },
+            };
+        }
         if (!hasContent) {
             return {
             type: 'document',
@@ -207,7 +217,7 @@ async function readZipParts(
                 entry.uncompressedSize > PPTX_MAX_PART_BYTES ||
                 total + entry.uncompressedSize > PPTX_MAX_TOTAL_BYTES
             ) {
-                fail(new Error('its slides are too large to read'));
+                fail(new ReadRefusal('safety_limit', 'its slides are too large to read here'));
                 return;
             }
             zip.openReadStream(entry, (err, stream) => {
@@ -229,7 +239,7 @@ async function readZipParts(
                     }
                     if (size > PPTX_MAX_PART_BYTES || total > PPTX_MAX_TOTAL_BYTES) {
                         stream.destroy();
-                        fail(new Error('its slides are too large to read'));
+                        fail(new ReadRefusal('safety_limit', 'its slides are too large to read here'));
                         return;
                     }
                     chunks.push(chunk);
@@ -245,7 +255,7 @@ async function readZipParts(
         zip.readEntry();
 
         timer = setTimeout(
-            () => fail(new Error('it took too long to read')),
+            () => fail(new ReadRefusal('timeout', 'it took too long to read')),
             Math.max(0, deadline - Date.now())
         );
     });

@@ -39,7 +39,7 @@ export const READ_LIMITS = {
         maxLinksPerTab: 100,
         maxCellChars: 2000,
         /** The most tabs listed by name. */
-        maxTabsListed: 300,
+        maxTabsListed: 5000,
     },
     /** The most bytes a reader may write back to the bot server. */
     maxOutputBytes: 64 * MiB,

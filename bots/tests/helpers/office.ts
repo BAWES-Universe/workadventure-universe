@@ -81,7 +81,7 @@ const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
 /** A Word file whose body is the given WordprocessingML, with the given link relationships (id → address). */
-export function makeDocx(bodyXml: string, links: Record<string, string> = {}): Uint8Array {
+export function makeDocx(bodyXml: string, links: Record<string, string> = {}, extraParts: ZipItem[] = []): Uint8Array {
     const rels = Object.entries(links)
         .map(([id, target]) => `<Relationship Id="${id}" Type="${R_NS}/hyperlink" Target="${target}" TargetMode="External"/>`)
         .join('');
@@ -103,6 +103,7 @@ export function makeDocx(bodyXml: string, links: Record<string, string> = {}): U
             data: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
         },
         { name: 'word/document.xml', data: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"><w:body>${bodyXml}</w:body></w:document>` },
+        ...extraParts,
     ]);
 }
 
@@ -140,4 +141,14 @@ export function makePdf(text: string): Uint8Array {
     const xref = out.length;
     out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
     return new Uint8Array(Buffer.from(out, 'latin1'));
+}
+
+/** A workbook that is password-protected: an OLE container that holds an encrypted package, as Excel writes one (agile encryption, 4.4). */
+export function lockedWorkbook(): Uint8Array {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { CFB } = require('xlsx');
+    const cfb = CFB.utils.cfb_new();
+    CFB.utils.cfb_add(cfb, 'EncryptionInfo', Buffer.concat([Buffer.from([4, 0, 4, 0]), Buffer.alloc(60)]));
+    CFB.utils.cfb_add(cfb, 'EncryptedPackage', Buffer.alloc(4096, 1));
+    return new Uint8Array(CFB.write(cfb, { type: 'buffer' }));
 }

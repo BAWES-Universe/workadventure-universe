@@ -59,7 +59,7 @@ function classify(info: ZipEntryInfo): { kind: MemberKind } | { skip: string } {
     if (IMAGE_EXT.has(ext)) return { skip: 'a picture, not text' };
     if (AUDIO_EXT.has(ext)) return { skip: 'audio, not text' };
     if (VIDEO_EXT.has(ext)) return { skip: 'video, not text' };
-    return { skip: ext ? `a .${ext.slice(0, 12)} file, a type that is not read here` : 'a file with no type, not read here' };
+    return { skip: ext ? `a .${oneLineName(ext.slice(0, 12))} file, a type that is not read here` : 'a file with no type, not read here' };
 }
 
 /** The text of a file that is plain text, or null when its bytes are not text. */
@@ -207,7 +207,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             }
             try {
                 const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, budget);
-                const sub: ReadJob = { kind: 'word', mimeType: '', maxChars: Math.min(maxChars, 1_000_000), timeLimitMs: Math.max(1000, deadline - Date.now()) };
+                const sub: ReadJob = { kind: 'word', mimeType: '', maxChars: Math.min(maxChars, 1_000_000), timeLimitMs: Math.max(1, deadline - Date.now()) };
                 let out: ReadOutput | null = null;
                 if (what.kind === 'text') {
                     const text = decodeText(content);
@@ -226,12 +226,17 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else {
                     out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' });
                 }
-                if (out.outcome || !out.text || /^\[(Couldn't read|Failed to|[^\]\n]{0,60} — no extractable)/.test(out.text.trim())) {
-                    member.skipped = out.outcome === 'unsupported' || out.outcome === 'safety_limit'
-                        ? (out.text ?? '').replace(/^\[Couldn't read this [^:]*: /, '').replace(/\]$/, '').slice(0, 200)
-                        : out.text && !out.outcome
-                          ? 'it has no text that could be extracted'
-                          : 'it could not be read (damaged, or not what its name says)';
+                // Only what a reader says about itself tells that it failed: the words of a text file are the file's own, and a text
+                // that happens to start like a diagnostic is still text
+                const failed = what.kind === 'text' ? !out.text : Boolean(out.outcome) || !out.text || /^\[(Couldn't read|Failed to|[^\]\n]{0,60} — no extractable)/.test(out.text.trim());
+                if (failed) {
+                    if (what.kind === 'text') member.skipped = 'it is empty';
+                    else if (out.outcome === 'timeout') member.skipped = 'the time limit was reached while reading it';
+                    else if (out.outcome === 'unsupported' || out.outcome === 'safety_limit') member.skipped = (out.text ?? '').replace(/^\[Couldn't read this [^:]*: /, '').replace(/\]$/, '').slice(0, 200);
+                    else member.skipped = out.text && !out.outcome ? 'it has no text that could be extracted' : 'it could not be read (damaged, or not what its name says)';
+                    // The bound that ended this file ends the reading when it is the whole archive's: its time, or its total
+                    if (out.outcome === 'timeout' || Date.now() > deadline) stopped = 'the time limit was reached before this file';
+                    else if (out.outcome === 'safety_limit' && budget.remaining === 0) stopped = 'the limit for the whole archive was reached before this file';
                     continue;
                 }
                 member.kind = what.kind;
@@ -257,7 +262,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
         const folderCount = members.filter((m) => m.info.directory).length;
         const header = (): string => {
             const lines = [
-                `ZIP archive: ${chars(listing.total)} ${listing.total === 1 ? 'entry' : 'entries'} found${folderCount ? ` (${chars(fileCount)} files, ${chars(folderCount)} folders${listing.more ? ' in the part listed' : ''})` : ''}. Text extracted from ${read.length} of them; ${members.filter((m) => !m.info.directory && m.skipped).length} could not be read here${listing.more ? `; ${chars(listing.total - listing.entries.length)} more entries are past the ${chars(limits.maxEntries)}-entry limit and were not listed or read` : ''}.`,
+                `ZIP archive: ${chars(listing.total)} ${listing.total === 1 ? 'entry' : 'entries'} found${folderCount ? ` (${chars(fileCount)} files, ${chars(folderCount)} folders${listing.more ? ' in the part listed' : ''})` : ''}. Text extracted from ${read.length} of them; ${members.filter((m) => !m.info.directory && m.skipped).length} could not be read here${listing.more ? `; ${chars(listing.total - listing.entries.length)} more entries ${listing.stoppedBy === 'time' ? 'were not listed or read because the time limit was reached' : `are past the ${chars(limits.maxEntries)}-entry limit and were not listed or read`}` : ''}.`,
                 'Found and extracted are not the same as reviewed: nothing in this list shows that any file was reviewed. Each file below is numbered; open_file with the character number given reads from where its text begins.',
             ];
             return lines.join('\n');
@@ -268,6 +273,11 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
         let text = '';
         let shownMembers: Member[] = [];
         let listed = members.length;
+        const headingOf = (member: Member): string => `=== [${member.info.ordinal}/${listing.total}] ${member.info.name} (${member.label}) ===`;
+        // What a file's own heading and its separators take is taken off its share, whatever the name's length
+        const overhead = (member: Member): number => headingOf(member).length + 3;
+        // A file's kept length only ever goes down from round to round, so the places in the list settle instead of swinging between two
+        const ceiling = new Map<Member, number>();
         const build = (starts: boolean): { text: string; sections: number } => {
             const lines: string[] = [];
             let used = 0;
@@ -283,17 +293,18 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             const more = members.length > count ? `\n… and ${chars(members.length - count)} more entries not listed here (the list is limited to its share of the text)` : '';
             const top = `${header()}\n\nContents:\n${lines.join('\n')}${more}`;
             const room = Math.max(0, maxChars - top.length - 2);
-            const shown = allocate(read.map((member) => (member.text?.length ?? 0) + 120), room).map((give) => Math.max(0, give - 120));
+            const shown = allocate(read.map((member) => (member.text?.length ?? 0) + overhead(member)), room).map((give, i) => Math.max(0, give - overhead(read[i])));
             const parts = [top];
             let length = top.length;
             shownMembers = [];
             read.forEach((member, i) => {
-                member.shown = Math.min(member.text!.length, shown[i]);
+                member.shown = Math.min(member.text!.length, shown[i], ceiling.get(member) ?? Number.POSITIVE_INFINITY);
+                ceiling.set(member, member.shown);
                 if (member.shown <= 0 && member.text!.length > 0) {
                     member.start = undefined;
                     return;
                 }
-                const heading = `=== [${member.info.ordinal}/${listing.total}] ${member.info.name} (${member.label}) ===`;
+                const heading = headingOf(member);
                 length += 2;
                 member.start = length + heading.length + 1;
                 const body = member.text!.slice(0, member.shown);
@@ -305,7 +316,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
         };
         // The places in the list depend on the list's own length: lay out until they hold still
         let built = build(false);
-        for (let round = 0; round < 5; round++) {
+        for (let round = 0; round < 60; round++) {
             const again = build(true);
             const same = again.text === built.text;
             built = again;

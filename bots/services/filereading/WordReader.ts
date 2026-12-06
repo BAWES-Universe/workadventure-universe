@@ -58,8 +58,15 @@ export function wordHtmlToText(html: string): string {
     let cellsInRow = 0;
     let rowOpen = false;
     let separator = '';
+    // Inside a table cell a paragraph does not start a new line (that would split the row), and none starts at the cell's first word
+    let inCell = false;
+    let cellStart = false;
 
     const startBlock = (gap: string) => {
+        if (inCell) {
+            if (!cellStart && out.length > 0 && !separator) separator = ' / ';
+            return;
+        }
         // A gap (a blank line, a line break) goes before the next text, once, and never at the very start
         if (out.length === 0) return;
         if (gap.length > separator.length) separator = gap;
@@ -71,6 +78,7 @@ export function wordHtmlToText(html: string): string {
         }
         separator = '';
         out.push(text);
+        cellStart = false;
     };
 
     const tag = /<(\/?)([a-z][a-z0-9]*)([^>]*)>|([^<]+)/gi;
@@ -92,6 +100,8 @@ export function wordHtmlToText(html: string): string {
             case 'h4':
             case 'h5':
             case 'h6':
+                // In a table cell only a paragraph that opens after words makes a break (and only a small one)
+                if (closing && inCell) break;
                 startBlock(lists.length > 0 ? '\n' : '\n\n');
                 break;
             case 'br':
@@ -132,6 +142,10 @@ export function wordHtmlToText(html: string): string {
                 if (!closing && rowOpen) {
                     if (cellsInRow > 0) write(' | ');
                     cellsInRow += 1;
+                    inCell = true;
+                    cellStart = true;
+                } else if (closing) {
+                    inCell = false;
                 }
                 break;
             case 'img': {

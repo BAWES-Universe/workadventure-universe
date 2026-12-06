@@ -167,7 +167,7 @@ describe('files read in a parser process', () => {
             withExecutor('crash.cjs');
             serve(makeDocx(para('x')));
             const out = await FileParser.parseFile('https://cdn.example.com/f.docx', DOCX, 1000);
-            expect(['crashed', 'safety_limit']).toContain(out.outcome);
+            expect(out.outcome).toBe('crashed');
             expect(out.text).not.toMatch(/damaged|not a valid/);
         }, 20_000);
     });
