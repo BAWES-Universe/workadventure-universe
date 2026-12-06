@@ -14,7 +14,17 @@ vi.hoisted(() => {
 });
 
 // The generated message types are not what is under test
-vi.mock("@workadventure/messages", () => new Proxy({}, { get: (_target, name) => (name === "then" ? undefined : new Proxy(function () {}, { get: () => undefined })) }));
+vi.mock(
+    "@workadventure/messages",
+    () =>
+        new Proxy(
+            {},
+            {
+                get: (_target, name) =>
+                    name === "then" ? undefined : new Proxy(function () {}, { get: () => undefined }),
+            }
+        )
+);
 
 vi.mock("../../../../../i18n/i18n-svelte", async () => {
     const { readable: store } = await import("svelte/store");
@@ -27,7 +37,9 @@ vi.mock("../../../../Connection/ConnectionManager", () => ({
     connectionManager: { applications: [], youtubeToolActivated: true },
 }));
 vi.mock("../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
-vi.mock("../../../LinkPreview/LinkPreview.svelte", async () => ({ default: (await import("./LinkPreviewProbe.svelte")).default }));
+vi.mock("../../../LinkPreview/LinkPreview.svelte", async () => ({
+    default: (await import("./LinkPreviewProbe.svelte")).default,
+}));
 vi.mock("../../../Connection/Proximity/ProximityChatRoom", () => ({ ProximityChatMessage: class {} }));
 vi.mock("../../../../FileViewer/openFileViewer", () => ({ openFileViewer: vi.fn() }));
 vi.mock("../../../../Stores/CoWebsiteStore", async () => {
@@ -36,21 +48,40 @@ vi.mock("../../../../Stores/CoWebsiteStore", async () => {
 });
 vi.mock("../../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
 vi.mock("../../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
-vi.mock("../../../Stores/ChatStore", () => ({ selectedChatMessageToEdit: writable(null), selectedChatMessageToReply: writable(null) }));
-vi.mock("../../../Stores/ChatUserWokaStore", () => ({ PERSON_COLOUR_CONTEXT: "c", WOKA_BY_CHAT_ID_CONTEXT: "w", personPicture: () => undefined }));
+vi.mock("../../../Stores/ChatStore", () => ({
+    selectedChatMessageToEdit: writable(null),
+    selectedChatMessageToReply: writable(null),
+}));
+vi.mock("../../../Stores/ChatUserWokaStore", () => ({
+    PERSON_COLOUR_CONTEXT: "c",
+    WOKA_BY_CHAT_ID_CONTEXT: "w",
+    personPicture: () => undefined,
+}));
 vi.mock("../../TopRow/TopRowAvatar.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
 vi.mock("../MessageOptions.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
-vi.mock("../MessageActions/MessageActionMenu.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
-vi.mock("../MessageActions/QuotedMessage.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../MessageActions/MessageActionMenu.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
+vi.mock("../MessageActions/QuotedMessage.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
 vi.mock("../MessageActions/messageGestures", () => ({ messageGestures: () => ({ destroy: () => undefined }) }));
-vi.mock("../MessageActions/availableActions", () => ({ availableActions: () => readable([]), hasAnyAction: () => false, replyTo: vi.fn() }));
+vi.mock("../MessageActions/availableActions", () => ({
+    availableActions: () => readable([]),
+    hasAnyAction: () => false,
+    replyTo: vi.fn(),
+}));
 vi.mock("../Details/Pins", () => ({ flashMessage: vi.fn() }));
 vi.mock("../DrawnMessages", () => ({ drawEveryHeldMessage: vi.fn() }));
 vi.mock("../../../../Artifacts/artifactCard", () => ({ readArtifactLine: () => undefined }));
-vi.mock("../../../../Artifacts/ArtifactCardView.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../../../../Artifacts/ArtifactCardView.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
 vi.mock("../../../Bots/BotRoomCard.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
 vi.mock("../../../Bots/BotStepsLine.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
-vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
 
 import type { ChatMessage } from "../../../Connection/ChatConnection";
 import Message from "../Message.svelte";
@@ -139,7 +170,10 @@ describe("a Brick's reply with cards, in a message", () => {
         const guide = buildReplyBlocks([{ text: "Read https://guide.example/lamps first." }, { card: lampShortlist }]);
         if (!guide.ok) throw new Error("does not build");
         const { message } = messageWith({ body: guide.reply.body });
-        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(guide.reply.body, guide.reply.blocks);
+        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
+            guide.reply.body,
+            guide.reply.blocks
+        );
         draw(message);
         await tick();
         expect(card()).not.toBeNull();

@@ -66,7 +66,11 @@
     }
 </script>
 
-<section class="card" data-testid="replyCardShortlist" aria-label={card.title ?? $LL.chat.replyCards.listTitle({ count: card.items.length })}>
+<section
+    class="card"
+    data-testid="replyCardShortlist"
+    aria-label={card.title ?? $LL.chat.replyCards.listTitle({ count: card.items.length })}
+>
     <h4 class="head">
         <span class="title">{card.title ?? $LL.chat.replyCards.listTitle({ count: card.items.length })}</span>
         {#if canAct}<span class="hint">{$LL.chat.replyCards.hint({ name: botName })}</span>{/if}
@@ -86,7 +90,9 @@
                         <span class="chips">
                             {#if item.price}<span class="chip" dir="auto">{item.price}</span>{/if}
                             {#if item.rating !== undefined}
-                                <span class="chip" aria-label={`${item.rating.toLocaleString($locale)} / 5`}>★ {item.rating.toLocaleString($locale)}</span>
+                                <span class="chip" aria-label={`${item.rating.toLocaleString($locale)} / 5`}
+                                    >★ {item.rating.toLocaleString($locale)}</span
+                                >
                             {/if}
                         </span>
                     {/if}
@@ -117,7 +123,9 @@
                         {/if}
                     </span>
                     {#if lineOf(key, pending, sent, failed, $LL.chat.replyCards)}
-                        <span class="state" role="status">{lineOf(key, pending, sent, failed, $LL.chat.replyCards)}</span>
+                        <span class="state" role="status"
+                            >{lineOf(key, pending, sent, failed, $LL.chat.replyCards)}</span
+                        >
                     {/if}
                 </div>
             </li>

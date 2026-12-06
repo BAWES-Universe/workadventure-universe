@@ -3,7 +3,7 @@ import type { MatrixEvent } from "matrix-js-sdk";
 import { dropFailedSend } from "../dropFailedSend";
 
 const event = (body: string, id: string, status: string | null = "not_sent") =>
-    ({ status, getContent: () => ({ body }), getId: () => id }) as unknown as MatrixEvent;
+    ({ status, getContent: () => ({ body }), getId: () => id } as unknown as MatrixEvent);
 
 describe("dropFailedSend", () => {
     it("cancels only the event this send made (new, not sent, these words)", () => {

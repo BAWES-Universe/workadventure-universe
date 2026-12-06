@@ -223,9 +223,12 @@
     setContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT, {
         accountId: () => (room instanceof MatrixChatRoom ? room.accountId() : null),
         usable: () => room instanceof MatrixChatRoom && room.type === "direct" && room.stillJoined(),
-        send: (words) => (room instanceof MatrixChatRoom ? room.sendMessageConfirmed(words) : Promise.reject(new Error("no chat"))),
+        send: (words) =>
+            room instanceof MatrixChatRoom ? room.sendMessageConfirmed(words) : Promise.reject(new Error("no chat")),
         holdPicture: (reference) =>
-            room instanceof MatrixChatRoom ? room.holdCardPicture(reference) : { url: Promise.resolve(undefined), release: () => undefined },
+            room instanceof MatrixChatRoom
+                ? room.holdCardPicture(reference)
+                : { url: Promise.resolve(undefined), release: () => undefined },
     });
 
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,

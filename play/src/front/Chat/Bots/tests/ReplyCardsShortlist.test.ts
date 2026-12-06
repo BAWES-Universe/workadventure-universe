@@ -16,12 +16,16 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
     loadAllLocales();
     return {
         default: {
-            subscribe: (run: (value: unknown) => void) => store(i18nObject(strings === "ar-SA" ? "ar-SA" : "en-US")).subscribe(run),
+            subscribe: (run: (value: unknown) => void) =>
+                store(i18nObject(strings === "ar-SA" ? "ar-SA" : "en-US")).subscribe(run),
         },
         locale: { subscribe: (run: (value: string) => void) => store(strings).subscribe(run) },
     };
 });
-vi.mock("../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: () => ({ kind: "web" }), previewedLinkOf: () => undefined }));
+vi.mock("../../LinkPreview/ChatLinkKind", () => ({
+    classifyChatLink: () => ({ kind: "web" }),
+    previewedLinkOf: () => undefined,
+}));
 vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
 
 import ShortlistCardView from "../ReplyCards/ShortlistCard.svelte";
@@ -70,7 +74,8 @@ describe("the shortlist card", () => {
         });
         return target;
     }
-    const buttons = (label: string) => Array.from(target.querySelectorAll("button")).filter((button) => button.textContent?.trim() === label);
+    const buttons = (label: string) =>
+        Array.from(target.querySelectorAll("button")).filter((button) => button.textContent?.trim() === label);
 
     it("shows each item with its shop, price, rating, an Open link with the real domain, and Pick", () => {
         draw(actionsWith().actions);
@@ -152,7 +157,10 @@ describe("the shortlist card", () => {
     });
 
     it("keeps the button for a normal retry when the chat did not take the words (offline), with no duplicate", async () => {
-        const send = vi.fn<(words: string) => Promise<void>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+        const send = vi
+            .fn<(words: string) => Promise<void>>()
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue(undefined);
         draw(actionsWith({ send }).actions);
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         buttons("Pick")[0].click();
@@ -202,7 +210,12 @@ describe("the shortlist card", () => {
     });
 
     it("does not make a link of anything that is not a web address", () => {
-        draw(actionsWith().actions, { card: { kind: "shortlist", items: [{ title: "Odd", link: "javascript:alert(1)" }, { title: "Plain" }] } as ShortlistCard });
+        draw(actionsWith().actions, {
+            card: {
+                kind: "shortlist",
+                items: [{ title: "Odd", link: "javascript:alert(1)" }, { title: "Plain" }],
+            } as ShortlistCard,
+        });
         expect(target.querySelectorAll("a")).toHaveLength(0);
     });
 
@@ -245,7 +258,11 @@ describe("a picture of a card", () => {
             return { url: Promise.resolve<string | undefined>("blob:abc"), release };
         });
         const { actions, holdPicture } = actionsWith({ holdPicture: hold });
-        shown = new ShortlistCardView({ target, props: { card: withPicture("mxc://matrix.test/abc"), botName: "Brick" }, context: new Map([[REPLY_CARDS_CONTEXT, actions]]) });
+        shown = new ShortlistCardView({
+            target,
+            props: { card: withPicture("mxc://matrix.test/abc"), botName: "Brick" },
+            context: new Map([[REPLY_CARDS_CONTEXT, actions]]),
+        });
         await tick();
         await tick();
         expect(hold).toHaveBeenCalledWith("mxc://matrix.test/abc");
@@ -257,21 +274,33 @@ describe("a picture of a card", () => {
     });
 
     it("falls back to the tile when the picture cannot be had, and keeps the words and buttons", async () => {
-        const { actions } = actionsWith({ holdPicture: () => ({ url: Promise.resolve<string | undefined>(undefined), release: vi.fn() }) });
-        shown = new ShortlistCardView({ target, props: { card: withPicture("mxc://matrix.test/gone"), botName: "Brick" }, context: new Map([[REPLY_CARDS_CONTEXT, actions]]) });
+        const { actions } = actionsWith({
+            holdPicture: () => ({ url: Promise.resolve<string | undefined>(undefined), release: vi.fn() }),
+        });
+        shown = new ShortlistCardView({
+            target,
+            props: { card: withPicture("mxc://matrix.test/gone"), botName: "Brick" },
+            context: new Map([[REPLY_CARDS_CONTEXT, actions]]),
+        });
         await tick();
         await tick();
         expect(target.querySelector("img")).toBeNull();
         expect(target.querySelector(".tile")?.textContent).toBe("L");
         expect(target.textContent).toContain("Lumo Fold Lamp");
-        expect(Array.from(target.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Pick")).toBe(true);
+        expect(
+            Array.from(target.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Pick")
+        ).toBe(true);
     });
 
     it.each(["https://evil.example/a.png", "http://evil.example/a.png", "data:image/png;base64,AAAA", "blob:x", ""])(
         "never loads an address that is not a media reference of the chat (%s): tile only, nothing asked",
         async (media) => {
             const { actions, holdPicture } = actionsWith();
-            shown = new ShortlistCardView({ target, props: { card: withPicture(media), botName: "Brick" }, context: new Map([[REPLY_CARDS_CONTEXT, actions]]) });
+            shown = new ShortlistCardView({
+                target,
+                props: { card: withPicture(media), botName: "Brick" },
+                context: new Map([[REPLY_CARDS_CONTEXT, actions]]),
+            });
             await tick();
             expect(holdPicture).not.toHaveBeenCalled();
             expect(target.querySelector("img")).toBeNull();
@@ -302,21 +331,31 @@ describe("a reply with cards between its words", () => {
     });
 
     it("draws the words, the card and the words, in that order", async () => {
-        const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: lampShortlist }, { text: "Compare them?" }]);
+        const built = buildReplyBlocks([
+            { text: "Three warm lamps." },
+            { card: lampShortlist },
+            { text: "Compare them?" },
+        ]);
         if (!built.ok) throw new Error("does not build");
         const read = parseReplyBlocks(built.reply.body, built.reply.blocks);
         shown = new ReplyCardsView({
             target,
             props: {
                 segments: read.segments,
-                content: readable({ body: built.reply.body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined }),
+                content: readable({
+                    body: built.reply.body,
+                    url: undefined,
+                    urls: undefined,
+                    filename: undefined,
+                    fileNames: undefined,
+                }),
                 botName: "Brick",
             },
             context: new Map([[REPLY_CARDS_CONTEXT, actionsWith().actions]]),
         });
         await tick();
-        const parts = Array.from(target.querySelectorAll('.message-body, [data-testid="replyCardShortlist"]')).map((part) =>
-            part.matches('[data-testid="replyCardShortlist"]') ? "card" : (part.textContent ?? "").trim()
+        const parts = Array.from(target.querySelectorAll('.message-body, [data-testid="replyCardShortlist"]')).map(
+            (part) => (part.matches('[data-testid="replyCardShortlist"]') ? "card" : (part.textContent ?? "").trim())
         );
         expect(parts).toEqual(["Three warm lamps.", "card", "Compare them?"]);
         // The card's own text is drawn once, as the card, never again as words

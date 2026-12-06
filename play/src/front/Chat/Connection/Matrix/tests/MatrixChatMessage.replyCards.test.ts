@@ -22,7 +22,11 @@ function fakeEvent(sender: string, extra: { edited?: boolean; redacted?: boolean
         getId: () => "$event",
         getDate: () => new Date(0),
         getSender: () => sender,
-        getOriginalContent: () => ({ msgtype: "m.text", body: extra.body ?? reply.body, "universe.blocks": reply.blocks }),
+        getOriginalContent: () => ({
+            msgtype: "m.text",
+            body: extra.body ?? reply.body,
+            "universe.blocks": reply.blocks,
+        }),
         getUnsigned: () => ({}),
         isDecryptionFailure: () => false,
         isRedacted: () => extra.redacted === true,
@@ -33,7 +37,12 @@ function fakeEvent(sender: string, extra: { edited?: boolean; redacted?: boolean
 }
 
 const room = {
-    client: { getUserId: () => "@me:matrix.test", getSafeUserId: () => "@me:matrix.test", getUser: () => null, getDomain: () => "matrix.test" },
+    client: {
+        getUserId: () => "@me:matrix.test",
+        getSafeUserId: () => "@me:matrix.test",
+        getUser: () => null,
+        getDomain: () => "matrix.test",
+    },
     getMember: (userId: string) => ({ userId, powerLevelNorm: 0 }),
     getLiveTimeline: () => ({ getState: () => ({ hasSufficientPowerLevelFor: () => false }) }),
     getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
@@ -64,11 +73,15 @@ describe("MatrixChatMessage replyCards", () => {
         expect(new MatrixChatMessage(fakeEvent(ALICE), room, false, true).replyCards).toBeUndefined();
         expect(new MatrixChatMessage(fakeEvent(BRICK), room, false, false).replyCards).toBeUndefined();
         expect(new MatrixChatMessage(fakeEvent(BRICK, { edited: true }), room, false, true).replyCards).toBeUndefined();
-        expect(new MatrixChatMessage(fakeEvent(BRICK, { redacted: true }), room, false, true).replyCards).toBeUndefined();
+        expect(
+            new MatrixChatMessage(fakeEvent(BRICK, { redacted: true }), room, false, true).replyCards
+        ).toBeUndefined();
     });
 
     it("draws nothing when the body is not the one the cards were written for", () => {
         setSwitch(true);
-        expect(new MatrixChatMessage(fakeEvent(BRICK, { body: `${reply.body} (changed)` }), room, false, true).replyCards).toBeUndefined();
+        expect(
+            new MatrixChatMessage(fakeEvent(BRICK, { body: `${reply.body} (changed)` }), room, false, true).replyCards
+        ).toBeUndefined();
     });
 });

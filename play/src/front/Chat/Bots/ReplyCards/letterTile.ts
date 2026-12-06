@@ -3,8 +3,13 @@ export function letterOf(name: string | undefined): string {
     const trimmed = (name ?? "").trim();
     if (trimmed === "") return "·";
     // Intl.Segmenter is in every browser the game runs in; the project's typings for the language level do not list it yet
-    const Segmenter = (Intl as unknown as { Segmenter: new (locale: undefined, options: { granularity: "grapheme" }) => { segment: (text: string) => Iterable<{ segment: string }> } })
-        .Segmenter;
+    const Segmenter = (
+        Intl as unknown as {
+            Segmenter: new (locale: undefined, options: { granularity: "grapheme" }) => {
+                segment: (text: string) => Iterable<{ segment: string }>;
+            };
+        }
+    ).Segmenter;
     const first = [...new Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0]?.segment ?? "";
     return first === "" ? "·" : first.toLocaleUpperCase();
 }

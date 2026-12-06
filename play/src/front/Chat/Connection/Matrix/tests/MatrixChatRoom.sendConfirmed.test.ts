@@ -26,7 +26,9 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    Object.assign(room, { matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com", getPendingEvents: () => [] } });
+    Object.assign(room, {
+        matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com", getPendingEvents: () => [] },
+    });
     return { room, sendMessage };
 }
 

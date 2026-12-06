@@ -15,7 +15,11 @@ describe("firstLinkIsInACard", () => {
     });
 
     it("is false when the first link is in the words before the card, which keeps its preview", () => {
-        expect(firstLinkIsInACard(segmentsOf([{ text: "See https://guide.example/lamps first." }, { card: lampShortlist }]))).toBe(false);
+        expect(
+            firstLinkIsInACard(
+                segmentsOf([{ text: "See https://guide.example/lamps first." }, { card: lampShortlist }])
+            )
+        ).toBe(false);
     });
 
     it("is false when nothing has a link", () => {

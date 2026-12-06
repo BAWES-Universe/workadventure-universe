@@ -4,5 +4,8 @@
  * either off, the reply shows as the words it always carried.
  */
 export function replyCardsOn(): boolean {
-    return (globalThis as { window?: { env?: { REPLY_CARDS_ENABLED?: unknown } } }).window?.env?.REPLY_CARDS_ENABLED === true;
+    return (
+        (globalThis as { window?: { env?: { REPLY_CARDS_ENABLED?: unknown } } }).window?.env?.REPLY_CARDS_ENABLED ===
+        true
+    );
 }
