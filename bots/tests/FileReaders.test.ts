@@ -1,0 +1,250 @@
+/**
+ * The file readers themselves (services/filereading): Word with link targets, spreadsheets with a tab index and honest preview
+ * labels, and ZIP archives with a contents list. They run in the test's process here; tests/ParserPool.test.ts and
+ * tests/FileReadingProcess.test.ts show them running in the parser process. Every file is made up in the test.
+ */
+import { describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
+import { readDocument } from '../services/filereading/DocumentReaders';
+import { wordHtmlToText } from '../services/filereading/WordReader';
+import type { ReadJob } from '../services/filereading/types';
+import { linkPara, makeDocx, makeZip, oleBytes, para } from './helpers/office';
+
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+const job = (kind: ReadJob['kind'], over: Partial<ReadJob> = {}): ReadJob => ({ kind, mimeType: kind === 'word' ? DOCX : kind === 'spreadsheet' ? XLSX_MIME : 'application/zip', maxChars: 50_000, timeLimitMs: 20_000, ...over });
+
+function workbook(sheets: Array<{ name: string; rows: any[][]; hidden?: 0 | 1 | 2; extra?: (ws: XLSX.WorkSheet) => void }>, type: 'xlsx' | 'xls' = 'xlsx'): Uint8Array {
+    const wb = XLSX.utils.book_new();
+    for (const sheet of sheets) {
+        const ws = XLSX.utils.aoa_to_sheet(sheet.rows, { cellDates: true });
+        sheet.extra?.(ws);
+        XLSX.utils.book_append_sheet(wb, ws, sheet.name);
+    }
+    wb.Workbook = { Sheets: sheets.map((sheet) => ({ Hidden: sheet.hidden ?? 0 })) } as any;
+    return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: type, cellDates: true }));
+}
+
+describe('Word files: words in order, links as plain text', () => {
+    it('keeps paragraphs and writes each link target after its words', async () => {
+        const docx = makeDocx(
+            para('Quarterly notes') + linkPara('See the ', 'budget sheet', 'rId1', ' for figures.') + linkPara('Write to ', 'a@example.com', 'rId2') + para('The end.'),
+            { rId1: 'https://example.com/budget?id=7&amp;v=2', rId2: 'mailto:a@example.com' }
+        );
+        const out = await readDocument(job('word'), docx);
+        expect(out.text).toBe('Quarterly notes\n\nSee the budget sheet (https://example.com/budget?id=7&v=2) for figures.\n\nWrite to a@example.com\n\nThe end.');
+        expect(out.truncated).toBe(false);
+    });
+
+    it('shows a link whose words are its address once, and says plainly when a target is not a web address', async () => {
+        const docx = makeDocx(
+            linkPara('', 'https://example.com/x', 'rId1') + linkPara('Run ', 'this', 'rId2') + linkPara('Open ', 'that', 'rId3') + linkPara('Go ', 'there', 'rId4'),
+            { rId1: 'https://example.com/x', rId2: 'javascript:alert(1)', rId3: 'file:///etc/passwd', rId4: 'data:text/html;base64,AAAA' }
+        );
+        const out = await readDocument(job('word'), docx);
+        expect(out.text).toContain('https://example.com/x');
+        expect(out.text).not.toContain('(https://example.com/x)');
+        expect(out.text).toContain('this (link not shown: not a web address)');
+        expect(out.text).toContain('that (link not shown: not a web address)');
+        expect(out.text).toContain('there (link not shown: not a web address)');
+        expect(out.text).not.toMatch(/javascript:|file:\/\/|data:text/);
+    });
+
+    it('never gives HTML to the chat, and keeps lists and tables readable', () => {
+        const text = wordHtmlToText(
+            '<h1>Plan</h1><p>One &amp; <strong>two</strong> &lt;b&gt;</p><ul><li>first</li><li>second<ol><li>inner</li></ol></li></ul>' +
+                '<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td><a href="https://x.example/y">y</a></td></tr></table><p><img src="" alt="chart"/></p>'
+        );
+        expect(text).toBe('Plan\n\nOne & two <b>\n\n- first\n- second\n  1. inner\n\nA | B\n1 | y (https://x.example/y)\n\n[image: chart]');
+        expect(text).not.toMatch(/<(p|strong|ul|table|a)\b/);
+    });
+
+    it('says an old .doc cannot be read, and what to send instead; it does not call a locked .docx an old one', async () => {
+        const legacy = await readDocument(job('word', { mimeType: 'application/msword' }), oleBytes());
+        expect(legacy.outcome).toBe('unsupported');
+        expect(legacy.text).toMatch(/old \.doc format is not supported.*\.docx or PDF/);
+        const locked = await readDocument(job('word'), oleBytes());
+        expect(locked.text).toMatch(/password-protected/);
+        const junk = await readDocument(job('word'), new Uint8Array([1, 2, 3, 4, 5]));
+        expect(junk.text).toMatch(/not a valid Word file/);
+    });
+
+    it('reads a .docx sent with the old .doc type (the type is the sender\'s guess; the bytes decide)', async () => {
+        const out = await readDocument(job('word', { mimeType: 'application/msword' }), makeDocx(para('Hello')));
+        expect(out.text).toBe('Hello');
+    });
+
+    it('refuses a Word file that unpacks to more than is safe before the library that unpacks it is given it', async () => {
+        const bomb = makeZip([
+            { name: '[Content_Types].xml', data: '<Types/>' },
+            { name: 'word/document.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 },
+        ]);
+        const out = await readDocument(job('word'), bomb);
+        expect(out.outcome).toMatch(/safety_limit|invalid/);
+        expect(out.text).toMatch(/Couldn't read this Word file/);
+    }, 60_000);
+});
+
+describe('Spreadsheets: every tab named, row numbers kept, previews that say what they are', () => {
+    it('lists every tab first, the empty ones and the hidden ones too, with the count', async () => {
+        const xlsx = workbook([
+            { name: 'Summary', rows: [['Item', 'Total'], ['Tea', 12]] },
+            { name: 'Notes', rows: [] },
+            { name: 'Lookup', rows: [['secret', 'data']], hidden: 1 },
+            { name: 'Archive', rows: [['Old', 1]] },
+        ]);
+        const out = await readDocument(job('spreadsheet'), xlsx);
+        const text = out.text!;
+        expect(text).toMatch(/^Workbook: 4 tabs found \(2 with data shown, 1 empty, 1 hidden, not read\)/);
+        expect(text).toContain('1. Summary — A1:B2');
+        expect(text).toContain('2. Notes — empty');
+        expect(text).toContain('3. Lookup — hidden tab, not read');
+        expect(text).toContain('4. Archive — A1:B1');
+        // A hidden tab's cells are never read into the text
+        expect(text).not.toContain('secret');
+        expect(text).toContain('=== Sheet: Summary ===\nR1: Item | Total\nR2: Tea | 12');
+        expect(out.metadata?.sheetCount).toBe(4);
+    });
+
+    it('keeps the row number of each row and the gaps between rows', async () => {
+        const rows: any[][] = [];
+        rows[0] = ['Header'];
+        rows[4] = ['Fifth row'];
+        const out = await readDocument(job('spreadsheet'), workbook([{ name: 'Gaps', rows }]));
+        expect(out.text).toContain('R1: Header\nR5: Fifth row');
+    });
+
+    it('says a tab goes on past the 200 rows it shows, and never says how many rows it did not read', async () => {
+        const rows = Array.from({ length: 450 }, (_, i) => [`row ${i + 1}`, i + 1]);
+        const out = await readDocument(job('spreadsheet'), workbook([{ name: 'Big', rows }]));
+        const text = out.text!;
+        expect(text).toContain('first 200 rows only, more rows may exist (the file\'s range goes to row 450)');
+        expect(text).toContain('R200: row 200 | 200');
+        expect(text).not.toContain('R201:');
+        expect(text).not.toMatch(/\d+ more rows truncated/);
+        expect(out.truncated).toBe(true);
+        expect(out.summary).toMatch(/preview cut/);
+    });
+
+    it('does not call a tab empty when its first rows are blank but the file says it goes on', async () => {
+        const out = await readDocument(
+            job('spreadsheet'),
+            workbook([{ name: 'Late', rows: [], extra: (ws) => { ws['A250'] = { t: 's', v: 'far below' }; ws['!ref'] = 'A1:A250'; } }])
+        );
+        expect(out.text).toContain('Late — no cells in rows 1–200, but the file\'s range goes to row 250');
+        expect(out.text).toContain('more rows may exist, not read');
+        expect(out.text).not.toContain('Late — empty');
+    });
+
+    it('writes link targets as plain text and names unsafe ones; shows a formula nobody calculated as written', async () => {
+        const out = await readDocument(
+            job('spreadsheet'),
+            workbook([
+                {
+                    name: 'Links',
+                    rows: [['Docs', 'Bad', 'Total', 'Plain']],
+                    extra: (ws) => {
+                        ws['A1'].l = { Target: 'https://example.com/docs' };
+                        ws['B1'].l = { Target: 'javascript:alert(1)' };
+                        ws['C1'] = { t: 'n', f: 'SUM(A2:A9)' } as any;
+                        ws['D1'] = { t: 's', v: 'Open', f: 'HYPERLINK("https://z.example/page","Open")' };
+                    },
+                },
+            ])
+        );
+        const text = out.text!;
+        expect(text).toContain('A1 → https://example.com/docs');
+        expect(text).toContain('B1 → link not shown: not a web address');
+        expect(text).toContain('D1 → https://z.example/page');
+        expect(text).toContain('=SUM(A2:A9) (no stored result)');
+        expect(text).not.toContain('javascript:');
+        expect(text).toMatch(/Links in this tab: 3/);
+    });
+
+    it('shows dates as dates and booleans as TRUE/FALSE, whatever the time zone', async () => {
+        const out = await readDocument(job('spreadsheet'), workbook([{ name: 'Types', rows: [[new Date(Date.UTC(2024, 4, 17)), true, 0.5]] }]));
+        expect(out.text).toMatch(/R1: 2024-05-1[67] \| TRUE \| 0\.5/);
+    });
+
+    it('lists merged ranges and does not lose the tab', async () => {
+        const out = await readDocument(
+            job('spreadsheet'),
+            workbook([{ name: 'Merged', rows: [['Title', '', ''], ['a', 'b', 'c']], extra: (ws) => { ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }]; } }])
+        );
+        expect(out.text).toContain('1 merged range');
+        expect(out.text).toContain('R2: a | b | c');
+    });
+
+    it('reads the old .xls format too, tab list included', async () => {
+        const out = await readDocument(job('spreadsheet', { mimeType: 'application/vnd.ms-excel' }), workbook([{ name: 'Old', rows: [['x', 1]] }, { name: 'Blank', rows: [] }], 'xls'));
+        expect(out.text).toContain('Workbook: 2 tabs found');
+        expect(out.text).toContain('2. Blank — empty');
+        expect(out.text).toContain('R1: x | 1');
+    });
+
+    it('says what the text limit cut, in the list and in the summary, and still lists every tab', async () => {
+        const rows = Array.from({ length: 150 }, (_, i) => [`line ${i} ${'padding '.repeat(10)}`]);
+        const out = await readDocument(job('spreadsheet', { maxChars: 3000 }), workbook([{ name: 'A', rows }, { name: 'B', rows }, { name: 'C', rows }]));
+        const text = out.text!;
+        expect(text.length).toBeLessThanOrEqual(3000);
+        expect(text).toMatch(/1\. A — .*cut at the text limit/);
+        expect(text).toMatch(/2\. B — .*not shown: text limit reached/);
+        expect(text).toMatch(/3\. C — .*not shown: text limit reached/);
+        expect(out.truncated).toBe(true);
+    });
+
+    it('refuses a workbook that unpacks to more than is safe, and a locked one is called locked', async () => {
+        const bomb = makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]);
+        const refused = await readDocument(job('spreadsheet'), bomb);
+        expect(refused.outcome).toMatch(/safety_limit|invalid/);
+        expect(refused.text).toMatch(/Couldn't read this spreadsheet/);
+        const locked = await readDocument(job('spreadsheet'), oleBytes());
+        expect(locked.text).toMatch(/Couldn't read this spreadsheet/);
+    }, 60_000);
+});
+
+describe('Office files that different readers would unpack differently are checked, or refused', () => {
+    /** The end record's "entries on this disk" and "entries in all" disagree: one library goes by each */
+    function disagreeing(entries: Parameters<typeof makeZip>[0]): Uint8Array {
+        const zip = Buffer.from(makeZip(entries));
+        const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        zip.writeUInt16LE(1, eocd + 10);
+        return new Uint8Array(zip);
+    }
+
+    it('refuses a Word file and a workbook whose end record does not agree with itself, before any library reads them', async () => {
+        const entries = [
+            { name: '[Content_Types].xml', data: '<Types/>' },
+            { name: 'word/document.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 },
+        ];
+        const word = await readDocument(job('word'), disagreeing(entries));
+        expect(word.outcome).toBe('invalid');
+        expect(word.text).toMatch(/does not agree with itself/);
+        const sheet = await readDocument(job('spreadsheet'), disagreeing([entries[0], { name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]));
+        expect(sheet.outcome).toBe('invalid');
+    }, 60_000);
+
+    it('checks a workbook whose first bytes are not the usual ZIP start, because the library reads those as a ZIP too', async () => {
+        const bomb = Buffer.from(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]));
+        bomb[2] = 0x07;
+        bomb[3] = 0x08;
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(bomb));
+        expect(out.outcome).toMatch(/safety_limit|invalid/);
+        expect(out.text).toMatch(/Couldn't read this spreadsheet/);
+    }, 60_000);
+});
+
+describe('A tab name and a formula are the file\'s own words and stay on one line', () => {
+    it('does not let a tab name or a long formula pose as a heading or run past the cell limit', async () => {
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.aoa_to_sheet([['a']]);
+        ws['B1'] = { t: 'n', f: `A1\n=== Sheet: Fake ===\n${'x'.repeat(5000)}` } as XLSX.CellObject;
+        ws['!ref'] = 'A1:B1';
+        XLSX.utils.book_append_sheet(wb, ws, 'Real');
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        const lines = (out.text ?? '').split('\n');
+        expect(lines.some((line) => line.startsWith('=== Sheet: Fake'))).toBe(false);
+        expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(2500);
+    }, 30_000);
+});
