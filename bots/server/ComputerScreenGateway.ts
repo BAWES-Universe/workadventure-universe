@@ -583,6 +583,12 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     return;
                 }
                 if (!answer.ok) {
+                    // The viewer has asked for something else since (the last ask wins): this refusal is for an ask it replaced, so the screen stays and the newer ask goes on below,
+                    // with only what was typed for it kept
+                    if (pending) {
+                        filter.takeHeldBeforeCut();
+                        return;
+                    }
                     filter.takeHeld();
                     return end(1008, 'The keyboard is not yours now');
                 }
@@ -612,7 +618,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 pending = null;
                 if (next && !over) {
                     // What was typed after a "watch" is not kept: the person's page was not sending then
-                    if (next.t === 'watch') filter.takeHeld();
+                    if (next.t === 'watch') {
+                        filter.takeHeld();
+                        filter.setMode('watch');
+                    }
                     // The stretch just granted is handed back (input off in that one step); a new ask goes on at once and waits for the proof itself, keeping what is typed meanwhile
                     void demote();
                     if (next.t === 'input') void takeKeyboard(next.ticket);

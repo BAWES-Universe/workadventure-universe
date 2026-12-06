@@ -948,6 +948,52 @@ describe('the screen gateway', () => {
             expect(socket.readyState).toBe(WebSocket.OPEN);
         });
 
+        it('a refusal of an ask that a newer ask replaced does not close the screen: the newer ask goes to Orbit, and only what was typed for it is kept and sent on its yes', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let no: () => void = () => undefined;
+            orbit.switch.mockImplementationOnce(() => new Promise((resolve) => (no = () => resolve({ ok: false, reason: 'not_taken_over' }))));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 2);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            typed(socket, 3);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            no();
+            await until(() => orbit.switch.mock.calls.length === 2);
+            expect(orbit.switch.mock.calls[1][0]).toBe('in-2');
+            // only the 3 typed for the newer ask are sent; the 2 for the refused one are not
+            await until(() => keysOnMachine() === 3);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(keysOnMachine()).toBe(3);
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+        });
+
+        it('a refusal of an ask that a "watch" replaced keeps the screen watching, and nothing typed is sent', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            let no: () => void = () => undefined;
+            orbit.switch.mockImplementation(() => new Promise((resolve) => (no = () => resolve({ ok: false, reason: 'not_taken_over' }))));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            typed(socket, 2);
+            socket.send(textFrame({ t: 'watch' }));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            no();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            typed(socket, 2);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(socket.readyState).toBe(WebSocket.OPEN);
+            expect(keysOnMachine()).toBe(0);
+        });
+
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {
             useGateway();
             orbit.open.mockResolvedValue(opened('watch'));
