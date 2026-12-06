@@ -8,6 +8,7 @@
  * - Relationship context (how they met, important events)
  */
 
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -347,6 +348,8 @@ export class ConversationMemory {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
 
+        // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs)
+        if (sender === 'bot') message = hideSecrets(message);
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {

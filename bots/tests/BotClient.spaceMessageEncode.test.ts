@@ -22,3 +22,35 @@ describe('a nearby chat message the bot sends', () => {
         }
     });
 });
+
+/** No part of a key, token or login code is said on the map either (mock "tell once" 6 Dec, frame 1). */
+describe('what the bot says on the map', () => {
+    const made = async () => {
+        const { BotClient } = await import('../client/BotClient');
+        const client = Object.create(BotClient.prototype) as InstanceType<typeof BotClient>;
+        const send = vi.fn();
+        Object.assign(client, { behavior: {}, config: { botId: 'bot-1', name: 'Guide' }, spaces: new Map([['space-1', 7]]), send, readerOf: () => undefined, readers: { complete: vi.fn() } });
+        const said = () => send.mock.calls.map(([message]) => message.message.publicEvent.spaceEvent.event.spaceStreamMessage as { token: string; finalContent?: string; isFinal: boolean });
+        return { client, send, said };
+    };
+
+    it('a chat message is cleaned', async () => {
+        const { client, send } = await made();
+        client.sendChatMessage('space-1', 'Your key re_XWcA8Yvo1234 is off');
+        const text = JSON.stringify(send.mock.calls[0][0]);
+        expect(text).toContain('[hidden]');
+        expect(text).not.toContain('XWcA8Yvo');
+    });
+
+    it('a key that arrives in two pieces is never shown in the first, and the final text is cleaned', async () => {
+        const { client, said } = await made();
+        for (const piece of ['The key re_XW', 'cA8Yvo1234 was ', 'revoked. Code is ', '482913 now']) client.sendStreamMessage('space-1', 'r1', piece, false);
+        client.sendStreamMessage('space-1', 'r1', '', true, 'The key re_XWcA8Yvo1234 was revoked. Code is 482913 now');
+        const all = said();
+        expect(JSON.stringify(all)).not.toMatch(/XWcA8Yvo|482913|re_XW/);
+        const streamed = all.filter((one) => !one.isFinal).map((one) => one.token).join('') + all.at(-1)!.token;
+        // A word that could still become a key or a code ("482913" before its end) waits; the final text, which replaces the streamed one, is whole
+        expect(streamed).toBe('The key [hidden] was revoked. Code is [hidden] now');
+        expect(all.at(-1)!.finalContent).toBe('The key [hidden] was revoked. Code is [hidden] now');
+    });
+});

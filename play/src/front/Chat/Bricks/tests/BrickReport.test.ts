@@ -186,7 +186,7 @@ describe("the line under the answer and what was sent", () => {
         expect(text()).toContain("Your words, not sent yet Links on my listings page do nothing when tapped.");
         expect(text()).toContain("This is exactly what would go with the note. Nothing else you wrote is sent.");
         expect(text()).toContain(
-            "Sent: only the kind of problem. Not sent: your name, your messages, links or files; your words go only if you press Send. The Universe team sees how many Bricks hit this, never whose."
+            "Sent: the kind of problem and which parts of Universe were involved. Not sent: your name, your messages, links or files; your words go only if you press Send. The Universe team sees how many Bricks hit this, never whose."
         );
         expect(game.addWords).not.toHaveBeenCalled();
         // What became of it is read from Orbit when it opens
@@ -208,7 +208,9 @@ describe("the line under the answer and what was sent", () => {
         await settle();
         expect(byId("brickReportKind")?.textContent?.trim()).toBe("Problem · Checks and goals");
         expect(byId("brickReportTitle")?.textContent).toBe("Repeated an alert");
-        expect(text()).toContain("Sent: only the kind of problem. Not sent: your name, your messages, links or files;");
+        expect(text()).toContain(
+            "Sent: the kind of problem and which parts of Universe were involved. Not sent: your name, your messages, links or files;"
+        );
     });
 
     it("sends the person's words only when they press Send, exactly as shown", async () => {

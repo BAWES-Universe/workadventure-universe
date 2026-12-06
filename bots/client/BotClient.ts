@@ -5,6 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
+import { StreamHider, hideSecrets } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
 import jwt from 'jsonwebtoken';
@@ -1582,6 +1583,7 @@ export class BotClient {
      * Send chat message to space. `only`: the one person it is for (see `toOnly`); left out, everyone in the space.
      */
     sendChatMessage(spaceName: string, message: string, only?: number): void {
+        message = hideSecrets(message);
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -2213,6 +2215,9 @@ export class BotClient {
         return mimeMap[ext] || '';
     }
 
+    /** The streamed replies being written, each read as one text so a key that arrives in two pieces is not shown in the first. */
+    private streamHiders?: Map<string, StreamHider>;
+
     /**
      * Send a streaming response chunk to the space.
      * Used by bot behaviors to stream AI-generated text token-by-token
@@ -2233,6 +2238,26 @@ export class BotClient {
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             return;
+        }
+
+        // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
+        // that arrives in two pieces is never shown in the first; its final text, an error and a steps line are cleaned whole
+        if (steps === undefined) {
+            const key = `${spaceName}:${responseId}`;
+            const hiders = (this.streamHiders ??= new Map<string, StreamHider>());
+            let hider = hiders.get(key);
+            if (reset) hider?.reset();
+            if (token) {
+                hider ??= new StreamHider();
+                hiders.set(key, hider);
+                token = hider.push(token);
+                if (!token && !isFinal && !isError && !reset) return;
+            }
+            // The words held back at the last blank come out with the end of a reply that has no final text of its own
+            if (isFinal && !finalContent && hider) token = `${token ?? ''}${hider.finish()}`;
+            if (isFinal || isError) hiders.delete(key);
+            if (finalContent) finalContent = hideSecrets(finalContent);
+            if (errorMessage) errorMessage = hideSecrets(errorMessage);
         }
 
         if (process.env.ENABLE_BOT_DEBUG === 'true') {

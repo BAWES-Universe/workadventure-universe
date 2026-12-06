@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HIDDEN, hideSecrets, hideSecretsInContent, holdsSecret } from '../server/hideSecretsInChat';
+import { HIDDEN, StreamHider, hideSecrets, hideSecretsInContent, holdsSecret } from '../server/hideSecretsInChat';
 
 // Every key, token and code below is MADE UP (frames of the 6 Dec "tell once" mock use made-up names too): no real credential is in this file.
 
@@ -25,6 +25,22 @@ describe('hideSecrets: what is hidden', () => {
         ['an OTP', 'OTP 482913 expires soon', `OTP ${HIDDEN} expires soon`],
         ['an Arabic login code', 'رمز التحقق 482913 صالح', `رمز التحقق ${HIDDEN} صالح`],
         ['an Arabic login code in Arabic digits', 'رمز التحقق ٤٨٢٩١٣', `رمز التحقق ${HIDDEN}`],
+        ['a bare "code is"', 'your code is 482913', `your code is ${HIDDEN}`],
+        ['use code', 'Use code 482913 to sign in', `Use code ${HIDDEN} to sign in`],
+        ['the code to log in', 'The code to log in is 482913.', `The code to log in is ${HIDDEN}.`],
+        ['a code with a letter in front', 'Google verification code is G-482913', `Google verification code is ${HIDDEN}`],
+        ['an Arabic code with words between', 'رمز التحقق الخاص بك هو 482913', `رمز التحقق الخاص بك هو ${HIDDEN}`],
+        ['a code in Arabic-Indic digits after "your code is"', 'your code is ٤٨٢٩١٣', `your code is ${HIDDEN}`],
+        ['an OTP of six digits', 'Your OTP 482913 expires', `Your OTP ${HIDDEN} expires`],
+        ['the first two characters of a key', 'The key re_XW… was revoked', `The key ${HIDDEN} was revoked`],
+        ['a GitHub token cut after four', 'ghp_aB3… leaked', `${HIDDEN} leaked`],
+        ['a bare strict prefix with an ellipsis', 'It began pk_live_… and ended', `It began ${HIDDEN} and ended`],
+        ['a cut key with no digit after "API key:"', 'API key: AbCdEfGh… was shown', `API key: ${HIDDEN} was shown`],
+        ['an Arabic "your key is"', 'مفتاحك هو re_XWcA8Yvo1234', `مفتاحك هو ${HIDDEN}`],
+        ['a key in backticks', 'the key `re_XWcA8Yvo…` was off', `the key \`${HIDDEN}\` was off`],
+        ['a key in bold', 'the key **re_XWcA8Yvo…** was off', `the key **${HIDDEN}** was off`],
+        ['a key split by zero-width characters', 'the key re_XW\u200BcA8Yvo\u200D1234 was off', `the key ${HIDDEN} was off`],
+        ['a long promo-like code value in a link', 'https://x.example/cb?code=4%2F0AbCdEfGhIjKlMnOpQrSt', 'https://x.example/cb?code=[hidden]'],
         ['a JWT', 'the token eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4 failed', `the token ${HIDDEN} failed`],
     ])('%s', (_what, said, expected) => {
         expect(hideSecrets(said)).toBe(expected);
@@ -60,6 +76,12 @@ describe('hideSecrets: what stays', () => {
         'مرحباً، اجتماعك في الساعة 3:00 مساءً',
         'سرعة الإنترنت 1000 ميغابت',
         'The key milestones for Q4 are listed below.',
+        'Use the promo link https://shop.example/sale?code=SUMMER2026 today',
+        'Error code 404504 and status code: 500200 were logged; the zip code is 94105; area code 965.',
+        'Use `my_var3Able` and `ab_Test123` and key_Points2Remember in the sketch.',
+        'Our otp 2026 roadmap is out',
+        'Source code is 482913 lines long',
+        'Group 👨‍👩‍👧 and family 👩‍💻 kept whole',
     ])('leaves %j as it is', (said) => {
         expect(hideSecrets(said)).toBe(said);
         expect(holdsSecret(said)).toBe(false);
@@ -72,11 +94,26 @@ describe('hideSecrets: what stays', () => {
         expect(hideSecrets('ab')).toBe('ab');
     });
 
-    it('keeps a long text fast (no pattern backtracks on a large message)', () => {
-        const long = 'word '.repeat(40000) + 'key: ' + 'a1'.repeat(50000);
+    it.each([
+        ['look-alike links', 'a.'.repeat(100_000)],
+        ['"key=" over and over', 'key='.repeat(50_000)],
+        ['"password=" over and over', 'password='.repeat(22_000)],
+        ['"key: " then a long run', 'word '.repeat(40_000) + 'key: ' + 'a1'.repeat(50_000)],
+        ['"code is " over and over', 'code is '.repeat(40_000)],
+        ['"https://" over and over', 'https://a'.repeat(40_000)],
+        ['one long run with no blank', 'ab1_'.repeat(100_000)],
+        ['a private key begin with no end', '-----BEGIN PRIVATE KEY-----'.repeat(5_000)],
+        ['an Arabic code word over and over', 'رمز التحقق '.repeat(30_000)],
+    ])('reads a 200,000-character text of %s in well under two seconds', (_what, long) => {
         const started = Date.now();
         hideSecrets(long);
         expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('a key in the middle of a very long text is still hidden, also at the edge between two pieces', () => {
+        const filler = 'word '.repeat(6399);
+        const said = `${filler}the key re_XWcA8Yvo1234 is off ${filler}`;
+        expect(hideSecrets(said)).toBe(`${filler}the key ${HIDDEN} is off ${filler}`);
     });
 });
 
@@ -115,5 +152,44 @@ describe('what a Brick is told', () => {
         expect(BRICK_WORK_RULES).toContain('only when a tool in this reply answered that it was done');
         expect(BRICK_WORK_RULES).toContain('Never promise how you will behave "from now on"');
         expect(BRICK_WORK_RULES).toContain('is a question: answer it');
+    });
+});
+
+describe('StreamHider', () => {
+    it('lets words out at once, holds back a last word that could still become a secret, and never shows a key that arrived in two pieces', () => {
+        const hider = new StreamHider();
+        const out = ['The key re_XW', 'cA8Yvo1234 is ', 'off. Hello', ' there'].map((piece) => hider.push(piece));
+        expect(out).toEqual(['The key ', `${HIDDEN} is `, 'off. Hello', ' there']);
+        expect(out.join('') + hider.finish()).toBe(`The key ${HIDDEN} is off. Hello there`);
+    });
+
+    it.each([
+        ['a code split in two', ['Your login code is 482', '913 now.'], `Your login code is ${HIDDEN} now.`],
+        ['a prefix split from its key', ['the key re', '_XWcA8Yvo1234 is off'], `the key ${HIDDEN} is off`],
+        ['a key split three ways', ['the key r', 'e_XWc', 'A8Yvo1234 is off'], `the key ${HIDDEN} is off`],
+        ['plain words are never held up', ['Hello ', 'there', ' friend'], 'Hello there friend'],
+    ])('%s: never shown in a piece, and whole at the end', (_what, pieces, whole) => {
+        const hider = new StreamHider();
+        const shown = pieces.map((piece) => hider.push(piece));
+        expect(shown.join('') + hider.finish()).toBe(whole);
+        expect(shown.join('')).not.toMatch(/482|913|XWc|re_|e_XW/);
+    });
+
+    it('a very long reply is still cleaned, and read in time', () => {
+        const hider = new StreamHider();
+        const started = Date.now();
+        let shown = '';
+        for (let i = 0; i < 6000; i++) shown += hider.push(`word${i % 7} key re_XWcA8Yvo${i}x `);
+        shown += hider.finish();
+        expect(Date.now() - started).toBeLessThan(3000);
+        expect(shown).not.toContain('XWcA8Yvo');
+        expect(shown.startsWith(`word0 key ${HIDDEN} `)).toBe(true);
+    });
+
+    it('a reset starts a new text', () => {
+        const hider = new StreamHider();
+        hider.push('one two ');
+        hider.reset();
+        expect(hider.push('three four ')).toBe('three four ');
     });
 });
