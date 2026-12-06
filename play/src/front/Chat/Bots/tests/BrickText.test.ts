@@ -8,12 +8,48 @@ function loaders(html: string): string[] {
     const found: string[] = [];
     for (const element of Array.from(template.content.querySelectorAll("*"))) {
         const tag = element.tagName.toLowerCase();
-        if (["img", "picture", "source", "video", "audio", "track", "iframe", "frame", "object", "embed", "svg", "link", "style", "meta", "base", "form", "input", "image", "use"].includes(tag)) {
+        if (
+            [
+                "img",
+                "picture",
+                "source",
+                "video",
+                "audio",
+                "track",
+                "iframe",
+                "frame",
+                "object",
+                "embed",
+                "svg",
+                "link",
+                "style",
+                "meta",
+                "base",
+                "form",
+                "input",
+                "image",
+                "use",
+            ].includes(tag)
+        ) {
             found.push(`<${tag}>`);
         }
         for (const attribute of Array.from(element.attributes)) {
-            if (["src", "srcset", "poster", "background", "ping", "data", "action", "formaction", "xlink:href"].includes(attribute.name)) found.push(`${tag}[${attribute.name}]`);
-            if (attribute.name === "style" && attribute.value.trim().toLowerCase() !== "color: white;") found.push(`${tag}[style=${attribute.value}]`);
+            if (
+                [
+                    "src",
+                    "srcset",
+                    "poster",
+                    "background",
+                    "ping",
+                    "data",
+                    "action",
+                    "formaction",
+                    "xlink:href",
+                ].includes(attribute.name)
+            )
+                found.push(`${tag}[${attribute.name}]`);
+            if (attribute.name === "style" && attribute.value.trim().toLowerCase() !== "color: white;")
+                found.push(`${tag}[style=${attribute.value}]`);
             if (attribute.name.startsWith("on")) found.push(`${tag}[${attribute.name}]`);
         }
     }
@@ -35,23 +71,37 @@ describe("a Brick's text is made safe", () => {
     });
 
     it("never puts a link inside a link", () => {
-        const out = sanitizeBrickHTML('<a href="https://shop.example/p"><img src="https://shop.example/p.png" alt="Lamp"></a>');
+        const out = sanitizeBrickHTML(
+            '<a href="https://shop.example/p"><img src="https://shop.example/p.png" alt="Lamp"></a>'
+        );
         expect(out).toBe('<a href="https://shop.example/p" target="_blank" rel="noopener noreferrer">Lamp</a>');
     });
 
     it.each([
         ["a frame", '<iframe src="https://evil.example/"></iframe>'],
-        ["a video with a poster", '<video src="https://evil.example/v.mp4" poster="https://evil.example/p.png"></video>'],
+        [
+            "a video with a poster",
+            '<video src="https://evil.example/v.mp4" poster="https://evil.example/p.png"></video>',
+        ],
         ["audio", '<audio src="https://evil.example/a.mp3"></audio>'],
-        ["a picture element", '<picture><source srcset="https://evil.example/a.webp"><img src="https://evil.example/a.png"></picture>'],
+        [
+            "a picture element",
+            '<picture><source srcset="https://evil.example/a.webp"><img src="https://evil.example/a.png"></picture>',
+        ],
         ["an image with a srcset", '<img srcset="https://evil.example/a.png 2x" src="https://evil.example/a.png">'],
-        ["an SVG image", '<svg><image href="https://evil.example/a.png"/><use href="https://evil.example/a.svg#x"/></svg>'],
+        [
+            "an SVG image",
+            '<svg><image href="https://evil.example/a.png"/><use href="https://evil.example/a.svg#x"/></svg>',
+        ],
         ["a style background", '<p style="background:url(https://evil.example/a.png)">x</p>'],
-        ["a style import", '<style>@import url(https://evil.example/a.css);</style><p>x</p>'],
+        ["a style import", "<style>@import url(https://evil.example/a.css);</style><p>x</p>"],
         ["a link element", '<link rel="stylesheet" href="https://evil.example/a.css">'],
         ["a base element", '<base href="https://evil.example/"><a href="x">x</a>'],
         ["a table background", '<table background="https://evil.example/a.png"><tr><td>x</td></tr></table>'],
-        ["an object and an embed", '<object data="https://evil.example/a.swf"></object><embed src="https://evil.example/a.swf">'],
+        [
+            "an object and an embed",
+            '<object data="https://evil.example/a.swf"></object><embed src="https://evil.example/a.swf">',
+        ],
         ["an image input", '<input type="image" src="https://evil.example/a.png">'],
         ["a form", '<form action="https://evil.example/"><button>go</button></form>'],
         ["a ping", '<a href="https://shop.example/" ping="https://evil.example/track">x</a>'],
@@ -77,8 +127,14 @@ describe("a Brick's text is made safe", () => {
     });
 
     it("keeps the link style the chat itself writes, and no other", () => {
-        expect(sanitizeBrickHTML('<a href="https://a.example" style="color: white;">a</a>')).toContain('style="color: white;"');
-        expect(sanitizeBrickHTML('<a href="https://a.example" style="color: white; background: url(https://evil.example/x)">a</a>')).not.toContain("style");
+        expect(sanitizeBrickHTML('<a href="https://a.example" style="color: white;">a</a>')).toContain(
+            'style="color: white;"'
+        );
+        expect(
+            sanitizeBrickHTML(
+                '<a href="https://a.example" style="color: white; background: url(https://evil.example/x)">a</a>'
+            )
+        ).not.toContain("style");
     });
 
     it("sends every link to a new tab without the page it came from", () => {

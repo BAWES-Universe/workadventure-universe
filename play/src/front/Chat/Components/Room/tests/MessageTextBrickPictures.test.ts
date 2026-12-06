@@ -8,7 +8,13 @@ import type { ChatMessageContent } from "../../../Connection/ChatConnection";
 import MessageText from "../Message/MessageText.svelte";
 import { MESSAGE_SENDER_CONTEXT } from "../Message/messageSenderContext";
 
-const content = (body: string): ChatMessageContent => ({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+const content = (body: string): ChatMessageContent => ({
+    body,
+    url: undefined,
+    urls: undefined,
+    filename: undefined,
+    fileNames: undefined,
+});
 
 // A Brick's picture becomes a link (reply cards F9). A picture that is itself a link must not become a link inside a link.
 describe("a picture in a Brick's text", () => {
@@ -51,8 +57,14 @@ describe("a picture in a Brick's text", () => {
     });
 
     it("does the same for a linked picture with no description, and for text beside it", () => {
-        const links = draw("Look: [![](https://pictures.example/lamp.png)](https://shop.example/lamp) and [more](https://shop.example/more)", true);
-        expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://shop.example/lamp", "https://shop.example/more"]);
+        const links = draw(
+            "Look: [![](https://pictures.example/lamp.png)](https://shop.example/lamp) and [more](https://shop.example/more)",
+            true
+        );
+        expect(links.map((link) => link.getAttribute("href"))).toEqual([
+            "https://shop.example/lamp",
+            "https://shop.example/more",
+        ]);
         expect(links[0].textContent).toBe("pictures.example");
         expect(links[1].textContent).toBe("more");
     });

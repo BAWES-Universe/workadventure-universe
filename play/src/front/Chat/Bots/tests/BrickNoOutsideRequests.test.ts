@@ -35,13 +35,18 @@ vi.mock("../../../Stores/CoWebsiteStore", () => ({
 vi.mock("../../ChatSheetStore", () => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
 vi.mock("../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
-vi.mock("../../../Artifacts/artifactLinkCard", () => ({ artifactIdOfLink: () => undefined, linkedArtifactCard: vi.fn() }));
+vi.mock("../../../Artifacts/artifactLinkCard", () => ({
+    artifactIdOfLink: () => undefined,
+    linkedArtifactCard: vi.fn(),
+}));
 vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
 vi.mock("../../LinkPreview/LinkPreviewFetcher", async () => {
     const { writable: store } = await import("svelte/store");
     return {
         // The page's own picture, as the pusher would give it: an outside address
-        fetchWebPreview: vi.fn(() => Promise.resolve({ title: "A page", description: "About it", image: "https://pictures.example/og.png" })),
+        fetchWebPreview: vi.fn(() =>
+            Promise.resolve({ title: "A page", description: "About it", image: "https://pictures.example/og.png" })
+        ),
         fetchYoutubePreview: vi.fn(() => Promise.resolve({ title: "A video", channel: "A channel" })),
         playingChatVideoStore: store(undefined),
     };
@@ -57,7 +62,12 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
     return {
         default: readable({
             chat: {
-                linkPreview: { openHere: text("Open here"), newTab: text("New tab"), play: text("Play"), openOn: text("Open on") },
+                linkPreview: {
+                    openHere: text("Open here"),
+                    newTab: text("New tab"),
+                    play: text("Play"),
+                    openOn: text("Open on"),
+                },
                 messageActions: { save: text("Save") },
             },
         }),
@@ -70,7 +80,13 @@ import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
 import MessageText from "../../Components/Room/Message/MessageText.svelte";
 import { MESSAGE_SENDER_CONTEXT } from "../../Components/Room/Message/messageSenderContext";
 
-const content = (body: string): ChatMessageContent => ({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+const content = (body: string): ChatMessageContent => ({
+    body,
+    url: undefined,
+    urls: undefined,
+    filename: undefined,
+    fileNames: undefined,
+});
 
 /** What a Brick might put in a reply, and a link in each of the kinds a card draws. */
 const TEXTS = [
@@ -98,7 +114,9 @@ async function drawn(brick: boolean): Promise<string> {
     for (const body of TEXTS) {
         const holder = document.createElement("div");
         page.appendChild(holder);
-        parts.push(new MessageText({ target: holder, props: { content: writable(content(body)), hasDepth: false }, context }));
+        parts.push(
+            new MessageText({ target: holder, props: { content: writable(content(body)), hasDepth: false }, context })
+        );
     }
     for (const link of LINKS) {
         for (const alone of [true, false]) {
@@ -134,7 +152,22 @@ function autoLoads(html: string): string[] {
         if (/url\(/i.test(style)) found.push(`${tag}[style]=${style}`);
         // The components' own style block and icons are the game's; what counts is anything that names an address to load
         if (tag === "style" && /url\(|@import/i.test(element.textContent ?? "")) found.push("<style with an address>");
-        if (["link", "iframe", "frame", "object", "embed", "video", "audio", "source", "image", "use", "foreignobject"].includes(tag)) found.push(`<${tag}>`);
+        if (
+            [
+                "link",
+                "iframe",
+                "frame",
+                "object",
+                "embed",
+                "video",
+                "audio",
+                "source",
+                "image",
+                "use",
+                "foreignobject",
+            ].includes(tag)
+        )
+            found.push(`<${tag}>`);
     }
     return found;
 }
@@ -217,7 +250,8 @@ describe("the same page in a real browser (network trace)", () => {
     let browser: WatchedBrowser | undefined;
     beforeAll(async () => {
         browser = await launchChromium();
-        if (!browser) console.warn("[BrickNoOutsideRequests] no Chromium here: the real-browser network trace is skipped");
+        if (!browser)
+            console.warn("[BrickNoOutsideRequests] no Chromium here: the real-browser network trace is skipped");
     }, 60_000);
     afterAll(async () => {
         await browser?.close();
@@ -231,7 +265,11 @@ describe("the same page in a real browser (network trace)", () => {
         await page.route("**/*", (route) => {
             const url = route.request().url();
             if (!url.startsWith("about:") && !url.startsWith("data:")) asked.push(url);
-            return route.fulfill({ status: 200, contentType: "image/gif", body: Buffer.from("R0lGODlhAQABAAAAACw=", "base64") });
+            return route.fulfill({
+                status: 200,
+                contentType: "image/gif",
+                body: Buffer.from("R0lGODlhAQABAAAAACw=", "base64"),
+            });
         });
         await page.setContent(`<!doctype html><html><body>${html}</body></html>`, { waitUntil: "load" });
         await page.waitForTimeout(300);
@@ -244,7 +282,9 @@ describe("the same page in a real browser (network trace)", () => {
         expect(await trace(await drawn(true))).toEqual([]);
     }, 60_000);
 
-    it("a person's message: the watch does see the outside requests (so the empty list above means something)", async ({ skip }) => {
+    it("a person's message: the watch does see the outside requests (so the empty list above means something)", async ({
+        skip,
+    }) => {
         if (!browser) skip();
         const asked = await trace(await drawn(false));
         expect(asked.some((url) => url.startsWith("https://pictures.example/"))).toBe(true);
