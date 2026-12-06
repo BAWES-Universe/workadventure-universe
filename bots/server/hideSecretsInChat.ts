@@ -49,7 +49,7 @@ const AHEAD = '{0,64}';
  * them to name it). A STRICT prefix alone before an ellipsis ("pk_live_…") is a cut key too.
  */
 const keysOf = (prefixes: readonly string[], strict: boolean): RegExp =>
-    new RegExp(`${START}((?:${prefixes.map(escape).join('|')}))(${RUN}{6,}|[A-Za-z0-9]{${strict ? 2 : 4},}(?=${ELLIPSIS})${strict ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
+    new RegExp(`${START}((?:${prefixes.map(escape).join('|')}))(${RUN}{5,}[A-Za-z0-9_]|[A-Za-z0-9]{${strict ? 2 : 4},}(?=${ELLIPSIS})${strict ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
 const STRICT_KEYS = keysOf(STRICT_PREFIXES, true);
 const LOOSE_KEYS = keysOf(LOOSE_PREFIXES, false);
 

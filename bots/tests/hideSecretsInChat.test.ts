@@ -336,3 +336,13 @@ describe('StreamHider: third read', () => {
         expect(hider.all()).toBe('three four ');
     });
 });
+
+describe('hideSecrets: a key at the end of a sentence', () => {
+    it.each([
+        ['The key was re_XWcA8Yvo1234.', `The key was ${HIDDEN}.`],
+        ['Use sk-ant-api03-Ab12Cd34Ef56Gh78. Then stop', `Use ${HIDDEN}. Then stop`],
+        ['It was ghp_1234567890abcdefghijABCDEFGHIJ1234... gone', `It was ${HIDDEN}... gone`],
+    ])('keeps the punctuation: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+});
