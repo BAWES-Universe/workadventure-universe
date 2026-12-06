@@ -1,0 +1,181 @@
+import { MAX_BYTES_PER_CHAR, MAX_REF_CHARS, MAX_URL_CHARS } from "./limits";
+
+/**
+ * Why a card was not drawn. Only these codes are ever logged (never the card's words, links or ids).
+ */
+export type CardRejection =
+    | "unknown_kind"
+    | "unknown_field"
+    | "missing_field"
+    | "bad_type"
+    | "bad_text"
+    | "too_long"
+    | "too_many_items"
+    | "too_few_items"
+    | "bad_colour"
+    | "bad_link"
+    | "bad_picture"
+    | "bad_number"
+    | "bad_choice"
+    | "text_mismatch"
+    | "too_big";
+
+export class CardRejected extends Error {
+    constructor(public readonly reason: CardRejection) {
+        super(reason);
+        this.name = "CardRejected";
+    }
+}
+
+/**
+ * Characters a card's words may not have: controls and line breaks (every field is one line), the characters that
+ * reorder or hide text (bidirectional overrides and isolates, the byte order mark), and lone surrogates.
+ */
+const FORBIDDEN_RANGES: [number, number][] = [
+    [0x0000, 0x001f], // controls, including line breaks
+    [0x007f, 0x009f],
+    [0x2028, 0x2029], // line and paragraph separators
+    [0x202a, 0x202e], // bidirectional embeddings and overrides
+    [0x2066, 0x2069], // bidirectional isolates
+    [0xfeff, 0xfeff], // byte order mark
+];
+const hex = (code: number): string => "\\u" + code.toString(16).padStart(4, "0");
+const FORBIDDEN = new RegExp(
+    `[${FORBIDDEN_RANGES.map(([from, to]) => `${hex(from)}-${hex(to)}`).join("")}]` +
+        "|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]"
+);
+
+const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
+    typeof Intl !== "undefined" && "Segmenter" in Intl
+        ? new (
+              Intl as unknown as {
+                  Segmenter: new (l?: string, o?: { granularity: string }) => { segment(i: string): Iterable<unknown> };
+              }
+          ).Segmenter(undefined, { granularity: "grapheme" })
+        : undefined;
+
+/** The number of user-perceived characters (an emoji with its modifiers, an Arabic letter with its marks, count as one). */
+export function graphemeLength(text: string): number {
+    if (segmenter) return Array.from(segmenter.segment(text)).length;
+    return Array.from(text).length;
+}
+
+const encoder = new TextEncoder();
+
+export function byteLength(text: string): number {
+    return encoder.encode(text).length;
+}
+
+/** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
+export function readText(value: unknown, maxChars: number): string {
+    if (typeof value !== "string") throw new CardRejected("bad_type");
+    if (value.length === 0 || value !== value.trim() || FORBIDDEN.test(value)) throw new CardRejected("bad_text");
+    // Cheap checks first: the bytes cap also bounds the work of counting characters
+    if (value.length > maxChars * MAX_BYTES_PER_CHAR || byteLength(value) > maxChars * MAX_BYTES_PER_CHAR) {
+        throw new CardRejected("too_long");
+    }
+    if (graphemeLength(value) > maxChars) throw new CardRejected("too_long");
+    return value;
+}
+
+/** An `https:` link with a host and no sign-in part. Never `http:`, `javascript:`, `data:` or anything else. */
+export function readLink(value: unknown): string {
+    if (typeof value !== "string") throw new CardRejected("bad_type");
+    if (
+        value.length === 0 ||
+        value.length > MAX_URL_CHARS ||
+        FORBIDDEN.test(value) ||
+        /[\s\\]/.test(value) ||
+        !/^https:\/\//i.test(value)
+    ) {
+        throw new CardRejected("bad_link");
+    }
+    let parsed: URL;
+    try {
+        parsed = new URL(value);
+    } catch {
+        throw new CardRejected("bad_link");
+    }
+    if (parsed.protocol !== "https:" || parsed.hostname === "" || parsed.username !== "" || parsed.password !== "") {
+        throw new CardRejected("bad_link");
+    }
+    return value;
+}
+
+const REF = /^[A-Za-z0-9][A-Za-z0-9._~:@/+=-]*$/;
+const REF_SCHEME = /^(?:https?|data|javascript|blob|file|ftp|ws|wss):/i;
+
+/** An opaque id (a media reference, a room, an App or a file). It is never a web address. */
+export function readRef(value: unknown, reason: "bad_picture" | "bad_text"): string {
+    if (typeof value !== "string" || value.length > MAX_REF_CHARS || !REF.test(value) || value.includes("..")) {
+        throw new CardRejected(reason);
+    }
+    if (REF_SCHEME.test(value)) throw new CardRejected(reason);
+    return value;
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+export function readHex(value: unknown): string {
+    if (typeof value !== "string" || !HEX.test(value)) throw new CardRejected("bad_colour");
+    return value;
+}
+
+/** A number from 0 to 5 with at most two decimals (a rating). */
+export function readRating(value: unknown): number {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 5) {
+        throw new CardRejected("bad_number");
+    }
+    if (Math.round(value * 100) / 100 !== value) throw new CardRejected("bad_number");
+    return value;
+}
+
+export function readChoice<T extends string>(value: unknown, choices: readonly T[]): T {
+    if (typeof value !== "string" || !(choices as readonly string[]).includes(value)) {
+        throw new CardRejected("bad_choice");
+    }
+    return value as T;
+}
+
+export function readInteger(value: unknown, min: number, max: number): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        throw new CardRejected("bad_number");
+    }
+    return value;
+}
+
+/** An own data property of an object read from the wire, or undefined. */
+export function own(record: Record<string, unknown>, key: string): unknown {
+    return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+/**
+ * An object read from the wire: a plain object whose fields are all named in `required` or `optional`.
+ * An optional field that is absent is left out; one sent as `null` or `undefined` is refused (`bad_type`).
+ */
+export function readRecord(
+    value: unknown,
+    required: readonly string[],
+    optional: readonly string[] = []
+): Record<string, unknown> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new CardRejected("bad_type");
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) throw new CardRejected("bad_type");
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+        if (!required.includes(key) && !optional.includes(key)) throw new CardRejected("unknown_field");
+        if (record[key] === undefined || record[key] === null) throw new CardRejected("bad_type");
+    }
+    for (const key of required) {
+        if (!Object.prototype.hasOwnProperty.call(record, key)) throw new CardRejected("missing_field");
+    }
+    return record;
+}
+
+/** A list read from the wire, with a count within `min` and `max`. The length is checked before any element is read. */
+export function readList(value: unknown, min: number, max: number): unknown[] {
+    if (!Array.isArray(value)) throw new CardRejected("bad_type");
+    if (value.length > max) throw new CardRejected("too_many_items");
+    if (value.length < min) throw new CardRejected("too_few_items");
+    return value;
+}

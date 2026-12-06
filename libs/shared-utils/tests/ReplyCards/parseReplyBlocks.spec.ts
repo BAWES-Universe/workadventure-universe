@@ -1,0 +1,368 @@
+import { describe, expect, it } from "vitest";
+import {
+    MAX_BLOCKS_BYTES,
+    MAX_CARDS_PER_REPLY,
+    MAX_ITEMS_PER_CARD,
+    MAX_PICTURES_PER_REPLY,
+    MAX_TITLE_CHARS,
+    buildReplyBlocks,
+    graphemeLength,
+    parseReplyBlocks,
+    plainText,
+    picturesOf,
+    type ReplyBlocks,
+    type ReplyCard,
+} from "../../src/ReplyCards";
+import { lampShortlist, lampShortlistAr, oneOfEachKind } from "../../src/ReplyCards/fixtures";
+
+/** A reply the way the bot server sends it: some words, a card, some words. */
+function reply(card: unknown, intro = "Three warm lamps.", outro = "Want me to compare them?") {
+    const text = plainText(card as ReplyCard);
+    const body = `${intro}\n\n${text}\n\n${outro}`;
+    const blocks = {
+        v: 1,
+        segments: [{ text: `${intro}\n\n` }, { text, card }, { text: `\n\n${outro}` }],
+    };
+    return { body, blocks };
+}
+
+/** Same, but the card's segment is whatever the test says (to make a card the parser must refuse). */
+function replyWith(card: unknown, text: string) {
+    const body = `Intro\n\n${text}\n\nOutro`;
+    return { body, blocks: { v: 1, segments: [{ text: "Intro\n\n" }, { text, card }, { text: "\n\nOutro" }] } };
+}
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+describe("parseReplyBlocks: good replies", () => {
+    it("draws every kind of card from its fixture, in English and Arabic", () => {
+        for (const card of [...oneOfEachKind, lampShortlistAr]) {
+            const { body, blocks } = reply(card);
+            const read = parseReplyBlocks(body, blocks);
+            expect(read.dropped).toEqual([]);
+            expect(read.hasCards).toBe(true);
+            expect(read.segments.map((segment) => segment.text).join("")).toBe(body);
+            expect(read.segments.find((segment) => segment.card)?.card).toEqual(card);
+        }
+    });
+
+    it("keeps every destination link in the plain version, in order", () => {
+        const text = plainText(lampShortlist);
+        expect(text).toContain("https://lumo-store.example/fold");
+        expect(text).toContain("https://atelier-home.example/mush");
+        expect(text).toContain("https://brightdesk.example/arm");
+        expect(text.split("\n")[0]).toBe("3 desk lamps");
+        expect(text).toContain(
+            "1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://"
+        );
+    });
+
+    it("has no cards and one text for a reply that never had the field", () => {
+        const read = parseReplyBlocks("Hello", undefined);
+        expect(read).toEqual({ segments: [{ text: "Hello" }], hasCards: false, dropped: [] });
+    });
+
+    it("joins neighbouring text so a list keeps going across a dropped card", () => {
+        const bad = clone(lampShortlist) as unknown as Record<string, unknown>;
+        bad.kind = "mystery";
+        const { body, blocks } = reply(bad);
+        const read = parseReplyBlocks(body, blocks);
+        expect(read.segments).toEqual([{ text: body }]);
+    });
+});
+
+describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
+    const dropsTo = (card: unknown, reason: string, text = plainText(lampShortlist)) => {
+        const { body, blocks } = replyWith(card, text);
+        const read = parseReplyBlocks(body, blocks);
+        expect(read.hasCards).toBe(false);
+        expect(read.dropped).toEqual([`card_dropped:${reason}`]);
+        // The words are never lost
+        expect(read.segments.map((segment) => segment.text).join("")).toBe(body);
+    };
+    const withChange = (change: (card: Record<string, unknown>) => void): Record<string, unknown> => {
+        const card = clone(lampShortlist) as unknown as Record<string, unknown>;
+        change(card);
+        return card;
+    };
+    const firstItem = (card: Record<string, unknown>) => (card.items as Record<string, unknown>[])[0];
+
+    it("unknown kind", () =>
+        dropsTo(
+            withChange((card) => (card.kind = "carousel")),
+            "unknown_kind"
+        ));
+    it("a card that is not an object", () => dropsTo("shortlist", "bad_type"));
+    it("unknown field on the card", () =>
+        dropsTo(
+            withChange((card) => (card.onClick = "alert(1)")),
+            "unknown_field"
+        ));
+    it("unknown field on an item", () =>
+        dropsTo(
+            withChange((card) => (firstItem(card).html = "<b>x</b>")),
+            "unknown_field"
+        ));
+    it("a field sent as null", () =>
+        dropsTo(
+            withChange((card) => (firstItem(card).caption = null)),
+            "bad_type"
+        ));
+    it("a missing required field", () =>
+        dropsTo(
+            withChange((card) => delete card.items),
+            "missing_field"
+        ));
+
+    it("bad colour", () => {
+        const card = { kind: "colours", colours: [{ name: "Ink", hex: "#14121" }] };
+        dropsTo(card, "bad_colour", "- Ink · #14121");
+        dropsTo({ kind: "colours", colours: [{ name: "Ink", hex: "red" }] }, "bad_colour", "- Ink · red");
+        dropsTo({ kind: "colours", colours: [{ name: "Ink", hex: "#14121EFF" }] }, "bad_colour", "- Ink · #14121EFF");
+    });
+
+    it("bad link: only https", () => {
+        for (const link of [
+            "http://lumo-store.example/fold",
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "//lumo-store.example/fold",
+            "https://user:pass@lumo-store.example/fold",
+            "https://lumo-store.example/a b",
+            "https://",
+            "ftp://lumo-store.example",
+        ]) {
+            dropsTo(
+                withChange((card) => (firstItem(card).link = link)),
+                "bad_link"
+            );
+        }
+    });
+
+    it("a picture is a media reference, never a web address", () => {
+        for (const media of [
+            "https://evil.example/x.png",
+            "http://evil.example/x.png",
+            "data:image/png;base64,AAAA",
+            "javascript:alert(1)",
+            "//evil.example/x.png",
+            "../secret",
+            "a b",
+            "",
+        ]) {
+            dropsTo(
+                withChange((card) => (firstItem(card).picture = { source: "page", media })),
+                "bad_picture"
+            );
+        }
+        dropsTo(
+            withChange((card) => (firstItem(card).picture = { source: "stock", media: "x" })),
+            "bad_picture"
+        );
+        dropsTo(
+            withChange((card) => (firstItem(card).picture = { source: "page", media: "x", url: "y" })),
+            "bad_picture"
+        );
+    });
+
+    it("oversize text: titles, captions, bytes", () => {
+        dropsTo(
+            withChange((card) => (firstItem(card).title = "a".repeat(MAX_TITLE_CHARS + 1))),
+            "too_long"
+        );
+        dropsTo(
+            withChange((card) => (firstItem(card).caption = "a".repeat(73))),
+            "too_long"
+        );
+        // Many bytes in few letters: one letter with thousands of marks is one character, but not within the bytes cap
+        dropsTo(
+            withChange((card) => (firstItem(card).caption = "a" + String.fromCharCode(0x301).repeat(2400))),
+            "too_long"
+        );
+    });
+
+    it("counts user-perceived characters, so Arabic with marks and emoji are not over-counted", () => {
+        const family = "👨‍👩‍👧‍👦";
+        expect(graphemeLength(family)).toBe(1);
+        expect(graphemeLength("مُحَمَّد")).toBe(4);
+        const card = withChange((card) => (firstItem(card).caption = family.repeat(72)));
+        const { body, blocks } = replyWith(card, plainText(card as unknown as ReplyCard));
+        expect(parseReplyBlocks(body, blocks).hasCards).toBe(true);
+    });
+
+    it("too many items", () => {
+        const items = Array.from({ length: MAX_ITEMS_PER_CARD + 1 }, (_, index) => ({ title: `Lamp ${index}` }));
+        dropsTo({ kind: "shortlist", items }, "too_many_items", "1. x");
+    });
+
+    it("text no one can see or that reorders: controls, line breaks, bidi overrides, lone surrogates", () => {
+        for (const bad of [
+            "line\nbreak",
+            "tab\tchar",
+            `over${String.fromCharCode(0x202e)}ride`,
+            `iso${String.fromCharCode(0x2066)}late`,
+            `bom${String.fromCharCode(0xfeff)}`,
+            `lone${String.fromCharCode(0xd800)}surrogate`,
+            " padded",
+            "padded ",
+            "",
+        ]) {
+            dropsTo(
+                withChange((card) => (firstItem(card).title = bad)),
+                bad === "" || bad.trim() !== bad ? "bad_text" : "bad_text"
+            );
+        }
+    });
+
+    it("a card whose plain version is not exactly its segment's text", () => {
+        dropsTo(lampShortlist, "text_mismatch", "1. Lumo Fold Lamp · https://elsewhere.example");
+        dropsTo(lampShortlist, "text_mismatch", `${plainText(lampShortlist)} `);
+    });
+
+    it("a hostile property name is just an unknown field", () => {
+        const card = JSON.parse(`{"kind":"feature","title":"x","__proto__":{"polluted":true}}`) as unknown;
+        dropsTo(card, "unknown_field", "x");
+        expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    });
+});
+
+describe("parseReplyBlocks: when the field as a whole is uncertain, the body shows as text", () => {
+    const { body, blocks } = reply(lampShortlist);
+    const asText = (read: ReturnType<typeof parseReplyBlocks>, reason: string, shown = body) => {
+        expect(read.hasCards).toBe(false);
+        expect(read.segments).toEqual([{ text: shown }]);
+        expect(read.dropped).toEqual([reason]);
+    };
+
+    it("segments that do not make the body exactly", () => {
+        asText(parseReplyBlocks(`${body}!`, blocks), "segment_mismatch", `${body}!`);
+        asText(
+            parseReplyBlocks(body.replace("Three", "Four"), blocks),
+            "segment_mismatch",
+            body.replace("Three", "Four")
+        );
+        const reordered = clone(blocks) as ReplyBlocks;
+        reordered.segments.reverse();
+        asText(parseReplyBlocks(body, reordered), "segment_mismatch");
+        const missing = clone(blocks) as ReplyBlocks;
+        missing.segments.pop();
+        asText(parseReplyBlocks(body, missing), "segment_mismatch");
+    });
+
+    it("another version, or no version", () => {
+        asText(parseReplyBlocks(body, { ...blocks, v: 2 }), "blocks_version");
+        asText(parseReplyBlocks(body, { ...blocks, v: "1" }), "blocks_version");
+        asText(parseReplyBlocks(body, { segments: blocks.segments }), "blocks_shape");
+    });
+
+    it("an unknown key, a field that is not an object, segments that are not a list", () => {
+        asText(parseReplyBlocks(body, { ...blocks, extra: 1 }), "blocks_shape");
+        asText(parseReplyBlocks(body, "cards"), "blocks_shape");
+        asText(parseReplyBlocks(body, null), "blocks_shape");
+        asText(parseReplyBlocks(body, [blocks]), "blocks_shape");
+        asText(parseReplyBlocks(body, { v: 1, segments: {} }), "blocks_shape");
+        asText(parseReplyBlocks(body, { v: 1, segments: [] }), "blocks_shape");
+    });
+
+    it("a segment that is not words, or has another key", () => {
+        asText(parseReplyBlocks(body, { v: 1, segments: [{ text: 5 }] }), "blocks_shape");
+        asText(parseReplyBlocks(body, { v: 1, segments: ["x"] }), "blocks_shape");
+        asText(parseReplyBlocks(body, { v: 1, segments: [{ text: body, html: "<b>" }] }), "blocks_shape");
+    });
+
+    it("too big, too deep, too many values", () => {
+        const huge = clone(blocks) as ReplyBlocks;
+        huge.segments[0].text = "x".repeat(MAX_BLOCKS_BYTES);
+        const hugeBody = huge.segments.map((segment) => segment.text).join("");
+        asText(parseReplyBlocks(hugeBody, huge), "blocks_too_big", hugeBody);
+        let deep: unknown = "x";
+        for (let level = 0; level < 100_000; level++) deep = { a: deep };
+        asText(parseReplyBlocks(body, { v: 1, segments: deep }), "blocks_too_deep");
+        const wide = { v: 1, segments: [{ text: body }], pad: Array.from({ length: 5000 }, () => 1) };
+        asText(parseReplyBlocks(body, wide), "blocks_too_big");
+    });
+
+    it("a body that is not a string draws nothing", () => {
+        expect(parseReplyBlocks(undefined, blocks)).toEqual({
+            segments: [],
+            hasCards: false,
+            dropped: ["blocks_no_body"],
+        });
+    });
+});
+
+describe("parseReplyBlocks: caps that only take things away", () => {
+    it("draws ten cards and leaves the rest as text", () => {
+        const pieces = Array.from({ length: MAX_CARDS_PER_REPLY + 2 }, (_, index) => ({
+            card: { kind: "feature", title: `Place ${index}` } as ReplyCard,
+        }));
+        const built = buildReplyBlocks([{ text: "Here you go." }, ...pieces]);
+        expect(built.ok).toBe(false);
+        // The builder refuses to send what the game would not draw, so the words go out as ordinary text
+        const segments: { text: string; card?: unknown }[] = [];
+        for (const piece of pieces) {
+            segments.push({ text: plainText(piece.card), card: piece.card }, { text: "\n" });
+        }
+        const body = segments.map((segment) => segment.text).join("");
+        const read = parseReplyBlocks(body, { v: 1, segments });
+        expect(read.segments.filter((segment) => segment.card)).toHaveLength(MAX_CARDS_PER_REPLY);
+        expect(read.dropped).toEqual(["cards_over_cap"]);
+        expect(read.segments.map((segment) => segment.text).join("")).toBe(body);
+    });
+
+    it("keeps the words and drops only the pictures over the cap", () => {
+        const make = (count: number): ReplyCard => ({
+            kind: "shortlist",
+            items: Array.from({ length: count }, (_, index) => ({
+                title: `Lamp ${index}`,
+                picture: { source: "page" as const, media: `pic-${index}` },
+            })),
+        });
+        const cards = [make(MAX_ITEMS_PER_CARD), make(4)];
+        const segments = cards.flatMap((card) => [{ text: plainText(card), card }, { text: "\n\n" }]);
+        const body = segments.map((segment) => segment.text).join("");
+        const read = parseReplyBlocks(body, { v: 1, segments });
+        const drawn = read.segments.filter((segment) => segment.card).map((segment) => segment.card as ReplyCard);
+        expect(drawn).toHaveLength(2);
+        expect(drawn.flatMap((card) => picturesOf(card))).toHaveLength(MAX_PICTURES_PER_REPLY);
+        expect(picturesOf(drawn[1])).toHaveLength(0);
+        expect(plainText(drawn[1])).toBe(plainText(cards[1]));
+    });
+});
+
+describe("buildReplyBlocks", () => {
+    it("writes the body and the field from the same pieces, and reads back clean", () => {
+        const built = buildReplyBlocks([
+            { text: "Three warm lamps that fit a small desk." },
+            { card: lampShortlist },
+            { text: "Want me to compare them?" },
+        ]);
+        expect(built.ok).toBe(true);
+        if (!built.ok) return;
+        const read = parseReplyBlocks(built.reply.body, built.reply.blocks);
+        expect(read.dropped).toEqual([]);
+        expect(read.segments.map((segment) => Boolean(segment.card))).toEqual([false, true, false]);
+        expect(built.reply.body).toBe(
+            `Three warm lamps that fit a small desk.\n\n${plainText(lampShortlist)}\n\nWant me to compare them?`
+        );
+    });
+
+    it("keeps paragraph breaks between two cards and two texts", () => {
+        const built = buildReplyBlocks([
+            { text: "A" },
+            { text: "B" },
+            { card: oneOfEachKind[5] },
+            { card: oneOfEachKind[7] },
+        ]);
+        expect(built.ok).toBe(true);
+        if (!built.ok) return;
+        expect(built.reply.body.startsWith("A\n\nB\n\n")).toBe(true);
+        expect(parseReplyBlocks(built.reply.body, built.reply.blocks).segments.filter((s) => s.card)).toHaveLength(2);
+    });
+
+    it("builds nothing when a card would be dropped", () => {
+        const bad = { kind: "feature", title: "x", link: "http://nope.example" } as unknown as ReplyCard;
+        const built = buildReplyBlocks([{ text: "Hi" }, { card: bad }]);
+        expect(built).toEqual({ ok: false, reasons: ["card_dropped:bad_link"] });
+    });
+});
