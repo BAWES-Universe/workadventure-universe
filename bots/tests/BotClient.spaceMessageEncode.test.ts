@@ -22,3 +22,55 @@ describe('a nearby chat message the bot sends', () => {
         }
     });
 });
+
+/** No part of a key, token or login code is said on the map either (mock "tell once" 6 Dec, frame 1). */
+describe('what the bot says on the map', () => {
+    const made = async () => {
+        const { BotClient } = await import('../client/BotClient');
+        const client = Object.create(BotClient.prototype) as InstanceType<typeof BotClient>;
+        const send = vi.fn();
+        Object.assign(client, { behavior: {}, config: { botId: 'bot-1', name: 'Guide' }, spaces: new Map([['space-1', 7]]), send, readerOf: () => undefined, readers: { complete: vi.fn() } });
+        const said = () => send.mock.calls.map(([message]) => message.message.publicEvent.spaceEvent.event.spaceStreamMessage as { token: string; finalContent?: string; isFinal: boolean });
+        return { client, send, said };
+    };
+
+    it('a chat message is cleaned', async () => {
+        const { client, send } = await made();
+        client.sendChatMessage('space-1', 'Your key re_XWcA8Yvo1234 is off');
+        const text = JSON.stringify(send.mock.calls[0][0]);
+        expect(text).toContain('[hidden]');
+        expect(text).not.toContain('XWcA8Yvo');
+    });
+
+    it('a key that arrives in two pieces is never shown in the first, and the final text is cleaned', async () => {
+        const { client, said } = await made();
+        for (const piece of ['The key re_XW', 'cA8Yvo1234 was ', 'revoked. Login code is ', '482913 now']) client.sendStreamMessage('space-1', 'r1', piece, false);
+        client.sendStreamMessage('space-1', 'r1', '', true, 'The key re_XWcA8Yvo1234 was revoked. Login code is 482913 now');
+        const all = said();
+        expect(JSON.stringify(all)).not.toMatch(/XWcA8Yvo|482913|re_XW/);
+        // What could still be a secret waits (after "key" and "code" for a stretch), so only the plain start was streamed; the final text, which replaces it, is whole
+        const streamed = all.filter((one) => !one.isFinal).map((one) => one.token).join('');
+        expect(streamed).toBe('The ');
+        expect(all.at(-1)!.finalContent).toBe('The key [hidden] was revoked. Login code is [hidden] now');
+    });
+
+    it('a reply for one person is cleaned, and a card is left as it is', async () => {
+        const { client } = await made();
+        const sendPrivateEvent = vi.fn(() => true);
+        Object.assign(client, { spaceUserIdOf: () => 'user-7', sendPrivateEvent });
+        client.sendAskEvent('space-1', 7, { kind: 'reply', id: 'p1', revision: 0, body: 'Your key re_XWcA8Yvo1234 is off' });
+        client.sendAskEvent('space-1', 7, { kind: 'card', id: 'c1', revision: 0, body: '{"card":"re_XWcA8Yvo1234"}' });
+        const bodies = sendPrivateEvent.mock.calls.map((call: any[]) => call[2].botAsk.body);
+        expect(bodies).toEqual(['Your key [hidden] is off', '{"card":"re_XWcA8Yvo1234"}']);
+    });
+
+    it('replies that never end do not pile up', async () => {
+        const { client } = await made();
+        for (let i = 0; i < 300; i++) client.sendStreamMessage('space-1', `cut-off-${i}`, 'some words ', false);
+        expect((client as any).streamHiders.size).toBeLessThanOrEqual(64);
+        // The newest is still being read
+        client.sendStreamMessage('space-1', 'cut-off-299', 'and a key re_XWcA8Yvo1234 ', false);
+        client.sendStreamMessage('space-1', 'cut-off-299', '', true);
+        expect((client as any).streamHiders.has('space-1:cut-off-299')).toBe(false);
+    });
+});

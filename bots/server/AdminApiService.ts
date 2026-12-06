@@ -181,12 +181,12 @@ export interface BrickReportSend {
     /** sha256 of the chat's message and what the note is about: sent again, Orbit answers the same receipt. */
     ref: string;
     kind: 'problem' | 'cant_do' | 'friction' | 'idea';
-    area: 'apps' | 'computer' | 'pages' | 'chat' | 'voice' | 'map' | 'memory' | 'files' | 'credit' | 'other';
+    area: 'apps' | 'computer' | 'pages' | 'chat' | 'voice' | 'map' | 'memory' | 'files' | 'credit' | 'tasks' | 'other';
     /** One of the Brick's own tools, `app` or `none`. */
     operation: string;
     /** For `app`: the connection it ran on, so Orbit can name the catalog App it came from. */
     appConnectionId?: string;
-    failure: 'failed' | 'signed_out' | 'timed_out' | 'not_allowed' | 'no_result' | 'missing_ability' | 'corrected' | 'idea';
+    failure: 'failed' | 'signed_out' | 'timed_out' | 'not_allowed' | 'no_result' | 'missing_ability' | 'corrected' | 'idea' | 'repeated';
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
