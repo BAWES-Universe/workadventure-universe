@@ -154,7 +154,11 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
 
     return {
         setMode(next) {
-            if (next === 'hold' && mode !== 'hold') heldButtons = sentButtons;
+            if (next === 'hold' && mode !== 'hold') {
+                // What was kept for the next ask still holds its own button state; the last sent state is the baseline only when nothing is kept
+                heldButtons = sentButtons;
+                for (const part of held) if (part[0] === 5) heldButtons = part[1];
+            }
             mode = next;
         },
         // What is dropped here never reached the machine: the buttons go back to what it was last sent
@@ -377,6 +381,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         let limit: ReturnType<typeof setTimeout> | null = null;
         let yesDeadline: ReturnType<typeof setTimeout> | null = null;
         let checking: Promise<void> | null = null;
+        let checkingKey = '';
         let changing = false;
         // Counts every change of hands (a take over started, a hand back): a check that was asked before one is not about what the socket is now
         let shifts = 0;
@@ -407,9 +412,16 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         let waitingBytes = 0;
         // A message that is only ever sent on while the keyboard is the person's, from before the machine was open (see isInputMessage)
         const dropQueuedInput = () => {
-            const keep = waiting.filter((part) => !isInputMessage(part));
-            waiting.splice(0, waiting.length, ...keep);
-            waitingBytes = keep.reduce((sum, part) => sum + part.length, 0);
+            // Compacted in place, in order, without spreading the queue into arguments (a long queue would throw a RangeError)
+            let kept = 0;
+            let bytes = 0;
+            for (const part of waiting) {
+                if (isInputMessage(part)) continue;
+                waiting[kept++] = part;
+                bytes += part.length;
+            }
+            waiting.length = kept;
+            waitingBytes = bytes;
         };
         // What the machine was last sent as pressed (keys by their code, and the pointer's buttons and place): a hand back lets all of it go, so nothing stays down while the screen goes on watching
         const keysDown = new Map<string, Buffer>();
@@ -574,6 +586,12 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     filter.takeHeld();
                     return end(1008, 'The keyboard is not yours now');
                 }
+                // Orbit's yes came after the time an input stretch may wait for it: nothing is sent, and what Orbit granted is told closed
+                if (Date.now() >= asked + inputYesMs) {
+                    filter.takeHeld();
+                    await options.orbit.release(given, id).catch(() => undefined);
+                    return end(1011, 'The keyboard was not confirmed in time');
+                }
                 mode = 'input';
                 inputTicket = given;
                 grantId = id;
@@ -667,15 +685,18 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         }
         function ask() {
             if (over) return;
-            if (checking) return schedule(everyFor(mode));
             const sentMode = mode;
             const held = sentMode === 'input' ? inputTicket : watchTicket;
             const id = sentMode === 'input' ? grantId : null;
+            // A check that is still out is for its own stretch: it holds up the next check of that stretch, never the first check of a new one
+            const key = `${sentMode}:${id ?? ''}`;
+            if (checking && checkingKey === key) return schedule(everyFor(mode));
             const shiftsThen = shifts;
             const busyThen = changing || !!demoting;
             if (!held) return;
             const asked = Date.now();
-            checking = options.orbit
+            checkingKey = key;
+            const mine: Promise<void> = (checking = options.orbit
                 .check(held, id ?? undefined)
                 .then((answer) => {
                     // What this was asked about is over (it was handed back, or the keyboard was taken, while Orbit was asked): its answer is not for what the socket is now
@@ -694,9 +715,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                     if (!over && mode === sentMode && grantId === id && shifts === shiftsThen) end(1011, 'The screen could not be checked');
                 })
                 .finally(() => {
-                    checking = null;
+                    // Only the check that is the latest one is cleared: an older one finishing never clears a newer stretch's
+                    if (checking === mine) checking = null;
                     if (!over && mode === sentMode) schedule(everyFor(mode));
-                });
+                }));
         }
         // The first ask of an input socket counts from when the open was asked for, not from when Orbit answered it: an open that took
         // a few seconds must still be confirmed before the deadline that began with it.
