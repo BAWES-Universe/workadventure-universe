@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createInputFilter, createScreenGateway, screenOrbitFor, upstreamSocketUrl, type ScreenGateway, type ScreenMode, type ScreenOrbit } from '../server/ComputerScreenGateway';
+import { createInputFilter, createScreenGateway, isInputMessage, screenOrbitFor, upstreamSocketUrl, type ScreenGateway, type ScreenMode, type ScreenOrbit } from '../server/ComputerScreenGateway';
 
 const hello = Buffer.from('RFB 003.008\n', 'ascii');
 const key = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
@@ -122,6 +122,46 @@ describe('what a viewer may send', () => {
         const input = createInputFilter('input');
         shake(input);
         expect(joined(input.push(joined([extended, update])).forward)).toEqual(joined([extended, update]));
+    });
+
+    it('kept while holding: past the limit a key down and a pointer move are dropped, but a key up and a button change are kept, and a flood ends the socket', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        filter.setMode('hold');
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const up = Buffer.from([4, 0, 0, 0, 0, 0, 0, 65]);
+        const move = Buffer.from([5, 0, 0, 10, 0, 20]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const release = Buffer.from([5, 0, 0, 10, 0, 20]);
+        for (let i = 0; i < 512; i++) expect(filter.push(down).close).toBe(false);
+        // Past the limit: more downs and plain moves are not kept; the release of a key is
+        filter.push(down);
+        filter.push(move);
+        filter.push(up);
+        filter.push(press);
+        filter.push(press);
+        filter.push(release);
+        const held = filter.takeHeld();
+        expect(held).toHaveLength(512 + 3);
+        expect(held.slice(512)).toEqual([up, press, release]);
+        // The QEMU form: the down flag is in bytes 2 and 3
+        const qemuUp = Buffer.from([255, 0, 0, 0, 0, 0, 0, 65, 0, 0, 0, 30]);
+        const qemuDown = Buffer.from([255, 0, 0, 1, 0, 0, 0, 65, 0, 0, 0, 30]);
+        for (let i = 0; i < 512; i++) filter.push(down);
+        filter.push(qemuDown);
+        filter.push(qemuUp);
+        expect(filter.takeHeld().slice(512)).toEqual([qemuUp]);
+        // A flood of releases ends the socket
+        let closed = false;
+        for (let i = 0; i < 2000 && !closed; i++) closed = filter.push(up).close;
+        expect(closed).toBe(true);
+    });
+
+    it('tells what a viewer sends for the keyboard (keys, pointer, clipboard, size change) from the handshake and from what is always sent on', () => {
+        const resize = Buffer.concat([Buffer.from([251, 0, 0, 100, 0, 100, 1, 0]), Buffer.alloc(16)]);
+        const extended = Buffer.concat([Buffer.from([6, 0, 0, 0, 0xff, 0xff, 0xff, 0xf8]), Buffer.from('12345678')]);
+        for (const part of [key, pointer, Buffer.from([255, 0, 0, 1, 0, 0, 0, 65, 0, 0, 0, 30]), cutText('hello'), extended, resize]) expect(isInputMessage(part)).toBe(true);
+        for (const part of [hello, Buffer.from([1]), update, pixelFormat, encodings]) expect(isInputMessage(part)).toBe(false);
     });
 
     it('version 3.3 has no choice of security, so the next byte is the hello', () => {
@@ -630,6 +670,28 @@ describe('the screen gateway', () => {
             typed(socket, 2);
             await new Promise((resolve) => setTimeout(resolve, 100));
             expect(keysOnMachine()).toBe(0);
+        });
+
+        it('what is typed while the last hand back is still being proved is kept and goes on with Orbit’s yes (the page already has input on)', async () => {
+            useGateway({ barrierMs: 400 });
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            const machine = () => machineSockets[0] as unknown as { pong: (data?: Buffer) => void };
+            const realPong = machine().pong.bind(machine());
+            machine().pong = (data?: Buffer) => void setTimeout(() => realPong(data), 200);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            socket.send(textFrame({ t: 'watch' }));
+            socket.send(textFrame({ t: 'input', ticket: 'in-2' }));
+            // The first stretch's proof is still out (the pong is late): this is typed in that wait
+            typed(socket, 3);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(keysOnMachine()).toBe(0);
+            await until(() => orbit.switch.mock.calls.length === 2);
+            await until(() => keysOnMachine() === 3);
         });
 
         it('what was typed while Orbit was asked is dropped when Orbit says no: nothing reaches the machine', async () => {

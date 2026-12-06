@@ -86,8 +86,27 @@ export interface InputFilter {
     takeHeld(): Buffer[];
 }
 
-/** The most messages kept while Orbit is asked for the keyboard (a few seconds of typing and mouse moves) */
+/**
+ * The most key and pointer messages kept while Orbit is asked for the keyboard (a few seconds of typing and mouse moves). Past it only a
+ * message that lets go (a key up, a pointer event that changes the buttons) is kept, so nothing the person pressed stays pressed on the
+ * machine; the rest is dropped. A flood past HOLD_HARD ends the socket.
+ */
 const HOLD_MAX = 512;
+const HOLD_HARD = 1024;
+
+/**
+ * Whether a whole message the filter handed on is one that is only ever sent on while the keyboard is the person's: a key (4, and the QEMU form 255), a pointer event (5),
+ * clipboard text (6) or a size change (251). The filter hands on whole messages, so the shape tells them from the handshake (which starts with "RFB ", or is one byte).
+ */
+export function isInputMessage(part: Buffer): boolean {
+    return (
+        (part[0] === 4 && part.length === 8) ||
+        (part[0] === 5 && part.length === 6) ||
+        (part[0] === 255 && part.length === 12) ||
+        (part[0] === 6 && part.length >= 8 && part.length === 8 + Math.abs(part.readInt32BE(4))) ||
+        (part[0] === 251 && part.length >= 8 && part.length === 8 + 16 * part[6])
+    );
+}
 
 /** Encodings that change the size or form of what the viewer sends. They are asked for by the viewer and would have to be understood here. */
 const FRAMING_ENCODINGS = new Set([-316, -257]);
@@ -117,6 +136,8 @@ function withoutFramingEncodings(message: Buffer): Buffer {
 export function createInputFilter(initial: ScreenMode): InputFilter {
     let mode: ScreenMode | 'hold' = initial;
     let held: Buffer[] = [];
+    // The buttons of the last pointer event that was kept while holding (a later one that changes them must be kept, whatever the limit)
+    let heldButtons = 0;
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
@@ -128,6 +149,7 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
         takeHeld() {
             const out = held;
             held = [];
+            heldButtons = 0;
             return out;
         },
         push(chunk) {
@@ -195,7 +217,15 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
                     // A kept message is a copy of its own size: a view would hold the whole chunk it came out of in memory until it was sent
                     if (mode === 'input' || (type !== 4 && type !== 5 && type !== 6 && type !== 251 && type !== 255)) forward.push(Buffer.from(message));
                     // Hold: keys and pointer events wait for Orbit's answer (clipboard and size changes are never kept)
-                    else if (mode === 'hold' && (type === 4 || type === 5 || type === 255) && held.length < HOLD_MAX) held.push(Buffer.from(message));
+                    else if (mode === 'hold' && (type === 4 || type === 5 || type === 255)) {
+                        // A key down (4: byte 1; QEMU form 255: the flag in bytes 2 and 3) or a pointer move with the same buttons is what may be dropped past the limit
+                        const letsGo = type === 5 ? message[1] !== heldButtons : type === 4 ? message[1] === 0 : message.readUInt16BE(2) === 0;
+                        if (type === 5) {
+                            if (held.length < HOLD_MAX || letsGo) heldButtons = message[1];
+                        }
+                        if (held.length >= HOLD_HARD) return { forward, close: true };
+                        if (held.length < HOLD_MAX || letsGo) held.push(Buffer.from(message));
+                    }
                 }
             }
             // The same for what waits for the rest of its message: only those bytes are kept, never the large chunk they arrived in
@@ -337,10 +367,9 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         // The viewer may not send before the machine is open: what it sends first waits, in order
         const waiting: Buffer[] = [];
         let waitingBytes = 0;
-        // A key or pointer event the viewer sent before the machine was open (the filter hands on whole messages, so the shape tells them from the handshake)
-        const isInputPart = (part: Buffer) => (part[0] === 4 && part.length === 8) || (part[0] === 5 && part.length === 6) || (part[0] === 255 && part.length === 12);
+        // A message that is only ever sent on while the keyboard is the person's, from before the machine was open (see isInputMessage)
         const dropQueuedInput = () => {
-            const keep = waiting.filter((part) => !isInputPart(part));
+            const keep = waiting.filter((part) => !isInputMessage(part));
             waiting.splice(0, waiting.length, ...keep);
             waitingBytes = keep.reduce((sum, part) => sum + part.length, 0);
         };
@@ -450,14 +479,16 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         const takeKeyboard = async (given: string) => {
             if (over || mode === 'input' || changing || !watchTicket) return;
             changing = true;
+            // The page has the keyboard on from now: what the person types is kept from this moment, also while a hand back is still proving what it sent
+            // Until Orbit answers it is kept, not sent; it goes on with the yes and is dropped with a no
+            filter.setMode('hold');
             // A hand back that is still proving what was sent finishes first: a new stretch never starts under it
             if (demoting) await demoting.catch(() => undefined);
             if (over) {
+                filter.takeHeld();
                 changing = false;
                 return;
             }
-            // Until Orbit answers, what the person types is kept, not sent; it goes on with the yes and is dropped with a no
-            filter.setMode('hold');
             const id = `${base}-${++phase}`;
             const asked = Date.now();
             try {
@@ -490,10 +521,9 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 const next = pending;
                 pending = null;
                 if (next && !over) {
-                    void (async () => {
-                        await demote();
-                        if (next.t === 'input') await takeKeyboard(next.ticket);
-                    })();
+                    // The stretch just granted is handed back (input off in that one step); a new ask goes on at once and waits for the proof itself, keeping what is typed meanwhile
+                    void demote();
+                    if (next.t === 'input') void takeKeyboard(next.ticket);
                 }
             }
         };
