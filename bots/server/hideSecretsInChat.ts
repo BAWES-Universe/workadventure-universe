@@ -39,6 +39,8 @@ const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '
 const RUN = '[A-Za-z0-9_\\-.]';
 /** Where a key may begin: not inside a word, an address or a longer name. */
 const START = '(?<![A-Za-z0-9_@./#\\-])';
+/** Where a provider's own key (a strict prefix) may begin: as START, but a hash mark does not hide it (`#sk_live_…` is a key; a hashtag `#web_Summit2026` is not one of these). */
+const STRICT_START = '(?<![A-Za-z0-9_@./\\-])';
 const ELLIPSIS = '(?:…|\\.{3})';
 
 /** What a pattern may look ahead over: bounded, so a long text of look-alikes is read in linear time (a pattern that scans to the end at every try is quadratic). */
@@ -49,7 +51,7 @@ const AHEAD = '{0,64}';
  * them to name it). A STRICT prefix alone before an ellipsis ("pk_live_…") is a cut key too.
  */
 const keysOf = (prefixes: readonly string[], strict: boolean): RegExp =>
-    new RegExp(`${START}((?:${prefixes.map(escape).join('|')}))(${RUN}{5,}[A-Za-z0-9_]|[A-Za-z0-9]{${strict ? 2 : 4},}(?=${ELLIPSIS})${strict ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
+    new RegExp(`${strict ? STRICT_START : START}((?:${prefixes.map(escape).join('|')}))(${RUN}{5,}[A-Za-z0-9_]|[A-Za-z0-9]{${strict ? 2 : 4},}(?=${ELLIPSIS})${strict ? `|(?=${ELLIPSIS})` : ''})(${ELLIPSIS})?`, 'g');
 const STRICT_KEYS = keysOf(STRICT_PREFIXES, true);
 const LOOSE_KEYS = keysOf(LOOSE_PREFIXES, false);
 
@@ -87,6 +89,8 @@ const DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}'
 const FOR_WHOM = '(?:\\s+for\\s+[\\p{L}\\p{N}_.@-]{1,30}){0,1}';
 const OPEN = '[\'"`“‘]?';
 const CRED_RUN = '[A-Za-z0-9._~+/=\\-]';
+/** One character of a credential's run (CRED_RUN, as a test of one character). */
+const CREDENTIAL_CHAR = /[A-Za-z0-9._~+/=-]/;
 
 /**
  * A credential word, then a run that is a credential by what it holds: 8 or more characters with a digit and a letter; or cut short with an
@@ -127,9 +131,14 @@ function isCredentialRun(run: string): boolean {
     return true;
 }
 
+/**
+ * A password's own value: after an opening quote it runs to the closing quote (a quote inside it only when a word goes on after it), so the fields beside it
+ * in `{"password":"…","name":"Main"}` stay; unquoted it is the whole word.
+ */
+const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?:[^"\'”’`\\s]|["\'”’`](?=[^\\s,}\\]):;])){5,}|\\S{5,})';
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -151,7 +160,7 @@ const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run)
  * and never a count, a fraction or a date.
  */
 const PASSWORD_SHORT = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`,
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -388,7 +397,7 @@ const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES];
 
 /** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
 const TRIGGER =
-    /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|credentials?|bearer|basic|authorization|otp|code|pin|c[oó]digo)(?![\p{L}\p{N}])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
+    /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|passwort|contrase[ñn]as?|mot de passe|senha|wachtwoord|credentials?|bearer|basic|authorization|otp|code|pin|c[oó]digo)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:pass|pw)(?=\s{0,3}[:=])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
 /** A link's login may run 200 characters before its `@` (URL_LOGIN): its text is held that long. */
@@ -491,6 +500,13 @@ export class StreamHider {
 
     private show(text: string): string {
         if (text.length > LONG_REPLY) {
+            // What was shown ends in a hidden key and the run goes on: the rest of that key is no more shown than its start was, whether or not its label is still in the window
+            if (this.out.endsWith(HIDDEN)) {
+                let from = this.shownRaw;
+                while (from < text.length && CREDENTIAL_CHAR.test(text[from])) from++;
+                this.shownRaw = from;
+                if (from >= text.length) return '';
+            }
             // Read from a little before what was already shown, so the words before a secret are in sight; only what is new is let out
             let start = Math.max(0, this.shownRaw - CONTEXT_BACK);
             // (a run with no blank for a long way is read from where the window begins, not from its start: the work must not grow with the run)

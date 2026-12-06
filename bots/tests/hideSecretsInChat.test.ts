@@ -660,3 +660,58 @@ describe('hideSecrets: a lowercase key with underscores (Sentry, 6 Dec)', () => 
         expect(hideSecrets(text)).toBe(text);
     });
 });
+
+describe('hideSecrets: the fifth read (CodeRabbit, 6 Dec)', () => {
+    it('a provider key after a hash mark is hidden; an ordinary hashtag is not', () => {
+        expect(hideSecrets('The exposed value is #sk_live_Ab12Cd34Ef56Gh78')).toBe(`The exposed value is #${HIDDEN}`);
+        expect(hideSecrets('Look at #web_Summit2026Kuwait today')).toBe('Look at #web_Summit2026Kuwait today');
+    });
+
+    it('a quoted password stops at its closing quote and keeps the fields beside it', () => {
+        expect(hideSecrets('{"password":"Ab12Cd34?x","name":"Main"}')).toBe(`{"password":"${HIDDEN}","name":"Main"}`);
+        expect(hideSecrets('{"pw": "Ab12Cd34?x", "other": "y"}')).toBe(`{"pw": "${HIDDEN}", "other": "y"}`);
+        expect(hideSecrets("{'password': 'Ab12Cd34?x'}")).toBe(`{'password': '${HIDDEN}'}`);
+        expect(hideSecrets('password: Ab12Cd34?Tail now')).toBe(`password: ${HIDDEN} now`);
+        expect(hideSecrets('{"password":"Ab12Cd34?x"}')).toBe(`{"password":"${HIDDEN}"}`);
+    });
+
+    it.each(['pw: ', 'pass: ', 'Passwort: ', 'contraseña: ', 'mot de passe: ', 'senha: ', 'wachtwoord = '])('a password after "%s" is held while it streams, never shown in part', (label) => {
+        for (const size of [1, 2, 5, 11]) {
+            const text = `Here ${label}abcdefg2! was it.`;
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+            shown += hider.finish();
+            expect(shown, `${label} in pieces of ${size}`).not.toMatch(/abcdef|g2!/);
+            expect(shown).toContain(HIDDEN);
+        }
+    });
+
+    it('a long unfinished token is not shown in the next piece when its label has left the window', () => {
+        const hider = new StreamHider();
+        let shown = hider.push(`token: ${'a1'.repeat(1600)}`);
+        expect(shown).toBe(`token: ${HIDDEN}`);
+        shown += hider.push('a1'.repeat(500));
+        shown += hider.push('a1'.repeat(300));
+        expect(shown).toBe(`token: ${HIDDEN}`);
+        shown += hider.push(' and that is all, thanks.');
+        shown += hider.finish();
+        expect(shown).not.toMatch(/a1a1/);
+        expect(shown.startsWith(`token: ${HIDDEN}`)).toBe(true);
+        expect(shown.endsWith('thanks.')).toBe(true);
+    });
+
+    it('a long unfinished token is still held when the first piece ends at the very end of the run and the next one goes on', () => {
+        const hider = new StreamHider();
+        let shown = hider.push(`Here is the key: ${'Zx9'.repeat(1200)}`);
+        shown += hider.push('Zx9'.repeat(400));
+        shown += hider.finish();
+        expect(shown).not.toMatch(/Zx9Zx9/);
+    });
+
+    it('hostile quoted passwords are read in time', () => {
+        const started = Date.now();
+        for (const text of ['password: "' + 'x1"'.repeat(60_000), '{"password":"'.repeat(20_000), 'password: "' + 'a'.repeat(200_000)]) hideSecrets(text);
+        expect(Date.now() - started).toBeLessThan(15_000);
+    }, 60_000);
+});
