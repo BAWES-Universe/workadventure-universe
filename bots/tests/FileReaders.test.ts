@@ -322,3 +322,11 @@ describe('Word tables, links, columns and empty workbooks', () => {
         }
     }, 60_000);
 });
+
+describe('a link address with line or paragraph separators in it', () => {
+    it('is shown without them (U+2028 and U+2029 are line breaks too)', async () => {
+        const { describeLink } = await import('../services/filereading/LinkText');
+        expect(describeLink('https://example.com/a b c')?.text).toBe('https://example.com/abc');
+        expect(describeLink('https://exa‮mple.com/x')?.text).toBe('https://example.com/x');
+    });
+});

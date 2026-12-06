@@ -187,6 +187,17 @@ describe('the load report to Sentry', () => {
         expect(s.calls.warn).toHaveLength(2);
     });
 
+    it('raises the warning for one long freeze too: the worst moment reaching a second, though the p99 saw almost nothing', () => {
+        const s = sink();
+        const watch = new FileReadingWatch({ sink: s.value, meter: meterWith(0.2, 2999), pool: () => poolWith(async () => ({ type: 'document', summary: '' })) });
+        watch.report();
+        expect(s.calls.warn).toHaveLength(1);
+        expect(s.calls.warn[0].details).toMatchObject({ p99Ms: 0.2, maxMs: 2999 });
+        const below = sink();
+        new FileReadingWatch({ sink: below.value, meter: meterWith(0.2, 999), pool: () => poolWith(async () => ({ type: 'document', summary: '' })) }).report();
+        expect(below.calls.warn).toEqual([]);
+    });
+
     it('stays quiet when the delay is small', () => {
         const s = sink();
         const watch = new FileReadingWatch({ sink: s.value, meter: meterWith(8, 30), pool: () => poolWith(async () => ({ type: 'document', summary: '' })) });

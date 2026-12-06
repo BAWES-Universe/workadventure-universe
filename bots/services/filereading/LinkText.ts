@@ -15,7 +15,7 @@ export interface DescribedLink {
 
 /** Control characters, line breaks and the marks that reorder text can't be in an address that is shown. */
 function cleaned(target: string): string {
-    return target.replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁦-⁩﻿]/g, '').trim();
+    return target.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2066-\u2069\uFEFF]/g, '').trim();
 }
 
 /** How a link target is shown: web, mail and phone addresses as they are; anything that runs or reads something else is named unsafe. */

@@ -34,9 +34,11 @@ export interface WatchSettings {
     eventEveryMs: number;
     /** A delay (p99 over a beat) from which the thread's being held up is a Sentry warning: 100 ms is where people begin to feel a lag (the RAIL guideline). */
     lagWarnMs: number;
+    /** The worst single moment of a beat from which it is a warning too: one long freeze hardly moves a p99 (a 3 s freeze reads 0.2 ms at p99). */
+    freezeWarnMs: number;
 }
 
-const DEFAULTS: WatchSettings = { intervalMs: 60_000, eventEveryMs: 10 * 60_000, lagWarnMs: 100 };
+const DEFAULTS: WatchSettings = { intervalMs: 60_000, eventEveryMs: 10 * 60_000, lagWarnMs: 100, freezeWarnMs: 1000 };
 
 /** A file's size as a band, so the exact size of someone's file is never written down. */
 export function sizeBucket(bytes: number): string {
@@ -137,7 +139,7 @@ export class FileReadingWatch {
         }
         this.lastOutcomes = { ...stats.outcomes };
         this.lastRefused = { ...stats.refused };
-        if (delay && delay.p99 >= this.settings.lagWarnMs) {
+        if (delay && (delay.p99 >= this.settings.lagWarnMs || delay.max >= this.settings.freezeWarnMs)) {
             const skipped = this.allow('lag');
             if (skipped !== null) {
                 sink.warn('File reading: the bot server was held up', { p99Ms: delay.p99, maxMs: delay.max, samples: delay.samples, running: stats.running, waiting: stats.waiting, heldBytes: stats.heldBytes, alsoSinceLast: skipped });
