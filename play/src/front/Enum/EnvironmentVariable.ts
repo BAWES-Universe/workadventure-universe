@@ -66,6 +66,8 @@ export const EXCALIDRAW_ENABLED = env.EXCALIDRAW_ENABLED;
 export const EXCALIDRAW_DOMAINS = env.EXCALIDRAW_DOMAINS;
 export const CARDS_ENABLED = env.CARDS_ENABLED;
 export const TLDRAW_ENABLED = env.TLDRAW_ENABLED;
+/** Draw the cards of a Brick's direct-message reply. Independent of the bot server's own switch; off by default. */
+export const REPLY_CARDS_ENABLED = env.REPLY_CARDS_ENABLED === true;
 
 export const GOOGLE_DRIVE_PICKER_CLIENT_ID = env.GOOGLE_DRIVE_PICKER_CLIENT_ID;
 export const GOOGLE_DRIVE_PICKER_APP_ID = env.GOOGLE_DRIVE_PICKER_APP_ID;

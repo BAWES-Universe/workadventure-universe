@@ -66,7 +66,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
@@ -842,6 +842,21 @@ export class MatrixChatRoom
             .catch((error) => {
                 console.error(error);
             });
+    }
+
+    /** The account this chat is open for: a card acts only for the account it was drawn for. */
+    accountId(): string | null {
+        return this.matrixRoom.client.getUserId();
+    }
+
+    /** Whether this account is still in the chat (not left, not removed): what a card's button needs before it sends. */
+    stillJoined(): boolean {
+        return this.matrixRoom.getMyMembership() === "join";
+    }
+
+    /** A picture a Brick's card names (a media reference on this chat's own server), held while it is shown. */
+    holdCardPicture(reference: string): MatrixMediaHold {
+        return holdMatrixMedia(this.matrixRoom.client, reference, "image/jpeg");
     }
 
     /**

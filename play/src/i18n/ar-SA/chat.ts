@@ -972,6 +972,24 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "عرض المزيد",
         artifactsFailed: "تعذّر تحميل الأعمال.",
     },
+    replyCards: {
+        listTitle: "{count} خيارات",
+        hint: "الاختيار يرسل قرارك إلى {name}",
+        open: "فتح",
+        openLabel: "فتح {title} على {site}",
+        pick: "اختيار",
+        pickLabel: "اختيار {title}",
+        compare: "اطلب من {name} المقارنة",
+        showText: "عرض كنص",
+        showCards: "عرض البطاقات",
+        sending: "جارٍ الإرسال…",
+        sent: "تم الإرسال",
+        failed: "تعذّر الإرسال. اضغط للمحاولة مرة أخرى.",
+        gone: "هذه القائمة لم تعد محدّثة",
+        pickWords: "أفضّل {title}.",
+        pickFromWords: "أفضّل {title} من {source}.",
+        compareWords: "قارن بين {titles}.",
+    },
 };
 
 export default chat;

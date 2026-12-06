@@ -4,7 +4,10 @@ import type { Writable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
+import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { readReplyBlocks } from "../../Bots/ReplyBlocks";
+import { replyCardsOn } from "../../Bots/ReplyCards/replyCardsSwitch";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
@@ -83,6 +86,8 @@ export class MatrixChatMessage implements ChatMessage {
     artifact: ArtifactCard | undefined;
     /** A Brick's message in a direct chat (reply cards, F9): drawn without anything that asks an outside site for a picture. */
     readonly brickDirect: boolean;
+    /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw or the game's switch is off. */
+    replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
@@ -120,6 +125,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.replyCards = cards.replyCards;
         this.replyLimit = cards.replyLimit;
         this.toolSignIn = cards.toolSignIn;
         this.artifact = cards.artifact;
@@ -228,6 +234,14 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
+            replyCards: replyCardsOn()
+                ? readReplyBlocks(sender, content, {
+                      edited: this.event.replacingEventId() !== undefined,
+                      redacted: this.event.isRedacted(),
+                      direct: this.isDirect,
+                      homeserver: this.room.client.getDomain(),
+                  })
+                : undefined,
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
@@ -265,6 +279,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            replyCards: this.replyCards,
             replyLimit: this.replyLimit,
             toolSignIn: this.toolSignIn,
             artifact: this.artifact,

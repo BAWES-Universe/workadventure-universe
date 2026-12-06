@@ -58,6 +58,8 @@ export interface FrontConfigurationInterface {
     EXCALIDRAW_DOMAINS: string[];
     CARDS_ENABLED: boolean;
     TLDRAW_ENABLED: boolean;
+    /** Draw the cards of a Brick's direct-message reply (a shortlist with pictures). Off: the words show alone. */
+    REPLY_CARDS_ENABLED?: boolean;
     EMBEDLY_KEY: string | undefined;
     MATRIX_PUBLIC_URI: string | undefined;
     MATRIX_ADMIN_USER: string | undefined;

@@ -671,6 +671,26 @@ const chat: BaseTranslation = {
         play: "Play {title}",
         sendWithoutPreview: "Send without a preview",
     },
+    // A Brick's reply with cards (a shortlist with pictures). What a tap sends is a plain sentence, in the person's own words.
+    replyCards: {
+        listTitle: "{count} choices",
+        hint: "Picking sends your choice to {name}",
+        open: "Open",
+        openLabel: "Open {title} on {site}",
+        pick: "Pick",
+        pickLabel: "Pick {title}",
+        compare: "Ask {name} to compare",
+        showText: "Show as text",
+        showCards: "Show cards",
+        sending: "Sending…",
+        sent: "Sent",
+        failed: "Could not send. Tap to try again.",
+        gone: "This list is out of date",
+        // What a tap on Pick sends, and what a tap on "Ask to compare" sends
+        pickWords: "I prefer the {title}.",
+        pickFromWords: "I prefer the {title} from {source}.",
+        compareWords: "Compare the {titles}.",
+    },
     gifPicker: {
         button: "GIF",
         title: "GIFs",
