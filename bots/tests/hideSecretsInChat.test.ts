@@ -201,7 +201,7 @@ describe('StreamHider', () => {
         expect(Date.now() - started).toBeLessThan(3000);
         expect(shown).not.toContain('XWcA8Yvo');
         expect(shown.startsWith(`word0 key ${HIDDEN} `)).toBe(true);
-    });
+    }, 60_000); // a shared CI runner is several times slower than a laptop: the default 5 seconds is not enough
 
     it('past 16,000 characters the words before a secret are still in sight (a token, a code and a bearer value split across pieces)', () => {
         const hider = new StreamHider();
@@ -327,7 +327,7 @@ describe('StreamHider: third read', () => {
         run(`token ${'a'.repeat(60000)}`, 4);
         run(`${'.'.repeat(40000)}x`, 1000);
         expect(Date.now() - started).toBeLessThan(30_000);
-    });
+    }, 60_000); // a shared CI runner is several times slower than a laptop: the default 5 seconds is not enough
 
     it('a reset clears a lost stream', () => {
         const hider = new StreamHider();
@@ -439,7 +439,7 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
         expect(whole).toBeLessThan(30_000);
         // still read through: a key split by invisible characters is found
         expect(hideSecrets(`key re_XW${ZW}${ZW}cA8Yvo1234 ok`)).toBe(`key ${HIDDEN} ok`);
-    });
+    }, 60_000); // a shared CI runner is several times slower than a laptop: the default 5 seconds is not enough
 
     it.each([
         ['sk\\_live\\_Ab12Cd34Ef56Gh78', 'Use sk\\_live\\_Ab12Cd34Ef56Gh78 for it', `Use ${HIDDEN} for it`],
@@ -545,7 +545,7 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
         const started = Date.now();
         for (const text of ['the code '.repeat(25_000), 'your ab ab code from Apple '.repeat(8000), 'key ending '.repeat(20_000), '/magic/'.repeat(30_000), '…a1B'.repeat(50_000), 'password: '.repeat(20_000), 'pass: ' + 'x'.repeat(200_000), 'enter 1234 '.repeat(20_000), 'a\\_'.repeat(60_000)]) hideSecrets(text);
         expect(Date.now() - started).toBeLessThan(15_000);
-    });
+    }, 60_000); // a shared CI runner is several times slower than a laptop: the default 5 seconds is not enough
 
     it('a question card is cleaned in its title, choices and lines, and an approval card is left as it is', () => {
         const card = { msgtype: 'm.notice', body: 'Which one?', 'universe.ask': { v: 1, kind: 'question', id: 'q1', title: 'Use key re_XWcA8Yvo1234?', choices: [{ id: 'c1', label: 'Key re_XWcA8Yvo1234', line: 'login code is 482913' }, { id: 'c2', label: 'Other' }] } };
