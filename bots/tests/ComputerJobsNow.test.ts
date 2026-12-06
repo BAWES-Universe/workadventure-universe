@@ -15,7 +15,7 @@ import { AdminApiService, controlAnswerOf, type ComputerControlAsk } from '../se
 import { AIService } from '../ai/AIService';
 import { COMPUTER_JOBS_TOOL, newControlState, runComputerControlTool } from '../ai/ComputerControlTools';
 import { ConfirmationQueue } from '../ai/ComputerTools';
-import { JOBS_NOW_RULES, NO_COMPUTER_NOTE, agoWords, computerJobsNote, computerJobsNowOf, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow, type LiveJobNow } from '../ai/ComputerJobsNow';
+import { JOBS_NOW_RULES, NO_COMPUTER_NOTE, agoWords, computerJobsNote, computerJobsNowOf, endedJobWords, endedNotLive, wentOutWords, type ComputerJobsNow, type EndedJobNow, type LiveJobNow } from '../ai/ComputerJobsNow';
 
 const BRICK = '0b7c1d2e-1111-4222-8333-944455556666';
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
@@ -143,7 +143,18 @@ describe('the note a Brick gets about its computer jobs', () => {
             { kind: 'pay', state: 'unknown', where: null },
         ]);
         expect(read?.ended[0].outward).toBe(true);
-        expect(read?.ended[1]).toMatchObject({ wentOut: [], outward: false });
+        expect(read?.ended[1]).toMatchObject({ wentOut: [], wentOutMore: 0, outward: false });
+    });
+
+    it('more than it keeps: the list says there are more, so it is never taken for the whole record', () => {
+        const sends = Array.from({ length: 8 }, (_, i) => ({ kind: 'send', state: 'done', where: `site ${i + 1}` }));
+        const read = computerJobsNowOf({ live: [], ended: [{ title: 'Outreach', status: 'done', endedBy: null, endedAt: null, files: [], why: null, outward: true, wentOut: [...sends, 'junk'] }] });
+        const job = read?.ended[0];
+        expect(job?.wentOut).toHaveLength(6);
+        expect(job?.wentOutMore).toBe(2);
+        expect(job && wentOutWords(job)).toBe(
+            ' What it sent, filled in or paid: sent to site 1; sent to site 2; sent to site 3; sent to site 4; sent to site 5; sent to site 6; and 2 more not listed here (the job record has them all).',
+        );
     });
 
     it('nothing at all: it says so plainly', () => {
@@ -169,7 +180,7 @@ describe('the note a Brick gets about its computer jobs', () => {
         });
         expect(read).toEqual({
             live: [{ title: 'Visa form', status: 'running', queuedFor: null, waitingFor: null, control: 'brick', stepDone: 2, stepTotal: 6, stepLabel: 'Page 2', startedAt: Date.parse('2026-11-26T09:40:00.000Z') }],
-            ended: [{ title: 'Airbnb Bangkok search', status: 'done', endedBy: null, endedAt: Date.parse('2026-11-26T09:34:00.000Z'), files: ['a.csv'], why: null, wentOut: [], outward: false }],
+            ended: [{ title: 'Airbnb Bangkok search', status: 'done', endedBy: null, endedAt: Date.parse('2026-11-26T09:34:00.000Z'), files: ['a.csv'], why: null, wentOut: [], wentOutMore: 0, outward: false }],
         });
     });
 

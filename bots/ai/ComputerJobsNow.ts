@@ -36,6 +36,8 @@ export interface EndedJobNow {
     why: string | null;
     /** What reached a site (`done`), or was tried and is not known (`unknown`), in the order it happened: the kind and where only, never what. */
     wentOut?: WentOut[];
+    /** How many more well-formed ones Orbit gave past the ones kept, so the list is never taken for the whole record. */
+    wentOutMore?: number;
     /** Sending or paying was part of the job (Orbit's own test, the one its report uses). False when Orbit does not say: nothing is then said about it. */
     outward?: boolean;
 }
@@ -107,7 +109,7 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
             endedAt: time(job.endedAt),
             files: Array.isArray(job.files) ? job.files.map((name) => text(name, 80)).filter((name): name is string => !!name).slice(0, FILES_MAX) : [],
             why: text(job.why),
-            wentOut: wentOutOf(job.wentOut),
+            ...wentOutOf(job.wentOut),
             outward: job.outward === true,
         });
     }
@@ -190,17 +192,18 @@ function liveLine(job: LiveJobNow, now: number): string {
     return `- ${name}: working now${step}${label}.${screen}${since}`;
 }
 
-/** What an ended job sent or paid, as Orbit gives it, kept only as far as it is well formed. */
-function wentOutOf(raw: unknown): WentOut[] {
-    if (!Array.isArray(raw)) return [];
-    const out: WentOut[] = [];
+/** What an ended job sent or paid, as Orbit gives it, kept only as far as it is well formed: the first few, and a count of the well-formed ones past them. */
+function wentOutOf(raw: unknown): { wentOut: WentOut[]; wentOutMore: number } {
+    const wentOut: WentOut[] = [];
+    let wentOutMore = 0;
+    if (!Array.isArray(raw)) return { wentOut, wentOutMore };
     for (const one of raw) {
         const effect = one as { kind?: unknown; state?: unknown; where?: unknown } | null;
         if (!effect || !(WENT_OUT_KINDS as readonly unknown[]).includes(effect.kind) || (effect.state !== 'done' && effect.state !== 'unknown')) continue;
-        out.push({ kind: effect.kind as WentOut['kind'], state: effect.state, where: text(effect.where, 80) });
-        if (out.length >= WENT_OUT_MAX) break;
+        if (wentOut.length >= WENT_OUT_MAX) wentOutMore += 1;
+        else wentOut.push({ kind: effect.kind as WentOut['kind'], state: effect.state, where: text(effect.where, 80) });
     }
-    return out;
+    return { wentOut, wentOutMore };
 }
 
 const WENT_DONE: Record<WentOut['kind'], (where: string) => string> = {
@@ -217,8 +220,10 @@ const WENT_NOUN: Record<WentOut['kind'], string> = { send: 'message', publish: '
  * What an ended job sent or paid, for the Brick to answer from when it is asked: what went out and what is not known, "nothing was sent or paid" only for a job that sending or
  * paying was part of, and nothing at all for one it never was (a render, a search on its own computer), so the Brick never brings it up there.
  */
-export function wentOutWords(job: Pick<EndedJobNow, 'wentOut' | 'outward'>): string {
+export function wentOutWords(job: Pick<EndedJobNow, 'wentOut' | 'wentOutMore' | 'outward'>): string {
     const said = (job.wentOut ?? []).map((one) => (one.state === 'done' ? WENT_DONE[one.kind](one.where ?? '') : `not sure the ${WENT_NOUN[one.kind]}${one.where ? ` at ${one.where}` : ''} went through`));
+    const more = job.wentOutMore ?? 0;
+    if (more > 0) said.push(`and ${more} more not listed here (the job record has them all)`);
     if (said.length) return ` What it sent, filled in or paid: ${said.join('; ')}.`;
     return job.outward ? ' Nothing was sent or paid.' : '';
 }
