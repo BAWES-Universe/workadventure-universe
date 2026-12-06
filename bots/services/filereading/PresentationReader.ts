@@ -2,6 +2,7 @@
  * A PowerPoint deck (.pptx) read into per-slide text. Moved here unchanged from FileParser so it runs in the parser process with
  * the other readers; its bounds (5 MB a part, 50 MB in all, 1,000 slides) are the ones it always had.
  */
+import type { ByteBudget } from './ZipInspector';
 import { ReadRefusal, type ReadJob, type ReadOutcome, type ReadOutput } from './types';
 
 const PPTX_MAX_PART_BYTES = 5 * 1024 * 1024;
@@ -22,7 +23,7 @@ const PPT_MIME = 'application/vnd.ms-powerpoint';
  * the same OLE container) can't be read; the bot is told to ask for a
  * .pptx or PDF instead. Every failure returns a summary, never throws.
  */
-export async function readPresentation(bytes: Uint8Array, job: ReadJob): Promise<ReadOutput> {
+export async function readPresentation(bytes: Uint8Array, job: ReadJob, budget?: ByteBudget): Promise<ReadOutput> {
     const maxChars = job.maxChars;
     const failed = (reason: string, summary = 'Failed to parse PowerPoint presentation', outcome: ReadOutcome = 'invalid'): ReadOutput => ({
         type: 'document',
@@ -57,7 +58,7 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob): Promise
         }
 
         const partPattern = /^ppt\/(presentation\.xml|_rels\/presentation\.xml\.rels|slides\/slide\d+\.xml|slides\/_rels\/slide\d+\.xml\.rels|notesSlides\/notesSlide\d+\.xml)$/;
-        const parts = await readZipParts(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), partPattern, deadline);
+        const parts = await readZipParts(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), partPattern, deadline, budget);
 
         const { DOMParser } = await import('linkedom');
         const parseXml = (path: string): any | null => {
@@ -166,7 +167,9 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob): Promise
 async function readZipParts(
     data: Buffer,
     pattern: RegExp,
-    deadline: number
+    deadline: number,
+    /** Shared with the archive this presentation sits in, so what it unpacks to counts against that archive's total */
+    budget?: ByteBudget
 ): Promise<Map<string, Buffer>> {
     const yauzl = await import('yauzl');
     const zip = await new Promise<import('yauzl').ZipFile>((resolve, reject) => {
@@ -217,6 +220,13 @@ async function readZipParts(
                 stream.on('data', (chunk: Buffer) => {
                     size += chunk.length;
                     total += chunk.length;
+                    try {
+                        budget?.charge(chunk.length);
+                    } catch (refusal) {
+                        stream.destroy();
+                        fail(refusal as Error);
+                        return;
+                    }
                     if (size > PPTX_MAX_PART_BYTES || total > PPTX_MAX_TOTAL_BYTES) {
                         stream.destroy();
                         fail(new Error('its slides are too large to read'));

@@ -20,7 +20,8 @@ function isOle(bytes: Uint8Array): boolean {
 }
 
 function isZip(bytes: Uint8Array): boolean {
-    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    // Anything that starts with PK is checked as a ZIP: the libraries accept more kinds of start than a normal one
+    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };

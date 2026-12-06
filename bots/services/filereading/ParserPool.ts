@@ -204,7 +204,9 @@ export class ParserPool {
             throw new PoolRefusal('busy', 'the file reader is busy right now');
         };
         if (this.tickets.size >= this.config.maxTickets) return refuse('queue_full');
-        if ((this.perOwner.get(request.owner) ?? 0) >= this.config.maxPerOwner) return refuse('owner_limit');
+        // Only files kept in the background are held to a share each: a person's own message with several files is never refused for
+        // that, only for the pool as a whole being full
+        if (request.priority === 'background' && (this.perOwner.get(request.owner) ?? 0) >= this.config.maxPerOwner) return refuse('owner_limit');
         if (this.held + reserve > this.config.maxHeldBytes) return refuse('bytes_limit');
         const ticket = new Ticket(this, request.owner, request.priority, reserve);
         this.tickets.add(ticket);
@@ -410,6 +412,8 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
             }, watchEvery);
             const onAbort = () => kill('cancelled');
             control.signal?.addEventListener('abort', onAbort, { once: true });
+            // A Forget that came before the listener was added would never fire it
+            if (control.signal?.aborted) onAbort();
             const finish = (action: () => void) => {
                 if (finished) return;
                 finished = true;
@@ -443,8 +447,10 @@ export function processExecutor(options: ProcessExecutorOptions = {}): Executor 
                             return reject(new PoolRefusal('crashed', 'the file reader gave no usable answer'));
                         }
                     }
+                    // The CPU limit ran out: that is time, not a crash and not memory
+                    if (signal === 'SIGXCPU') return reject(new PoolRefusal('timeout', 'it took too long to read'));
                     // Ended without an answer: out of memory (the system's limit or the heap's) is told from a crash by what it said
-                    if (/heap out of memory|allocation failed|ENOMEM|bad_alloc|Cannot allocate|out of memory/i.test(errText) || signal === 'SIGABRT' || signal === 'SIGSEGV' || signal === 'SIGXCPU') {
+                    if (/heap out of memory|allocation failed|ENOMEM|bad_alloc|Cannot allocate|out of memory/i.test(errText) || signal === 'SIGABRT' || signal === 'SIGSEGV') {
                         return reject(new PoolRefusal('safety_limit', 'the file needs more memory than is safe to use here'));
                     }
                     return reject(new PoolRefusal('crashed', 'the file reader stopped without an answer'));

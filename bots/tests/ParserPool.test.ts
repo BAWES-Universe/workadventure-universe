@@ -55,6 +55,11 @@ describe('ParserPool admission and queue', () => {
         expect(() => pool.admit({ owner: 'other', priority: 'interactive' })).not.toThrow();
     });
 
+    it('never refuses a person\'s own message with several files for the share kept for background reading', () => {
+        const pool = new ParserPool(config({ executor: gate().executor, maxPerOwner: 2, maxTickets: 10, maxHeldBytes: 1024 * 1024 * 1024 }));
+        for (let i = 0; i < 6; i++) expect(() => pool.admit({ owner: 'one-bot', priority: 'interactive', reserveBytes: 1024 })).not.toThrow();
+    });
+
     it('holds the bytes of every ticket against a limit, from admission (before the download) until release', () => {
         const pool = new ParserPool(config({ executor: gate().executor, maxHeldBytes: 60 * 1024 * 1024 }));
         const first = pool.admit({ owner: 'a', priority: 'interactive', reserveBytes: 25 * 1024 * 1024 });

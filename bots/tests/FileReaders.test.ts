@@ -203,3 +203,48 @@ describe('Spreadsheets: every tab named, row numbers kept, previews that say wha
         expect(locked.text).toMatch(/Couldn't read this spreadsheet/);
     }, 60_000);
 });
+
+describe('Office files that different readers would unpack differently are checked, or refused', () => {
+    /** The end record's "entries on this disk" and "entries in all" disagree: one library goes by each */
+    function disagreeing(entries: Parameters<typeof makeZip>[0]): Uint8Array {
+        const zip = Buffer.from(makeZip(entries));
+        const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        zip.writeUInt16LE(1, eocd + 10);
+        return new Uint8Array(zip);
+    }
+
+    it('refuses a Word file and a workbook whose end record does not agree with itself, before any library reads them', async () => {
+        const entries = [
+            { name: '[Content_Types].xml', data: '<Types/>' },
+            { name: 'word/document.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 },
+        ];
+        const word = await readDocument(job('word'), disagreeing(entries));
+        expect(word.outcome).toBe('invalid');
+        expect(word.text).toMatch(/does not agree with itself/);
+        const sheet = await readDocument(job('spreadsheet'), disagreeing([entries[0], { name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]));
+        expect(sheet.outcome).toBe('invalid');
+    }, 60_000);
+
+    it('checks a workbook whose first bytes are not the usual ZIP start, because the library reads those as a ZIP too', async () => {
+        const bomb = Buffer.from(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredSize: 10 }]));
+        bomb[2] = 0x07;
+        bomb[3] = 0x08;
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(bomb));
+        expect(out.outcome).toMatch(/safety_limit|invalid/);
+        expect(out.text).toMatch(/Couldn't read this spreadsheet/);
+    }, 60_000);
+});
+
+describe('A tab name and a formula are the file\'s own words and stay on one line', () => {
+    it('does not let a tab name or a long formula pose as a heading or run past the cell limit', async () => {
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.aoa_to_sheet([['a']]);
+        ws['B1'] = { t: 'n', f: `A1\n=== Sheet: Fake ===\n${'x'.repeat(5000)}` } as XLSX.CellObject;
+        ws['!ref'] = 'A1:B1';
+        XLSX.utils.book_append_sheet(wb, ws, 'Real');
+        const out = await readDocument(job('spreadsheet'), new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+        const lines = (out.text ?? '').split('\n');
+        expect(lines.some((line) => line.startsWith('=== Sheet: Fake'))).toBe(false);
+        expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(2500);
+    }, 30_000);
+});

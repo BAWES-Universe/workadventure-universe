@@ -247,6 +247,42 @@ export function meterEntry(zip: YauzlZip, entry: YauzlEntry, bounds: { maxEntryB
 }
 
 /**
+ * The libraries that unpack an Office file for themselves (SheetJS, JSZip) read its central directory differently from yauzl: one
+ * goes by the count "on this disk", another by the records it finds. A file is only checked here if every reader would see the same
+ * entries, so a file whose end record disagrees with its own central directory is refused.
+ */
+export function assertOneReading(data: Buffer): void {
+    const refuse = () => new ReadRefusal('invalid', 'its list of parts does not agree with itself');
+    const min = 22;
+    if (data.length < min) throw refuse();
+    let eocd = -1;
+    for (let i = data.length - min; i >= Math.max(0, data.length - min - 0xffff); i--) {
+        if (data.readUInt32LE(i) === 0x06054b50) {
+            eocd = i;
+            break;
+        }
+    }
+    if (eocd < 0) throw refuse();
+    const onDisk = data.readUInt16LE(eocd + 8);
+    const total = data.readUInt16LE(eocd + 10);
+    const size = data.readUInt32LE(eocd + 12);
+    const offset = data.readUInt32LE(eocd + 16);
+    const zip64 = total === 0xffff || size === 0xffffffff || offset === 0xffffffff;
+    if (onDisk !== total) throw refuse();
+    if (zip64) return;
+    if (offset + size > eocd) throw refuse();
+    let at = offset;
+    let count = 0;
+    while (at < offset + size) {
+        if (at + 46 > data.length || data.readUInt32LE(at) !== 0x02014b50) throw refuse();
+        at += 46 + data.readUInt16LE(at + 28) + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+        count++;
+        if (count > total) throw refuse();
+    }
+    if (at !== offset + size || count !== total) throw refuse();
+}
+
+/**
  * Check an Office file (a .docx or .xlsx) before a library that unpacks it for itself is given it: every part is unpacked and
  * counted against the bounds, so a small file that expands past them is refused here and never reaches the library. What the
  * parts unpack to is charged to `budget`, which an archive shares with the files inside it.
@@ -256,6 +292,7 @@ export async function meterOfficeFile(
     bounds: { maxEntries: number; maxEntryBytes: number; deadline: number },
     budget: ByteBudget
 ): Promise<{ parts: number }> {
+    assertOneReading(data);
     const zip = await openZip(data);
     try {
         if (zip.entryCount > bounds.maxEntries) throw new ReadRefusal('safety_limit', 'it holds more parts than is safe to read here');

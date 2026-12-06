@@ -10,7 +10,7 @@
  * read (the person sent the file; what they hid in it is not theirs to have the Brick share).
  */
 import { describeLink } from './LinkText';
-import { ByteBudget, meterOfficeFile } from './ZipInspector';
+import { ByteBudget, meterOfficeFile, oneLineName } from './ZipInspector';
 import { READ_LIMITS } from './limits';
 import { ReadRefusal, type ReadJob, type ReadOutcome, type ReadOutput } from './types';
 
@@ -21,7 +21,8 @@ function refused(reason: string, summary: string, outcome: ReadOutcome): ReadOut
 }
 
 function isZip(bytes: Uint8Array): boolean {
-    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    // Anything that starts with PK is checked as a ZIP: the libraries accept more kinds of start than a normal one
+    return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
 function isOle(bytes: Uint8Array): boolean {
@@ -56,7 +57,10 @@ function cellText(cell: any): string {
     let text: string;
     if (cell.v === undefined || cell.v === null) {
         // A formula nobody has calculated: its text is shown, not run
-        return cell.f ? `=${String(cell.f)} (no stored result)` : '';
+        text = cell.f ? `=${String(cell.f)} (no stored result)` : '';
+        if (!text) return '';
+        text = text.replace(/\s*[\r\n]+\s*/g, ' / ').trim();
+        return text.length > READ_LIMITS.sheet.maxCellChars ? `${text.slice(0, READ_LIMITS.sheet.maxCellChars - 1)}…` : text;
     }
     if (cell.v instanceof Date || cell.t === 'd') {
         const date = cell.v instanceof Date ? cell.v : new Date(cell.v);
@@ -265,13 +269,15 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         } as any);
 
         const hiddenOf = (index: number): number => Number((workbook as any).Workbook?.Sheets?.[index]?.Hidden ?? 0);
-        const tabs: Tab[] = workbook.SheetNames.map((name: string, index: number) => {
+        const tabs: Tab[] = workbook.SheetNames.map((rawName: string, index: number) => {
             const n = index + 1;
+            // A tab's name is the file's own words: one line, no marks that reorder text, so it can't pose as a heading of its own
+            const name = oneLineName(rawName, 200);
             const hidden = hiddenOf(index);
             if (hidden === 1) return { n, name, state: 'hidden' as const };
             if (hidden === 2) return { n, name, state: 'veryHidden' as const };
             try {
-                return readTab(workbook.Sheets[name], XLSX, n, name);
+                return readTab(workbook.Sheets[rawName], XLSX, n, name);
             } catch {
                 return { n, name, state: 'unreadable' as const };
             }

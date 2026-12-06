@@ -222,7 +222,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else if (what.kind === 'sheet') {
                     out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', mimeType: extensionOf(info.path) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, budget);
                 } else if (what.kind === 'slides') {
-                    out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+                    out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, budget);
                 } else {
                     out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' });
                 }

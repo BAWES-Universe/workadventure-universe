@@ -177,4 +177,30 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect((await readDocument(archive(), new Uint8Array([0x50, 0x4b, 3, 4, 9, 9, 9, 9]))).text).toMatch(/Couldn't read this ZIP file/);
         expect((await readDocument(archive(), new Uint8Array([1, 2, 3, 4]))).text).toMatch(/not a valid ZIP file/);
     });
+    it('charges what a presentation inside unpacks to against the whole archive, so many small ones cannot add up past it', async () => {
+        const deck = (n: number) => ({
+            name: `deck${n}.pptx`,
+            data: Buffer.from(
+                makeZip([
+                    { name: '[Content_Types].xml', data: '<Types/>' },
+                    // Ten slides of 4 MiB each: every part is small enough alone, a whole deck is 40 MiB
+                    ...Array.from({ length: 10 }, (_, k) => ({
+                        name: `ppt/slides/slide${k + 1}.xml`,
+                        data: Buffer.concat([
+                            Buffer.from(`<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Deck ${n} slide ${k + 1}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><!--`),
+                            Buffer.alloc(4 * 1024 * 1024, 0x20),
+                            Buffer.from('--></p:sld>'),
+                        ]),
+                    })),
+                ])
+            ),
+        });
+        const out = await readDocument(archive(), makeZip([deck(1), deck(2)]));
+        const text = out.text ?? '';
+        // The second one would take the archive past its 50 MiB and is not read; the list says so, and the first is read as far as it goes
+        expect(text).toMatch(/deck2\.pptx/);
+        expect(text).toContain('Deck 1 slide 1');
+        expect(text).not.toContain('Deck 2 slide 1');
+        expect(out.metadata).toMatchObject({ entryCount: 2, entriesRead: 1 });
+    }, 60_000);
 });
