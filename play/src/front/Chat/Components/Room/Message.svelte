@@ -96,6 +96,7 @@
         isMine: isMyMessage,
         messageId: id,
         sentAt: date ?? undefined,
+        brickDirect: message.brickDirect === true,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -322,7 +323,12 @@
                                 content={shownContent}
                             />
                         {/if}
-                        <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                        <LinkPreview
+                            body={$content?.body}
+                            mine={isMyMessage}
+                            alone={shownBody === ""}
+                            brick={message.brickDirect === true}
+                        />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
