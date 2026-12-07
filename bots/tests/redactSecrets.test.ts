@@ -666,3 +666,35 @@ describe('the sign-in token shape (eyJ…) is read in straight-line time and sti
         expect(redactSecrets(`${'eyJ-'.repeat(5000)} then ${jwt(37, 300, 342)} end`)).not.toContain('Ab1_-Ab1_-');
     });
 });
+
+describe('redactSecrets reads long texts in straight-line time (the same parts hidden as before)', () => {
+    const SIZE = 65_536;
+    const repeated = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+    // Each of these used to take from about 0.4 to 1.2 s for 64K characters (every letter of a run started a try that read the whole run; every assignment was set against every quoted part): the work grew with the square of the text
+    const units = ['a.', 'sk-', 'xoxb-', 'a://', 'a=b&', 'a=b;', 'a=b ', '?a=b&', 'eyJ-', 'eyJabcdefgh-', 'x://a:', 'https://a@', 'a="b" ', "a='b' c=d "];
+
+    it.each(units)('64K characters of %j', (unit) => {
+        const began = Date.now();
+        redactSecrets(repeated(unit));
+        // (a shared CI runner is several times slower than a laptop; the square-law read was several times over this)
+        expect(Date.now() - began).toBeLessThan(250);
+    });
+
+    it('an assignment inside a quoted header still ends with the header, among many assignments and many quoted parts', () => {
+        const many = "-H 'X: a=b' c=d ".repeat(2000);
+        // every header goes, and each one's assignment ends with it (what follows it is said as it was): the same as for one
+        expect(redactSecrets(many)).toBe(`-H ${HIDDEN} c=d `.repeat(2000));
+        expect(redactSecrets("-H 'X: a=b' c=d e")).toBe(`-H ${HIDDEN} c=d e`);
+    });
+
+    it('finds the login of a URL wherever its scheme begins, as before: after a dash, after digits, after a plus; a name with an underscore in front is unchanged', () => {
+        expect(redactSecrets('1.https://u:p@h.test/x')).toBe(`1.https://${HIDDEN}@h.test/x`);
+        expect(redactSecrets('x-https://u:p@h.test')).toBe(`x-https://${HIDDEN}@h.test`);
+        expect(redactSecrets('9-9+https://u:p@h')).toBe(`9-9+https://${HIDDEN}@h`);
+        expect(redactSecrets('a.a.a.https://u:p@h')).toBe(`a.a.a.https://${HIDDEN}@h`);
+        expect(redactSecrets('see https://u:p@h and ftp://a:b@c')).toBe(`see https://${HIDDEN}@h and ftp://${HIDDEN}@c`);
+        expect(redactSecrets('https://noauth.test/x')).toBe('https://noauth.test/x');
+        // a long run of scheme characters in front is read once, and the login after it is still hidden
+        expect(redactSecrets(`${'a.'.repeat(30_000)}https://u:p@h.test`)).toBe(`${'a.'.repeat(30_000)}https://${HIDDEN}@h.test`);
+    });
+});

@@ -26,8 +26,13 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 /** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. */
 const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
 
-/** A URL with credentials in it: `https://user:pass@host`, `https://token@host`. */
-export const URL_CREDENTIALS = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@'"]+@/g;
+/**
+ * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
+ * of `a.a.a.` or `sk-sk-` would start a try that read the whole run before it found no `://`, a quadratic read of about a second for 64K characters).
+ */
+const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@'"]+@/y;
+/** A run of the characters a scheme is made of that is followed by `://`, found once from its first character (a start inside a run is never tried). */
+const SCHEME_RUN = /(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+(?=:\/\/)/g;
 
 /** Where a shell assignment `NAME=` begins (an environment variable given to a command, or a query parameter); its value is read by `endOfShellWord`. */
 const ASSIGNMENT_START = /(^|[\s;&|?(])([A-Za-z_][A-Za-z0-9_]*)=/g;
@@ -297,6 +302,30 @@ function nameIsSecret(name: string): boolean {
     return new RegExp(KNOWN_TOKENS.source).test(name) || new RegExp(LONG_OPAQUE.source).test(name);
 }
 
+/**
+ * The credentials in URLs, as the pattern `\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@'"]+@` finds them (the same parts, said the same), in straight-line time: for each run of scheme characters that is
+ * followed by `://`, the scheme begins at the first letter of the run that follows a non-word character (or the start of the text), and what follows `://` is read once.
+ */
+function urlCredentialSpans(text: string): Span[] {
+    const spans: Span[] = [];
+    SCHEME_RUN.lastIndex = 0;
+    for (let run = SCHEME_RUN.exec(text); run !== null; run = SCHEME_RUN.exec(text)) {
+        let from = -1;
+        for (let i = 0; i < run[0].length && from < 0; i++) {
+            if (!/[A-Za-z]/.test(run[0][i])) continue;
+            const before = i === 0 ? text[run.index - 1] : run[0][i - 1];
+            if (before === undefined || !/\w/.test(before)) from = run.index + i;
+        }
+        if (from < 0) continue;
+        URL_CREDENTIALS_AT.lastIndex = from;
+        const found = URL_CREDENTIALS_AT.exec(text);
+        if (found === null) continue;
+        spans.push({ start: from, end: from + found[0].length, text: `${found[1]}${HIDDEN}@`, keepEnd: from + found[1].length });
+        SCHEME_RUN.lastIndex = from + found[0].length;
+    }
+    return spans;
+}
+
 /** The parts of the text a pattern finds, each said as `say` makes it. `keep` is how much of the front of the match `say` copies as it was written. */
 function spansOf(text: string, pattern: RegExp, say: (found: RegExpExecArray) => { start: number; text: string; keep?: number }): Span[] {
     const spans: Span[] = [];
@@ -329,17 +358,46 @@ export function redactSecrets(text: string): string {
         ...spansOf(text, AUTH_HEADER, (found) => ({ start: 0, text: `${found[1]}: ${HIDDEN}`, keep: found[1].length })),
         ...spansOf(text, HEADER_FLAG, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
-        ...spansOf(text, URL_CREDENTIALS, (found) => ({ start: 0, text: `${found[1]}${HIDDEN}@`, keep: found[1].length })),
+        ...urlCredentialSpans(text),
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),
         ...spansOf(text, LONG_OPAQUE, () => ({ start: 0, text: HIDDEN })),
         ...assignmentSpans(text),
     ];
     // An assignment that begins inside a part that ends in a quote (a `-H "Cookie: a=b"` header) is inside that quoted string: its value ends with the part, and
     // the quote that closes the string is not one that opens another
-    for (const one of spans) {
-        if (!one.weak) continue;
-        for (const around of spans) {
-            if (!around.weak && around.start < one.start && one.start < around.end && one.end > around.end && /["']$/.test(text.slice(around.start, around.end))) one.end = around.end;
+    // Read in one pass over the starts, with the ends of the strong spans that ended in a quote and began before kept in a heap (the one that ends first at the top): each assignment is checked
+    // against every strong span in turn, that took time with the square of the text's size (an assignment every few characters: about a second for 64K)
+    const quoted = spans.filter((one) => !one.weak && /["']$/.test(text.slice(one.start, one.end))).sort((a, b) => a.start - b.start);
+    if (quoted.length > 0) {
+        const ends: number[] = [];
+        const push = (value: number): void => {
+            ends.push(value);
+            for (let at = ends.length - 1; at > 0; ) {
+                const up = (at - 1) >> 1;
+                if (ends[up] <= ends[at]) break;
+                [ends[up], ends[at]] = [ends[at], ends[up]];
+                at = up;
+            }
+        };
+        const pop = (): void => {
+            const last = ends.pop() as number;
+            if (ends.length === 0) return;
+            ends[0] = last;
+            for (let at = 0; ; ) {
+                let small = at;
+                for (const child of [2 * at + 1, 2 * at + 2]) if (child < ends.length && ends[child] < ends[small]) small = child;
+                if (small === at) break;
+                [ends[small], ends[at]] = [ends[at], ends[small]];
+                at = small;
+            }
+        };
+        let next = 0;
+        for (const one of spans.filter((span) => span.weak).sort((a, b) => a.start - b.start)) {
+            while (next < quoted.length && quoted[next].start < one.start) push(quoted[next++].end);
+            // A quoted part that ended at or before where this one begins can end no later one's string either (they begin no earlier)
+            while (ends.length > 0 && ends[0] <= one.start) pop();
+            // The part that is inside a quoted string ends with it: the earliest end of the strings it begins inside
+            if (ends.length > 0 && one.end > ends[0]) one.end = ends[0];
         }
     }
     spans.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
