@@ -52,8 +52,13 @@ export type PictureResult = { thumbnail: Thumbnail } | { miss: PictureMiss };
 const SECRET_PARAMETER =
     /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|se|sp|sv|sr|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
 /** Path words of pages that act on whoever opens them (confirm, unsubscribe, sign in...) or belong to one person. */
-const PERSONAL_PATH =
-    /(?:^|\/)(?:unsubscribe|optout|opt-out|confirm|verify|activate|reset|invite|magic|oauth|login|log-in|signin|sign-in|signup|auth|account|download|share|s|u|track|click|redirect|r)(?:[/._-]|$)/i;
+const PERSONAL_PATH = new RegExp(
+    // Words that mean a personal page whether or not something follows them after a dash (`/reset-password`, `/confirm_email`)
+    '(?:^|/)(?:unsubscribe|optout|opt-out|confirm|verify|activate|reset|invite|magic|oauth|login|log-in|signin|sign-in|signup|auth|account)(?:[/._-]|$)' +
+        // Words that are also the start of a product's name (`/track-pants`, `/s-pen`, `/share-bag`, `/r-lamp`): only on their own or before a dot
+        '|(?:^|/)(?:download|share|s|u|track|click|redirect|r)(?:[/.]|$)',
+    'i'
+);
 /** Sites whose links are mostly private shares or personal pages, not product pages. */
 const PRIVATE_SITES = new Set([
     'google.com',

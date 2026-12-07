@@ -183,8 +183,29 @@ describe('CardPictureFinder.find', () => {
             // a product page named in Title-Case words with a model number is a name, not a key
             'https://shop.example/Soundcore-Liberty-4-NC-Wireless-Noise-Cancelling-Earbuds-Black/dp/B0B1234567',
             'https://shop.example/Anker-Nano-Power-Bank-20000mAh-USB-C-Portable-Charger-Black-2024',
+            // a product whose name starts with a personal-page word and a dash is still a product
+            'https://shop.example/track-pants',
+            'https://shop.example/s-pen',
+            'https://shop.example/share-bag',
+            'https://shop.example/men/r-lamp-mini',
+            'https://shop.example/download-cable_usb',
         ]) {
-            expect(looksPrivate(link)).toBe(false);
+            expect(looksPrivate(link), link).toBe(false);
+        }
+    });
+
+    it('still refuses the personal pages those words stand for, on their own, before a dot, or with a longer unambiguous word', () => {
+        for (const link of [
+            'https://shop.example/track',
+            'https://shop.example/track/1',
+            'https://shop.example/track.php',
+            'https://shop.example/s/abc',
+            'https://shop.example/share',
+            'https://shop.example/reset-password',
+            'https://shop.example/confirm_email',
+            'https://shop.example/unsubscribe-me',
+        ]) {
+            expect(looksPrivate(link), link).toBe(true);
         }
     });
 
