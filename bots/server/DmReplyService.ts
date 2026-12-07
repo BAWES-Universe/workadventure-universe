@@ -12,7 +12,7 @@
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { cardsForReply, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { cardsForReply, shieldCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -775,7 +775,9 @@ export class DmReplyService extends BaseBehavior {
                           total: tokensUsed,
                       }
                     : undefined;
-                const processed = this.responseProcessor.processResponse(botId, playerId, replyText, chatInstructions, responseTime, tokenUsage);
+                // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after)
+                const shield = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replyText);
+                const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
                 const regenerated = await this.regenerateOnRepetition({
                     botId,
                     playerId,
@@ -797,7 +799,15 @@ export class DmReplyService extends BaseBehavior {
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
                 });
-                replyText = regenerated.processedMessage;
+                const restored = shield.restore(regenerated.processedMessage);
+                replyText = restored.text;
+                if (restored.pending !== undefined) {
+                    const held = memory.getMemory(botId, playerId);
+                    if (held) {
+                        if (restored.pending) held.pendingCards = restored.pending;
+                        else delete held.pendingCards;
+                    }
+                }
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the

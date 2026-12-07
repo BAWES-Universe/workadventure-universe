@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CARD_WORDS_BUDGET_MS, MIN_STORE_MS, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
+import { ResponseProcessor } from '../../ai/ResponseProcessor';
+import { CARD_WORDS_BUDGET_MS, shieldCards, MIN_STORE_MS, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
 import type { Thumbnail } from '../../services/ImageThumbnail';
 
@@ -204,5 +205,71 @@ describe('the words wait for the pictures one budget in all', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('the answer checks leave the cards alone (shieldCards)', () => {
+    const processor = () =>
+        new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never);
+    const run = (processorUnderTest: ResponseProcessor, text: string) =>
+        processorUnderTest.processResponse('b1', 1, text, '', 10, undefined).cleaned;
+    const rulesCard = {
+        kind: 'shortlist',
+        title: 'Board game RULES books',
+        items: [
+            { title: 'RULES of Chess', link: 'https://books.example/chess' },
+            { title: 'GUIDELINES for Go', link: 'https://books.example/go' },
+        ],
+    };
+    const make = async () => (await runShowCards(pieces(rulesCard), finderAnswering([{ miss: 'no_link' }, { miss: 'no_link' }]))).cards!;
+
+    it('the plain check cuts a multi-line reply to its first line when a title says RULES (so the cards would be lost)', async () => {
+        const cards = await make();
+        expect(run(processor(), cards.body)).not.toBe(cards.body);
+    });
+
+    it('with the cards standing aside, the check changes nothing of the cards and the cards go with the reply', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const cards = await make();
+        const shield = shieldCards(cards, cards.body);
+        expect(shield.text).not.toContain('RULES');
+        const restored = shield.restore(run(processor(), shield.text));
+        expect(restored.text).toBe(cards.body);
+        expect(restored.pending?.body).toBe(cards.body);
+        expect(cardsForReply(restored.pending ?? undefined, restored.text).cards?.blocks.segments.some((segment) => segment.card)).toBe(true);
+    });
+
+    it('still cleans the words around a card, and the cards go with the cleaned words', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const cards = await make();
+        const shield = shieldCards(cards, cards.body);
+        const dirty = shield.text.replace('Here are three lamps worth a look.', 'Here you go. (tool call: show_cards) Look.');
+        const restored = shield.restore(run(processor(), dirty));
+        expect(restored.text).not.toContain('tool call');
+        expect(restored.pending?.body).toBe(restored.text);
+        expect(restored.pending?.blocks.segments.map((segment) => segment.text).join('')).toBe(restored.text);
+        expect(cardsForReply(restored.pending ?? undefined, restored.text).cards).toBeDefined();
+    });
+
+    it('does nothing when the words were not the cards body, or the checks wrote the reply again (no marker left)', async () => {
+        const cards = await make();
+        const other = shieldCards(cards, 'something else');
+        expect(other.text).toBe('something else');
+        expect(other.restore('x')).toEqual({ text: 'x' });
+        const shield = shieldCards(cards, cards.body);
+        expect(shield.restore('A new answer in words.')).toEqual({ text: 'A new answer in words.' });
+        expect(shieldCards(undefined, 'hi').text).toBe('hi');
+    });
+
+    it('puts the cards own words back and sends no card when a marker was doubled', async () => {
+        const cards = await make();
+        const shield = shieldCards(cards, cards.body);
+        const marker = shield.text.match(/\uE000\d+\uE001/)![0];
+        // Only card marker gone: the words were written again, nothing of the old cards is put back
+        expect(shield.restore(shield.text.replace(marker, ''))).toEqual({ text: shield.text.replace(marker, '') });
+        const doubled = shield.restore(`${shield.text} ${marker}`);
+        expect(doubled.pending).toBeNull();
+        expect(doubled.text).not.toMatch(/[\uE000\uE001]/);
+        expect(doubled.text).toContain('RULES of Chess');
     });
 });

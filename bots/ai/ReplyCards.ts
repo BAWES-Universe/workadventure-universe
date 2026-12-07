@@ -239,6 +239,73 @@ export function reportLine(report: ShowCardsOutcome['report']): string {
 
 export type { PictureMiss };
 
+/** Marks where a card stands while the words around it are checked: private-use characters nobody writes. */
+const CARD_OPEN = '\uE000';
+const CARD_CLOSE = '\uE001';
+
+/**
+ * The reply goes through the answer checks (the clean-up of leaked prompt text, repeat detection) before it is sent. Those checks are
+ * for the model's own words: a card's lines are built by the server from checked fields, and a check that cuts a multi-line reply to its
+ * first line because a title says "RULES" would cut the cards away with it. So while they run, each card is a marker, and the cards
+ * go back in afterwards, unchanged, with whatever the checks did to the words around them.
+ */
+export interface CardShield {
+    /** What goes through the checks: the words, and a marker where each card stands. */
+    text: string;
+    /** Puts the cards back into what came out. `pending` is the cards' record to keep (undefined: none go with this reply, or leave it as it is). */
+    restore(checked: string): { text: string; pending?: PendingCards | null };
+}
+
+export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
+    const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
+    if (!pending || text !== pending.body) return plain;
+    const cardAt: number[] = [];
+    const marked = pending.blocks.segments
+        .map((segment, index) => {
+            if (!segment.card) return segment.text;
+            cardAt.push(index);
+            return `${CARD_OPEN}${cardAt.length - 1}${CARD_CLOSE}`;
+        })
+        .join('');
+    if (cardAt.length === 0) return plain;
+    const marker = (n: number) => `${CARD_OPEN}${n}${CARD_CLOSE}`;
+    return {
+        text: marked,
+        restore(checked) {
+            const found = cardAt.map((_, n) => checked.split(marker(n)).length - 1);
+            // None left: the words were written again (a new attempt has its own cards), so there is nothing to put back
+            if (found.every((count) => count === 0)) return { text: checked };
+            const everyOnce = found.every((count) => count === 1);
+            let ordered = true;
+            let last = -1;
+            for (let n = 0; n < cardAt.length; n++) {
+                const at = checked.indexOf(marker(n));
+                if (at < last) ordered = false;
+                last = at;
+            }
+            if (everyOnce && ordered) {
+                const segments: ReplyBlocks['segments'] = [];
+                let rest = checked;
+                cardAt.forEach((segmentIndex, n) => {
+                    const [before, ...after] = rest.split(marker(n));
+                    if (before !== '') segments.push({ text: before });
+                    segments.push(pending.blocks.segments[segmentIndex]);
+                    rest = after.join(marker(n));
+                });
+                if (rest !== '') segments.push({ text: rest });
+                const text = segments.map((segment) => segment.text).join('');
+                return { text, pending: { ...pending, body: text, blocks: { v: 1, segments } } };
+            }
+            // A card was lost, doubled or moved by the checks: the cards' own words go back in place, and no card goes with the reply
+            let text = checked;
+            cardAt.forEach((segmentIndex, n) => {
+                text = text.split(marker(n)).join(pending.blocks.segments[segmentIndex].text);
+            });
+            return { text: text.split(CARD_OPEN).join('').split(CARD_CLOSE).join(''), pending: null };
+        },
+    };
+}
+
 export interface ReplyCardsToSend {
     /** When the tool call started (ms), for the one budget the words wait for pictures. */
     startedAt: number;
