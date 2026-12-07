@@ -59,8 +59,9 @@ const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u2
 /**
  * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
  * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
+ * Every gap is bounded (no word is longer than the byte cap checked first), so no input can make the search run long.
  */
-const MARKDOWN_OR_HTML = /!?\[[^\]\n]*\]\s*[([]|^\s*\[[^\]]+\]:\s*\S|<\/?[A-Za-z][^>]*>|<!--/;
+const MARKDOWN_OR_HTML = /!?\[[^\]\n]{0,600}\]\s*[([]|^\s*\[[^\]]{1,600}\]:\s*\S|<\/?[A-Za-z][^>]{0,600}>|<!--/;
 
 const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
     typeof Intl !== "undefined" && "Segmenter" in Intl
@@ -86,19 +87,13 @@ export function byteLength(text: string): number {
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
     if (typeof value !== "string") throw new CardRejected("bad_type");
-    if (
-        value.length === 0 ||
-        value !== value.trim() ||
-        FORBIDDEN.test(value) ||
-        INVISIBLE.test(value) ||
-        MARKDOWN_OR_HTML.test(value)
-    ) {
-        throw new CardRejected("bad_text");
-    }
-    // Cheap checks first: the bytes cap also bounds the work of counting characters
+    if (value.length === 0 || value !== value.trim()) throw new CardRejected("bad_text");
+    // Cheap checks first: the bytes cap also bounds the work of every search below and of counting characters
     if (value.length > maxChars * MAX_BYTES_PER_CHAR || byteLength(value) > maxChars * MAX_BYTES_PER_CHAR) {
         throw new CardRejected("too_long");
     }
+    if (FORBIDDEN.test(value) || INVISIBLE.test(value) || MARKDOWN_OR_HTML.test(value))
+        throw new CardRejected("bad_text");
     if (graphemeLength(value) > maxChars) throw new CardRejected("too_long");
     return value;
 }
