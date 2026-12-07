@@ -1,6 +1,16 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
-import { PictureRefused, headerSize, makeThumbnail, sniffType, THUMBNAIL_SIDE_PX } from '../../services/ImageThumbnail';
+import { existsSync } from 'node:fs';
+import {
+    Gate,
+    MAX_INPUT_PIXELS,
+    PictureRefused,
+    headerSize,
+    makeThumbnail,
+    sniffType,
+    spawnDecoder,
+    THUMBNAIL_SIDE_PX,
+} from '../../services/ImageThumbnail';
 
 type Format = 'png' | 'jpeg' | 'webp';
 function picture(width: number, height: number, format: Format = 'png', paint = '#c04020'): Buffer {
@@ -155,5 +165,65 @@ describe('makeThumbnail', () => {
     it('refuses a file that has a good header and cannot be decoded', async () => {
         const broken = Buffer.concat([picture(300, 300).subarray(0, 40), Buffer.alloc(40, 7)]);
         expect(await reasonOf(makeThumbnail(broken, 'image/png'))).toBe('decode_failed');
+    });
+});
+
+describe('the decoder child', () => {
+    const run = (args: string[], prlimit?: string) =>
+        new Promise<string>((resolve) => {
+            const child = spawnDecoder(args, prlimit);
+            let out = '';
+            child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+            child.on('close', () => resolve(out));
+            child.stdin.end();
+        });
+
+    it('has none of the bot server environment: no key, no token', async () => {
+        process.env.BOT_TEST_SECRET_KEY = 'must-not-reach-the-child';
+        process.env.OPENAI_API_KEY = 'must-not-reach-the-child';
+        try {
+            const seen = await run(['-e', 'process.stdout.write(JSON.stringify(process.env))']);
+            expect(JSON.parse(seen)).toEqual({});
+            expect(seen).not.toContain('must-not-reach-the-child');
+        } finally {
+            delete process.env.BOT_TEST_SECRET_KEY;
+            delete process.env.OPENAI_API_KEY;
+        }
+    });
+
+    it.skipIf(!existsSync('/usr/bin/prlimit'))('has a memory cap, and still decodes the biggest picture we accept', async () => {
+        // Asking for far more memory than the cap fails inside the child
+        const greedy = await run(
+            ['-e', "try { const a = []; for (let i = 0; i < 64; i++) a.push(Buffer.alloc(100 * 1024 * 1024, 1)); process.stdout.write('allowed'); } catch (e) { process.stdout.write('refused'); }"],
+            '/usr/bin/prlimit'
+        );
+        expect(greedy).toBe('refused');
+        const side = Math.floor(Math.sqrt(MAX_INPUT_PIXELS));
+        const thumbnail = await makeThumbnail(picture(side, side, 'png'), 'image/png');
+        expect(Math.max(thumbnail.width, thumbnail.height)).toBe(THUMBNAIL_SIDE_PX);
+    });
+});
+
+describe('Gate (decoders for the whole server)', () => {
+    it('lets in only as many as it has places, in order, and passes a freed place to the next', async () => {
+        const gate = new Gate(2);
+        expect(await gate.acquire(10)).toBe(true);
+        expect(await gate.acquire(10)).toBe(true);
+        const third = gate.acquire(1000);
+        let thirdIn = false;
+        void third.then((got) => (thirdIn = got));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(thirdIn).toBe(false);
+        gate.release();
+        expect(await third).toBe(true);
+    });
+
+    it('gives up a place that does not come free in time, and that waiter takes none later', async () => {
+        const gate = new Gate(1);
+        expect(await gate.acquire(10)).toBe(true);
+        expect(await gate.acquire(20)).toBe(false);
+        gate.release();
+        // The place is free again, not held for the one that gave up
+        expect(await gate.acquire(10)).toBe(true);
     });
 });

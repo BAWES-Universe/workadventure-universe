@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cardsForReply, latencyBucket, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
+import { CARD_WORDS_BUDGET_MS, MIN_STORE_MS, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
 import type { Thumbnail } from '../../services/ImageThumbnail';
 
@@ -147,6 +147,9 @@ describe('cardsForReply', () => {
         const sent = cardsForReply(pending, pending.body);
         expect(sent.cards?.blocks).toEqual(pending.blocks);
         expect(sent.cards?.pictures).toHaveLength(1);
+        // The words' wait for pictures is counted from when the tool call started, all the way to the sending
+        expect(sent.cards?.startedAt).toBe(pending.startedAt);
+        expect(pending.startedAt).toBeGreaterThan(0);
     });
 
     it('keeps the cards when words were added after them, as a last segment', async () => {
@@ -171,5 +174,35 @@ describe('cardsForReply', () => {
         const pending = await make();
         vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'false');
         expect(cardsForReply(pending, pending.body)).toEqual({ reason: 'switch_off' });
+    });
+});
+
+describe('the words wait for the pictures one budget in all', () => {
+    it('gives storing what is left of the budget counted from the tool call, never less than a short minimum', () => {
+        expect(storeBudgetMs(1_000, 1_000)).toBe(CARD_WORDS_BUDGET_MS);
+        expect(storeBudgetMs(1_000, 3_000)).toBe(CARD_WORDS_BUDGET_MS - 2_000);
+        expect(storeBudgetMs(1_000, 5_900)).toBe(MIN_STORE_MS);
+        expect(storeBudgetMs(1_000, 90_000)).toBe(MIN_STORE_MS);
+    });
+
+    it('answers null when storing takes longer, and leaves no timer running either way', async () => {
+        vi.useFakeTimers();
+        try {
+            const slow = storeWithin(() => new Promise(() => undefined), 500);
+            await vi.advanceTimersByTimeAsync(499);
+            let answered: string | null | undefined;
+            void slow.then((value) => (answered = value));
+            await vi.advanceTimersByTimeAsync(1);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(answered).toBeNull();
+            expect(vi.getTimerCount()).toBe(0);
+            expect(await storeWithin(async () => 'mxc://matrix.test/abc', 500)).toBe('mxc://matrix.test/abc');
+            expect(vi.getTimerCount()).toBe(0);
+            expect(await storeWithin(async () => Promise.reject(new Error('down')), 500)).toBeNull();
+            expect(await storeWithin(async () => '', 500)).toBeNull();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

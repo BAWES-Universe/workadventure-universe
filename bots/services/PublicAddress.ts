@@ -29,6 +29,8 @@ for (const [net, prefix] of [
     ['::', 128],
     ['::1', 128],
     ['100::', 64],
+    // 64:ff9b:1::/48 (RFC 8215): the local-use NAT64 range, a network's own
+    ['64:ff9b:1::', 48],
     ['2001::', 23],
     ['2001:db8::', 32],
     ['fc00::', 7],

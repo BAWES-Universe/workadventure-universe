@@ -10,9 +10,11 @@
  * The decoding runs in a child process of its own, never in the bot server: a damaged file can crash a native decoder outright
  * (a PNG with a good header and garbage after it ends the whole process with a segmentation fault), and a picture from a web
  * page is the one input here that nobody we know has made. The child has a wall clock and, where the system has `prlimit`, a CPU
- * limit; whatever it does, the server only ever sees "refused".
+ * and a memory limit; it gets an EMPTY environment (none of the bot server's keys or tokens), and only a few decoders run at once
+ * for the whole server (the others wait a short time, then the picture is a tile); whatever it does, the server only ever sees "refused".
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { MAX_PICTURE_SIDE_PX } from '../../libs/shared-utils/src/ReplyCards/limits';
 
@@ -23,7 +25,8 @@ export type PictureRefusal =
     | 'too_many_pixels'
     | 'too_small'
     | 'banner_shape'
-    | 'decode_failed';
+    | 'decode_failed'
+    | 'busy';
 
 export class PictureRefused extends Error {
     constructor(public readonly reason: PictureRefusal) {
@@ -46,7 +49,60 @@ const JPEG_QUALITY = 80;
 /** The child's wall clock, and its CPU seconds where `prlimit` exists. */
 export const DECODE_TIMEOUT_MS = 5_000;
 const DECODE_CPU_SECONDS = 5;
+/** The child's address space where `prlimit` exists (node and the decoder library reserve about 2 GB of address space by themselves; a 12 MP picture needs about 50 MB more). */
+export const DECODE_MEMORY_BYTES = 3 * 1024 * 1024 * 1024;
 const PRLIMIT = '/usr/bin/prlimit';
+/** Decoders running at once for the whole bot server (every Brick shares it), and how long a picture waits for a place before it is a tile. */
+export const MAX_CONCURRENT_DECODES = 3;
+export const DECODE_QUEUE_WAIT_MS = 1_500;
+
+/** A few places for a job to run at once. Waiters go in order; one that waits too long gives up. */
+export class Gate {
+    private running = 0;
+    private readonly waiting: Array<() => void> = [];
+
+    constructor(private readonly places: number) {}
+
+    /** Resolves true when the caller has a place (and must call `release`), false when none came free in time. */
+    acquire(waitMs: number): Promise<boolean> {
+        if (this.running < this.places) {
+            this.running++;
+            return Promise.resolve(true);
+        }
+        return new Promise<boolean>((resolve) => {
+            const turn = () => {
+                clearTimeout(timer);
+                resolve(true);
+            };
+            const timer = setTimeout(() => {
+                const at = this.waiting.indexOf(turn);
+                if (at >= 0) this.waiting.splice(at, 1);
+                resolve(false);
+            }, waitMs);
+            this.waiting.push(turn);
+        });
+    }
+
+    release(): void {
+        const next = this.waiting.shift();
+        // The place passes straight to the next in line
+        if (next) next();
+        else this.running = Math.max(0, this.running - 1);
+    }
+}
+
+const decoders = new Gate(MAX_CONCURRENT_DECODES);
+
+/**
+ * Starts the decoder child. It gets an empty environment: nothing of the bot server's (AI keys, chat tokens, Orbit keys) is
+ * in its reach, and `prlimit` (where there is one) caps its CPU time and its memory.
+ */
+export function spawnDecoder(args: string[], prlimit: string | undefined = existsSync(PRLIMIT) ? PRLIMIT : undefined): ChildProcessByStdio<Writable, Readable, null> {
+    const options: SpawnOptionsWithStdioTuple<StdioPipe, StdioPipe, 'ignore'> = { stdio: ['pipe', 'pipe', 'ignore'], env: {} };
+    return prlimit
+        ? spawn(prlimit, [`--cpu=${DECODE_CPU_SECONDS}`, `--as=${DECODE_MEMORY_BYTES}`, '--', process.execPath, ...args], options)
+        : spawn(process.execPath, args, options);
+}
 
 /**
  * What the child runs: the picture on its input, a thumbnail on its output (8 bytes first: width and height, 32 bits each). It
@@ -85,10 +141,7 @@ function decodeInChild(input: Buffer, timeoutMs: number): Promise<Thumbnail> {
     return new Promise((resolve, reject) => {
         const fail = () => reject(new PictureRefused('decode_failed'));
         const args = ['-e', CHILD_SOURCE, require.resolve('@napi-rs/canvas'), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
-        const limited = existsSync(PRLIMIT);
-        const child = limited
-            ? spawn(PRLIMIT, [`--cpu=${DECODE_CPU_SECONDS}`, '--', process.execPath, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
-            : spawn(process.execPath, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+        const child = spawnDecoder(args);
         const out: Buffer[] = [];
         let size = 0;
         let done = false;
@@ -217,5 +270,11 @@ export async function makeThumbnail(input: Buffer, declaredType: string): Promis
     if (size.width / size.height > MAX_ASPECT_RATIO || size.height / size.width > MAX_ASPECT_RATIO) {
         throw new PictureRefused('banner_shape');
     }
-    return decodeInChild(input, DECODE_TIMEOUT_MS);
+    // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
+    if (!(await decoders.acquire(DECODE_QUEUE_WAIT_MS))) throw new PictureRefused('busy');
+    try {
+        return await decodeInChild(input, DECODE_TIMEOUT_MS);
+    } finally {
+        decoders.release();
+    }
 }

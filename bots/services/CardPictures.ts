@@ -30,6 +30,7 @@ export const PICTURE_CONCURRENCY = 4;
 
 export type PictureMiss =
     | 'no_link'
+    | 'private_link'
     | 'not_product_page'
     | 'title_mismatch'
     | 'no_image'
@@ -41,6 +42,62 @@ export type PictureMiss =
     | `picture_${string}`;
 
 export type PictureResult = { thumbnail: Thumbnail } | { miss: PictureMiss };
+
+/** Parameter names that carry a one-time or personal key: a link with one is for one person, so the server never opens it (R5). */
+const SECRET_PARAMETER =
+    /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|se|sp|sv|sr|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
+/** Path words of pages that act on whoever opens them (confirm, unsubscribe, sign in...) or belong to one person. */
+const PERSONAL_PATH =
+    /(?:^|\/)(?:unsubscribe|optout|opt-out|confirm|verify|activate|reset|invite|magic|oauth|login|log-in|signin|sign-in|signup|auth|account|download|share|s|u|track|click|redirect|r)(?:[/._-]|$)/i;
+/** Sites whose links are mostly private shares or personal pages, not product pages. */
+const PRIVATE_SITES = new Set([
+    'google.com',
+    'dropbox.com',
+    'box.com',
+    'wetransfer.com',
+    'we.tl',
+    '1drv.ms',
+    'live.com',
+    'sharepoint.com',
+    'icloud.com',
+    'zoom.us',
+    'slack.com',
+    'notion.so',
+    'airtable.com',
+    'calendly.com',
+    'docusign.net',
+    'bit.ly',
+    't.co',
+]);
+
+/** A long mix of letters and numbers that no one would write as words: an identifier or a key. */
+function opaque(value: string, length: number): boolean {
+    return value.length >= length && /^[A-Za-z0-9+/=_-]+$/.test(value) && /\d/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value);
+}
+
+/**
+ * Whether an address looks like one only its person should open: a key in it, a personal page, a private share site, a long
+ * opaque identifier. The server fetches product pages only, so these are skipped (never fetched, not even to look).
+ */
+export function looksPrivate(address: string): boolean {
+    let url: URL;
+    try {
+        url = new URL(address);
+    } catch {
+        return true;
+    }
+    if (url.username || url.password || url.port) return true;
+    if (PRIVATE_SITES.has(siteOf(url.hostname))) return true;
+    for (const [name, value] of url.searchParams) {
+        if (SECRET_PARAMETER.test(name) || opaque(value, 24)) return true;
+    }
+    // A key in the fragment (`#access_token=...`) is a key too
+    if (url.hash.length > 1 && /(?:token|key|sig|code|session|secret)=/i.test(url.hash)) return true;
+    // A very long query is an identifier of someone, not of a product
+    if (url.search.length > 200) return true;
+    if (url.pathname.split('/').some((part) => opaque(part, 28))) return true;
+    return PERSONAL_PATH.test(url.pathname);
+}
 
 /** Names that mean "not this item's photo". */
 const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|hero|social[-_]?share|og[-_]?default|blank|spacer|pixel)(?:[/_.-]|$)/i;
@@ -142,6 +199,7 @@ export class CardPictureFinder {
     /** One item's picture from its own page, or why there is none. Never throws. */
     async find(item: { title: string; link?: string }, deadline: number): Promise<PictureResult> {
         if (!item.link) return { miss: 'no_link' };
+        if (looksPrivate(item.link)) return { miss: 'private_link' };
         try {
             // No tracing span or breadcrumb for these requests: their addresses are what a person was shown
             return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline));

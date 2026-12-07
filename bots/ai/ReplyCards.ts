@@ -42,8 +42,40 @@ export interface CardPicture {
     thumbnail: Thumbnail;
 }
 
+/**
+ * The longest the words wait for the pictures, all of it: finding them on their pages AND storing them in the chat. The words go
+ * when this is spent from the tool call, picture or not. (Storing always gets at least `MIN_STORE_MS`.)
+ */
+export const CARD_WORDS_BUDGET_MS = 5_000;
+export const MIN_STORE_MS = 500;
+
+/** How long storing the pictures may take: what is left of the one budget since the tool call started, never less than `MIN_STORE_MS`. */
+export function storeBudgetMs(startedAt: number, now: number = Date.now()): number {
+    return Math.max(MIN_STORE_MS, startedAt + CARD_WORDS_BUDGET_MS - now);
+}
+
+/** Runs the store and gives its answer, or null when it takes longer than `ms`, fails, or answers with no reference. No timer is left behind. */
+export async function storeWithin(store: () => Promise<unknown>, ms: number): Promise<string | null> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        const answer = await Promise.race([
+            store(),
+            new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), ms);
+            }),
+        ]);
+        return typeof answer === 'string' && answer ? answer : null;
+    } catch {
+        return null;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 /** What a turn that used `show_cards` keeps until its reply is sent. Runtime only: never saved. */
 export interface PendingCards {
+    /** When the tool call started (ms): the words' wait for pictures is counted from here. */
+    startedAt: number;
     body: string;
     blocks: ReplyBlocks;
     pictures: CardPicture[];
@@ -181,7 +213,7 @@ export async function runShowCards(args: Record<string, unknown>, finder: CardPi
     const items = wanted.length;
     return {
         result: { success: true, sharedLine: body },
-        cards: { body, blocks, pictures },
+        cards: { startedAt: started, body, blocks, pictures },
         report: {
             cards: blocks.segments.filter((segment) => segment.card).length,
             items,
@@ -208,6 +240,8 @@ export function reportLine(report: ShowCardsOutcome['report']): string {
 export type { PictureMiss };
 
 export interface ReplyCardsToSend {
+    /** When the tool call started (ms), for the one budget the words wait for pictures. */
+    startedAt: number;
     /** The field, with the words after the cards when the reply grew past the body. */
     blocks: ReplyBlocks;
     pictures: CardPicture[];
@@ -227,5 +261,5 @@ export function cardsForReply(pending: PendingCards | undefined, sentText: strin
     }
     const read = parseReplyBlocks(sentText, blocks);
     if (!read.hasCards || read.dropped.length > 0) return { reason: read.dropped[0] ?? 'no_cards' };
-    return { cards: { blocks, pictures: pending.pictures } };
+    return { cards: { startedAt: pending.startedAt, blocks, pictures: pending.pictures } };
 }

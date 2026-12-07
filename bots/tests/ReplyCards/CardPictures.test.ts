@@ -1,6 +1,6 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
-import { CardPictureFinder, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
+import { CardPictureFinder, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
 import { SafeFetchError, type SafeFetcher, type SafeFetchResult } from '../../services/SafeFetch';
 
 function png(width = 300, height = 300): Buffer {
@@ -87,6 +87,38 @@ describe('CardPictureFinder.find', () => {
         const { fetcher, asked } = fakeFetcher({});
         expect(await new CardPictureFinder(fetcher).find({ title: 'Lamp' }, soon())).toEqual({ miss: 'no_link' });
         expect(asked).toEqual([]);
+    });
+
+    it('never opens a link only one person should open (R5): not even to look', async () => {
+        const privateLinks = [
+            'https://news.lumo-store.example/unsubscribe?u=1',
+            'https://lumo-store.example/confirm/email',
+            'https://lumo-store.example/p/lamp?token=abc',
+            'https://lumo-store.example/p/lamp?sig=abc123&expires=999',
+            'https://lumo-store.example/files/lamp.pdf?X-Amz-Signature=abcdef',
+            'https://lumo-store.example/p/lamp#access_token=abc',
+            'https://lumo-store.example/s/Ab3dEf9hIj2kLm5nOp8qRs1tUv4wXy',
+            'https://drive.google.com/file/d/xyz/view',
+            'https://www.dropbox.com/s/abc/lamp.png',
+            'https://lumo-store.example/p/lamp?ref=Zx9Qa7Lm2Pw5Rt8Vb3Nc6Hj1Kd4Fg',
+            'https://user:pass@lumo-store.example/p/lamp',
+        ];
+        for (const link of privateLinks) {
+            const { fetcher, asked } = fakeFetcher({});
+            expect(await new CardPictureFinder(fetcher).find({ title: 'Lamp', link }, soon())).toEqual({ miss: 'private_link' });
+            expect(asked).toEqual([]);
+        }
+    });
+
+    it('still opens an ordinary product link (words, numbers and a plain query)', () => {
+        for (const link of [
+            'https://lumo-store.example/products/fold-lamp',
+            'https://lumo-store.example/p/fold-lamp-2024?color=white&size=m',
+            'https://www.lumo-store.example/en/shop/desk-lamps/mush-mini-lamp.html',
+            'https://atelier-home.example/mush?utm_source=brick',
+        ]) {
+            expect(looksPrivate(link)).toBe(false);
+        }
     });
 
     it('has no picture when the page is not a product page, or is about something else', async () => {

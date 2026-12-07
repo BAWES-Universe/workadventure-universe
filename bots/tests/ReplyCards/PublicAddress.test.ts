@@ -36,6 +36,8 @@ describe('isPublicAddress', () => {
         '::ffff:a9fe:a9fe',
         '64:ff9b::7f00:1',
         '64:ff9b::a00:1',
+        '64:ff9b:1::a00:1',
+        '64:ff9b:1::808:808',
         '2002:7f00:1::1',
         '2002:a9fe:a9fe::1',
     ])('refuses a private IPv4 address hidden in the IPv6 address %s', (address) => {

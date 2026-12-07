@@ -24,7 +24,7 @@ import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { REPLY_BLOCKS_FIELD, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
-import type { ReplyCardsToSend } from '../ai/ReplyCards';
+import { storeBudgetMs, storeWithin, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
@@ -57,8 +57,6 @@ export function chatRefusedForGood(error: unknown): boolean {
 
 /** The field of a reply that names the bot's room: the game shows a card under it to go there. */
 export const ROOM_LINK_KEY = 'universe.room_link';
-/** The longest a card's picture may take to be stored in the chat before the card goes without it. */
-const CARD_PICTURE_STORE_MS = 3000;
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
@@ -3849,24 +3847,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
-     * The `universe.blocks` field of a reply's cards, with each thumbnail stored in this chat as its own media (an `mxc://` reference that only
-     * the members of the chat can open, as for any chat picture). A picture that is not stored within the time left is left out and its tile
-     * shows. The finished field is read back with the parser the game uses: if it would not draw, the words go alone. Never throws.
+     * The `universe.blocks` field of a reply's cards, with each thumbnail stored in this chat as its own media (an `mxc://` reference; on
+     * Matrix anyone signed in who knows the address can open it, so only pictures that are public anyway, shop photos, are stored this way).
+     * The words wait for the pictures one budget in all (finding and storing, counted from the tool call): a picture that is not stored in
+     * the time left is left out and its tile shows. The finished field is read back with the parser the game uses: if it would not draw, the words go alone. Never throws.
      */
     private async cardsField(botUserId: string, text: string, cards: ReplyCardsToSend): Promise<Record<string, ReplyBlocks>> {
         try {
             const blocks = JSON.parse(JSON.stringify(cards.blocks)) as ReplyBlocks;
+            const left = storeBudgetMs(cards.startedAt);
             const stored = await Promise.all(
                 cards.pictures.map(async (picture) => {
-                    try {
-                        const mxc = await Promise.race([
-                            this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg'),
-                            new Promise<null>((resolve) => setTimeout(() => resolve(null), CARD_PICTURE_STORE_MS)),
-                        ]);
-                        return typeof mxc === 'string' && mxc ? { picture, mxc } : null;
-                    } catch {
-                        return null;
-                    }
+                    const mxc = await storeWithin(() => this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg'), left);
+                    return mxc ? { picture, mxc } : null;
                 })
             );
             for (const entry of stored) {
