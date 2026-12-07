@@ -201,7 +201,9 @@ const allById = (id: string): HTMLElement[] => [...document.querySelectorAll<HTM
 const words = (element: HTMLElement | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 /** A group's chip as a person using a screen reader finds it: a radio in the chip group, named by the group's name (its count follows the name). */
 const chipNamed = (name: string): HTMLElement | undefined =>
-    [...document.querySelectorAll<HTMLElement>('[data-testid="appsChips"] [role="radio"]')].find((chip) => words(chip).startsWith(name));
+    [...document.querySelectorAll<HTMLElement>('[data-testid="appsChips"] [role="radio"]')].find((chip) =>
+        words(chip).startsWith(name)
+    );
 async function click(id: string, index = 0): Promise<void> {
     allById(id)[index]?.click();
     await settle();

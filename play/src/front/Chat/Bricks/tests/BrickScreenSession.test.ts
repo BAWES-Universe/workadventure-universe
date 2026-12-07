@@ -299,7 +299,9 @@ describe("a Brick's screen connection", () => {
             expect(asked().filter((mode) => mode === "input")).toHaveLength(inputAsksBefore + 2);
             expect(timers.some((timer) => timer.live)).toBe(true);
             // When the ticket does come, the screen opens by itself, for input, without anyone touching the page
-            deps.ticket.mockImplementation((mode: ScreenMode) => Promise.resolve({ ticket: mode === "input" ? "in-2" : "watch-3" }));
+            deps.ticket.mockImplementation((mode: ScreenMode) =>
+                Promise.resolve({ ticket: mode === "input" ? "in-2" : "watch-3" })
+            );
             await runTimer();
             expect(FakeRfb.all).toHaveLength(2);
             expect(FakeRfb.all[1].viewOnly).toBe(false);
