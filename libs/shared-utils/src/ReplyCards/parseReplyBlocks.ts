@@ -9,7 +9,7 @@ import {
     MAX_SEGMENTS,
 } from "./limits";
 import { plainText } from "./plainText";
-import { byteLength, CardRejected, graphemeLength, own } from "./text";
+import { byteLength, CardRejected, graphemeLength, looksLikeMarkup, own } from "./text";
 import { keepPictures, picturesOf, validateCard } from "./validateCard";
 import { REPLY_BLOCKS_VERSION, type ReplyCard } from "./types";
 
@@ -155,6 +155,8 @@ export function parseReplyBlocks(body: unknown, blocks: unknown): ParsedReply {
         try {
             let valid = validateCard(card);
             if (plainText(valid) !== text) throw new CardRejected("text_mismatch");
+            // Each field was checked alone; markup can be split across two of them (a title ending in "[" and a shop name that closes it)
+            if (looksLikeMarkup(text)) throw new CardRejected("bad_text");
             if (graphemeLength(text) > MAX_CARD_TEXT_CHARS) throw new CardRejected("too_big");
             // A picture cap only removes pictures: the card's words are the same
             const found = picturesOf(valid).length;
