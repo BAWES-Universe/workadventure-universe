@@ -57,6 +57,22 @@ function loaders(html: string): string[] {
 }
 
 describe("a Brick's text is made safe", () => {
+    it("keeps a label for a picture inside a link when it has no description: the site it is on", () => {
+        const out = sanitizeBrickHTML('<a href="https://shop.example/p"><img src="https://www.cdn.example/p.png"></a>');
+        expect(out).toContain(">cdn.example</a>");
+        expect(out).toContain('href="https://shop.example/p"');
+        expect(out).not.toContain("<img");
+        // a description it has is kept as it was, and a picture with no address stays empty
+        expect(
+            sanitizeBrickHTML(
+                '<a href="https://shop.example/p"><img src="https://www.cdn.example/p.png" alt="Lamp"></a>'
+            )
+        ).toContain(">Lamp</a>");
+        expect(
+            sanitizeBrickHTML('<a href="https://shop.example/p"><img src="data:image/png;base64,AAAA"></a>')
+        ).not.toContain("cdn");
+    });
+
     it("turns a picture into a link to it, with its description or its site", () => {
         expect(sanitizeBrickHTML('<p><img src="https://shop.example/lamp.png" alt="A lamp"></p>')).toBe(
             '<p><a href="https://shop.example/lamp.png" style="color: white;" target="_blank" rel="noopener noreferrer">A lamp</a></p>'
@@ -157,7 +173,15 @@ describe("the markdown picture renderer", () => {
     });
 
     it("writes only the words for anything that is not a web address", () => {
+        // marked leaves character references in an address: `&amp;` is the separator it was written as, not a parameter named "amp;h"
+        const withQuery = brickImageLink("https://shop.example/p.png?w=100&amp;h=200", null, "A lamp");
+        expect(withQuery).toContain('href="https://shop.example/p.png?w=100&amp;h=200"');
+        expect(brickImageLink("https://shop.example/p.png?w=100&#38;h=200", null, "A lamp")).toContain(
+            'href="https://shop.example/p.png?w=100&amp;h=200"'
+        );
         expect(brickImageLink("javascript:alert(1)", null, "x")).toBe("x");
+        // an entity cannot hide a script address either
+        expect(brickImageLink("&#106;avascript:alert(1)", null, "x")).toBe("x");
         expect(brickImageLink("data:image/png;base64,AAAA", null, "x")).toBe("x");
         expect(brickImageLink("/a.png", null, "x")).toBe("x");
         expect(brickImageLink(null, null, "x")).toBe("x");

@@ -75,6 +75,17 @@ function brickPurifier(): Purifier {
     return instance;
 }
 
+/**
+ * Character references (`&amp;`, `&#38;`) in an address as markdown gives it: marked leaves them for the browser to read, and an address
+ * is read here before the browser sees it. Decoded in an inert textarea (its text is never run and nothing in it loads).
+ */
+function withoutReferences(value: string): string {
+    if (!value.includes("&")) return value;
+    const holder = document.createElement("textarea");
+    holder.innerHTML = value;
+    return holder.value;
+}
+
 /** An address a person may be sent to by a tap: a web page, never a script or a data address. */
 function webAddress(value: string | null | undefined): URL | undefined {
     if (!value) return undefined;
@@ -100,7 +111,8 @@ function linkWords(description: string | null | undefined, url: URL): string {
  * so nothing is requested until the person taps it. `description` arrives already escaped, as marked gives it.
  */
 export function brickImageLink(href: string | null, _title: string | null, description: string): string {
-    const url = webAddress(href);
+    // The address is read as written by the person, so `?w=100&amp;h=200` is two parameters; it is escaped again for the attribute below
+    const url = webAddress(href === null ? null : withoutReferences(href));
     if (!url) return description;
     const words = description.trim() !== "" ? description : escapeHtml(linkWords("", url));
     return `<a href="${escapeHtml(
@@ -117,8 +129,10 @@ function picturesToLinks(html: string): string {
         const url = webAddress(picture.getAttribute("src"));
         const description = picture.getAttribute("alt");
         if (!url || picture.closest("a")) {
-            // Inside a link already (a link cannot hold a link), or without a web address: its words, or nothing
-            picture.replaceWith(document.createTextNode((description ?? "").trim()));
+            // Inside a link already (a link cannot hold a link), or without a web address: its words, else the site's name when there is
+            // an address (so the link around it has something to show), else nothing
+            const words = (description ?? "").trim() || (url ? linkWords("", url) : "");
+            picture.replaceWith(document.createTextNode(words));
             continue;
         }
         const link = document.createElement("a");
