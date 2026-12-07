@@ -42,7 +42,15 @@ const FORBIDDEN_RANGES: [number, number][] = [
     [0x061c, 0x061c], // Arabic letter mark
     [0x200b, 0x200b], // zero width space
     [0x200e, 0x200f], // left-to-right and right-to-left marks
-    [0x2060, 0x2064], // word joiner, invisible operators
+    [0x2060, 0x206f], // word joiner, invisible operators, and the deprecated format controls (the whole block)
+    [0x034f, 0x034f], // combining grapheme joiner (shows nothing)
+    [0x115f, 0x1160], // Hangul fillers
+    [0x17b4, 0x17b5], // Khmer inherent vowels (show nothing)
+    [0x180b, 0x180f], // Mongolian variation selectors and vowel separator
+    [0x2800, 0x2800], // blank braille pattern
+    [0x3164, 0x3164], // Hangul filler
+    [0xffa0, 0xffa0], // halfwidth Hangul filler
+    [0xfff9, 0xfffb], // interlinear annotation marks (hide text between them)
 ];
 const hex = (code: number): string => "\\u" + code.toString(16).padStart(4, "0");
 const FORBIDDEN = new RegExp(
@@ -51,10 +59,11 @@ const FORBIDDEN = new RegExp(
 );
 
 /**
- * More that no one can see: the tag characters (U+E0000 block, which can carry a hidden message), and a zero width joiner or non-joiner
+ * More that no one can see: the tag characters (U+E0000 block, which can carry a hidden message), the supplementary variation selectors
+ * (U+E0100 block; the emoji ones, U+FE00 to U+FE0F, stay allowed), and a zero width joiner or non-joiner
  * that is doubled or stands at an end. One of them inside a word stays allowed: Persian words and emoji sequences need it.
  */
-const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u200C\u200D]$/u;
+const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u{E0100}-\u{E01EF}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u200C\u200D]$/u;
 
 const HTML_TAGS: ReadonlySet<string> = new Set(
     (
@@ -91,6 +100,8 @@ export function looksLikeMarkup(text: string): boolean {
             const next = text[at + 1];
             if (next === "(" || next === "[") return true;
         } else if (char === "<") {
+            // A declaration or an instruction (`<!DOCTYPE`, `<![CDATA[`, `<?xml`): no tag name, but still markup once something shuts it
+            if ((text[at + 1] === "!" || text[at + 1] === "?") && at < lastClose) return true;
             if (open && assigned && at < lastClose) return true;
             open = false;
             assigned = false;
@@ -156,7 +167,7 @@ export function readLink(value: unknown): string {
         value.length > MAX_URL_CHARS ||
         FORBIDDEN.test(value) ||
         // No joiner and no tag character anywhere in an address (they hide in a path or a query; a link needs neither)
-        /[\u200C\u200D]|[\u{E0000}-\u{E007F}]/u.test(value) ||
+        /[\u200C\u200D]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u.test(value) ||
         /[\s\\]/.test(value) ||
         !/^https:\/\//i.test(value)
     ) {
