@@ -786,3 +786,57 @@ describe('hideSecrets: the sixth read (Opus, 7 Dec)', () => {
         expect(Date.now() - started).toBeLessThan(15_000);
     }, 60_000);
 });
+
+describe('hideSecrets: the seventh read (Opus, 7 Dec)', () => {
+    const stream = (text: string, size: number): { live: string; all: string } => {
+        const hider = new StreamHider();
+        let live = '';
+        for (let i = 0; i < text.length; i += size) live += hider.push(text.slice(i, i + size));
+        return { live, all: live + hider.finish() };
+    };
+
+    it('the public first part of a sign-in token is not shown while the token streams', () => {
+        const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+        for (const size of [1, 3, 8]) {
+            const { live, all } = stream(`Here is the thing: ${jwt} and done`, size);
+            expect(live, `live, pieces of ${size}`).not.toMatch(/eyJ/);
+            expect(all, `end, pieces of ${size}`).not.toMatch(/eyJ/);
+            expect(all.endsWith('and done')).toBe(true);
+        }
+        expect(stream('The eyJ marker is a base64 start', 1).all).toBe('The eyJ marker is a base64 start');
+    });
+
+    it('a list of more than 24 backup codes is hidden to its end', () => {
+        const codes = Array.from({ length: 60 }, (_, i) => `${String(10_000_000 + i * 7919)}`).join(', ');
+        expect(hideSecrets(`Backup codes: ${codes}. Keep them safe.`)).toBe(`Backup codes: ${HIDDEN}. Keep them safe.`);
+        const lines = Array.from({ length: 40 }, (_, i) => `- ${String(4000 + i)}-${String(8000 + i)}`).join('\n');
+        expect(hideSecrets(`Recovery codes:\n${lines}\nDone.`)).toBe(`Recovery codes:\n- ${HIDDEN}\nDone.`);
+    });
+
+    it.each([
+        ['{"password":"my pass 9 word","name":"Main"}', `{"password":"${HIDDEN}","name":"Main"}`],
+        ['password: "correct horse 42 battery"', `password: "${HIDDEN}"`],
+        ["my password is 'blue sky! x' ok", `my password is '${HIDDEN}' ok`],
+        ['pw: "two words 7"', `pw: "${HIDDEN}"`],
+    ])('a password with spaces in quotes is hidden to its closing quote: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['{"password":"is required for login"}', 'The password: "Main account" is shown on the card', 'password: "reset it"'])('quoted words with no digit or mark are not a password: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it('a password with spaces streams without showing any part of it', () => {
+        for (const size of [1, 4]) {
+            const { live, all } = stream('Use password: "correct horse 42 battery" now', size);
+            expect(live).not.toMatch(/correct|horse|battery/);
+            expect(all).toBe(`Use password: "${HIDDEN}" now`);
+        }
+    });
+
+    it('hostile long lists and quoted passwords are read in time', () => {
+        const started = Date.now();
+        for (const text of ['backup codes: ' + '1234, '.repeat(300_000), 'password: "' + 'a 1'.repeat(100_000), '{"password":"'.repeat(20_000) + '9']) hideSecrets(text);
+        expect(Date.now() - started).toBeLessThan(15_000);
+    }, 60_000);
+});

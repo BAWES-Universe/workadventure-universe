@@ -132,13 +132,13 @@ function isCredentialRun(run: string): boolean {
 }
 
 /**
- * A password's own value: after an opening quote it runs to the closing quote (a quote inside it only when a word goes on after it), so the fields beside it
- * in `{"password":"…","name":"Main"}` stay; unquoted it is the whole word.
+ * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it), so the
+ * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark, so `"is required"` is not one. Unquoted it is the whole word.
  */
-const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?:[^"\'”’`\\s]|["\'”’`](?=[^\\s,}\\]):;])){5,}|\\S{5,})';
+const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;])){5,100}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -160,7 +160,7 @@ const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run)
  * and never a count, a fraction or a date.
  */
 const PASSWORD_SHORT = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -220,9 +220,9 @@ const CODE_ENTER = new RegExp(
 );
 /** One backup or recovery code: 4 to 10 letters and digits with a digit in it, or up to four such parts with dashes (`4k8d-9fh2`). */
 const CODE_ITEM = '(?=[A-Za-z0-9-]{0,24}\\d)[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3}(?![A-Za-z0-9])';
-/** "Backup codes: 12345678, 23456789", "your recovery codes are 4k8d-9fh2 7m2q-5zx1", a bulleted list: the whole list goes (up to 24 codes), not only the first. */
+/** "Backup codes: 12345678, 23456789", "your recovery codes are 4k8d-9fh2 7m2q-5zx1", a bulleted list: the whole list goes, not only the first. */
 const CODE_LIST = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM}){0,23})`,
+    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
     'giu'
 );
 const CODE_LETTERS = new RegExp(
@@ -403,7 +403,8 @@ function couldBeginSecret(word: string): boolean {
     // A word that begins like a provider's key (`AKIA…`, `AIza…`, `SG.…`) waits for its end: its first characters are already a leak
     return KEY_STARTS.some((start) => start.startsWith(bare) || bare.startsWith(start));
 }
-const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES];
+/** (`eyJ` begins every sign-in token: its first part is public but it is held with the rest, as a token is read whole) */
+const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'eyJ'];
 
 /** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
 const TRIGGER =
