@@ -430,6 +430,28 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
     };
     const ZW = '​';
 
+    it('a long run of sign-in token starts (eyJ-eyJ-…) with no dot is read in straight-line time, and a real token after it is still hidden', () => {
+        const run = 'eyJ-'.repeat(16_384);
+        const began = Date.now();
+        expect(hideSecrets(run)).toBe(run);
+        // (a shared CI runner is several times slower than a laptop; the quadratic read was several times over this)
+        expect(Date.now() - began).toBeLessThan(300);
+        const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+        expect(hideSecrets(`${run} ${jwt} end`)).toBe(`${run} ${HIDDEN} end`);
+    });
+
+    it('a sign-in token is hidden whole whatever the size of its parts: a long header (a certificate chain) and a long signature (CodeRabbit on #2208)', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        for (const [header, payload, signature] of [[4000, 300, 342], [20_000, 9000, 342], [37, 300, 2050], [37, 300, 20_000]]) {
+            const token = `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+            expect(hideSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+        }
+        const run = 'eyJ-'.repeat(16_384);
+        const began = Date.now();
+        hideSecrets(`${run}.${run}.${run}`);
+        expect(Date.now() - began).toBeLessThan(1500);
+    });
+
     it('a long run of zero-width characters is read in linear time, whole and streamed', () => {
         let started = Date.now();
         expect(hideSecrets(`a${ZW.repeat(60_000)}b`)).toBe(`a${ZW.repeat(60_000)}b`);
@@ -866,6 +888,17 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         [`pw: '${DIGIT_KEY} sunny day again'`, `pw: '${HIDDEN}'`],
     ])('a quoted password that begins with a provider key is hidden to its closing quote, whole: %#', (text, expected) => {
         expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each([
+        ['The password is "JWT mango lemon river" ok', 'The password is "HID" ok'],
+        ['password: "JWT mango lemon river"', 'password: "HID"'],
+        ['{"password":"JWT mango lemon river","name":"Main"}', '{"password":"HID","name":"Main"}'],
+        ["pw: 'JWT sunny day again'", "pw: 'HID'"],
+    ])('a quoted password that begins with a sign-in token is hidden to its closing quote, whole: %#', (template, expected) => {
+        // (a made-up token: the words after it are a password because the whole holds a token, the same as with a provider key)
+        const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+        expect(hideSecrets(template.replace('JWT', jwt))).toBe(expected.replace('HID', HIDDEN));
     });
 
     it('a provider key on its own, and one beside a password, are still hidden each in its place', () => {

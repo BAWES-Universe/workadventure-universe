@@ -19,7 +19,7 @@
  *
  * Pure: no network, no clock, no logging of what was found (only how many).
  */
-import { HIDDEN, KNOWN_TOKENS } from './redactSecrets';
+import { HIDDEN, KNOWN_TOKENS, jwtRanges } from './redactSecrets';
 
 export { HIDDEN };
 
@@ -300,10 +300,23 @@ function codeRangesOf(text: string): Array<[number, number]> {
     return ranges;
 }
 
-/** The key rules, each as a test that keeps no place in the text (their own patterns carry one). */
+/** The key rules, each as a test that keeps no place in the text (their own patterns carry one). A sign-in token is no pattern: `jwtRanges` is asked beside them. */
 const KEY_PROBES: RegExp[] = [KNOWN_TOKENS, STRICT_KEYS, LOOSE_KEYS].map((pattern) => new RegExp(pattern.source, pattern.flags.replace('g', '')));
 /** A password label that ends in an opening quote: its value is the quoted words. */
 const QUOTE_BEFORE = /["'“‘`]$/;
+/** The sign-in tokens (JWTs) of a text, found by one read of it (a pattern would read it again from every `eyJ`), each replaced by the hidden mark. */
+function hideJwts(text: string): string {
+    const ranges = jwtRanges(text);
+    if (ranges.length === 0) return text;
+    let out = '';
+    let at = 0;
+    for (const [start, end] of ranges) {
+        out += text.slice(at, start) + HIDDEN;
+        at = end;
+        hiddenSoFar++;
+    }
+    return out + text.slice(at);
+}
 
 /** One piece of text with every credential hidden. */
 function hidePiece(text: string): string {
@@ -319,9 +332,10 @@ function hidePiece(text: string): string {
     // A quoted password is read whole, on the text as it came, before any key inside it is replaced: if the rules below took its first word as a key, the words after it
     // would no longer show the digit or mark that makes it a password (`password: "AIza… mango lemon river"`)
     // (only a quoted password that holds a key and no quote of its own: everything else is read by the rules below, as before)
-    const quotedWithKey = (g: string[]) => QUOTE_BEFORE.test(g[1]) && !/["'”’`]/.test(g[2]) && !isFilePath(g[2]) && KEY_PROBES.some((probe) => probe.test(g[2]));
+    const quotedWithKey = (g: string[]) => QUOTE_BEFORE.test(g[1]) && !/["'”’`]/.test(g[2]) && !isFilePath(g[2]) && (KEY_PROBES.some((probe) => probe.test(g[2])) || jwtRanges(g[2]).length > 0);
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], quotedWithKey);
     out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], quotedWithKey);
+    out = hideJwts(out);
     out = replaceAll(out, KNOWN_TOKENS);
     // A web address is not a SendGrid key (`SG.gov.sg`): after `SG.` a key's run is long
     out = replaceAll(out, STRICT_KEYS, undefined, (g) => g[1] !== 'SG.' || g[2].length >= 16 || g[3] !== undefined);
