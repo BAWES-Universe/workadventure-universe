@@ -59,8 +59,33 @@ const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u2
 /**
  * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
  * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
+ * One pass over the text, no backtracking, so no input makes it slow. It is also run on a card's WHOLE plain text (fields joined by
+ * " · " and lines), because markup can be split across two fields that are each harmless alone.
  */
-const MARKDOWN_OR_HTML = /!?\[[^\]\n]*\]\s*[([]|^\s*\[[^\]]+\]:\s*\S|<\/?[A-Za-z][^>]*>|<!--/;
+export function looksLikeMarkup(text: string): boolean {
+    if (text.includes("<!--")) return true;
+    const lastClose = text.lastIndexOf(">");
+    let open = false;
+    for (let at = 0; at < text.length; at++) {
+        const char = text[at];
+        if (char === "[") {
+            open = true;
+        } else if (char === "]" && open) {
+            open = false;
+            let next = at + 1;
+            while (next < text.length && /\s/.test(text[next])) next++;
+            if (text[next] === "(" || text[next] === "[") return true;
+        } else if (
+            char === "<" &&
+            at < lastClose &&
+            /[A-Za-z]/.test(text[at + 1] === "/" ? text[at + 2] ?? "" : text[at + 1] ?? "")
+        ) {
+            return true;
+        }
+    }
+    // A reference definition (`[1]: https://...`) at the start of a line
+    return text.split("\n").some((line) => /^\s*\[[^\]]{1,600}\]:\s*\S/.test(line));
+}
 
 const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
     typeof Intl !== "undefined" && "Segmenter" in Intl
@@ -86,19 +111,12 @@ export function byteLength(text: string): number {
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
     if (typeof value !== "string") throw new CardRejected("bad_type");
-    if (
-        value.length === 0 ||
-        value !== value.trim() ||
-        FORBIDDEN.test(value) ||
-        INVISIBLE.test(value) ||
-        MARKDOWN_OR_HTML.test(value)
-    ) {
-        throw new CardRejected("bad_text");
-    }
-    // Cheap checks first: the bytes cap also bounds the work of counting characters
+    if (value.length === 0 || value !== value.trim()) throw new CardRejected("bad_text");
+    // Cheap checks first: the bytes cap also bounds the work of every search below and of counting characters
     if (value.length > maxChars * MAX_BYTES_PER_CHAR || byteLength(value) > maxChars * MAX_BYTES_PER_CHAR) {
         throw new CardRejected("too_long");
     }
+    if (FORBIDDEN.test(value) || INVISIBLE.test(value) || looksLikeMarkup(value)) throw new CardRejected("bad_text");
     if (graphemeLength(value) > maxChars) throw new CardRejected("too_long");
     return value;
 }
