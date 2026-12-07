@@ -13,6 +13,7 @@
  *   4. close the turn at Orbit: a reply that failed is given back, and what it took is kept as totals.
  * The hello is the game's own fixed text and never comes through here.
  */
+import { hideSecrets } from './hideSecretsInChat';
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
@@ -379,7 +380,7 @@ export class GuestBrickService {
             if (heard.kind === 'answered') {
                 // Counted again only when the try had failed at Orbit: then it is closed as answered, with nothing new spent
                 if (allowance.counted !== false) await this.admin.finishGuestBrickReply(ask.turnId, { tokensUsed: 0, costMicros: 0 });
-                const kept = readMark(heard.answer);
+                const kept = readMark(hideSecrets(heard.answer));
                 return { kind: 'reply', text: kept.text, needsAccount: kept.needsAccount && !ask.saidNeedsAccount, heard: heard.transcript, delivery: signDelivery(this.media.secret, ask.guestId, heard.turnId) };
             }
             if (heard.kind !== 'heard') {
@@ -438,7 +439,9 @@ export class GuestBrickService {
                 },
                 sentAt
             );
-            const answer = readMark(response.content);
+            // What a guest's Brick says is cleaned before it is read, kept at Orbit or sent: no part of a key, token or login code
+            const said = hideSecrets(response.content);
+            const answer = readMark(said);
             // An answer that was only the marker has nothing to show: it fails, and the allowance is given back
             if (!answer.text.trim()) throw new Error(AI_FAILED);
             // A note's answer is kept at Orbit, encrypted, until the device says it has it, so a lost answer is never run again.
@@ -447,7 +450,7 @@ export class GuestBrickService {
             // note's turn, and the model never runs twice for one note
             if (held && this.media?.notes) {
                 try {
-                    await this.media.notes.answered(held.turnId, held.generation, response.content);
+                    await this.media.notes.answered(held.turnId, held.generation, said);
                 } catch (error) {
                     console.warn('[GuestBrick] Orbit did not keep a note\'s answer; it goes to the guest, and is not run again:', error instanceof Error ? error.message : error);
                 }

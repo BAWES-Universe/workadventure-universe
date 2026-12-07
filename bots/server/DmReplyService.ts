@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { hideSecrets } from './hideSecretsInChat';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
@@ -798,7 +799,8 @@ export class DmReplyService extends BaseBehavior {
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
             // reply that is sent, so an answer asked for again after a repeat goes by its own mark.
             askedForRoom = replyText.toUpperCase().includes(ROOM_CARD_MARK);
-            replyText = withoutRoomCardMark(replyText);
+            // No part of a key, token, password or login code is said, or kept in the chat's memory where the next reply would read it again (the chat's own send hides them too)
+            replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
             toolSignInDelivery?.(false);

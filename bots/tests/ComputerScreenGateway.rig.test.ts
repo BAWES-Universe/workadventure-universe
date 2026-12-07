@@ -112,6 +112,8 @@ rig('the screen gateway against a real screen server', () => {
     const orbit: ScreenOrbit = {
         open: async () => ({ ok: true, upstream: 'http://127.0.0.1:6977/?a37_token=rig', mode, checkEveryMs: 1000, maxMs: 60_000 }),
         check: async () => ({ ok: true, mode }),
+        switch: async () => ({ ok: true }),
+        release: async () => undefined,
     };
 
     beforeAll(async () => {

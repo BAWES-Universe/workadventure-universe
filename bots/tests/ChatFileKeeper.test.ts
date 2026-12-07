@@ -65,7 +65,8 @@ describe('keeping the files people send (#1508)', () => {
     it('reads the whole file again afterwards when the reply read only part, up to "Text kept from a file"', async () => {
         await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
         await keeper.idle();
-        expect(parse).toHaveBeenCalledWith(SIGNED, 'application/pdf', 5);
+        // Keeping a file for later is the background kind of read, held for this person of this bot
+        expect(parse).toHaveBeenCalledWith(SIGNED, 'application/pdf', 5, expect.objectContaining({ owner: 'bot1|uuid-alice', priority: 'background' }));
         // Orbit refuses text past the setting, so it is never sent past it
         expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'the w', last: true });
     });
@@ -183,5 +184,50 @@ describe('keeping the files people send (#1508)', () => {
             await keeper.keepAll(admin as never, [job({ call: nearby, others: crowd })]);
             expect(added()[0].others).toEqual(crowd.slice(0, 200));
         });
+    });
+
+    it('asks again later when the file reader was busy, and never marks the file as unreadable for that', async () => {
+        const answers: ParsedFile[] = [
+            { type: 'document', text: "[Couldn't read this Word file: the file reader is busy just now]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' },
+            { type: 'document', text: 'the whole book', summary: 'PDF', mimeType: 'application/pdf' },
+        ];
+        parse = vi.fn(async () => answers.shift()!);
+        keeper = new ChatFileKeeper(parse as never, 1, [20, 20]);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' }, maxTextChars: 5 })]);
+        // idle() also waits for the ask-again timers, so no sleeping is needed here
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalledWith(call, 'f1', { failed: true });
+        expect(admin.keepBotFileText).toHaveBeenCalledWith(call, 'f1', { from: 0, text: 'the w', last: true });
+    });
+
+    it('gives up quietly when the file reader stays busy: the file stays listed, no text is marked failed', async () => {
+        parse = vi.fn(async (): Promise<ParsedFile> => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' }));
+        keeper = new ChatFileKeeper(parse as never, 1, [10]);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } })]);
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
+    it("ends a read still going for a person Orbit says to forget (its reader is stopped), and keeps nothing of it", async () => {
+        let signal: AbortSignal | undefined;
+        let finish: (parsed: ParsedFile) => void = () => undefined;
+        parse = vi.fn(
+            (_url: string, _mime: string, _max: number, options?: { signal?: AbortSignal }) =>
+                new Promise<ParsedFile>((resolve) => {
+                    signal = options?.signal;
+                    finish = resolve;
+                })
+        );
+        keeper = new ChatFileKeeper(parse as never, 1);
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } })]);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(signal?.aborted).toBe(false);
+        keeper.forget('bot1', { userUuids: ['uuid-alice'], everyone: false, rows: [] } as never);
+        expect(signal?.aborted).toBe(true);
+        finish({ type: 'document', text: 'late words', summary: 'x', mimeType: 'application/pdf' });
+        await keeper.idle();
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
     });
 });

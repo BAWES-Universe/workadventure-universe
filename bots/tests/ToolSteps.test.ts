@@ -39,6 +39,19 @@ describe('the summary of forgets that ended in different words (Sentry)', () => 
     });
 });
 
+describe('a step never shows part of a key, token or login code (mock "tell once", frame 1)', () => {
+    it("the tool's own words and the steps line are cleaned where the line is made", () => {
+        expect(describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"a song about the key re_XWcA8Yvo1234 and login code is 482913"}' }, 'Make a song').detail).toBe('a song about the key [hidden] and login code is [hidden]');
+        const steps = new ReplySteps();
+        // Even a detail that reached the line by a route that skipped the reader is cleaned when the field is made
+        steps.start([{ id: 'b', doing: 'Using a tool', done: 'Used a tool', detail: 'token: Zx81aQ92mLp0Rt5v', group: 'tool:x', kind: 'write' } as never]);
+        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92|mLp0Rt5v/);
+        // Nothing of the token stays next to the mark: the detail is the word and the mark, exactly
+        expect(JSON.stringify(steps.field())).toContain('token: [hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/\[hidden\][A-Za-z0-9]/);
+    });
+});
+
 describe('ToolSteps', () => {
     it('tidies a tool name into words when its server gave no title', () => {
         expect(tidyName('generate_music')).toBe('Generate music');
