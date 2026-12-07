@@ -1,4 +1,4 @@
-import type { RfbConnection, RfbConstructor } from "./novnc";
+import type { RfbConnection, RfbConstructor, ScreenSocket } from "./novnc";
 
 /**
  * One Brick's screen connection, kept apart from the page so it can be tested. It asks for a ticket for what the person may do now
@@ -6,6 +6,10 @@ import type { RfbConnection, RfbConstructor } from "./novnc";
  * fits: nothing is cached, because a ticket is worth a minute and the server decides each time. A try that did not go through is asked
  * again after a wait that doubles, a few times, and then every so often for as long as the screen is wanted (the computer may be waking, or the
  * connection down for a while): it is never left stuck on the waiting picture.
+ *
+ * The screen stays OPEN when the keyboard changes hands: a watching screen takes the keyboard (and gives it back) with a short text message on its own socket,
+ * after a fresh ticket for input, so nothing reconnects (a new connection waits for the computer's screen program to answer, about 4 seconds; this takes a moment).
+ * When that cannot be done (no socket of the page's own, the screen is not up yet, the bot server says no) it opens the screen again as before.
  *
  * A tab that is hidden shows nothing and costs the bot server a socket and the computer a stream for no one: the connection is closed the
  * moment the tab is hidden, nothing is asked or retried while it stays hidden, and a new ticket and connection are made when it is seen again
@@ -35,6 +39,8 @@ export interface ScreenSessionDeps {
     ticket(mode: ScreenMode): Promise<{ ticket: string } | undefined | "failed">;
     socketUrl(ticket: string): string | null;
     load(): Promise<RfbConstructor>;
+    /** Opens the screen's socket itself, so the keyboard can change hands on it without reconnecting. Without it the screen connects by address, and every change reconnects. */
+    createSocket?(url: string): ScreenSocket & WebSocket;
     /** Without it the page is taken to be always seen. */
     visibility?: Visibility;
     /** For tests. */
@@ -64,6 +70,13 @@ export function createScreenSession(
     let failures = 0;
     let retry: unknown;
     let connection: RfbConnection | undefined;
+    // The socket the connection was opened on when the page opened it itself, what it was opened for, what it is for now, and whether it is up
+    let socket: (ScreenSocket & WebSocket) | undefined;
+    let openedAs: ScreenMode = "watch";
+    let current: ScreenMode = "watch";
+    let connected = false;
+    // Moves with every change of what is wanted: a keyboard change that was waiting for its ticket is dropped when something newer was asked
+    let intent = 0;
     let wanted: ScreenMode | "" = "";
     let hidden = deps.visibility?.hidden() ?? false;
     // The tab going out of sight closes the screen; coming back asks for it again with a ticket that fits now
@@ -86,6 +99,8 @@ export function createScreenSession(
         retry = undefined;
         const old = connection;
         connection = undefined;
+        socket = undefined;
+        connected = false;
         onLive(false);
         try {
             old?.disconnect();
@@ -112,7 +127,8 @@ export function createScreenSession(
             if (!url) return again(mine);
             const Rfb = await deps.load();
             if (mine !== generation) return;
-            const next = new Rfb(target, url, { wsProtocols: ["binary"] });
+            const channel = deps.createSocket?.(url);
+            const next = new Rfb(target, channel ?? url, { wsProtocols: ["binary"] });
             next.scaleViewport = true;
             next.resizeSession = false;
             // Watching only looks; the keyboard and mouse are the person's after they take over
@@ -122,6 +138,7 @@ export function createScreenSession(
             const onConnect = () => {
                 if (mine !== generation) return;
                 failures = 0;
+                connected = true;
                 onLive(true);
             };
             const onDisconnect = () => {
@@ -129,28 +146,91 @@ export function createScreenSession(
                 next.removeEventListener("disconnect", onDisconnect);
                 if (mine !== generation) return;
                 connection = undefined;
+                socket = undefined;
+                connected = false;
                 onLive(false);
                 again(mine);
             };
             next.addEventListener("connect", onConnect);
             next.addEventListener("disconnect", onDisconnect);
             connection = next;
+            socket = channel;
+            openedAs = mode;
+            current = mode;
+            connected = false;
         } catch (error) {
             console.error(error);
             again(mine);
         }
     }
 
+    /** A message for the bot server, on the screen's own socket (the screen's messages are binary; this is text). False when it cannot be sent. */
+    function tell(message: Record<string, unknown>): boolean {
+        if (!socket || socket.readyState !== 1) return false;
+        try {
+            socket.send(JSON.stringify(message));
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** The screen could not change hands where it is: it is opened again for what is wanted now. */
+    function reopen() {
+        stop();
+        failures = 0;
+        if (wanted && !hidden) void start(wanted);
+    }
+
+    /** A watching screen takes the keyboard on the same connection: a ticket for input, then the bot server (and Orbit behind it) says yes or closes the screen, which opens it again. */
+    async function takeKeyboard() {
+        const mine = intent;
+        const open = connection;
+        const answer = await deps.ticket("input");
+        if (mine !== intent || connection !== open || !open) return;
+        if (!answer || answer === "failed" || !tell({ t: "input", ticket: answer.ticket })) return reopen();
+        open.viewOnly = false;
+        open.focusOnClick = true;
+        current = "input";
+    }
+
+    /** The keyboard goes back at once: nothing the person types is sent from this page, and the bot server is told so it stops carrying input and says so to Orbit. */
+    function giveKeyboardBack() {
+        if (!connection) return reopen();
+        connection.viewOnly = true;
+        connection.focusOnClick = false;
+        current = "watch";
+        // A screen that was opened for input has no watching to go back to: it ends (the bot server closes it once Orbit is told) and opens again as a watching one
+        if (!tell({ t: "watch" }) || openedAs === "input") reopen();
+    }
+
     return {
         want(mode) {
             if (mode === wanted && (connection || retry !== undefined)) return;
+            const before = wanted;
             wanted = mode;
+            intent += 1;
+            // Already up on the page's own socket: the keyboard changes hands on it
+            if (
+                mode &&
+                !hidden &&
+                connection &&
+                socket &&
+                connected &&
+                before &&
+                before !== mode &&
+                current === before
+            ) {
+                if (mode === "input" && openedAs === "watch") return void takeKeyboard().catch(() => reopen());
+                if (mode === "watch") return giveKeyboardBack();
+            }
             stop();
             failures = 0;
             if (mode && !hidden) void start(mode);
         },
         destroy() {
             wanted = "";
+            intent += 1;
             stopListening?.();
             stop();
         },

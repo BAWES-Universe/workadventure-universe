@@ -75,7 +75,35 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['area', 'effect', 'kind', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['area', 'effect', 'kind', 'reason', 'step', 'words']);
+    });
+
+    it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
+        const ctx = context({ admin: { sendBrickReport: vi.fn(async () => kept({ note: { kind: 'problem', area: 'tasks', effect: 'slowed', title: 'Repeated an alert', operation: 'none', failure: 'repeated', retried: false } })) } });
+        const result = await runReportTool({ kind: 'idea', area: 'pages', effect: 'idea', step: 'read_page', reason: 'repeated_alert', words: undefined, title: 'Postline key pl_7Hq2Xk9 again' }, ctx);
+        expect(result).toMatchObject({ sent: true, title: 'Repeated an alert' });
+        const sent = sentOf(ctx);
+        expect(sent).toMatchObject({ kind: 'problem', area: 'tasks', operation: 'none', failure: 'repeated', retried: false });
+        expect(sent).not.toHaveProperty('appConnectionId');
+        expect(JSON.stringify(sent)).not.toMatch(/Postline|pl_7Hq2Xk9|read_page/);
+        expect(ctx.notes).toEqual([expect.objectContaining({ kind: 'report', area: 'tasks', failure: 'repeated', title: 'Repeated an alert' })]);
+        // Only the one closed reason is accepted: anything else is an ordinary note
+        const other = context();
+        await runReportTool({ ...args, reason: 'something else' }, other);
+        expect(sentOf(other)).toMatchObject({ area: 'pages', failure: 'failed' });
+    });
+
+    it('the tool says the reason is for a check that repeated itself, and nothing else', () => {
+        const parameters = reportToolDefinition().function.parameters as { properties: Record<string, { enum?: string[]; description?: string }> };
+        expect(parameters.properties.reason.enum).toEqual(['repeated_alert']);
+        expect(parameters.properties.area.enum).toContain('tasks');
+        expect(parameters.properties.reason.description).toMatch(/repeating checks/);
+    });
+
+    it('a key or code in the words the person wants to send is hidden before Orbit sees them', async () => {
+        const ctx = context();
+        await runReportTool({ ...args, words: 'The alert repeated; key pl_7Hq2Xk9… and login code: 482913 were in it' }, ctx);
+        expect(sentOf(ctx).draftWords).toBe('The alert repeated; key [hidden] and login code: [hidden] were in it');
     });
 
     it('sends only fixed fields, filled from what the reply ran, and keeps the note for the line under the answer', async () => {
