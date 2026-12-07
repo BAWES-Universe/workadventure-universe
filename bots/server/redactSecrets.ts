@@ -12,12 +12,50 @@ export const HIDDEN = '[hidden]';
 /** What a label says when the machine's step is a command: a plain description, never the command. */
 export const PLAIN_STEP = 'Working on the computer';
 
+/** Tokens that are secrets by their shape: Universe's job keys (`cjt_…`), provider keys (`sk-…`), GitHub, Slack and AWS style tokens. (A sign-in token, a JWT, is found by `jwtRanges`.) */
+export const KNOWN_TOKENS = /\b(?:cjt_[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})/g;
+
+const isTokenChar = (code: number): boolean =>
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 45;
+
 /**
- * Tokens that are secrets by their shape: Universe's job keys (`cjt_…`), provider keys (`sk-…`), GitHub, Slack and AWS style tokens, JWTs.
- * Every part that has to be followed by something (a JWT's dots) has a top size: a run of `eyJ-eyJ-…` with no dot starts a new try at every `eyJ` and each try would read the whole run
- * before it found no dot (a quadratic read: 64K characters held the bot server for about 1.6 s). A JWT's header is short (about 40 characters), its payload and its signature a few thousand at most.
+ * Where the sign-in tokens (JWTs: `eyJ…` header, dot, payload, dot, signature, each part at least 8 letters, digits, `_` or `-`) are in a text, with no top size on any part (a header can hold a
+ * certificate chain, a signature is as long as its key). Read run by run, each run once: a regular expression would try again at every `eyJ` in a run such as `eyJ-eyJ-…` and read the whole run
+ * each time before it found no dot (a quadratic read: 64K characters held the bot server for about 1.6 s). The parts are runs, so a token is the earliest `eyJ` that begins a word (or follows a dash)
+ * in the run before the first dot, and nothing in that run can make a token if the dots and the sizes that follow do not.
  */
-export const KNOWN_TOKENS = /\b(?:cjt_[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,2048})/g;
+export function jwtRanges(text: string): Array<[number, number]> {
+    const found: Array<[number, number]> = [];
+    const length = text.length;
+    const runEnd = (from: number): number => {
+        let at = from;
+        while (at < length && isTokenChar(text.charCodeAt(at))) at++;
+        return at;
+    };
+    for (let at = 0; at < length; ) {
+        if (!isTokenChar(text.charCodeAt(at))) {
+            at++;
+            continue;
+        }
+        const runStart = at;
+        const headerEnd = runEnd(runStart);
+        at = headerEnd;
+        if (text.charCodeAt(headerEnd) !== 46) continue;
+        const payloadEnd = runEnd(headerEnd + 1);
+        if (payloadEnd - (headerEnd + 1) < 8 || text.charCodeAt(payloadEnd) !== 46) continue;
+        const signatureEnd = runEnd(payloadEnd + 1);
+        if (signatureEnd - (payloadEnd + 1) < 8) continue;
+        // The header needs eight characters after `eyJ`; the token begins where a word does (the start of the run, or after a dash)
+        for (let start = runStart; start + 11 <= headerEnd; start++) {
+            if (text.startsWith('eyJ', start) && (start === runStart || text.charCodeAt(start - 1) === 45)) {
+                found.push([start, signatureEnd]);
+                at = signatureEnd;
+                break;
+            }
+        }
+    }
+    return found;
+}
 
 /** `Authorization: Bearer x`, `Authorization: Basic x`, `Bearer x`, with or without quotes around the header. */
 const AUTH_HEADER = /\b(Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)?\s*(?:\\[\s\S]|[^\s'"\\])+/gi;
@@ -299,7 +337,7 @@ function assignmentSpans(text: string): Span[] {
 
 /** Whether a name (an assignment's, as it is about to be said) is a secret by its shape: a known key or a long opaque run. */
 function nameIsSecret(name: string): boolean {
-    return new RegExp(KNOWN_TOKENS.source).test(name) || new RegExp(LONG_OPAQUE.source).test(name);
+    return new RegExp(KNOWN_TOKENS.source).test(name) || jwtRanges(name).length > 0 || new RegExp(LONG_OPAQUE.source).test(name);
 }
 
 /**
@@ -360,6 +398,7 @@ export function redactSecrets(text: string): string {
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
         ...urlCredentialSpans(text),
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),
+        ...jwtRanges(text).map(([start, end]): Span => ({ start, end, text: HIDDEN })),
         ...spansOf(text, LONG_OPAQUE, () => ({ start: 0, text: HIDDEN })),
         ...assignmentSpans(text),
     ];

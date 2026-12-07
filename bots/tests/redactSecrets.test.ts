@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createComputerRunner, whyOf, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
 import { runnerEventOf } from '../server/ComputerTurnStream';
-import { HIDDEN, KNOWN_TOKENS, PLAIN_STEP, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
+import { HIDDEN, KNOWN_TOKENS, PLAIN_STEP, jwtRanges, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
 
 // The shapes seen on a real machine on dev: the job's own key in an assignment in front of the command, "+ N commands" after it
 const KEY = 'cjt_8f3kQ2mZp0Lx9RtYvB4nWc7HdSa1JeUg';
@@ -647,10 +647,39 @@ describe('the sign-in token shape (eyJ…) is read in straight-line time and sti
 
     it.each(shapes)('is read in straight-line time: %s', (_name, text, none) => {
         const began = Date.now();
-        const found = text.match(KNOWN_TOKENS);
+        const found = jwtRanges(text);
+        expect(text.match(KNOWN_TOKENS)).toBeNull();
         // (a shared CI runner is several times slower than a laptop; the quadratic read was about ten times over this)
         expect(Date.now() - began).toBeLessThan(300);
-        if (none) expect(found).toBeNull();
+        if (none) expect(found).toEqual([]);
+        const readBegan = Date.now();
+        redactSecrets(text);
+        expect(Date.now() - readBegan).toBeLessThan(1500);
+    });
+
+    it('hides a token whole whatever the size of its parts: a header that carries a certificate chain, and a signature as long as a key (CodeRabbit on #2208)', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        const jwt = (header: number, payload: number, signature: number) => `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+        for (const [header, payload, signature] of [[600, 300, 342], [4000, 300, 342], [20_000, 9000, 342], [37, 300, 2049], [37, 300, 2050], [37, 300, 20_000], [37, 20_000, 20_000]]) {
+            const token = jwt(header, payload, signature);
+            expect(redactSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+            expect(jwtRanges(`x ${token} y`), `${header}/${payload}/${signature}`).toEqual([[2, 2 + token.length]]);
+        }
+        // not even the last letters of a long signature are left
+        expect(redactSecrets(`eyJabcdefgh.abcdefgh.${'a'.repeat(2048)}bc`)).toBe(HIDDEN);
+    });
+
+    it('finds the same tokens the pattern with no top size found (a 20,000 character random text over the token alphabet)', () => {
+        const OLD = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+        let seed = 12345;
+        const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        const pieces = ['eyJ', 'eyJabcdefgh', '.', '.', '-', '_', 'abcdefgh', 'a', ' ', 'x', 'eyJ-', '1234'];
+        for (let round = 0; round < 300; round++) {
+            let text = '';
+            for (let i = 0; i < 60; i++) text += pieces[Math.floor(next() * pieces.length)];
+            const expected = [...text.matchAll(OLD)].map((found) => [found.index!, found.index! + found[0].length]);
+            expect(jwtRanges(text), text).toEqual(expected);
+        }
     });
 
     it('still hides a real token, with a header, a payload and a signature of the sizes real ones have', () => {

@@ -19,7 +19,7 @@
  *
  * Pure: no network, no clock, no logging of what was found (only how many).
  */
-import { HIDDEN, KNOWN_TOKENS } from './redactSecrets';
+import { HIDDEN, KNOWN_TOKENS, jwtRanges } from './redactSecrets';
 
 export { HIDDEN };
 
@@ -300,6 +300,20 @@ function codeRangesOf(text: string): Array<[number, number]> {
     return ranges;
 }
 
+/** The sign-in tokens (JWTs) of a text, found by one read of it (a pattern would read it again from every `eyJ`), each replaced by the hidden mark. */
+function hideJwts(text: string): string {
+    const ranges = jwtRanges(text);
+    if (ranges.length === 0) return text;
+    let out = '';
+    let at = 0;
+    for (const [start, end] of ranges) {
+        out += text.slice(at, start) + HIDDEN;
+        at = end;
+        hiddenSoFar++;
+    }
+    return out + text.slice(at);
+}
+
 /** One piece of text with every credential hidden. */
 function hidePiece(text: string): string {
     let out = text;
@@ -311,6 +325,7 @@ function hidePiece(text: string): string {
     out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
+    out = hideJwts(out);
     out = replaceAll(out, KNOWN_TOKENS);
     // A web address is not a SendGrid key (`SG.gov.sg`): after `SG.` a key's run is long
     out = replaceAll(out, STRICT_KEYS, undefined, (g) => g[1] !== 'SG.' || g[2].length >= 16 || g[3] !== undefined);

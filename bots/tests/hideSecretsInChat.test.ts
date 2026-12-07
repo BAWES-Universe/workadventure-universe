@@ -433,6 +433,18 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
         expect(hideSecrets(`${run} ${jwt} end`)).toBe(`${run} ${HIDDEN} end`);
     });
 
+    it('a sign-in token is hidden whole whatever the size of its parts: a long header (a certificate chain) and a long signature (CodeRabbit on #2208)', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        for (const [header, payload, signature] of [[4000, 300, 342], [20_000, 9000, 342], [37, 300, 2050], [37, 300, 20_000]]) {
+            const token = `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+            expect(hideSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+        }
+        const run = 'eyJ-'.repeat(16_384);
+        const began = Date.now();
+        hideSecrets(`${run}.${run}.${run}`);
+        expect(Date.now() - began).toBeLessThan(1500);
+    });
+
     it('a long run of zero-width characters is read in linear time, whole and streamed', () => {
         let started = Date.now();
         expect(hideSecrets(`a${ZW.repeat(60_000)}b`)).toBe(`a${ZW.repeat(60_000)}b`);
