@@ -17,9 +17,11 @@
 import * as Sentry from '@sentry/node';
 import { parseHTML } from 'linkedom';
 import { isIP } from 'node:net';
-import { parse as parseHost } from 'psl';
 import { SafeFetchError, SafeFetcher } from './SafeFetch';
 import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
+
+/** The Public Suffix List reader (`psl`). Required with its own small type: the package's types are not found by every project that compiles this file. */
+const { parse: parseHost } = require('psl') as { parse: (host: string) => { domain?: string | null } };
 
 /** Engineering limits (not product choices). */
 export const PAGE_MAX_BYTES = 1_000_000;
@@ -116,7 +118,7 @@ export function siteOf(host: string): string {
     // An address written as numbers is its own site: the list would take "1.2.3.4" and "9.9.3.4" for two hosts of the site "3.4"
     if (isIP(name) !== 0) return name;
     const parsed = parseHost(name);
-    return 'domain' in parsed && typeof parsed.domain === 'string' ? parsed.domain : name;
+    return typeof parsed.domain === 'string' && parsed.domain ? parsed.domain : name;
 }
 
 /** The words of a title that can tell two things apart: letters and numbers, three or more, lower case. */
