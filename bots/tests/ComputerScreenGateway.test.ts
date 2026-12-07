@@ -528,11 +528,12 @@ describe('the screen gateway', () => {
             orbit,
             connect: () => new WebSocket(machineUrl, 'binary'),
             inputYesMs: 1500,
-            inputCheckMs: 1000,
+            // Longer than the deadline on purpose: only the deadline-relative limit on the wait can make the first ask come in time
+            inputCheckMs: 60_000,
             log: { warn: () => undefined, error: () => undefined },
         });
         // Orbit takes 800 ms to answer the open: counted from the answer, the first ask would come at 1800 ms, after the 1500 ms deadline
-        orbit.open.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(opened('input', { checkEveryMs: 1000 })), 800)));
+        orbit.open.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(opened('input', { checkEveryMs: 60_000 })), 800)));
         orbit.check.mockResolvedValue({ ok: true, mode: 'input' });
         const socket = await viewer();
         let gone = false;

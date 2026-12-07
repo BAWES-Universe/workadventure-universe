@@ -238,6 +238,8 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
             const out = await readDocument(archive(maxChars), makeZip([{ name: 'a.txt', data: 'x'.repeat(100) + 'END' }]));
             const text = out.text ?? '';
             const place = /starts at character ([\d,]+)/.exec(text);
+            // At 1500 characters the list and the body both fit, so a place must be given; at the tight limits it may be left out, but never wrong
+            if (maxChars >= 1500) expect(place).not.toBeNull();
             if (!place) continue;
             const at = Number(place[1].replace(/,/g, ''));
             expect(text.slice(at, at + 3)).toBe('xxx');
