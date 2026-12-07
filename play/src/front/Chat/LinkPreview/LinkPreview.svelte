@@ -78,11 +78,7 @@
 
         if (kind.kind === "youtube") {
             // YouTube's own answer is an outside request: a Brick's video card shows without its title
-            if (brick) {
-                // The card is drawn from the address alone: the site's name, Open in a new tab. Nothing asks the site for more.
-                if (kind.kind === "web") web = { url: kind.url, siteName: siteOf(kind.url) };
-                return;
-            }
+            if (brick) return;
             fetchYoutubePreview(kind.videoId)
                 .then((result) => {
                     if (loadedFor === url) video = result;
@@ -90,9 +86,10 @@
                 .catch((error) => console.error(error));
         } else if (kind.kind === "app" || kind.kind === "web") {
             // A Brick's link to another site (a web page or an App's page, Google Docs and the like) is not looked up when the message is
-            // read: that request is a signal to the site (a read receipt for a tracking link). The link shows as the words say it.
+            // read: that request is a signal to the site (a read receipt for a tracking link).
             if (brick) {
-                // The card is drawn from the address alone: the site's name, Open in a new tab. Nothing asks the site for more.
+                // The card is drawn from the address alone, as for any page the game may not show in its window: the site's name, and the
+                // whole card is the link (it opens in a new tab). "Open here" needs the page's own answer, so a Brick's card has none.
                 if (kind.kind === "web") web = { url: kind.url, siteName: siteOf(kind.url) };
                 return;
             }
