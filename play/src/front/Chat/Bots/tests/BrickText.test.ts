@@ -114,6 +114,12 @@ describe("a Brick's text is made safe", () => {
         expect(out).toContain("words");
     });
 
+    it("drops the hidden attribute, so no words are there that the person cannot see", () => {
+        const out = sanitizeBrickHTML('<p hidden>secret words</p><span hidden="until-found">more</span><p>shown</p>');
+        expect(out).not.toContain("hidden");
+        expect(out).toContain("shown");
+    });
+
     it("keeps ordinary text, links, lists, tables and code", () => {
         const out = sanitizeBrickHTML(
             '<p>Hi <strong>there</strong></p><ul><li><a href="https://shop.example/a">a</a></li></ul><table><tr><td>1</td></tr></table><pre><code>x</code></pre>'

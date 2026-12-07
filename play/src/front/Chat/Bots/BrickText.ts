@@ -49,6 +49,8 @@ const FORBID_ATTR = [
     "xlink:href",
     "dynsrc",
     "lowsrc",
+    // Words the person cannot see but copy and read-aloud would take
+    "hidden",
 ];
 
 /** The one inline style the chat itself writes on a link. Any other style could name a picture to load (`background: url(...)`). */

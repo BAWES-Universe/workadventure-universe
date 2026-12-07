@@ -214,6 +214,49 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         }
     });
 
+    it("words that turn into a link, a picture, a tag or hidden text once they are the message body (R2)", () => {
+        const code = (...points: number[]) => String.fromCodePoint(...points);
+        for (const bad of [
+            "[lumo-store.example](https://evil.example/x)",
+            "![x](https://tracker.example/p.png)",
+            "Lamp [shop][1]",
+            "[1]: https://evil.example/x",
+            "<img src=x>",
+            "Lamp <b>bold</b>",
+            "<!-- hidden -->",
+            `zero${code(0x200b)}width`,
+            `soft${code(0x00ad)}hyphen`,
+            `arabic${code(0x061c)}mark`,
+            `left${code(0x200e)}mark`,
+            `right${code(0x200f)}mark`,
+            `joiner${code(0x2060)}word`,
+            `tags${code(0xe0041, 0xe0042)}hidden`,
+            `${code(0x200d)}leading joiner`,
+            `trailing joiner${code(0x200c)}`,
+            `doubled${code(0x200d, 0x200d)}joiners`,
+        ]) {
+            dropsTo(
+                withChange((card) => (firstItem(card).title = bad)),
+                "bad_text"
+            );
+        }
+    });
+
+    it("still takes ordinary words: brackets, numbers, Persian and emoji with a joiner inside a word", () => {
+        const code = (...points: number[]) => String.fromCodePoint(...points);
+        for (const good of [
+            "Lumo Fold Lamp [white]",
+            "Lamp (2 pack) - 14.500 KWD",
+            "A < B and C > D",
+            `${code(0x0645, 0x06cc, 0x200c, 0x062e, 0x0648, 0x0627, 0x0647, 0x0645)}`,
+            `${code(0x1f469, 0x200d, 0x1f4bb)} desk lamp`,
+        ]) {
+            const card = withChange((entry) => (firstItem(entry).title = good));
+            const { body, blocks } = reply(card);
+            expect(parseReplyBlocks(body, blocks as unknown as ReplyBlocks).dropped).toEqual([]);
+        }
+    });
+
     it("a card whose plain version is not exactly its segment's text", () => {
         dropsTo(lampShortlist, "text_mismatch", "1. Lumo Fold Lamp · https://elsewhere.example");
         dropsTo(lampShortlist, "text_mismatch", `${plainText(lampShortlist)} `);

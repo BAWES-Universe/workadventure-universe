@@ -177,8 +177,9 @@ describe("a Brick's direct message, drawn", () => {
         const html = await drawn(true);
         // The page was really drawn (the pictures became links, the cards are there)
         expect(html).toContain('href="https://pictures.example/lamp.png"');
-        expect(html).toContain('data-testid="webLinkPreview"');
         expect(html).toContain('data-testid="youtubeLinkPreview"');
+        // Another site's page is not looked up for a card either: the link shows as the words say it
+        expect(html).not.toContain('data-testid="webLinkPreview"');
         // Only the Universe's own icons may load: relative or data addresses, never an outside host
         const outside = autoLoads(html).filter((entry) => !/=(?:data:|\/|blob:)/.test(entry));
         expect(outside).toEqual([]);
@@ -189,15 +190,13 @@ describe("a Brick's direct message, drawn", () => {
         vi.mocked(fetchWebPreview).mockClear();
         await drawn(true);
         expect(fetchYoutubePreview).not.toHaveBeenCalled();
-        // The page's own title and text still come from the game's own server
-        expect(fetchWebPreview).toHaveBeenCalled();
+        // Nor does our server ask another site for its page when the message is read (a read signal for a tracking link)
+        expect(fetchWebPreview).not.toHaveBeenCalled();
     });
 
-    it("keeps the words, the links and the actions of every card", async () => {
+    it("keeps the words and the links of the message, and the actions of its video card", async () => {
         const html = await drawn(true);
-        expect(html).toContain("A page");
-        expect(html).toContain("About it");
-        expect(html).toContain("Open here");
+        expect(html).not.toContain("A page");
         expect(html).toContain('href="https://shop.example/lamp"');
         expect(html).toContain('data-testid="youtubeLinkPreviewPlay"');
         // A picture that is the whole message is still reachable as a link
