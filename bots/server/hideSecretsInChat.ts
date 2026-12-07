@@ -133,9 +133,9 @@ function isCredentialRun(run: string): boolean {
 
 /**
  * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it), so the
- * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark, so `"is required"` is not one. Unquoted it is the whole word.
+ * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark in its first hundred characters, so `"is required"` is not one, and then it has no top size (a token of a few thousand characters, then words, is hidden to its closing quote). Unquoted it is the whole word.
  */
-const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;])){5,100}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
+const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;])){5,}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
     `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,

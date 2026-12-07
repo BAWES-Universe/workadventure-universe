@@ -901,6 +901,21 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         expect(hideSecrets(template.replace('JWT', jwt))).toBe(expected.replace('HID', HIDDEN));
     });
 
+    it('a quoted password longer than a hundred characters is hidden to its closing quote, whole, and a long text of password labels is still read in straight-line time (Opus on #2209)', () => {
+        const payload = 'Ab1_-'.repeat(200);
+        const jwt = `eyJhbGciOiJIUzI1NiJ9.${payload}.dBjftJeZ4CVPmB92K27uhbUJU1p1r`;
+        expect(hideSecrets(`password: "${jwt} mango lemon river" ok`)).toBe(`password: "${HIDDEN}" ok`);
+        expect(hideSecrets(`{"password":"${'x7'.repeat(2500)} mango lemon river","name":"Main"}`)).toBe(`{"password":"${HIDDEN}","name":"Main"}`);
+        expect(hideSecrets(`pw: '${'k9'.repeat(150)} sunny day again' and more`)).toBe(`pw: '${HIDDEN}' and more`);
+        // a value with no digit or mark near its start is still not a password
+        expect(hideSecrets(`password: "${'word '.repeat(60)}9"`)).toContain('word word');
+        for (const text of ['password: "'.repeat(6000), `password: "1${'a'.repeat(60_000)}`, `password: "a${'password: "x"'.repeat(5000)}`, 'pw: "5a" '.repeat(8000)]) {
+            const began = Date.now();
+            hideSecrets(text);
+            expect(Date.now() - began, text.slice(0, 20)).toBeLessThan(1500);
+        }
+    });
+
     it('a provider key on its own, and one beside a password, are still hidden each in its place', () => {
         expect(hideSecrets(`Use ${KEY} for maps, and password: "mango 42 lemon"`)).toBe(`Use ${HIDDEN} for maps, and password: "${HIDDEN}"`);
         expect(hideSecrets(`password: ${KEY}`)).toBe(`password: ${HIDDEN}`);
