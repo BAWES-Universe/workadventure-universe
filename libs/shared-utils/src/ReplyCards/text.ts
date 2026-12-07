@@ -128,6 +128,8 @@ export function readLink(value: unknown): string {
         value.length === 0 ||
         value.length > MAX_URL_CHARS ||
         FORBIDDEN.test(value) ||
+        // No joiner and no tag character anywhere in an address (they hide in a path or a query; a link needs neither)
+        /[\u200C\u200D]|[\u{E0000}-\u{E007F}]/u.test(value) ||
         /[\s\\]/.test(value) ||
         !/^https:\/\//i.test(value)
     ) {
