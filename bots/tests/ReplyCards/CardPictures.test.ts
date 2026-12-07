@@ -141,6 +141,9 @@ describe('CardPictureFinder.find', () => {
             'https://www.dropbox.com/s/abc/lamp.png',
             'https://lumo-store.example/p/lamp?ref=Zx9Qa7Lm2Pw5Rt8Vb3Nc6Hj1Kd4Fg',
             'https://user:pass@lumo-store.example/p/lamp',
+            // a key written in the URL-safe alphabet (hyphens and underscores inside it) is still a key
+            'https://lumo-store.example/p/lamp?ref=Zx9Qa7Lm2Pw5-Rt8Vb3Nc6Hj1Kd4Fg_Q',
+            'https://lumo-store.example/p/Zx9Qa7Lm2Pw5-Rt8Vb3Nc6Hj1Kd4Fg_Q9sT3uV',
         ];
         for (const link of privateLinks) {
             const { fetcher, asked } = fakeFetcher({});
@@ -155,6 +158,9 @@ describe('CardPictureFinder.find', () => {
             'https://lumo-store.example/p/fold-lamp-2024?color=white&size=m',
             'https://www.lumo-store.example/en/shop/desk-lamps/mush-mini-lamp.html',
             'https://atelier-home.example/mush?utm_source=brick',
+            // a product page named in Title-Case words with a model number is a name, not a key
+            'https://shop.example/Soundcore-Liberty-4-NC-Wireless-Noise-Cancelling-Earbuds-Black/dp/B0B1234567',
+            'https://shop.example/Anker-Nano-Power-Bank-20000mAh-USB-C-Portable-Charger-Black-2024',
         ]) {
             expect(looksPrivate(link)).toBe(false);
         }

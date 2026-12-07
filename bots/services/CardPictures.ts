@@ -77,7 +77,10 @@ const PRIVATE_SITES = new Set([
 
 /** A long mix of letters and numbers that no one would write as words: an identifier or a key. */
 function opaque(value: string, length: number): boolean {
-    return value.length >= length && /^[A-Za-z0-9+/=_-]+$/.test(value) && /\d/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value);
+    if (value.length < length || !/^[A-Za-z0-9+/=_-]+$/.test(value) || !/\d/.test(value) || !/[a-z]/.test(value) || !/[A-Z]/.test(value)) return false;
+    // A page name written as words ("Soundcore-Liberty-4-Wireless-Earbuds-Black") has short parts between its hyphens; a key does not
+    const parts = value.split(/[-_]/);
+    return !(parts.length > 1 && value.length / parts.length <= 10);
 }
 
 /**
