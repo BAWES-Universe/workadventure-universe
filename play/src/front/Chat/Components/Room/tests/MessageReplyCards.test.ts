@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { readable, writable } from "svelte/store";
-import { buildReplyBlocks, parseReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
+import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
 
 // The game reads its page configuration when its modules load
@@ -182,7 +182,9 @@ describe("a Brick's reply with cards, in a message", () => {
 
     it("keeps the link preview when the first link is a domain in the card's title (the title cannot be opened)", async () => {
         setSwitch(true);
-        const titled = buildReplyBlocks([{ card: { ...lampShortlist, title: "Lamps at shop.com" } }]);
+        const titled = buildReplyBlocks([
+            { card: { ...(lampShortlist as ShortlistCard), title: "Lamps at shop.com" } },
+        ]);
         if (!titled.ok) throw new Error("does not build");
         const { message } = messageWith({ body: titled.reply.body });
         (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(

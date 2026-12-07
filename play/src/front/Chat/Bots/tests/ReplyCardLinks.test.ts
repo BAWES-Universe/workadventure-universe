@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyBlocks, parseReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
-import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
+import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
+import { lampShortlist as lampFixture } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
+
+const lampShortlist = lampFixture as ShortlistCard;
 import { firstLinkIsInACard } from "../ReplyCards/replyCardLinks";
 
 function segmentsOf(pieces: Array<{ text: string } | { card: typeof lampShortlist }>) {
