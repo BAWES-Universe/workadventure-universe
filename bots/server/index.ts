@@ -53,6 +53,9 @@ import type { BotAvailability } from '../matrix/BotStatusNotes';
 import type { Router } from 'express';
 import * as path from 'path';
 import * as Sentry from '@sentry/node';
+import { LoadMeter } from '../services/filereading/LoadMeter';
+import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
+import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
@@ -453,6 +456,7 @@ async function shutdown(signal: string) {
         stopMovementAnalysis();
 
         voiceLoadWatch?.stop();
+        fileReadingWatch?.stop();
         
         // Stop API server
         // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
@@ -487,6 +491,10 @@ async function start() {
         console.log(`[BotServer] Server ID: ${BOT_SERVER_ID}`);
         console.log(`[BotServer] Admin API URL: ${ADMIN_API_URL || 'Not configured'}`);
         console.log(`[BotServer] Redis: ${REDIS_HOST}:${REDIS_PORT} (DB ${REDIS_DB_NUMBER})`);
+
+        // The load meter runs from the start, so there is a record of how long the thread is held up before and after any file is read
+        const loadMeter = LoadMeter.shared();
+        startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
@@ -548,6 +556,24 @@ async function start() {
 
 // How full the voice worker is (#1751). Only where a voice worker is set up: a server without one has nothing to read.
 let voiceLoadWatch: VoiceLoadWatch | null = null;
+
+/** What file reading tells the operators: a log line for each read that failed, Sentry events for a crash or a long hold-up of the thread, and metrics on a timer. Counts and bands only. */
+let fileReadingWatch: FileReadingWatch | null = null;
+function startFileReadingWatch(meter: LoadMeter): void {
+    const tags = { area: 'file-reading', bot_server: BOT_SERVER_ID };
+    fileReadingWatch = new FileReadingWatch({
+        meter,
+        pool: () => ParserPool.shared(),
+        sink: {
+            log: (message) => console.warn(message),
+            warn: (message, details) => Sentry.captureMessage(message, { level: 'warning', tags, extra: details }),
+            count: (name, value, attributes) => Sentry.metrics.count(name, value, { attributes: { ...attributes, bot_server: BOT_SERVER_ID } }),
+            gauge: (name, value, unit) => Sentry.metrics.gauge(name, value, { unit, attributes: { bot_server: BOT_SERVER_ID } }),
+        },
+    });
+    ParserPool.shared().config.onFailure = (failure) => fileReadingWatch?.failure(failure);
+    fileReadingWatch.start();
+}
 
 function startVoiceLoadWatch(): void {
     if (!process.env.VOICE_WORKER_URL) return;
