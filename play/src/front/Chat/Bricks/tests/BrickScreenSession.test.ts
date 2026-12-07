@@ -291,9 +291,18 @@ describe("a Brick's screen connection", () => {
             deps.ticket.mockImplementation((mode: ScreenMode) =>
                 Promise.resolve(mode === "input" ? "failed" : { ticket: "watch-2" })
             );
+            const inputAsksBefore = asked().filter((mode) => mode === "input").length;
             other.want("input");
             await flush();
             expect(FakeRfb.all[0].disconnected).toBe(true);
+            // ...and it went to open again for input: the input ticket was asked a second time, and a try later is waiting
+            expect(asked().filter((mode) => mode === "input")).toHaveLength(inputAsksBefore + 2);
+            expect(timers.some((timer) => timer.live)).toBe(true);
+            // When the ticket does come, the screen opens by itself, for input, without anyone touching the page
+            deps.ticket.mockImplementation((mode: ScreenMode) => Promise.resolve({ ticket: mode === "input" ? "in-2" : "watch-3" }));
+            await runTimer();
+            expect(FakeRfb.all).toHaveLength(2);
+            expect(FakeRfb.all[1].viewOnly).toBe(false);
         });
 
         it("drops a keyboard change that was waiting for its ticket when something newer was asked", async () => {

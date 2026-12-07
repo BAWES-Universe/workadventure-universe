@@ -177,6 +177,30 @@ describe('what a viewer may send', () => {
         expect(held[512]).toEqual(release);
     });
 
+    it('the next ask\'s press at the limit is kept even when the replaced ask ended with the same button down (CodeRabbit on #2207)', () => {
+        const filter = createInputFilter('input');
+        shake(filter);
+        filter.setMode('hold');
+        const down = Buffer.from([4, 1, 0, 0, 0, 0, 0, 65]);
+        const press = Buffer.from([5, 1, 0, 10, 0, 20]);
+        const move = Buffer.from([5, 1, 0, 11, 0, 21]);
+        const release = Buffer.from([5, 0, 0, 11, 0, 21]);
+        // The first take over fills the buffer and ends with button 1 down
+        for (let i = 0; i < 511; i++) filter.push(down);
+        filter.push(press);
+        // A newer ask comes: its press is the first pointer event after the cut, and the first take over is handed back (buttons let go) before it is answered
+        filter.cut();
+        filter.push(press);
+        filter.push(move);
+        filter.push(move);
+        filter.push(release);
+        const held = filter.takeHeld();
+        // the press and the release are kept; the moves with the button held are dropped at the limit, as before
+        expect(held).toHaveLength(514);
+        expect(held[512]).toEqual(press);
+        expect(held[513]).toEqual(release);
+    });
+
     it('a button that was sent on by an earlier take over is the baseline for the next one: its release is kept at the limit', () => {
         const filter = createInputFilter('input');
         shake(filter);
@@ -527,7 +551,8 @@ describe('the screen gateway', () => {
             orbit,
             connect: () => new WebSocket(machineUrl, 'binary'),
             inputYesMs: 1500,
-            inputCheckMs: 1000,
+            // above the deadline on purpose: only the deadline-relative limit (60% of it) can make the asks come in time
+            inputCheckMs: 10_000,
             log: { warn: () => undefined, error: () => undefined },
         });
         // Orbit says "ask every 60 s", longer than the socket's own deadline: it is still asked in time and stays open while the answer is yes
@@ -1138,6 +1163,24 @@ describe('the screen gateway', () => {
             typed(socket, 2);
             await until(() => keysOnMachine() === 2);
             expect(socket.readyState).toBe(WebSocket.OPEN);
+        });
+
+        it('the first check after a take over counts from when the switch was asked for, so a slow yes is still confirmed before the deadline (CodeRabbit on #2207)', async () => {
+            useGateway({ inputYesMs: 1500, inputCheckMs: 10_000 });
+            orbit.open.mockResolvedValue(opened('watch', { checkEveryMs: 60_000 }));
+            // Orbit says yes after 1.2 s of the 1.5 s an input stretch may wait
+            orbit.switch.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 1200)));
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket === 'in-1' ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            let gone = false;
+            void closed(socket).then(() => (gone = true));
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            await new Promise((resolve) => setTimeout(resolve, 2600));
+            // asked again in time (more than once), and still open
+            expect(orbit.check.mock.calls.filter((call) => call[0] === 'in-1').length).toBeGreaterThanOrEqual(2);
+            expect(gone).toBe(false);
         });
 
         it('a close the gateway began while a hand back waits for its last check still gets the stretch told closed (the machine read everything before the Close)', async () => {

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { readDocument } from '../services/filereading/DocumentReaders';
+import { readWord } from '../services/filereading/WordReader';
 import { ByteBudget, meterOfficeFile } from '../services/filereading/ZipInspector';
 import { wordHtmlToText } from '../services/filereading/WordReader';
 import type { ReadJob } from '../services/filereading/types';
@@ -83,6 +84,16 @@ describe('Word files: words in order, links as plain text', () => {
     it('reads a .docx sent with the old .doc type (the type is the sender\'s guess; the bytes decide)', async () => {
         const out = await readDocument(job('word', { mimeType: 'application/msword' }), makeDocx(para('Hello')));
         expect(out.text).toBe('Hello');
+    });
+
+    it('counts a readable Word file\'s parts before the library is given it: over a small limit it is refused for the limit, under it the same file is read (CodeRabbit on #2207)', async () => {
+        const padded = makeDocx(para('Readable words'), {}, [{ name: 'customXml/pad.xml', data: Buffer.alloc(2 * 1024 * 1024, 0x20) }]);
+        const refused = await readWord(padded, job('word'), new ByteBudget(1024 * 1024));
+        expect(refused.outcome).toBe('safety_limit');
+        expect(refused.text).not.toContain('Readable words');
+        const control = await readWord(padded, job('word'), new ByteBudget(8 * 1024 * 1024));
+        expect(control.outcome).toBeUndefined();
+        expect(control.text).toBe('Readable words');
     });
 
     it('refuses a Word file that unpacks to more than is safe before the library that unpacks it is given it', async () => {
@@ -174,7 +185,26 @@ describe('Spreadsheets: every tab named, row numbers kept, previews that say wha
 
     it('shows dates as dates and booleans as TRUE/FALSE, whatever the time zone', async () => {
         const out = await readDocument(job('spreadsheet'), workbook([{ name: 'Types', rows: [[new Date(Date.UTC(2024, 4, 17)), true, 0.5]] }]));
-        expect(out.text).toMatch(/R1: 2024-05-1[67] \| TRUE \| 0\.5/);
+        expect(out.text).toMatch(/R1: 2024-05-17 \| TRUE \| 0\.5/);
+    });
+
+    it('shows a date stored in the file as the same calendar day in any time zone (CodeRabbit on #2207)', async () => {
+        // The day is fixed in the workbook bytes (serial 45429 is 17 May 2024, formatted as a date), not made from a clock
+        const wb = XLSX.utils.book_new();
+        const ws: XLSX.WorkSheet = { '!ref': 'A1:C1', A1: { t: 'n', v: 45429, z: 'yyyy-mm-dd' }, B1: { t: 'b', v: true }, C1: { t: 'n', v: 0.5 } };
+        XLSX.utils.book_append_sheet(wb, ws, 'Types');
+        const bytes = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
+        const zone = process.env.TZ;
+        try {
+            for (const tz of ['UTC', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/Los_Angeles']) {
+                process.env.TZ = tz;
+                const out = await readDocument(job('spreadsheet'), bytes);
+                expect([tz, out.text]).toEqual([tz, expect.stringMatching(/R1: 2024-05-17 \| TRUE \| 0\.5/)]);
+            }
+        } finally {
+            if (zone === undefined) delete process.env.TZ;
+            else process.env.TZ = zone;
+        }
     });
 
     it('lists merged ranges and does not lose the tab', async () => {

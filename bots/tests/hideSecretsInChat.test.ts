@@ -157,6 +157,8 @@ describe('what a Brick is told', () => {
         const { BRICK_WORK_RULES } = await import('../ai/brickRules');
         expect(BRICK_WORK_RULES).toContain('Never show any part of a key, token, password or login code, not even its first characters');
         expect(BRICK_WORK_RULES).toContain('only when a tool in this reply answered that it was done');
+        // an approved card's own result note counts too, so a reply that has only that note can say the action was done
+        expect(BRICK_WORK_RULES).toContain('a note from the system in this turn says the action the person approved on a card was done');
         expect(BRICK_WORK_RULES).toContain('Never promise how you will behave "from now on"');
         expect(BRICK_WORK_RULES).toContain('is a question: answer it');
     });
@@ -332,6 +334,10 @@ describe('StreamHider: third read', () => {
     it('a reset clears a lost stream', () => {
         const hider = new StreamHider();
         hider.push('one two ');
+        // Start from a really lost stream (what the hider does when its shown text cannot be extended), so the reset has something to clear
+        (hider as unknown as { lost: boolean }).lost = true;
+        expect(hider.push('three ')).toBe('');
+        expect(hider.finish()).toBe('');
         hider.reset();
         expect(hider.push('three four ')).toBe('three four ');
         expect(hider.all()).toBe('three four ');

@@ -20,6 +20,7 @@ import {
     whyOf,
     continuePrompt,
     jobPrompt,
+    WATCH_RULE_LOOK_ONLY,
     outputFolderOf,
     probeRelay,
     POOL_BUSY_WHY,
@@ -130,6 +131,13 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, writes: false, brief: null })).toContain('only to look');
     });
 
+    it('does not tell a look-only job to open a progress page of its own: that is making something (CodeRabbit on #2207)', () => {
+        const look = jobPrompt({ ...JOB, writes: false, brief: null });
+        expect(look).toContain('Home page');
+        expect(look).not.toMatch(/progress page you made/);
+        expect(jobPrompt(JOB)).toMatch(/open a progress page you made/);
+    });
+
     it('tells a job that writes the folder of its own to save what it makes in, and a look-only job none: the folder is what Orbit hands over', () => {
         expect(outputFolderOf('job-1')).toBe('Outputs/job-1');
         expect(jobPrompt(JOB)).toContain('save it in the folder Outputs/job-1 in your home folder');
@@ -157,8 +165,12 @@ describe('what the agent is told about the screen the person may be watching', (
 
     it('says it once in every turn that starts or carries on a job: keep the page in front, and never a blank tab', () => {
         for (const [when, prompt] of Object.entries(everyPrompt())) {
-            expect([when, prompt.split(WATCH_RULE).length - 1]).toEqual([when, 1]);
+            // (a look-only job gets its own wording, which has no page of its own to make)
+            const rule = when === 'a look-only job' ? WATCH_RULE_LOOK_ONLY : WATCH_RULE;
+            expect([when, prompt.split(rule).length - 1]).toEqual([when, 1]);
         }
+        expect(WATCH_RULE_LOOK_ONLY).toContain('Keep the page you are looking at in front.');
+        expect(WATCH_RULE_LOOK_ONLY).toContain('Never leave a blank tab in front.');
         expect(WATCH_RULE).toContain('The person may be watching your screen.');
         expect(WATCH_RULE).toContain('Keep the page you are working on in front.');
         expect(WATCH_RULE).toContain('Never leave a blank tab in front.');

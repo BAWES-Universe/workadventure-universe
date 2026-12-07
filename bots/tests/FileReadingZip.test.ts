@@ -343,6 +343,15 @@ describe('ZIP archives: the review findings on #2207 (CodeRabbit, 7 Dec)', () =>
         expect(out.text!.length).toBeLessThanOrEqual(50_000);
         // the ones that did not fit say so
         expect(out.text).toMatch(/none of it fits in the text limit|not listed here/);
+        // every "starts at character N" in the list is where that file's own text really begins: its heading just before, its body there
+        const text = out.text!;
+        const starts = [...text.matchAll(/\[(\d+)\] (folder-\d{4}-n+\.txt) — extracted .*starts at character ([\d,]+)/g)];
+        expect(starts.length).toBeGreaterThan(50);
+        for (const [, , fileName, at] of starts.slice(0, 60)) {
+            const offset = Number(at.replace(/,/g, ''));
+            expect(text.slice(Math.max(0, offset - 200), offset)).toMatch(new RegExp(`=== \\[\\d+/1000\\] ${fileName.replace('.', '\\.')} \\(text\\) ===\\n$`));
+            expect(text.slice(offset, offset + 1)).toBe('x');
+        }
     });
 
     it('tells the reader the character numbers belong to this text and to read the kept contents list before seeking', async () => {

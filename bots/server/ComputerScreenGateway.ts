@@ -152,6 +152,9 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
     let sentButtons = 0;
     // Where what was kept for the ask that is out ends (-1: nothing was asked after it)
     let cutAt = -1;
+    // Whether a pointer event came after the cut yet: the first one is also compared with the released state (the stretch before the cut is handed back, with its
+    // buttons let go, before the next ask is answered), so a press typed for the next ask is never taken for a move of the button the earlier one left down
+    let pointerAfterCut = false;
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
@@ -167,6 +170,7 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
         },
         // What is dropped here never reached the machine: the buttons go back to what it was last sent
         takeHeld() {
+            pointerAfterCut = false;
             const out = held;
             held = [];
             heldButtons = sentButtons;
@@ -174,16 +178,21 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             return out;
         },
         cut() {
-            if (cutAt < 0) cutAt = held.length;
+            if (cutAt < 0) {
+                cutAt = held.length;
+                pointerAfterCut = false;
+            }
         },
         dropAfterCut() {
             if (cutAt < 0) return;
+            pointerAfterCut = false;
             held = held.slice(0, cutAt);
             // The buttons are those of the last pointer event that is still kept, or else the last one sent (what was dropped must not leave its state behind)
             heldButtons = sentButtons;
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         discardHeldBeforeCut() {
+            pointerAfterCut = false;
             held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
             // Nothing of it reached the machine: the buttons are the last sent, then those of what is still kept
@@ -197,6 +206,7 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         takeHeldBeforeCut() {
+            pointerAfterCut = false;
             const out = cutAt < 0 ? held : held.slice(0, cutAt);
             held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
@@ -276,7 +286,9 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
                     // Hold: keys and pointer events wait for Orbit's answer (clipboard and size changes are never kept)
                     else if (mode === 'hold' && (type === 4 || type === 5 || type === 255)) {
                         // A key down (4: byte 1; QEMU form 255: the flag in bytes 2 and 3) or a pointer move with the same buttons is what may be dropped past the limit
-                        const letsGo = type === 5 ? message[1] !== heldButtons : type === 4 ? message[1] === 0 : message.readUInt16BE(2) === 0;
+                        const firstAfterCut = type === 5 && cutAt >= 0 && !pointerAfterCut;
+                        const letsGo = type === 5 ? message[1] !== heldButtons || (firstAfterCut && message[1] !== 0) : type === 4 ? message[1] === 0 : message.readUInt16BE(2) === 0;
+                        if (type === 5 && cutAt >= 0) pointerAfterCut = true;
                         if (type === 5) {
                             if (held.length < HOLD_MAX || letsGo) heldButtons = message[1];
                         }
@@ -626,7 +638,9 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 // (only what was typed before the viewer's later ask, if there was one: the rest is for that ask and waits for its own yes)
                 for (const part of filter.takeHeldBeforeCut()) sendToMachine(part);
                 grantedAt(asked);
-                schedule(everyFor('input'));
+                // The first check of this stretch counts from when the switch was asked for, as an opened input socket's does: a yes that took most of the time
+                // an input stretch may wait must still be confirmed before the deadline that began with the ask
+                schedule(Math.max(0, asked + everyFor('input') - Date.now()));
             } catch {
                 filter.takeHeld();
                 end(1011, 'The keyboard could not be taken');
