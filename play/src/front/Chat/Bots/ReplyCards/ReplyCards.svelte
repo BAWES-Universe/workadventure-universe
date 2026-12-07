@@ -26,7 +26,7 @@
 
 {#each pieces as piece, index (index)}
     {#if piece.segment.card?.kind === "shortlist"}
-        <ShortlistCard card={piece.segment.card} {botName} {stale} {messageId} />
+        <ShortlistCard card={piece.segment.card} {botName} {stale} {messageId} cardIndex={index} />
     {:else if piece.segment.text.trim() !== ""}
         <!-- Words, or a card this game does not draw yet: its plain text says all of it -->
         <MessageText content={piece.words} {hasDepth} on:updateMessageBody={() => dispatch("updateMessageBody")} />

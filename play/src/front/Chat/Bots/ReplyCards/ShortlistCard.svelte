@@ -22,6 +22,8 @@
     export let stale = false;
     /** The message this card is in: sent along with a tap, so the Brick knows which card and which item the person picked. */
     export let messageId: string | undefined = undefined;
+    /** Which piece of the reply this card is (counted from 0): two cards in one reply can have the same item numbers. */
+    export let cardIndex = 0;
 
     const actions = hasContext(REPLY_CARDS_CONTEXT) ? getContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT) : undefined;
     // A card acts only for the account it was drawn for
@@ -50,7 +52,7 @@
         pending = key;
         failed = undefined;
         try {
-            await actions.send(words, messageId ? { event: messageId, ...pick } : undefined);
+            await actions.send(words, messageId ? { event: messageId, card: cardIndex, ...pick } : undefined);
             sent = new Set(sent).add(key);
         } catch (error) {
             console.warn("A card's choice could not be sent", error instanceof Error ? error.name : "error");

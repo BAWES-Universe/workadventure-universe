@@ -191,7 +191,15 @@
         !isQuotedMessage &&
         contentType === "text" &&
         $content?.body === cardsBody;
-    $: cardsAvailable = replyCards?.hasCards === true && !$isDeleted && !$isModified && $content?.body === cardsBody;
+    // The toggle is offered only where the cards can be drawn: a top-level message that is not quoted
+    $: cardsAvailable =
+        replyCards?.hasCards === true &&
+        !$isDeleted &&
+        !$isModified &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        contentType === "text" &&
+        $content?.body === cardsBody;
     $: linkIsInACard = replyCards ? firstLinkIsInACard(replyCards.segments) : false;
 
     // A text message with a link gets a card under it.

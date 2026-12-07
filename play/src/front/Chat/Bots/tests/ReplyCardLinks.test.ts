@@ -22,6 +22,18 @@ describe("firstLinkIsInACard", () => {
         ).toBe(false);
     });
 
+    it("is false when the first link is a domain in the card's title or a caption, which cannot be opened (the preview stays)", () => {
+        const titled = { ...lampShortlist, title: "Lamps at shop.com" };
+        expect(firstLinkIsInACard(segmentsOf([{ card: titled }]))).toBe(false);
+        const captioned = {
+            ...lampShortlist,
+            items: lampShortlist.items.map((item, index) =>
+                index === 0 ? { ...item, caption: "Seen on shop.com" } : item
+            ),
+        };
+        expect(firstLinkIsInACard(segmentsOf([{ card: captioned }]))).toBe(false);
+    });
+
     it("is false when nothing has a link", () => {
         expect(firstLinkIsInACard(parseReplyBlocks("Hello.", undefined).segments)).toBe(false);
     });

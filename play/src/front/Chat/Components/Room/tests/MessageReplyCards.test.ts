@@ -180,6 +180,36 @@ describe("a Brick's reply with cards, in a message", () => {
         expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
     });
 
+    it("keeps the link preview when the first link is a domain in the card's title (the title cannot be opened)", async () => {
+        setSwitch(true);
+        const titled = buildReplyBlocks([{ card: { ...lampShortlist, title: "Lamps at shop.com" } }]);
+        if (!titled.ok) throw new Error("does not build");
+        const { message } = messageWith({ body: titled.reply.body });
+        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
+            titled.reply.body,
+            titled.reply.blocks
+        );
+        draw(message);
+        await tick();
+        expect(card()).not.toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+    });
+
+    it("offers no Show as text where the cards cannot be drawn (a quoted message, or one inside a reply)", async () => {
+        setSwitch(true);
+        const quoted = messageWith().message;
+        (quoted as unknown as { isQuotedMessage: boolean }).isQuotedMessage = true;
+        draw(quoted);
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+        shown?.$destroy();
+        shown = new Message({ target, props: { message: messageWith().message, replyDepth: 1 } });
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+    });
+
     it("turns one reply into its words and back with Show as text / Show cards", async () => {
         setSwitch(true);
         draw(messageWith().message);

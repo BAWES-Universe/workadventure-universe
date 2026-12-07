@@ -867,18 +867,23 @@ export class MatrixChatRoom
      */
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-        const before = new Set(this.matrixRoom.getPendingEvents());
+        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
+        const txnId = this.matrixRoom.client.makeTxnId();
         try {
-            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
-                body: message,
-                msgtype: MsgType.Text,
-                formatted_body: message,
-                // A tap on a card says which card and item it was about (the words are all the person saw and said)
-                ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
-            });
+            await this.matrixRoom.client.sendMessage(
+                this.matrixRoom.roomId,
+                {
+                    body: message,
+                    msgtype: MsgType.Text,
+                    formatted_body: message,
+                    // A tap on a card says which card and item it was about (the words are all the person saw and said)
+                    ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
+                },
+                txnId
+            );
         } catch (error) {
             // The event the chat kept for a try again is dropped: only the person's own next try may send these words
-            for (const eventId of dropFailedSend(this.matrixRoom, this.matrixRoom.client, before, message)) {
+            for (const eventId of dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId)) {
                 this.notSentEvents.delete(eventId);
             }
             throw error;

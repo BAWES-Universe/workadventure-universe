@@ -3,12 +3,16 @@ import type { MatrixMediaHold } from "../../Connection/Matrix/MatrixMedia";
 /** What the cards inside a Brick's message may ask of the chat around them, given by the open chat (a direct chat with a Brick). */
 export const REPLY_CARDS_CONTEXT = "chat-reply-cards";
 
-/** The field of a tapped card's message that says which card and item it was about: `{ v: 1, event, item?, compare? }`. */
+/** The field of a tapped card's message that says which card and item it was about: `{ v: 1, event, card, item?, compare? }`. */
 export const CARD_PICK_KEY = "universe.card_pick";
 
-/** Rides with the words of a tap: the event of the card's message and the item number (or `compare`). Nothing the person did not see. */
+/**
+ * Rides with the words of a tap: the event of the card's message, which card of the message it was (its place among the reply's pieces,
+ * counted from 0) and the item number in that card (or `compare`). Nothing the person did not see.
+ */
 export interface CardPick {
     event: string;
+    card: number;
     item?: number;
     compare?: true;
 }

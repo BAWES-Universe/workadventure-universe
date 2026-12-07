@@ -68,7 +68,7 @@ describe("the shortlist card", () => {
 
     function draw(
         actions: ReplyCardsActions | undefined,
-        props: { stale?: boolean; card?: ShortlistCard; messageId?: string } = {}
+        props: { stale?: boolean; card?: ShortlistCard; messageId?: string; cardIndex?: number } = {}
     ) {
         shown = new ShortlistCardView({
             target,
@@ -77,6 +77,7 @@ describe("the shortlist card", () => {
                 botName: "Brick",
                 stale: props.stale ?? false,
                 messageId: props.messageId,
+                cardIndex: props.cardIndex,
             },
             context: new Map(actions ? [[REPLY_CARDS_CONTEXT, actions]] : []),
         });
@@ -124,11 +125,28 @@ describe("the shortlist card", () => {
         buttons("Pick")[1].click();
         await tick();
         await tick();
-        expect(send).toHaveBeenLastCalledWith(expect.any(String), { event: "$card-message", item: 1 });
+        expect(send).toHaveBeenLastCalledWith(expect.any(String), { event: "$card-message", card: 0, item: 1 });
         await tick();
         buttons("Ask Brick to compare")[0].click();
         await tick();
-        expect(send).toHaveBeenLastCalledWith(expect.any(String), { event: "$card-message", compare: true });
+        expect(send).toHaveBeenLastCalledWith(expect.any(String), {
+            event: "$card-message",
+            card: 0,
+            compare: true,
+        });
+    });
+
+    it("says which of the reply's cards a tap was about, since two cards can have the same item numbers", async () => {
+        const { actions, send } = actionsWith();
+        draw(actions, { messageId: "$card-message", cardIndex: 2 });
+        buttons("Pick")[0].click();
+        await tick();
+        await tick();
+        expect(send).toHaveBeenLastCalledWith(expect.any(String), { event: "$card-message", card: 2, item: 0 });
+        await tick();
+        buttons("Ask Brick to compare")[0].click();
+        await tick();
+        expect(send).toHaveBeenLastCalledWith(expect.any(String), { event: "$card-message", card: 2, compare: true });
     });
 
     it("sends only what it shows: a long title is cut once, for the card and for the tap", async () => {
