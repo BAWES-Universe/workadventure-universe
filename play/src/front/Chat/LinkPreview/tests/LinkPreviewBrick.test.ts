@@ -68,7 +68,9 @@ describe("a link's preview and a Brick's message (nothing asks the site when the
     it("does not ask our server to fetch another site's page for a Brick's link", async () => {
         preview = new LinkPreview({ target, props: { body: "https://track.example/a?u=1", alone: true, brick: true } });
         await tick();
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
         expect(fetchWebPreview).not.toHaveBeenCalled();
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
     });
