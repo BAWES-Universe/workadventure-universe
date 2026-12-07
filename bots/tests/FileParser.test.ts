@@ -667,6 +667,35 @@ describe('FileParser', () => {
             }
         });
 
+        it('tells the pool a stated size before the buffer for it exists, and keeps counting at least that while it is held (Sentry on #2209)', async () => {
+            const stated = 8 * 1024 * 1024;
+            mockFetchChunks([enc('hello '), enc('world')], String(stated));
+            const told: number[] = [];
+            const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+            // The first body ends short of what was stated: every count along the way is at least the stated size
+            await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.txt', 25 * 1024 * 1024, undefined, (total) => told.push(total));
+            expect(told[0]).toBe(stated);
+            expect(told.slice(0, 3).every((count) => count >= stated)).toBe(true);
+        });
+
+        it('a pool that refuses the stated size stops the download before any of it is read', async () => {
+            let reads = 0;
+            let cancelled = false;
+            const reader = {
+                read: async () => (reads++, { done: true, value: undefined as Uint8Array | undefined }),
+                cancel: async () => void (cancelled = true),
+            };
+            (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, status: 200, body: { getReader: () => reader }, headers: new Map([['content-length', String(20 * 1024 * 1024)]]) });
+            const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+            await expect(
+                fetchBuffer.call(FileParser, 'https://cdn.example.com/a.bin', 25 * 1024 * 1024, undefined, () => {
+                    throw new Error('busy');
+                })
+            ).rejects.toThrow('busy');
+            expect(reads).toBe(0);
+            expect(cancelled).toBe(true);
+        });
+
         it('a text file whose read is ended by Forget while its address is being checked never starts the download, and says it was cancelled', async () => {
             const controller = new AbortController();
             const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => controller.abort());

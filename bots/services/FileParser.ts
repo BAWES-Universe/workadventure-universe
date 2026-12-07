@@ -382,7 +382,18 @@ export class FileParser {
                 const chunks: Uint8Array[] = [];
                 // A size the server states is allocated once and filled as the file arrives: the chunks are never held next to a second full copy
                 const declared = Number(response.headers.get('content-length'));
-                let whole: Uint8Array | null = Number.isInteger(declared) && declared > 0 && declared <= MAX_BYTES ? new Uint8Array(declared) : null;
+                // The pool is told the stated size BEFORE it is allocated (it may refuse: nothing is allocated then), and keeps being told at least that while the buffer is held, so
+                // a server that states 25 MB and then stalls is counted at 25 MB for as long as it holds that memory (Sentry on #2209)
+                const stated = Number.isInteger(declared) && declared > 0 && declared <= MAX_BYTES ? declared : 0;
+                if (stated) {
+                    try {
+                        onBytes?.(stated);
+                    } catch (refused) {
+                        await reader.cancel().catch(() => undefined);
+                        throw refused;
+                    }
+                }
+                let whole: Uint8Array | null = stated ? new Uint8Array(stated) : null;
                 let total = 0;
                 while (true) {
                     const { done, value } = await reader.read();
@@ -391,7 +402,7 @@ export class FileParser {
                     total += value.byteLength;
                     // The pool is told as the file arrives, and may refuse it part way (the download then stops)
                     try {
-                        onBytes?.(total);
+                        onBytes?.(Math.max(total, whole ? whole.length : 0));
                     } catch (refused) {
                         await reader.cancel().catch(() => undefined);
                         throw refused;
@@ -412,7 +423,7 @@ export class FileParser {
                 if (whole && total === whole.length) return whole.buffer as ArrayBuffer;
                 if (whole) chunks.push(whole.subarray(0, total));
                 // Putting the chunks together holds the file twice for a moment: the pool is told so first, and may refuse (it is told the file's own size again right after)
-                onBytes?.(Math.min(total * 2, DOWNLOAD_CAP_BYTES * 2));
+                onBytes?.(Math.min(total + Math.max(total, whole ? whole.length : 0), DOWNLOAD_CAP_BYTES * 2));
                 const combined = new Uint8Array(total);
                 let offset = 0;
                 for (const chunk of chunks) {
