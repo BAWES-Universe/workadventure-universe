@@ -235,6 +235,27 @@ describe('CardPictureFinder.find', () => {
         }
     );
 
+    it.each(['lamp-hero.png', 'hero-shot-lamp.png', 'pixel-8-pro.png', 'blank-canvas-lamp.png'])('still takes %s for a product photo: a product can be called that', async (name) => {
+        const image = `https://lumo-store.example/${name}`;
+        const { fetcher } = fakeFetcher({
+            [PAGE]: { body: product(`<meta property="og:image" content="${image}">`), contentType: 'text/html' },
+            [image]: { body: png(), contentType: 'image/png' },
+        });
+        expect('thumbnail' in (await new CardPictureFinder(fetcher).find(item, soon()))).toBe(true);
+    });
+
+    it.each(['pixel.gif', 'img/tracking-pixel.png', 'blank.gif', '1x1-pixel.png', 'spacer.gif'])('still does not take %s for a product photo', async (name) => {
+        const { fetcher } = fakeFetcher({
+            [PAGE]: { body: product(`<meta property="og:image" content="https://lumo-store.example/${name}">`), contentType: 'text/html' },
+        });
+        expect(await new CardPictureFinder(fetcher).find(item, soon())).toEqual({ miss: 'logo_or_banner' });
+    });
+
+    it('does not refuse a link for the one-letter parameters of a search result, but still refuses a signed link by its signature', () => {
+        expect(looksPrivate('https://shop.example/search?sr=1&sp=price&sv=2&se=1')).toBe(false);
+        expect(looksPrivate('https://shop.example/file?sv=2024&se=2026&sp=r&sr=b&sig=abc')).toBe(true);
+    });
+
     it('does not take a picture from another site unless the page names it as the product picture', async () => {
         const away = '<meta property="og:image" content="https://pics.other.example/lamp.png">';
         const plain = fakeFetcher({ [PAGE]: { body: product(away), contentType: 'text/html' } });

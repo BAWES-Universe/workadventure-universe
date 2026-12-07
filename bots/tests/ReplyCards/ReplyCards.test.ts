@@ -175,9 +175,9 @@ describe('cardsForReply', () => {
         const sent = cardsForReply(pending, pending.body);
         expect(sent.cards?.blocks).toEqual(pending.blocks);
         expect(sent.cards?.pictures).toHaveLength(1);
-        // The words' wait for pictures is counted from when the tool call started, all the way to the sending
-        expect(sent.cards?.startedAt).toBe(pending.startedAt);
-        expect(pending.startedAt).toBeGreaterThan(0);
+        // What finding the pictures took goes all the way to the sending: it decides how long storing may take
+        expect(sent.cards?.lookupMs).toBe(pending.lookupMs);
+        expect(pending.lookupMs).toBeGreaterThanOrEqual(0);
     });
 
     it('keeps the cards when words were added after them, as a last segment', async () => {
@@ -211,11 +211,13 @@ describe('the words wait for the pictures one budget in all', () => {
         expect(PICTURE_LOOKUP_BUDGET_MS + STORE_RESERVE_MS).toBe(CARD_WORDS_BUDGET_MS);
     });
 
-    it('gives storing what is left of the budget counted from the tool call, and nothing once it is spent', () => {
-        expect(storeBudgetMs(1_000, 1_000)).toBe(CARD_WORDS_BUDGET_MS);
-        expect(storeBudgetMs(1_000, 3_000)).toBe(CARD_WORDS_BUDGET_MS - 2_000);
-        expect(storeBudgetMs(1_000, 5_000)).toBe(0);
-        expect(storeBudgetMs(1_000, 90_000)).toBe(0);
+    it('gives storing what finding left of the budget, however long the reply did other things in between, and nothing once it is spent', () => {
+        expect(storeBudgetMs(0)).toBe(CARD_WORDS_BUDGET_MS);
+        expect(storeBudgetMs(2_000)).toBe(CARD_WORDS_BUDGET_MS - 2_000);
+        // A finding that used its whole share leaves the reserve for storing
+        expect(storeBudgetMs(PICTURE_LOOKUP_BUDGET_MS)).toBe(STORE_RESERVE_MS);
+        expect(storeBudgetMs(5_000)).toBe(0);
+        expect(storeBudgetMs(-5)).toBe(CARD_WORDS_BUDGET_MS);
     });
 
     it('stores nothing, and never starts the upload, when no time is left', async () => {

@@ -3856,7 +3856,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async cardsField(botUserId: string, text: string, cards: ReplyCardsToSend): Promise<Record<string, ReplyBlocks>> {
         try {
             const blocks = JSON.parse(JSON.stringify(cards.blocks)) as ReplyBlocks;
-            const left = storeBudgetMs(cards.startedAt);
+            const left = storeBudgetMs(cards.lookupMs);
             const stored = await Promise.all(
                 cards.pictures.map(async (picture) => {
                     // The upload is told to stop when the time is up, so a picture that was left out is not stored in the chat afterwards

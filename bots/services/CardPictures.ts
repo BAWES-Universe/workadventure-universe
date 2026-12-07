@@ -48,9 +48,13 @@ export type PictureMiss =
 
 export type PictureResult = { thumbnail: Thumbnail } | { miss: PictureMiss };
 
-/** Parameter names that carry a one-time or personal key: a link with one is for one person, so the server never opens it (R5). */
+/**
+ * Parameter names that carry a one-time or personal key: a link with one is for one person, so the server never opens it (R5). When in doubt a link
+ * is refused and its card shows a tile: that is the safe way to be wrong. (The one-letter parameters of a signed link, `se` `sp` `sv` `sr`, are
+ * not listed: such a link always has its `sig`, which is.)
+ */
 const SECRET_PARAMETER =
-    /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|se|sp|sv|sr|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
+    /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
 /** Path words of pages that act on whoever opens them (confirm, unsubscribe, sign in...) or belong to one person. */
 const PERSONAL_PATH = new RegExp(
     // Words that mean a personal page whether or not something follows them after a dash (`/reset-password`, `/confirm_email`)
@@ -127,8 +131,8 @@ function decodedPath(pathname: string): string | undefined {
     return path;
 }
 
-/** Names that mean "not this item's photo". */
-const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|hero|social[-_]?share|og[-_]?default|blank|spacer|pixel)(?:[/_.-]|$)/i;
+/** Names that mean "not this item's photo". A product can be called `hero` or `pixel` (a phone): those count only as a spacer or a tracking pixel would be named. */
+const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|social[-_]?share|og[-_]?default|blank\.(?:gif|png|jpe?g|webp)|spacer|(?:tracking[-_]?|1x1[-_]?)pixel|pixel\.(?:gif|png))(?:[/_.-]|$)/i;
 
 /**
  * The part of a host that is one site's, by the Public Suffix List (its private part too): `shop.lumo-store.example` and

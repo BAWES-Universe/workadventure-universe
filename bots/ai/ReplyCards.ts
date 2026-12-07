@@ -46,16 +46,17 @@ export interface CardPicture {
 
 /**
  * The longest the words wait for the pictures, all of it: finding them on their pages AND storing them in the chat. The words go
- * when this is spent, counted from the tool call, picture or not: four seconds, never more. Finding the pictures gets all of it but
- * the last `STORE_RESERVE_MS`, which is kept for storing what was found.
+ * when this is spent, picture or not: four seconds of waiting for pictures, never more. Finding the pictures gets all of it but
+ * the last `STORE_RESERVE_MS`, which is kept for storing what was found. What the reply does in between (its answer checks, the link to
+ * its room) is not waiting for pictures and is not counted: storing gets what finding left of the four seconds, counted from the send.
  */
 export const CARD_WORDS_BUDGET_MS = 4_000;
 export const STORE_RESERVE_MS = 1_000;
 export const PICTURE_LOOKUP_BUDGET_MS = CARD_WORDS_BUDGET_MS - STORE_RESERVE_MS;
 
-/** How long storing the pictures may take: what is left of the one budget since the tool call started. Nothing left means nothing is stored. */
-export function storeBudgetMs(startedAt: number, now: number = Date.now()): number {
-    return Math.max(0, startedAt + CARD_WORDS_BUDGET_MS - now);
+/** How long storing the pictures may take: what finding them (`lookupMs`) left of the one budget. Nothing left means nothing is stored. */
+export function storeBudgetMs(lookupMs: number): number {
+    return Math.max(0, CARD_WORDS_BUDGET_MS - Math.max(0, lookupMs));
 }
 
 /**
@@ -86,8 +87,8 @@ export async function storeWithin(store: (signal: AbortSignal) => Promise<unknow
 
 /** What a turn that used `show_cards` keeps until its reply is sent. Runtime only: never saved. */
 export interface PendingCards {
-    /** When the tool call started (ms): the words' wait for pictures is counted from here. */
-    startedAt: number;
+    /** How long finding the pictures took (ms): what it left of the budget is the time for storing them. */
+    lookupMs: number;
     body: string;
     blocks: ReplyBlocks;
     pictures: CardPicture[];
@@ -249,7 +250,7 @@ export async function runShowCards(args: Record<string, unknown>, finder: CardPi
     const items = wanted.length + withoutLink;
     return {
         result: { success: true, sharedLine: body },
-        cards: { startedAt: started, body, blocks, pictures },
+        cards: { lookupMs: Date.now() - started, body, blocks, pictures },
         report: {
             cards: blocks.segments.filter((segment) => segment.card).length,
             items,
@@ -372,8 +373,8 @@ export function shieldCards(pending: PendingCards | undefined, text: string): Ca
 }
 
 export interface ReplyCardsToSend {
-    /** When the tool call started (ms), for the one budget the words wait for pictures. */
-    startedAt: number;
+    /** How long finding the pictures took (ms), for the one budget the words wait for pictures. */
+    lookupMs: number;
     /** The field, with the words after the cards when the reply grew past the body. */
     blocks: ReplyBlocks;
     pictures: CardPicture[];
@@ -393,5 +394,5 @@ export function cardsForReply(pending: PendingCards | undefined, sentText: strin
     }
     const read = parseReplyBlocks(sentText, blocks);
     if (!read.hasCards || read.dropped.length > 0) return { reason: read.dropped[0] ?? 'no_cards' };
-    return { cards: { startedAt: pending.startedAt, blocks, pictures: pending.pictures } };
+    return { cards: { lookupMs: pending.lookupMs, blocks, pictures: pending.pictures } };
 }

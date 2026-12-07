@@ -626,7 +626,7 @@ describe('A note in a Brick\'s direct message', () => {
             media: [],
             bricks: [note],
             reportsDelivered,
-            cards: { startedAt: Date.now(), blocks, pictures: [{ segment: 1, item: 0, thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } }] },
+            cards: { lookupMs: 100, blocks, pictures: [{ segment: 1, item: 0, thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } }] },
         });
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Show me lamps and tell the team'));
