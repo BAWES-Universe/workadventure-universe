@@ -305,17 +305,21 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             const top = `${header()}\n\nContents:\n${lines.join('\n')}${more}`;
             const room = Math.max(0, maxChars - top.length - 2);
             // Only files whose heading and at least one character of body fit are given a share (in the archive's order): sharing the room among all of
-            // them would leave every body empty when each heading alone costs more than an equal share
-            let fits = 0;
+            // them would leave every body empty when each heading alone costs more than an equal share. A file whose heading does not fit is passed over,
+            // and a later one whose heading is cheaper still gets its share
+            const fitting: number[] = [];
             let minimum = 0;
-            for (const member of read) {
+            read.forEach((member, i) => {
                 const least = overhead(member) + Math.min(1, member.text?.length ?? 0);
-                if (minimum + least > room) break;
+                if (minimum + least > room) return;
                 minimum += least;
-                fits += 1;
-            }
-            const gives = allocate(read.slice(0, fits).map((member) => (member.text?.length ?? 0) + overhead(member)), room);
-            const shown = read.map((member, i) => (i < fits ? Math.max(0, gives[i] - overhead(member)) : 0));
+                fitting.push(i);
+            });
+            const gives = allocate(fitting.map((i) => (read[i].text?.length ?? 0) + overhead(read[i])), room);
+            const shown = read.map(() => 0);
+            fitting.forEach((i, k) => {
+                shown[i] = Math.max(0, gives[k] - overhead(read[i]));
+            });
             const parts = [top];
             let length = top.length;
             shownMembers = [];

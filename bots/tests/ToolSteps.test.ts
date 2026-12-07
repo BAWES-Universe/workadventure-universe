@@ -337,14 +337,17 @@ describe('waiting, times and what a step did (#2061)', () => {
         (key) => {
             expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
             // also in a batch call's own arguments
-            const batch = stepDetails({ calls: [{ tool: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            // the batch filter really ran (the other argument is shown), and the code is not
+            expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
             expect(JSON.stringify(batch ?? [])).not.toContain('482913');
         }
     );
 
     it.each([['482913'], [482913], ['1234'], ['0123456789']])('never shows a bare "code" that holds only a login-code sized number (Opus on #2209): %s', (value) => {
         expect(stepDetails({ code: value, note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
-        const batch = stepDetails({ calls: [{ tool: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
         expect(JSON.stringify(batch ?? [])).not.toContain(String(value));
     });
 

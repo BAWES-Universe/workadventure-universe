@@ -29,6 +29,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
@@ -682,7 +683,8 @@ export class DmReplyService extends BaseBehavior {
                 botId,
                 playerId,
                 augmented,
-                chatInstructions,
+                // A line the system wrote about a card the person tapped says so in these instructions, which the person cannot type into (their own words can look like it)
+                hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions,
                 config.aiProviderRef,
                 DM_SPACE_NAME,
                 context,

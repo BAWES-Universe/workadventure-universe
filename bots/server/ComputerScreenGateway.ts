@@ -406,7 +406,11 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         let over = false;
         // This gateway sent the machine its Close frame (the machine's socket was open when it did). `over` alone is not that: it is also set when the machine had begun the close first
         let beganClose = false;
-        // The machine's connection closed through a close handshake this gateway began, after its last input: it read everything sent before (kept for a stretch that was being proved closed at that moment)
+        // The ping sent just before the gateway's Close, and whether the machine answered it. A pong that comes before the machine's own Close proves it read everything sent before the
+        // ping; a machine that had begun the close first (its Close crossing ours on the wire) sends no pong after its Close, so a close code alone is never the proof (CodeRabbit on #2209)
+        let endToken: Buffer | null = null;
+        let endPonged = false;
+        // The machine's connection closed through a close handshake this gateway began, after its last input and a pong for it: it read everything sent before (kept for a stretch that was being proved closed at that moment)
         let cleanClose = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
         let limit: ReturnType<typeof setTimeout> | null = null;
@@ -432,6 +436,14 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             if (timer) clearTimeout(timer);
             if (limit) clearTimeout(limit);
             if (yesDeadline) clearTimeout(yesDeadline);
+            if (machine.readyState === WebSocket.OPEN) {
+                try {
+                    endToken = randomBytes(8);
+                    machine.ping(endToken, undefined, () => undefined);
+                } catch {
+                    endToken = null;
+                }
+            }
             for (const socket of [viewer, machine]) {
                 try {
                     if (socket === machine && socket.readyState === WebSocket.OPEN) beganClose = true;
@@ -703,11 +715,15 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             viewer.send(data, { binary: true });
         });
         viewer.on('close', () => end(1000, 'Closed'));
+        machine.on('pong', (data: Buffer) => {
+            if (endToken && Buffer.from(data).equals(endToken)) endPonged = true;
+        });
         machine.on('close', (code: number) => {
             // Only a close THIS gateway began is proof: it sent its Close after the last input on the same connection, so the machine read everything before it. A close the
             // machine began proves nothing (its Close frame can pass input still on the way, and a machine that has sent Close need not read it): the stretch stays open for
-            // the ping's proof, or for its lease to run out. A cut connection proves nothing either
-            if (beganClose && code !== 1006) {
+            // the ping's proof, or for its lease to run out. A cut connection proves nothing either. Our Close went after the last input AND after a ping the machine answered
+            // before it closed: only then did it read everything (a Close of its own that crossed ours brings no pong)
+            if (beganClose && endPonged && code !== 1006) {
                 cleanClose = true;
                 tellClosed();
             }

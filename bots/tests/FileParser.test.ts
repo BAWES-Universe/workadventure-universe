@@ -676,6 +676,8 @@ describe('FileParser', () => {
             await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.txt', 25 * 1024 * 1024, undefined, (total) => told.push(total));
             expect(told[0]).toBe(stated);
             expect(told.slice(0, 3).every((count) => count >= stated)).toBe(true);
+            // ...and putting the short file together counts the buffer it still holds plus the copy
+            expect(told.at(-1)).toBeGreaterThanOrEqual(stated + 11);
         });
 
         it('a pool that refuses the stated size stops the download before any of it is read', async () => {

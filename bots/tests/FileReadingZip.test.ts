@@ -356,6 +356,21 @@ describe('ZIP archives: the review findings on #2207 (CodeRabbit, 7 Dec)', () =>
         }
     });
 
+    it('goes past a file whose heading does not fit, so a later file with a short heading still gets text (CodeRabbit on #2209)', async () => {
+        const zip = makeZip([
+            { name: `${'long-folder-name-'.repeat(12)}.txt`, data: 'A'.repeat(1000) },
+            { name: 'b.txt', data: 'B'.repeat(1000) },
+        ]);
+        // At 1000 characters the first file's long heading and one character of its body do not fit, but the second file's short heading and some of its body do
+        const text = (await readDocument(archive(1000), zip)).text ?? '';
+        expect(text.length).toBeLessThanOrEqual(1000);
+        expect(text).toContain('=== [2/2] b.txt');
+        expect(text).toContain('BBBBB');
+        expect(text).not.toContain('=== [1/2]');
+        // the first one says plainly that none of it is in this text
+        expect(text).toContain('none of it fits in the text limit');
+    });
+
     it('tells the reader the character numbers belong to this text and to read the kept contents list before seeking', async () => {
         const out = await readDocument(archive(), makeZip([{ name: 'a.txt', data: 'hello' }]));
         expect(out.text).toMatch(/character numbers are for THIS text only/);

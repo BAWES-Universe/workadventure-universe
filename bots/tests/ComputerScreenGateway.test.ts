@@ -1267,6 +1267,19 @@ describe('the screen gateway', () => {
             expect(orbit.release).not.toHaveBeenCalled();
         });
 
+        it('a close of the machine that answers our Close but never answered the ping before it is not proof either: a Close of its own that crossed ours looks the same (CodeRabbit on #2209)', async () => {
+            useGateway({ inputCheckMs: 60_000 });
+            orbit.open.mockResolvedValue(opened('input', { checkEveryMs: 60_000 }));
+            const socket = await viewer('in-1');
+            await handshaken(socket);
+            // The machine's end does not answer pings (as when it had already sent its own Close), yet closes cleanly when the gateway's Close arrives
+            (machineSockets[0] as unknown as { pong: () => void }).pong = () => undefined;
+            socket.close();
+            await closed(socket);
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            expect(orbit.release).not.toHaveBeenCalled();
+        });
+
         it('a machine that began the close first is not proof even when the gateway ends the connection before the machine\'s close is seen (a viewer that leaves in between)', async () => {
             useGateway({ inputCheckMs: 60_000 });
             orbit.open.mockResolvedValue(opened('input', { checkEveryMs: 60_000 }));
@@ -1295,6 +1308,8 @@ describe('the screen gateway', () => {
             expect(orbit.release).not.toHaveBeenCalled();
             const byPerson = await viewer('in-2');
             await handshaken(byPerson);
+            // The shared `machineReceived` count is already met by the first connection: wait for this one's own upstream to be open before the page leaves
+            await until(() => gatewaySockets[1]?.readyState === WebSocket.OPEN && machineSockets[1]?.readyState === WebSocket.OPEN);
             byPerson.close();
             await until(() => orbit.release.mock.calls.length === 1);
             expect(orbit.release.mock.calls[0][0]).toBe('in-2');

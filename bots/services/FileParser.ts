@@ -394,6 +394,8 @@ export class FileParser {
                     }
                 }
                 let whole: Uint8Array | null = stated ? new Uint8Array(stated) : null;
+                // The size of the buffer that stays referenced until the file is put together (a view of it kept in `chunks` keeps all of it alive), so it stays counted until then
+                const retained = stated;
                 let total = 0;
                 while (true) {
                     const { done, value } = await reader.read();
@@ -402,7 +404,7 @@ export class FileParser {
                     total += value.byteLength;
                     // The pool is told as the file arrives, and may refuse it part way (the download then stops)
                     try {
-                        onBytes?.(Math.max(total, whole ? whole.length : 0));
+                        onBytes?.(Math.max(total, retained));
                     } catch (refused) {
                         await reader.cancel().catch(() => undefined);
                         throw refused;
@@ -423,7 +425,7 @@ export class FileParser {
                 if (whole && total === whole.length) return whole.buffer as ArrayBuffer;
                 if (whole) chunks.push(whole.subarray(0, total));
                 // Putting the chunks together holds the file twice for a moment: the pool is told so first, and may refuse (it is told the file's own size again right after)
-                onBytes?.(Math.min(total + Math.max(total, whole ? whole.length : 0), DOWNLOAD_CAP_BYTES * 2));
+                onBytes?.(Math.min(total + Math.max(total, retained), DOWNLOAD_CAP_BYTES * 2));
                 const combined = new Uint8Array(total);
                 let offset = 0;
                 for (const chunk of chunks) {
