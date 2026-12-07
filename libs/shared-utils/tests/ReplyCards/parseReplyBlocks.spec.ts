@@ -239,6 +239,12 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "![[a]](https://tracker.example/p.png)",
             "[[[a]b]c](https://evil.example/x)",
             "[1]: https://evil.example/x",
+            "a&#x202E;b",
+            "a&#8203;b",
+            "a&#10;b",
+            "a&NewLine;b",
+            "a&shy;b",
+            "a&ZeroWidthSpace;b",
             "- [shot]: https://pictures.example/p.png",
             "> [shot]: https://pictures.example/p.png",
             "1. [shot]: https://pictures.example/p.png",
@@ -293,7 +299,15 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
     });
 
     it("a stray angle bracket in ordinary words is accepted; real tags stay refused", () => {
-        for (const good of ["a < b > c", "Lamp <3 and more>", "Wow <! great", "what <? now", "5 < 6 and 7 > 2"]) {
+        for (const good of [
+            "a < b > c",
+            "Lamp <3 and more>",
+            "Tom &amp; Jerry",
+            "AT&T and R&D",
+            "Wow <! great",
+            "what <? now",
+            "5 < 6 and 7 > 2",
+        ]) {
             expect(() => readText(good, MAX_TITLE_CHARS)).not.toThrow();
         }
         for (const bad of [

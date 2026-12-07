@@ -77,6 +77,10 @@ const HTML_TAGS: ReadonlySet<string> = new Set(
 );
 
 /** A markdown reference definition at the start of a line, with the list markers and quote marks that may come before it. */
+/** A numeric character reference, or a named one for a character the lists above refuse (a line break, a hidden or reordering mark). */
+const CHARACTER_REFERENCE =
+    /&#(?:[0-9]|[xX][0-9a-fA-F])|&(?:NewLine|Tab|shy|lrm|rlm|zwj|zwnj|ZeroWidthSpace|NoBreak|ApplyFunction|InvisibleTimes|InvisibleComma|af|it|ic|NonBreakingSpace|nbsp|ensp|emsp|thinsp|hairsp|MediumSpace|ThickSpace|ThinSpace|VeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace|NegativeVeryThinSpace|emsp13|emsp14|numsp|puncsp);/;
+
 const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
 
 /**
@@ -87,6 +91,9 @@ const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,60
  */
 export function looksLikeMarkup(text: string): boolean {
     if (text.includes("<!--")) return true;
+    // A character reference turns into the character it names once the words are drawn as a message (`&#x202E;` is a bidirectional
+    // override, `&#8203;` a zero width space, `&NewLine;` a line break): the lists above would never see them
+    if (CHARACTER_REFERENCE.test(text)) return true;
     const lastClose = text.lastIndexOf(">");
     // How many `[` are open: link text may hold balanced brackets of its own (`[a[b]](c)`), and the `]` that ends the text is the last of them
     let depth = 0;
