@@ -178,8 +178,9 @@ describe("a Brick's direct message, drawn", () => {
         // The page was really drawn (the pictures became links, the cards are there)
         expect(html).toContain('href="https://pictures.example/lamp.png"');
         expect(html).toContain('data-testid="youtubeLinkPreview"');
-        // Another site's page is not looked up for a card either: the link shows as the words say it
-        expect(html).not.toContain('data-testid="webLinkPreview"');
+        // Another site's page is not looked up for a card either: the card is drawn from the address alone (no title or picture of the page)
+        expect(html).toContain('data-testid="webLinkPreview"');
+        expect(html).not.toContain("About it");
         // Only the Universe's own icons may load: relative or data addresses, never an outside host
         const outside = autoLoads(html).filter((entry) => !/=(?:data:|\/|blob:)/.test(entry));
         expect(outside).toEqual([]);
@@ -198,6 +199,7 @@ describe("a Brick's direct message, drawn", () => {
         const html = await drawn(true);
         expect(html).not.toContain("A page");
         expect(html).toContain('href="https://shop.example/lamp"');
+        expect(html).toContain("shop.example");
         expect(html).toContain('data-testid="youtubeLinkPreviewPlay"');
         // A picture that is the whole message is still reachable as a link
         expect(html).toContain('href="https://pictures.example/cat.png"');

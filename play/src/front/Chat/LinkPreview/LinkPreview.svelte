@@ -78,7 +78,11 @@
 
         if (kind.kind === "youtube") {
             // YouTube's own answer is an outside request: a Brick's video card shows without its title
-            if (brick) return;
+            if (brick) {
+                // The card is drawn from the address alone: the site's name, Open in a new tab. Nothing asks the site for more.
+                if (kind.kind === "web") web = { url: kind.url, siteName: siteOf(kind.url) };
+                return;
+            }
             fetchYoutubePreview(kind.videoId)
                 .then((result) => {
                     if (loadedFor === url) video = result;
@@ -87,7 +91,11 @@
         } else if (kind.kind === "app" || kind.kind === "web") {
             // A Brick's link to another site (a web page or an App's page, Google Docs and the like) is not looked up when the message is
             // read: that request is a signal to the site (a read receipt for a tracking link). The link shows as the words say it.
-            if (brick) return;
+            if (brick) {
+                // The card is drawn from the address alone: the site's name, Open in a new tab. Nothing asks the site for more.
+                if (kind.kind === "web") web = { url: kind.url, siteName: siteOf(kind.url) };
+                return;
+            }
             fetchWebPreview(kind.url)
                 .then((result) => {
                     if (loadedFor === url) web = result;
@@ -338,7 +346,7 @@
             </a>
         </div>
     </div>
-{:else if link?.kind === "web" && web && (web.title || web.description)}
+{:else if link?.kind === "web" && web && (web.title || web.description || brick)}
     <a
         class="link-preview block !no-underline !opacity-100"
         class:link-preview-mine={mine}
