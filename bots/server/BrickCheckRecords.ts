@@ -46,8 +46,10 @@ export interface CheckRecords {
 
 /** The most things one report lists (Orbit keeps the same many). */
 export const MAX_RAISED = 50;
-/** The most things a check is told it already raised. */
+/** The most things a check is told it already raised, in its prompt. */
 export const MAX_TOLD_IN_PROMPT = 50;
+/** The most told things kept to judge a repeat by (Orbit keeps the same many per check), however few of them the prompt lists. */
+export const MAX_TOLD_KEPT = 500;
 
 // The same shapes Orbit takes: a source is a short lowercase word, an id is the source's own (no spaces, no link), a state is a short lowercase word
 const SOURCE = /^[a-z0-9][a-z0-9_.:-]{0,39}$/;
@@ -93,7 +95,7 @@ export function checkpointOf(raw: unknown): Checkpoint | null {
     const point = raw as Record<string, unknown>;
     const told: HandedRecord[] = [];
     if (Array.isArray(point.told)) {
-        for (const item of point.told.slice(0, MAX_TOLD_IN_PROMPT)) {
+        for (const item of point.told.slice(0, MAX_TOLD_KEPT)) {
             const one = refOf(item);
             const record = item as Record<string, unknown>;
             if (!one) continue;
@@ -137,7 +139,7 @@ export function checkpointLines(checkpoint: Checkpoint | null, clock: (at: strin
     else lines.push('No earlier check of this looked at everything: do not take anything as seen before, except what is listed below.');
     const told = checkpoint.told.filter((one) => one.toldAt !== null && one.toldState !== null);
     if (told.length > 0) {
-        lines.push('Things your person was already told, by the id the source gives each (their state when they were told):', ...told.map((one) => `- ${one.source} ${one.ref} (${one.toldState})`));
+        lines.push('Things your person was already told, by the id the source gives each (their state when they were told):', ...told.slice(0, MAX_TOLD_IN_PROMPT).map((one) => `- ${one.source} ${one.ref} (${one.toldState})`));
     } else {
         lines.push('Nothing from this check has been told to your person yet.');
     }

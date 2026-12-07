@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
-import { allRepeats, checkpointLines, checkpointOf, isRepeat, onlySeen, recordsOf, refsOf, type Checkpoint, type RaisedRef } from '../server/BrickCheckRecords';
+import { MAX_TOLD_IN_PROMPT, allRepeats, checkpointLines, checkpointOf, isRepeat, onlySeen, recordsOf, refsOf, type Checkpoint, type RaisedRef } from '../server/BrickCheckRecords';
 import { BrickRunner, dueRunOf, type BrickRunnerApi, type BrickTaskModel, type DueRun, type RunReport, type TaskOutcome } from '../server/BrickRunner';
 import { ModelTaskRunner, type TaskBrick } from '../server/BrickTaskModel';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, readFinish, taskPrompt, taskToolDefinitions } from '../server/BrickTaskRun';
@@ -79,6 +79,18 @@ describe('the ids a check names', () => {
         expect(checkpointOf({ lastCompleteAt: 'not a time', told: [] })).toEqual({ lastCompleteAt: null, told: [] });
         expect(dueRunOf({ ...run(), checkpoint: { lastCompleteAt: null, told: [told('inv_00042', 'failed')] } })?.checkpoint?.told).toHaveLength(1);
         expect(dueRunOf(run())).not.toHaveProperty('checkpoint');
+    });
+});
+
+describe('a long told list', () => {
+    it('is judged whole for repeats, though the prompt lists no more than it should', () => {
+        const told = Array.from({ length: 80 }, (_, n) => ({ source: 'billing', ref: `inv_${String(n).padStart(5, '0')}`, state: 'failed', toldState: 'failed', toldAt: '2026-11-12T06:00:00Z' }));
+        const point = checkpointOf({ lastCompleteAt: null, told });
+        expect(point?.told).toHaveLength(80);
+        // the 70th is past what the prompt lists, and is still a repeat
+        expect(isRepeat(point, { source: 'billing', ref: 'inv_00070', state: 'failed' })).toBe(true);
+        const listed = checkpointLines(point, (at) => at).filter((line) => line.startsWith('- '));
+        expect(listed).toHaveLength(MAX_TOLD_IN_PROMPT);
     });
 });
 
