@@ -251,6 +251,21 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
         expect(cardsForReply(restored.pending ?? undefined, restored.text).cards).toBeDefined();
     });
 
+    it('two replies with the same words around different cards do not look like a repeat', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const first = await make();
+        const other = (await runShowCards(pieces({ kind: 'shortlist', title: 'Two other books', items: [{ title: 'Moby Dick', link: 'https://books.example/moby' }, { title: 'Emma', link: 'https://books.example/emma' }] }), finderAnswering([{ miss: 'no_link' }, { miss: 'no_link' }]))).cards!;
+        const a = shieldCards(first, first.body).text;
+        const b = shieldCards(other, other.body).text;
+        expect(a).not.toBe(b);
+        const checker = processor();
+        const shown = checker.processResponse('b1', 7, a, '', 10, undefined);
+        expect(shown.repetitionScore ?? 0).toBeLessThan(1);
+        expect(checker.processResponse('b1', 7, b, '', 10, undefined).issues).not.toContain('BLOCKED: Exact duplicate');
+        // The same cards again are, correctly, a repeat
+        expect(checker.processResponse('b1', 7, a, '', 10, undefined).issues).toContain('BLOCKED: Exact duplicate');
+    });
+
     it('does nothing when the words were not the cards body, or the checks wrote the reply again (no marker left)', async () => {
         const cards = await make();
         const other = shieldCards(cards, 'something else');
@@ -264,7 +279,7 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     it('puts the cards own words back and sends no card when a marker was doubled', async () => {
         const cards = await make();
         const shield = shieldCards(cards, cards.body);
-        const marker = shield.text.match(/\uE000\d+\uE001/)![0];
+        const marker = shield.text.match(/\uE000[^\uE001]+\uE001/)![0];
         // Only card marker gone: the words were written again, nothing of the old cards is put back
         expect(shield.restore(shield.text.replace(marker, ''))).toEqual({ text: shield.text.replace(marker, '') });
         const doubled = shield.restore(`${shield.text} ${marker}`);

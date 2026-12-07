@@ -256,19 +256,30 @@ export interface CardShield {
     restore(checked: string): { text: string; pending?: PendingCards | null };
 }
 
+/** A short number made from a card's words: two different cards never share a marker, so repeat detection still tells them apart. */
+function fingerprint(text: string): string {
+    let hash = 0x811c9dc5;
+    for (let at = 0; at < text.length; at++) {
+        hash ^= text.charCodeAt(at);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(36);
+}
+
 export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
     const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
     if (!pending || text !== pending.body) return plain;
     const cardAt: number[] = [];
+    const markerOf = (n: number, words: string) => `${CARD_OPEN}${n}:${fingerprint(words)}${CARD_CLOSE}`;
     const marked = pending.blocks.segments
         .map((segment, index) => {
             if (!segment.card) return segment.text;
             cardAt.push(index);
-            return `${CARD_OPEN}${cardAt.length - 1}${CARD_CLOSE}`;
+            return markerOf(cardAt.length - 1, segment.text);
         })
         .join('');
     if (cardAt.length === 0) return plain;
-    const marker = (n: number) => `${CARD_OPEN}${n}${CARD_CLOSE}`;
+    const marker = (n: number) => markerOf(n, pending.blocks.segments[cardAt[n]].text);
     return {
         text: marked,
         restore(checked) {
