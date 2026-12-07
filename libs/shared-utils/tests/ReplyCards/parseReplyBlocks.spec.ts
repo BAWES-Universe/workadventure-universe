@@ -64,7 +64,8 @@ describe("parseReplyBlocks: good replies", () => {
         expect(withBest(0)).toContain("★ 1 · Preferred option");
         expect(withBest(1)).toContain("★ 2 · Preferred option");
         expect(withBest(0)).not.toBe(withBest(1));
-        const { best: _best, ...withoutBest } = lampCompare as ReplyCard & { best?: unknown };
+        const withoutBest = { ...lampCompare } as ReplyCard & { best?: unknown };
+        delete withoutBest.best;
         expect(plainText(withoutBest as ReplyCard)).not.toMatch(/^★ \d+ · /m);
     });
 
