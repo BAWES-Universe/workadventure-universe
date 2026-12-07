@@ -146,6 +146,8 @@ export function wordHtmlToText(html: string): string {
                     cellStart = true;
                 } else if (closing) {
                     inCell = false;
+                    // A break kept for a paragraph that never came ("one / two" needs a two) must not carry into the next cell or row
+                    if (separator === ' / ') separator = '';
                 }
                 break;
             case 'img': {

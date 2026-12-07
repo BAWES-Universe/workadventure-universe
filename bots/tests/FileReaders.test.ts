@@ -289,6 +289,18 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(out.text).not.toMatch(/Wide — empty/);
     });
 
+    it('says a workbook of very many empty tabs was cut, and keeps the notice about the tabs left out', async () => {
+        const wb = XLSX.utils.book_new();
+        for (let i = 1; i <= 320; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), `Empty tab number ${i}`);
+        const bytes = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+        const cut = await readDocument(job('spreadsheet', { maxChars: 1000 }), bytes);
+        expect(cut.truncated).toBe(true);
+        expect(cut.text!.length).toBeLessThanOrEqual(1000);
+        expect(cut.text).toMatch(/… and \d+ more tabs not listed here/);
+        const whole = await readDocument(job('spreadsheet', { maxChars: 50_000 }), bytes);
+        expect(whole.truncated).toBeFalsy();
+    });
+
     it('keeps the tab names of a workbook with nothing in it', async () => {
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), 'Instructions');
@@ -328,5 +340,18 @@ describe('a link address with line or paragraph separators in it', () => {
         const { describeLink } = await import('../services/filereading/LinkText');
         expect(describeLink('https://example.com/a b c')?.text).toBe('https://example.com/abc');
         expect(describeLink('https://exa‮mple.com/x')?.text).toBe('https://example.com/x');
+    });
+});
+
+describe('a list inside a table cell', () => {
+    it('does not push its closing separator into the next row', () => {
+        const text = wordHtmlToText('<table><tr><td><ul><li>X</li></ul></td></tr><tr><td>A</td></tr><tr><td>B</td></tr></table>');
+        expect(text).not.toMatch(/ \/ A/);
+        expect(text).toMatch(/- X\nA\nB/);
+    });
+
+    it('still keeps " / " between paragraphs of one cell and " | " between cells', () => {
+        const text = wordHtmlToText('<table><tr><td><p>One</p><p>Two</p></td><td>Three</td></tr></table>');
+        expect(text).toContain('One / Two | Three');
     });
 });

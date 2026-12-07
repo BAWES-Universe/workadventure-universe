@@ -265,6 +265,11 @@ describe('the parser process', () => {
 });
 
 describe('what the parser process is given to run with', () => {
+    it('gets every number the reader would accept from the bot server, not only whole ones (1.5, 1e2, padded)', () => {
+        const env = childEnvironment({ PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1.5', BOT_ZIP_MAX_TOTAL_MB: '1e2', BOT_OFFICE_MAX_PART_MB: ' 64 ', BOT_ZIP_MAX_ENTRIES: '12abc', BOT_OFFICE_MAX_ENTRIES: '-5', BOT_ZIP_MAX_X: '1.5.5' });
+        expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1.5', BOT_ZIP_MAX_TOTAL_MB: '1e2', BOT_OFFICE_MAX_PART_MB: '64' });
+    });
+
     it('gets the reader\'s own limit settings and nothing else of the bot server\'s environment', () => {
         const env = childEnvironment({
             PATH: '/usr/bin',

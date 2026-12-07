@@ -518,12 +518,12 @@ export function inlineExecutor(readDocument: (job: ReadJob, bytes: Uint8Array) =
 
 /**
  * What the parser process is given to run with: nothing of the bot server's environment, apart from the reader's own limit settings
- * (BOT_ZIP_MAX_*, BOT_OFFICE_MAX_*), plain numbers an operator set for exactly this process, which it reads again there.
+ * (BOT_ZIP_MAX_*, BOT_OFFICE_MAX_*), plain numbers (whole, decimal or with an exponent: every form the reader accepts) an operator set for exactly this process, which it reads again there.
  */
 export function childEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { NODE_ENV: 'production', PATH: source.PATH ?? '' };
     for (const [key, value] of Object.entries(source)) {
-        if (/^BOT_(ZIP|OFFICE)_MAX_[A-Z_]+$/.test(key) && value !== undefined && /^\d{1,6}$/.test(value)) env[key] = value;
+        if (/^BOT_(ZIP|OFFICE)_MAX_[A-Z_]+$/.test(key) && value !== undefined && /^\d{1,9}(\.\d{1,9})?(e\d{1,2})?$/i.test(value.trim())) env[key] = value.trim();
     }
     return env;
 }

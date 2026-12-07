@@ -239,10 +239,10 @@ function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty
 }
 
 /** Lay out the text for the fates the tabs have now; returns it with where each tab's section starts. */
-function layout(tabs: Tab[], maxChars: number): { text: string; starts: Map<number, number> } {
+function layout(tabs: Tab[], maxChars: number, indexBudgetOverride?: number): { text: string; starts: Map<number, number>; listed: number } {
     // Every tab is named while the list fits in its share of the text (the rest is said, with how many); a fixed number of names
     // would drop a tab that fits and keep one that does not
-    const indexBudget = Math.max(2000, Math.floor(maxChars * 0.4));
+    const indexBudget = indexBudgetOverride ?? Math.max(2000, Math.floor(maxChars * 0.4));
     const index: string[] = [];
     let used = 0;
     let listedCount = 0;
@@ -266,7 +266,7 @@ function layout(tabs: Tab[], maxChars: number): { text: string; starts: Map<numb
         length += section.length;
         parts.push(section);
     }
-    return { text: parts.join('\n\n'), starts };
+    return { text: parts.join('\n\n'), starts, listed: listedCount };
 }
 
 /** Read a workbook; `budget` is shared when it sits inside an archive. */
@@ -354,10 +354,17 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             text.length > maxChars ||
             tabs.some((tab) => tab.state === 'noCellsInPreview' || tab.state === 'beyondLimit' || (tab.state === 'read' && (tab.more || tab.columnsCut || tab.linksCut || tab.fate !== 'shown')));
         if (dataTabs === 0 && counts.hidden === 0 && counts.other === 0) {
+            // The tabs are still named, so the Brick can tell a workbook of empty tabs from a file with nothing in it
+            const heading = '[Spreadsheet — no extractable data]\n\n';
+            // With no tab to show, the names are all there is: they get what the text limit leaves after the heading, the summary and the line
+            // that says how many were left out, so that line is never what is cut
+            const room = maxChars - heading.length - summaryLine(tabs).head.length - 'Tabs:\n'.length - 160;
+            const emptyLayout = layout(tabs, maxChars, Math.max(0, room));
+            const emptyText = `${heading}${emptyLayout.text}`;
             return {
                 type: 'document',
-                // The tabs are still named, so the Brick can tell a workbook of empty tabs from a file with nothing in it
-                text: `[Spreadsheet — no extractable data]\n\n${layout(tabs, maxChars).text}`.slice(0, maxChars),
+                text: emptyText.slice(0, maxChars),
+                truncated: emptyText.length > maxChars || emptyLayout.listed < tabs.length || tabs.some((tab) => tab.fate !== undefined && tab.fate !== 'shown'),
                 summary: `Spreadsheet (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, no data)`,
                 metadata: { sheetCount: tabs.length, rowCount: 0 },
             };
