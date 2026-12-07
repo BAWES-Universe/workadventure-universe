@@ -255,6 +255,21 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         }
     });
 
+    it("a link with a joiner or a hidden tag character anywhere in it is refused", () => {
+        const code = (...points: number[]) => String.fromCodePoint(...points);
+        for (const bad of [
+            `https://shop.example/p${code(0x200d)}/lamp`,
+            `https://shop.example/p?x=1${code(0x200c)}`,
+            `https://shop.example/p#a${code(0xe0041, 0xe0042)}`,
+            `https://shop.example/${code(0x200d, 0x200d)}lamp`,
+        ]) {
+            dropsTo(
+                withChange((card) => (firstItem(card).link = bad)),
+                "bad_link"
+            );
+        }
+    });
+
     it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {
         const splits: Array<[string, string, string]> = [
             [
