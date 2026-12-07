@@ -423,6 +423,12 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             over = true;
             // Nothing the viewer still sends goes on from here, and a lease that was not released stays for Orbit to run out (or for the machine's clean close below to end)
             filter.setMode('watch');
+            // A key or button still pressed (the person closed the page while holding Ctrl, a mouse button...) is let go on the machine before its connection closes, so it cannot stay down there
+            try {
+                releaseAllPressed();
+            } catch {
+                /* nothing was pressed, or the machine is gone */
+            }
             if (timer) clearTimeout(timer);
             if (limit) clearTimeout(limit);
             if (yesDeadline) clearTimeout(yesDeadline);

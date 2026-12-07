@@ -992,6 +992,28 @@ describe('the screen gateway', () => {
             expect(machineReceived.filter((part) => part.equals(keyUp))).toHaveLength(1);
         });
 
+        it('a page that closes while a key and a button are held lets go of them on the machine first (Opus on #2209)', async () => {
+            useGateway();
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            orbit.check.mockImplementation(async (ticket: string) => ({ ok: true, mode: ticket === 'in-1' ? 'input' : 'watch' }));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            const keyUp = Buffer.from([4, 0, 0, 0, 0, 0, 0, 65]);
+            socket.send(key);
+            socket.send(pointer);
+            await until(() => machineReceived.some((part) => part.equals(pointer)));
+            // The person's page goes away with the key and the button still down
+            socket.close();
+            await until(() => machineReceived.some((part) => part.equals(keyUp)));
+            await until(() => machineReceived.some((part) => part.equals(Buffer.from([5, 0, 0, 10, 0, 20]))));
+            // ...and each is let go once, behind what was pressed
+            expect(machineReceived.filter((part) => part.equals(keyUp))).toHaveLength(1);
+            expect(machineReceived.findIndex((part) => part.equals(keyUp))).toBeGreaterThan(machineReceived.findIndex((part) => part.equals(key)));
+        });
+
         it('a yes that comes after the time an input stretch may wait is not used: nothing held is sent, the grant is told closed, and the screen closes', async () => {
             useGateway({ inputYesMs: 150 });
             orbit.open.mockResolvedValue(opened('watch'));

@@ -332,7 +332,7 @@ describe('waiting, times and what a step did (#2061)', () => {
         ]);
     });
 
-    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode'])(
+    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode', 'passCode', 'pass_code', 'pass-code'])(
         'never shows an argument named for a login code (CodeRabbit on #2207): %s',
         (key) => {
             expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
@@ -341,6 +341,16 @@ describe('waiting, times and what a step did (#2061)', () => {
             expect(JSON.stringify(batch ?? [])).not.toContain('482913');
         }
     );
+
+    it.each([['482913'], [482913], ['1234'], ['0123456789']])('never shows a bare "code" that holds only a login-code sized number (Opus on #2209): %s', (value) => {
+        expect(stepDetails({ code: value, note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+        const batch = stepDetails({ calls: [{ tool: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        expect(JSON.stringify(batch ?? [])).not.toContain(String(value));
+    });
+
+    it.each([['print(1)'], ['123'], ['12345678901'], ['abc123'], ['KW']])('still shows a bare "code" that is program code or too short or long to be a login code: %s', (value) => {
+        expect(stepDetails({ code: value })?.[0].text).toContain(value);
+    });
 
     it.each([['postal_code', '11001'], ['country_code', 'KW'], ['status_code', '404'], ['promo_code', 'SPRING'], ['language_code', 'en'], ['zip', '90210']])('keeps an argument that only has "code" in its name visible: %s', (key, value) => {
         const lines = stepDetails({ [key]: value });
