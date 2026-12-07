@@ -5,6 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
+import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
 import jwt from 'jsonwebtoken';
@@ -101,6 +102,8 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
+const MAX_STREAM_HIDERS = 64;
 
 export class BotClient {
     // Static set of all bot user IDs - shared across all bot instances
@@ -1582,6 +1585,7 @@ export class BotClient {
      * Send chat message to space. `only`: the one person it is for (see `toOnly`); left out, everyone in the space.
      */
     sendChatMessage(spaceName: string, message: string, only?: number): void {
+        message = hideSecrets(message);
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -2213,6 +2217,12 @@ export class BotClient {
         return mimeMap[ext] || '';
     }
 
+    /** The streamed replies being written, each read as one text so a key that arrives in two pieces is not shown in the first. */
+    private streamHiders?: Map<string, StreamHider>;
+    /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
+    private letGoStreams?: Set<string>;
+
+
     /**
      * Send a streaming response chunk to the space.
      * Used by bot behaviors to stream AI-generated text token-by-token
@@ -2233,6 +2243,49 @@ export class BotClient {
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             return;
+        }
+
+        // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
+        // that arrives in two pieces is never shown in the first; its final text, an error and a steps line are cleaned whole
+        if (steps === undefined) {
+            const key = `${spaceName}:${responseId}`;
+            const hiders = (this.streamHiders ??= new Map<string, StreamHider>());
+            const letGo = (this.letGoStreams ??= new Set<string>());
+            let hider = hiders.get(key);
+            if (reset) {
+                hider?.reset();
+                // A reply that starts over has no earlier text to protect: it may be read afresh
+                letGo.delete(key);
+            }
+            if (letGo.has(key)) {
+                // This reply's filter was let go of to make room: with the text it held gone, nothing more of it is said (a new piece read afresh could show what the old filter held back).
+                // Its final text, if it comes with one, is cleaned whole below
+                if (!isFinal && !isError) return;
+                letGo.delete(key);
+                token = '';
+            } else if (token) {
+                if (!hider) {
+                    // A reply that was cut off or replaced never sends its last piece: the one used longest ago is let go of so they cannot pile up for the life of the process
+                    while (hiders.size >= MAX_STREAM_HIDERS) {
+                        const oldest = hiders.keys().next().value as string;
+                        hiders.delete(oldest);
+                        letGo.add(oldest);
+                        while (letGo.size > MAX_STREAM_HIDERS * 16) letGo.delete(letGo.values().next().value as string);
+                    }
+                    hider = new StreamHider();
+                }
+                // Moved to the end each piece, so the one let go of is the one that has been quiet longest, not a reply still being written
+                hiders.delete(key);
+                hiders.set(key, hider);
+                token = hider.push(token);
+                if (!token && !isFinal && !isError && !reset) return;
+            }
+            // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
+            // empty on purpose stays empty (the words went into cards)
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
+            if (isFinal || isError) hiders.delete(key);
+            if (finalContent) finalContent = hideSecrets(finalContent);
+            if (errorMessage) errorMessage = hideSecrets(errorMessage);
         }
 
         if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -2517,6 +2570,18 @@ export class BotClient {
     sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
+        // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
+        if (event.kind === 'reply') event = { ...event, body: hideSecrets(event.body) };
+        // A question card's title and choices are words too; an approval card shows exactly what will be sent, and is left as it is
+        else if (event.kind === 'card') {
+            try {
+                const parsed = JSON.parse(event.body) as unknown;
+                const cleaned = hideSecretsInAsk(parsed);
+                if (cleaned !== parsed) event = { ...event, body: JSON.stringify(cleaned) };
+            } catch {
+                // not JSON: left as it is
+            }
+        }
         return this.sendPrivateEvent(spaceName, receiverUserId, {
             $case: 'botAsk',
             botAsk: { botId: this.config.botId, botName: this.config.name, ...event },

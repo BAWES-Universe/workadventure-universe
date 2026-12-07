@@ -12,10 +12,13 @@
  * Currently handles:
  *  - text/* files: fetch and return inline content (10K char cap)
  *  - application/pdf: extract text via pdf-parse
- *  - Word documents (.docx/.doc): extract text via mammoth
- *  - Spreadsheets (.xlsx/.xls): parse cells via xlsx
+ *  - Word documents (.docx): text with link addresses via mammoth; legacy .doc is declined
+ *  - Spreadsheets (.xlsx/.xls): tab index, rows with row numbers, links via xlsx
  *  - Presentations (.pptx): slide text, tables and speaker notes via
  *    yauzl (streaming unzip) + linkedom (XML); legacy binary .ppt is declined
+ *  - ZIP archives: contents list and the text of the files inside that can be read
+ *  Word, spreadsheets, presentations, ZIP archives and PDFs are read in a process of
+ *  their own through the parser pool (filereading/ParserPool), never on this thread.
  *  - text/html: extract clean markdown via Readability + Turndown
  *  - image/*: note URL, no content extraction
  *  - audio/*: note type only
@@ -25,18 +28,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
+import { zipReadingOn } from './filereading/limits';
+import { ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
+import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
 const FILE_PARSER_TIMEOUT_MS = 10_000;
 
-// Presentation (.pptx) bounds. A .pptx is a zip, so the 25MB download cap
-// alone doesn't bound memory or CPU: a small archive can inflate to GBs.
-// Only slide, notes and index parts are inflated, and inflation stops as
-// soon as one part or the running total crosses these caps.
-const PPTX_MAX_PART_BYTES = 5 * 1024 * 1024;
-const PPTX_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
-const PPTX_MAX_SLIDES = 1000;
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PPSX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow';
 const PPT_MIME = 'application/vnd.ms-powerpoint';
@@ -56,7 +55,22 @@ export interface ParsedFile {
         rowCount?: number;
         sheetCount?: number;
         slideCount?: number;
+        /** A ZIP archive: how many entries it holds, and from how many the text was extracted. */
+        entryCount?: number;
+        entriesRead?: number;
     };
+    /** Why a read did not give text, when it did not: busy, timeout, safety_limit, crashed, unsupported, invalid or cancelled. */
+    outcome?: ReadOutcome;
+}
+
+/** Who a read is for and how soon it is wanted, so one person's files can't starve everyone else's. */
+export interface ParseOptions {
+    /** The person or bot the read is for: each holds a limited number of reads at once. */
+    owner?: string;
+    /** A reply someone is waiting for ('interactive', the default), or keeping a file for later ('background'). */
+    priority?: Priority;
+    /** Ends the read (a Forget): its process is stopped and nothing is kept. */
+    signal?: AbortSignal;
 }
 
 /** Files whose bytes were already read and checked, by their link: inside `FileParser.withLoadedFiles`, the only ones that can be read. */
@@ -88,7 +102,7 @@ export class FileParser {
      * Parse a file from a URL by its mime type. `maxChars` is how much of its text is kept: the bot's "Reads from a page
      * or file" (Orbit #666).
      */
-    static async parseFile(url: string, mimeType: string, maxChars: number = MAX_FILE_CHARS): Promise<ParsedFile> {
+    static async parseFile(url: string, mimeType: string, maxChars: number = MAX_FILE_CHARS, options: ParseOptions = {}): Promise<ParsedFile> {
         const base = { url, mimeType };
         const mt = mimeType.toLowerCase();
 
@@ -121,15 +135,15 @@ export class FileParser {
 
         // PDF documents
         if (mt === 'application/pdf') {
-            return FileParser.parsePdf(url, base, maxChars);
+            return FileParser.readWithPool('pdf', url, base, maxChars, options);
         }
 
-        // Word documents (.docx and .doc)
+        // Word documents (.docx, and legacy .doc which says to convert it)
         if (
             mt === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
             mt === 'application/msword'
         ) {
-            return FileParser.parseWordDocument(url, base, maxChars);
+            return FileParser.readWithPool('word', url, base, maxChars, options);
         }
 
         // Spreadsheets (.xlsx and .xls)
@@ -137,12 +151,26 @@ export class FileParser {
             mt === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
             mt === 'application/vnd.ms-excel'
         ) {
-            return FileParser.parseSpreadsheet(url, base, maxChars);
+            return FileParser.readWithPool('spreadsheet', url, base, maxChars, options);
         }
 
         // Presentations (.pptx/.ppsx, and legacy .ppt which is declined)
         if (mt === PPTX_MIME || mt === PPSX_MIME || mt === PPT_MIME) {
-            return FileParser.parsePresentation(url, base, maxChars);
+            return FileParser.readWithPool('presentation', url, base, maxChars, options);
+        }
+
+        // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
+        if (mt === 'application/zip' || mt === 'application/x-zip-compressed' || mt === 'application/x-zip') {
+            if (!zipReadingOn()) {
+                return {
+                    ...base,
+                    type: 'document',
+                    text: "[Couldn't read this ZIP file: reading ZIP files is switched off for now. Ask them to send the files one by one]",
+                    summary: 'ZIP file — reading is switched off',
+                    outcome: 'unsupported',
+                };
+            }
+            return FileParser.readWithPool('archive', url, base, maxChars, options);
         }
 
         // Web pages (HTML) — extract with Readability + Turndown
@@ -171,531 +199,65 @@ export class FileParser {
     }
 
     /**
-     * Parse a PDF document and extract its text content.
+     * Read a document through the parser pool (ParserPool): Word, spreadsheets, presentations, ZIP archives and PDFs are never
+     * read on this thread. A ticket is taken before the file is downloaded, the bytes go to a process of its own that is ended
+     * afterwards, and the answer comes back as the same text a reader always gave, or as a plain line saying why it could not.
      */
-    private static async parsePdf(
+    private static async readWithPool(
+        kind: ReaderKind,
         url: string,
         base: { url: string; mimeType: string },
-        maxChars: number
+        maxChars: number,
+        options: ParseOptions
     ): Promise<ParsedFile> {
+        const pool = ParserPool.shared();
+        let ticket: Ticket | null = null;
         try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
             await FileParser.validateUrl(url);
-
-            const buffer = await FileParser.fetchBuffer(url);
-
-            // Dynamic import — pdf-parse v2 uses class-based API (PDFParse)
-            const { PDFParse } = await import('pdf-parse');
-            const parser = new PDFParse({ data: new Uint8Array(buffer) });
-            let pageCount = 0;
-
-            try {
-                // Get page count from info
-                const info = await parser.getInfo();
-                pageCount = info.total || 0;
-
-                // Extract text content
-                const textResult = await parser.getText();
-                const text = textResult.text?.trim() || '';
-
-                if (!text) {
-                    return {
-                        ...base,
-                        type: 'document',
-                        text: '[PDF document — no extractable text content]',
-                        summary: `PDF (${pageCount} pages, no extractable text)`,
-                        metadata: { pageCount },
-                    };
-                }
-
-                const truncated = text.length > maxChars;
-                return {
-                    ...base,
-                    type: 'document',
-                    text: truncated ? text.slice(0, maxChars) : text,
-                    summary: `PDF document (${pageCount} pages, ${text.length} chars${truncated ? ', truncated' : ''})`,
-                    truncated,
-                    metadata: { pageCount },
-                };
-            } finally {
-                await parser.destroy();
-            }
-        } catch (error: any) {
-            return {
-                ...base,
-                type: 'document',
-                text: `[Failed to extract PDF content: ${error.message || 'Unknown error'}]`,
-                summary: 'Failed to parse PDF',
-                metadata: { pageCount: undefined },
-            };
-        }
-    }
-
-    /**
-     * Parse a Word document (.docx/.doc) and extract its text content.
-     */
-    private static async parseWordDocument(
-        url: string,
-        base: { url: string; mimeType: string },
-        maxChars: number
-    ): Promise<ParsedFile> {
-        try {
-            await FileParser.validateUrl(url);
-
-            const buffer = await FileParser.fetchBuffer(url);
-
-            const mammoth = await import('mammoth');
-            const result = await mammoth.extractRawText({
-                buffer: Buffer.from(buffer),
-            });
-
-            const text = result.value.trim();
-            if (!text) {
-                return {
-                    ...base,
-                    type: 'document',
-                    text: '[Word document — no extractable text content]',
-                    summary: 'Word document (no extractable text)',
-                };
-            }
-
-            const truncated = text.length > maxChars;
-            return {
-                ...base,
-                type: 'document',
-                text: truncated ? text.slice(0, maxChars) : text,
-                summary: `Word document (${text.length} chars${truncated ? ', truncated' : ''})`,
-                truncated,
-            };
-        } catch (error: any) {
-            return {
-                ...base,
-                type: 'document',
-                text: `[Failed to extract Word document content: ${error.message || 'Unknown error'}]`,
-                summary: 'Failed to parse Word document',
-            };
-        }
-    }
-
-    /**
-     * Parse a spreadsheet (.xlsx/.xls) and convert rows to readable text.
-     */
-    private static async parseSpreadsheet(
-        url: string,
-        base: { url: string; mimeType: string },
-        maxChars: number
-    ): Promise<ParsedFile> {
-        try {
-            await FileParser.validateUrl(url);
-
-            const buffer = await FileParser.fetchBuffer(url);
-
-            const XLSX = await import('xlsx');
-            // Use type: 'array' for Uint8Array/ArrayBuffer inputs per SheetJS docs.
-            // type: 'buffer' (Node.js Buffer) works accidentally but is incorrect.
-            const workbook = XLSX.read(new Uint8Array(buffer), {
-                type: 'array',
-                cellDates: true,
-            });
-
-            const sheetCount = workbook.SheetNames.length;
-            const parts: string[] = [];
-
-            for (const sheetName of workbook.SheetNames) {
-                const sheet = workbook.Sheets[sheetName];
-                const json = XLSX.utils.sheet_to_json(sheet, {
-                    defval: '',
-                    header: 1,
-                }) as any[][];
-
-                if (json.length === 0) continue;
-
-                parts.push(`=== Sheet: ${sheetName} ===`);
-                parts.push('');
-
-                for (const row of json.slice(0, 200)) {
-                    const cells = row
-                        .map((c: any) => (c != null ? String(c).trim() : ''))
-                        .join(' | ');
-                    if (cells) parts.push(cells);
-                }
-
-                if (json.length > 200) {
-                    parts.push(`[... ${json.length - 200} more rows truncated]`);
-                }
-                parts.push('');
-            }
-
-            let text = parts.join('\n').trim();
-            if (!text) {
-                return {
-                    ...base,
-                    type: 'document',
-                    text: '[Spreadsheet — no extractable data]',
-                    summary: `Spreadsheet (${sheetCount} sheets, no data)`,
-                    metadata: { sheetCount, rowCount: 0 },
-                };
-            }
-
-            const totalRows = workbook.SheetNames.reduce((sum, name) => {
-                const sheet = workbook.Sheets[name];
-                const ref = sheet['!ref'];
-                if (!ref) return sum;
-                const range = XLSX.utils.decode_range(ref);
-                return sum + range.e.r - range.s.r + 1;
-            }, 0);
-
-            const truncated = text.length > maxChars;
-            return {
-                ...base,
-                type: 'document',
-                text: truncated ? text.slice(0, maxChars) : text,
-                summary: `Spreadsheet (${sheetCount} sheets, ~${totalRows} rows, ${text.length} chars${truncated ? ', truncated' : ''})`,
-                truncated,
-                metadata: { sheetCount, rowCount: totalRows },
-            };
-        } catch (error: any) {
-            return {
-                ...base,
-                type: 'document',
-                text: `[Failed to extract spreadsheet content: ${error.message || 'Unknown error'}]`,
-                summary: 'Failed to parse spreadsheet',
-                metadata: { sheetCount: undefined, rowCount: undefined },
-            };
-        }
-    }
-
-    /**
-     * Parse a PowerPoint deck (.pptx) into readable per-slide text:
-     *
-     *   Slide 1: <title>
-     *   - bullet
-     *     - sub-bullet
-     *   | cell | cell |
-     *   Notes: <speaker notes>
-     *
-     * Legacy binary .ppt (and password-protected .pptx, which is stored in
-     * the same OLE container) can't be read; the bot is told to ask for a
-     * .pptx or PDF instead. Every failure returns a summary — never throws.
-     */
-    private static async parsePresentation(
-        url: string,
-        base: { url: string; mimeType: string },
-        maxChars: number
-    ): Promise<ParsedFile> {
-        const failed = (reason: string, summary = 'Failed to parse PowerPoint presentation'): ParsedFile => ({
-            ...base,
-            type: 'document',
-            text: `[Couldn't read this PowerPoint file: ${reason}]`,
-            summary,
-        });
-
-        try {
-            await FileParser.validateUrl(url);
-
-            const buffer = await FileParser.fetchBuffer(url);
-            const deadline = Date.now() + FILE_PARSER_TIMEOUT_MS;
-            const bytes = new Uint8Array(buffer);
-
-            if (bytes.length === 0) {
-                return failed('the file is empty');
-            }
-            // OLE compound file: legacy .ppt, or an encrypted .pptx
-            if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
-                return base.mimeType.toLowerCase() === PPT_MIME
-                    ? failed(
-                          'the old .ppt format is not supported. Ask the user to save it as .pptx or PDF and send it again',
-                          'Legacy PowerPoint (.ppt) — not supported'
-                      )
-                    : failed(
-                          'it is password-protected (or an old .ppt file renamed to .pptx). Ask the user for an unprotected .pptx or a PDF',
-                          'Password-protected PowerPoint — not readable'
-                      );
-            }
-            // Zip local file header "PK\x03\x04"
-            if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
-                return failed('it is not a valid PowerPoint file');
-            }
-
-            const partPattern = /^ppt\/(presentation\.xml|_rels\/presentation\.xml\.rels|slides\/slide\d+\.xml|slides\/_rels\/slide\d+\.xml\.rels|notesSlides\/notesSlide\d+\.xml)$/;
-            const parts = await FileParser.readZipParts(Buffer.from(buffer), partPattern, deadline);
-
-            const { DOMParser } = await import('linkedom');
-            const parseXml = (path: string): any | null => {
-                const part = parts.get(path);
-                if (!part) return null;
-                return new DOMParser().parseFromString(part.toString('utf8'), 'text/xml');
-            };
-            const relTargets = (relsPath: string, baseDir: string): Map<string, string> => {
-                const targets = new Map<string, string>();
-                const rels = parseXml(relsPath);
-                if (!rels) return targets;
-                for (const rel of Array.from(rels.getElementsByTagName('Relationship')) as any[]) {
-                    const id = rel.getAttribute('Id');
-                    const target = rel.getAttribute('Target');
-                    if (id && target) targets.set(id, FileParser.resolveZipPath(baseDir, target));
-                }
-                return targets;
-            };
-
-            // Slide order comes from presentation.xml; fall back to file numbering
-            let slidePaths: string[] = [];
-            const presentation = parseXml('ppt/presentation.xml');
-            if (presentation) {
-                const targets = relTargets('ppt/_rels/presentation.xml.rels', 'ppt');
-                for (const sldId of Array.from(presentation.getElementsByTagName('p:sldId')) as any[]) {
-                    const target = targets.get(sldId.getAttribute('r:id'));
-                    if (target && parts.has(target)) slidePaths.push(target);
-                }
-            }
-            if (slidePaths.length === 0) {
-                slidePaths = Array.from(parts.keys())
-                    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-                    .sort((a, b) => Number(a.match(/(\d+)\.xml$/)![1]) - Number(b.match(/(\d+)\.xml$/)![1]));
-            }
-            if (slidePaths.length === 0) {
-                return failed('no slides were found in it');
-            }
-
-            const slideCount = slidePaths.length;
-            const sections: string[] = [];
-            let length = 0;
-            let stoppedEarly = false;
-            for (let i = 0; i < slideCount; i++) {
-                // Stop once there's enough text, or the time budget is spent
-                if (i >= PPTX_MAX_SLIDES || length > maxChars || Date.now() > deadline) {
-                    stoppedEarly = true;
-                    break;
-                }
-                const slidePath = slidePaths[i];
-                const slide = parseXml(slidePath);
-                if (!slide) continue;
-
-                const { title, lines } = FileParser.extractSlideText(slide);
-                const slideDir = slidePath.slice(0, slidePath.lastIndexOf('/'));
-                const slideRels = `${slideDir}/_rels/${slidePath.slice(slidePath.lastIndexOf('/') + 1)}.rels`;
-                let notes = '';
-                for (const target of relTargets(slideRels, slideDir).values()) {
-                    if (!/^ppt\/notesSlides\//.test(target)) continue;
-                    const notesDoc = parseXml(target);
-                    if (notesDoc) notes = FileParser.extractNotesText(notesDoc);
-                    break;
-                }
-
-                const section = [`Slide ${i + 1}${title ? `: ${title}` : ''}`, ...lines];
-                if (notes) section.push(`Notes: ${notes}`);
-                const sectionText = section.join('\n');
-                sections.push(sectionText);
-                length += sectionText.length + 2;
-            }
-
-            const text = sections.join('\n\n').trim();
-            const hasContent = sections.some((section) => section.includes('\n') || /^Slide \d+: /.test(section));
-            if (!hasContent) {
-                return {
-                    ...base,
-                    type: 'document',
-                    text: '[PowerPoint presentation — no extractable text content]',
-                    summary: `PowerPoint presentation (${slideCount} slides, no extractable text)`,
-                    metadata: { slideCount },
-                };
-            }
-
-            const truncated = stoppedEarly || text.length > maxChars;
-            return {
-                ...base,
-                type: 'document',
-                text: text.length > maxChars ? text.slice(0, maxChars) : text,
-                summary: `PowerPoint presentation (${slideCount} slides, ${text.length} chars${truncated ? ', truncated' : ''})`,
-                truncated,
-                metadata: { slideCount },
-            };
-        } catch (error: any) {
-            return failed(error?.message || 'Unknown error');
-        }
-    }
-
-    /**
-     * Read the zip entries whose names match `pattern`, with hard bounds.
-     *
-     * yauzl inflates through Node's streaming zlib, so decompression is
-     * async (never blocks the event loop) and can be stopped mid-entry.
-     * validateEntrySizes makes an entry that inflates past its declared size
-     * error out, and the byte counters below stop reading as soon as a part
-     * or the running total crosses its cap, so a zip bomb costs at most a
-     * few MB of work. The whole read is also bounded by `deadline`.
-     */
-    private static async readZipParts(
-        data: Buffer,
-        pattern: RegExp,
-        deadline: number
-    ): Promise<Map<string, Buffer>> {
-        const yauzl = await import('yauzl');
-        const zip = await new Promise<import('yauzl').ZipFile>((resolve, reject) => {
-            yauzl.fromBuffer(
-                data,
-                { lazyEntries: true, validateEntrySizes: true, strictFileNames: false, decodeStrings: true },
-                (err, zipfile) => (err || !zipfile ? reject(err || new Error('invalid zip data')) : resolve(zipfile))
+            // Taken before the download: a full pool refuses here and nothing is held in memory for it
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
+            ticket.setBytes(buffer.byteLength);
+            const output = await ticket.run(
+                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
+                new Uint8Array(buffer),
+                options.signal
             );
-        });
-
-        const parts = new Map<string, Buffer>();
-        let total = 0;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const reading = new Promise<Map<string, Buffer>>((resolve, reject) => {
-            let settled = false;
-            const fail = (error: Error) => {
-                if (settled) return;
-                settled = true;
-                zip.close();
-                reject(error);
-            };
-            zip.on('error', fail);
-            zip.on('end', () => {
-                if (settled) return;
-                settled = true;
-                resolve(parts);
-            });
-            zip.on('entry', (entry: import('yauzl').Entry) => {
-                if (settled) return;
-                if (!pattern.test(entry.fileName)) {
-                    zip.readEntry();
-                    return;
-                }
-                if (
-                    entry.uncompressedSize > PPTX_MAX_PART_BYTES ||
-                    total + entry.uncompressedSize > PPTX_MAX_TOTAL_BYTES
-                ) {
-                    fail(new Error('its slides are too large to read'));
-                    return;
-                }
-                zip.openReadStream(entry, (err, stream) => {
-                    if (err || !stream) {
-                        fail(err || new Error(`could not open ${entry.fileName}`));
-                        return;
-                    }
-                    const chunks: Buffer[] = [];
-                    let size = 0;
-                    stream.on('data', (chunk: Buffer) => {
-                        size += chunk.length;
-                        total += chunk.length;
-                        if (size > PPTX_MAX_PART_BYTES || total > PPTX_MAX_TOTAL_BYTES) {
-                            stream.destroy();
-                            fail(new Error('its slides are too large to read'));
-                            return;
-                        }
-                        chunks.push(chunk);
-                    });
-                    stream.on('error', (streamErr: Error) => fail(streamErr));
-                    stream.on('end', () => {
-                        if (settled) return;
-                        parts.set(entry.fileName, Buffer.concat(chunks));
-                        zip.readEntry();
-                    });
-                });
-            });
-            zip.readEntry();
-
-            timer = setTimeout(
-                () => fail(new Error('it took too long to read')),
-                Math.max(0, deadline - Date.now())
-            );
-        });
-
-        try {
-            return await reading;
+            return { ...base, ...output };
+        } catch (error: any) {
+            return FileParser.unread(kind, error, base);
         } finally {
-            if (timer) clearTimeout(timer);
+            ticket?.release();
         }
     }
 
-    /** Resolve a relationship Target (relative to baseDir) to a zip entry path. */
-    private static resolveZipPath(baseDir: string, target: string): string {
-        if (target.startsWith('/')) return target.slice(1);
-        const segments = baseDir.split('/').filter(Boolean);
-        for (const segment of target.split('/')) {
-            if (segment === '..') segments.pop();
-            else if (segment && segment !== '.') segments.push(segment);
-        }
-        return segments.join('/');
-    }
-
-    /** Text of one DrawingML paragraph (<a:p>), with line breaks as spaces. */
-    private static paragraphText(paragraph: any): string {
-        // Walk children by hand: linkedom's XML mode doesn't support
-        // getElementsByTagName('*'), and <a:br> order matters.
-        const pieces: string[] = [];
-        const walk = (node: any) => {
-            for (const child of Array.from(node.children || []) as any[]) {
-                if (child.tagName === 'a:t') pieces.push(child.textContent || '');
-                else if (child.tagName === 'a:br') pieces.push(' ');
-                else walk(child);
-            }
-        };
-        walk(paragraph);
-        return pieces.join('').replace(/\s+/g, ' ').trim();
-    }
-
-    /**
-     * Walk a slide's shape tree in document order: title placeholder becomes
-     * the slide title, other text shapes become bullets (indented by level),
-     * tables become "| a | b |" rows. Groups are walked recursively.
-     */
-    private static extractSlideText(slide: any): { title: string; lines: string[] } {
-        let title = '';
-        const lines: string[] = [];
-        const tree = slide.getElementsByTagName('p:spTree')[0];
-        if (!tree) return { title, lines };
-
-        const walk = (container: any) => {
-            for (const child of Array.from(container.children || []) as any[]) {
-                const tag = child.tagName;
-                if (tag === 'p:grpSp') {
-                    walk(child);
-                } else if (tag === 'p:sp') {
-                    const placeholder = child.getElementsByTagName('p:ph')[0];
-                    const phType = placeholder?.getAttribute('type') || '';
-                    // Slide number / date / footer placeholders are layout noise
-                    if (phType === 'sldNum' || phType === 'dt' || phType === 'ftr') continue;
-                    const paragraphs = Array.from(child.getElementsByTagName('a:p')) as any[];
-                    if ((phType === 'title' || phType === 'ctrTitle') && !title) {
-                        title = paragraphs.map((p) => FileParser.paragraphText(p)).filter(Boolean).join(' ');
-                        continue;
-                    }
-                    for (const paragraph of paragraphs) {
-                        const text = FileParser.paragraphText(paragraph);
-                        if (!text) continue;
-                        const level = Number(paragraph.getElementsByTagName('a:pPr')[0]?.getAttribute('lvl')) || 0;
-                        lines.push(`${'  '.repeat(Math.min(level, 8))}- ${text}`);
-                    }
-                } else if (tag === 'p:graphicFrame') {
-                    for (const row of Array.from(child.getElementsByTagName('a:tr')) as any[]) {
-                        const cells = (Array.from(row.getElementsByTagName('a:tc')) as any[]).map((cell) =>
-                            (Array.from(cell.getElementsByTagName('a:p')) as any[])
-                                .map((p) => FileParser.paragraphText(p))
-                                .filter(Boolean)
-                                .join(' ')
-                        );
-                        if (cells.some(Boolean)) lines.push(`| ${cells.join(' | ')} |`);
-                    }
-                }
-            }
-        };
-        walk(tree);
-        return { title, lines };
-    }
-
-    /** Speaker notes: text of the notes page's body placeholder only. */
-    private static extractNotesText(notes: any): string {
-        const texts: string[] = [];
-        for (const shape of Array.from(notes.getElementsByTagName('p:sp')) as any[]) {
-            const placeholder = shape.getElementsByTagName('p:ph')[0];
-            if (placeholder?.getAttribute('type') !== 'body') continue;
-            for (const paragraph of Array.from(shape.getElementsByTagName('a:p')) as any[]) {
-                const text = FileParser.paragraphText(paragraph);
-                if (text) texts.push(text);
+    /** What a read that did not give text becomes: a plain line the bot can pass on, and why, never a guess. */
+    private static unread(kind: ReaderKind, error: unknown, base: { url: string; mimeType: string }): ParsedFile {
+        const label = READER_LABEL[kind];
+        const line = (outcome: ReadOutcome, text: string, summary: string): ParsedFile => ({ ...base, type: 'document', text: `[Couldn't read this ${label}: ${text}]`, summary, outcome });
+        if (error instanceof PoolRefusal || error instanceof ReadRefusal) {
+            switch (error.outcome) {
+                case 'busy':
+                    return line('busy', 'the file reader is busy just now. Say so, and offer to try again in a moment', `Not read: the file reader is busy (${label})`);
+                case 'timeout':
+                    return line('timeout', 'reading it took longer than the time allowed. That is not a sign the file is too big. Offer to try again, or ask for a simpler copy', `Not read: ran out of time (${label})`);
+                case 'safety_limit':
+                    return line('safety_limit', 'it needs more memory than is safe to use here. Ask them to send it in smaller parts', `Not read: over a safety limit (${label})`);
+                case 'cancelled':
+                    return line('cancelled', 'the read was cancelled', `Not read: cancelled (${label})`);
+                case 'crashed':
+                    return line('crashed', 'the file reader stopped unexpectedly. Say so, and offer to try again', `Not read: the file reader stopped (${label})`);
+                default:
+                    return line(error.outcome, error.message, `Failed to parse ${label}`);
             }
         }
-        return texts.join(' ');
+        const message = (error as { message?: string })?.message || 'Unknown error';
+        if (kind === 'presentation') {
+            return { ...base, type: 'document', text: `[Couldn't read this PowerPoint file: ${message}]`, summary: 'Failed to parse PowerPoint presentation', outcome: 'invalid' };
+        }
+        const name = kind === 'pdf' ? 'PDF' : kind === 'word' ? 'Word document' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'archive' ? 'ZIP file' : 'PowerPoint presentation';
+        return { ...base, type: 'document', text: `[Failed to extract ${name} content: ${message}]`, summary: `Failed to parse ${name}`, outcome: 'invalid' };
     }
 
     /**
@@ -772,7 +334,7 @@ export class FileParser {
      * Uses redirect: 'manual' and validates each hop to prevent redirect
      * chains from pivoting to internal or private addresses.
      */
-    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024): Promise<ArrayBuffer> {
+    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
         const loaded = FileParser.loaded.getStore();
         if (loaded) {
             const file = loaded.get(url);
@@ -784,9 +346,13 @@ export class FileParser {
         const MAX_BYTES = maxBytes; // 25MB cap by default (same as BotClient)
         let currentUrl = url;
         for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+            // A caller that no longer wants the file (Forget) ends the download, and what it holds in the pool is given back
+            if (signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
             await FileParser.validateUrl(currentUrl);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), FILE_PARSER_TIMEOUT_MS);
+            const onCallerAbort = () => controller.abort();
+            signal?.addEventListener('abort', onCallerAbort, { once: true });
             try {
                 const response = await fetch(currentUrl, {
                     redirect: 'manual',
@@ -815,6 +381,13 @@ export class FileParser {
                     const { done, value } = await reader.read();
                     if (done) break;
                     total += value.byteLength;
+                    // The pool is told as the file arrives, and may refuse it part way (the download then stops)
+                    try {
+                        onBytes?.(total);
+                    } catch (refused) {
+                        await reader.cancel().catch(() => undefined);
+                        throw refused;
+                    }
                     if (total > MAX_BYTES) {
                         await reader.cancel();
                         throw new Error(`File too large (over ${MAX_BYTES / 1024 / 1024}MB)`);
@@ -829,8 +402,12 @@ export class FileParser {
                     offset += chunk.byteLength;
                 }
                 return combined.buffer as ArrayBuffer;
+            } catch (error) {
+                if (signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+                throw error;
             } finally {
                 clearTimeout(timer);
+                signal?.removeEventListener('abort', onCallerAbort);
             }
         }
         throw new Error(`Too many redirects (${MAX_REDIRECTS}) fetching ${url}`);

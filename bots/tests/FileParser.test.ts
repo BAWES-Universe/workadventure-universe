@@ -43,13 +43,7 @@ vi.mock('pdf-parse', () => {
     };
 });
 
-// Mock mammoth
-vi.mock('mammoth', () => ({
-    extractRawText: vi.fn().mockResolvedValue({
-        value: 'Word document content extracted via mammoth.',
-        messages: [],
-    }),
-}));
+// mammoth is the real library: Word files in these tests are real .docx files built from made-up text (tests/helpers/office.ts)
 
 // Mock xlsx (CJS module — mock exports directly, not wrapped in default)
 // Keep the real xlsx module so tests validate actual parsing behavior.
@@ -68,6 +62,7 @@ vi.mock('dns/promises', () => ({
 
 import { deflateRawSync } from 'zlib';
 import { FileParser } from '../services/FileParser';
+import { makeDocx, oleBytes, para } from './helpers/office';
 
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PPT_MIME = 'application/vnd.ms-powerpoint';
@@ -234,7 +229,7 @@ describe('FileParser', () => {
         it('extracts Word document content via mammoth', async () => {
             const url = 'https://cdn.example.com/report.docx';
 
-            mockFetchOnce('fake docx data');
+            mockFetchOnce(makeDocx(para('Word document content extracted via mammoth.')));
 
             const result = await FileParser.parseFile(
                 url,
@@ -318,9 +313,9 @@ describe('FileParser', () => {
         });
 
         it('returns unknown type for unrecognized mime types', async () => {
-            const url = 'https://cdn.example.com/file.zip';
+            const url = 'https://cdn.example.com/file.rar';
 
-            const result = await FileParser.parseFile(url, 'application/zip');
+            const result = await FileParser.parseFile(url, 'application/vnd.rar');
 
             expect(result.type).toBe('unknown');
             expect(result.url).toBe(url);
@@ -391,12 +386,24 @@ describe('FileParser', () => {
         it('handles .doc files as Word documents', async () => {
             const url = 'https://cdn.example.com/old.doc';
 
-            mockFetchOnce('fake doc data');
+            mockFetchOnce(makeDocx(para('A Word document sent with the old .doc type.')));
 
             const result = await FileParser.parseFile(url, 'application/msword');
 
             expect(result.type).toBe('document');
             expect(result.text).toContain('Word document');
+        });
+
+        it('says a real legacy .doc cannot be read and asks for .docx or PDF', async () => {
+            const url = 'https://cdn.example.com/legacy.doc';
+
+            mockFetchOnce(oleBytes());
+
+            const result = await FileParser.parseFile(url, 'application/msword');
+
+            expect(result.type).toBe('document');
+            expect(result.outcome).toBe('unsupported');
+            expect(result.text).toMatch(/old \.doc format is not supported.*\.docx or PDF/);
         });
 
         it('handles .xls files as spreadsheets', async () => {

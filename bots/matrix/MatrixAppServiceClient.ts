@@ -2,6 +2,7 @@ import axios, { type AxiosInstance } from 'axios';
 import { randomUUID } from 'crypto';
 import { botIdFromMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { MatrixEvent } from './MatrixAppServiceRouter';
+import { hideSecretsInContent, secretsHiddenCount } from '../server/hideSecretsInChat';
 
 /** How many pages of a room's history one read follows before it gives up (each page asks for `limit` messages). */
 const MESSAGES_PAGE_CAP = 40;
@@ -197,9 +198,14 @@ export class MatrixAppServiceClient {
 
     /** Sends a message as this user. A retry passes the first try's `txnId`, so Matrix keeps one message, not two. */
     async sendMessage(userId: string, roomId: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+        // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
+        // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
+        const before = secretsHiddenCount();
+        const safe = hideSecretsInContent(content);
+        if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
             `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,
-            content,
+            safe,
             { params: { user_id: userId } }
         );
         return response.data?.event_id;

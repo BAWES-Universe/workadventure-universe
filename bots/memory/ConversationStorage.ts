@@ -11,6 +11,7 @@
  * - Uses userUuid (WorkAdventure UUID) as primary identifier
  */
 
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { AdminApiService } from '../server/AdminApiService';
 import axios from 'axios';
 
@@ -115,6 +116,8 @@ export class ConversationStorage {
         message: string,
         sender: 'bot' | 'person'
     ): Promise<void> {
+        // What a bot said is saved without any part of a key, token, password or login code
+        if (sender === 'bot') message = hideSecrets(message);
         const key = `${botId}_${userUuid}`;
 
         let conversation = this.activeConversations.get(key);

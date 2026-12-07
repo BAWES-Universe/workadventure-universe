@@ -12,6 +12,7 @@ import { COMPUTER_TOOL } from './ComputerTools';
 import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
@@ -347,19 +348,21 @@ export class ReplySteps {
         return {
             v: 1,
             state: this.state,
-            line: this.state === 'working' ? this.liveLine() : summaryOf(this.steps),
+            line: hideSecrets(this.state === 'working' ? this.liveLine() : summaryOf(this.steps)),
             startedAt: this.startedAt,
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
+            // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
+            // answer or arguments by any route never shows part of a key, token or login code
             steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
-                doing,
-                done,
-                ...(detail ? { detail } : {}),
+                doing: hideSecrets(doing),
+                done: hideSecrets(done),
+                ...(detail ? { detail: hideSecrets(detail) } : {}),
                 state,
                 ...(again ? { again } : {}),
-                ...(note ? { note } : {}),
+                ...(note ? { note: hideSecrets(note) } : {}),
                 ...(kind ? { kind } : {}),
                 ...(ms !== undefined ? { ms } : {}),
-                ...(shows ? { shows } : {}),
+                ...(shows ? { shows: shows.map((line) => ({ ...line, text: hideSecrets(line.text), ...(line.label ? { label: hideSecrets(line.label) } : {}) })) } : {}),
             })),
         };
     }
@@ -529,7 +532,8 @@ export function stepDetails(rawArgs: unknown, result?: unknown, resultIsSafeToSh
 
 function oneLine(value: unknown, max = DETAIL_MAX): string | undefined {
     if (typeof value !== 'string') return undefined;
-    const line = value.replace(/\s+/g, ' ').trim();
+    // No part of a key, token or code in what a step shows (a tool's own words reach the chat's steps line): hidden before it is cut to length
+    const line = hideSecrets(value).replace(/\s+/g, ' ').trim();
     if (!line) return undefined;
     const chars = Array.from(line);
     return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : line;
