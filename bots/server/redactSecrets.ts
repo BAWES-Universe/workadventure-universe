@@ -317,19 +317,74 @@ function joinContinuations(text: string): { logical: string; at: number[] } {
     return { logical, at };
 }
 
+/**
+ * The parts found by place or shape (a header, a flag, a URL's login, a key) that end in a quote, asked in the order the text is read: where the earliest of them that holds a position
+ * (it begins before it and ends after it) ends. Kept in a heap by end, so the whole text is read once (every assignment set against every part took time with the square of the text's size).
+ */
+class QuotedParts {
+    private readonly parts: Span[];
+    private next = 0;
+    private readonly ends: number[] = [];
+
+    constructor(spans: Span[], text: string) {
+        this.parts = spans.filter((one) => /["']$/.test(text.slice(one.start, one.end))).sort((a, b) => a.start - b.start);
+    }
+
+    /** Where the earliest part that holds `position` ends, or null when none does. Positions asked must not go back. */
+    endHolding(position: number): number | null {
+        const ends = this.ends;
+        while (this.next < this.parts.length && this.parts[this.next].start < position) {
+            ends.push(this.parts[this.next++].end);
+            for (let at = ends.length - 1; at > 0; ) {
+                const up = (at - 1) >> 1;
+                if (ends[up] <= ends[at]) break;
+                [ends[up], ends[at]] = [ends[at], ends[up]];
+                at = up;
+            }
+        }
+        // A part that ended at or before this position ends before any later one's start too
+        while (ends.length > 0 && ends[0] <= position) {
+            const last = ends.pop() as number;
+            if (ends.length === 0) break;
+            ends[0] = last;
+            for (let at = 0; ; ) {
+                let small = at;
+                for (const child of [2 * at + 1, 2 * at + 2]) if (child < ends.length && ends[child] < ends[small]) small = child;
+                if (small === at) break;
+                [ends[small], ends[at]] = [ends[at], ends[small]];
+                at = small;
+            }
+        }
+        return ends.length > 0 ? ends[0] : null;
+    }
+}
+
 /** Every shell assignment in the text (and every query parameter): its value goes, the name stays. Read from the text as it was written. */
-function assignmentSpans(text: string): Span[] {
+function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
     const { logical, at } = joinContinuations(text);
     const spans: Span[] = [];
     ASSIGNMENT_START.lastIndex = 0;
     for (let found = ASSIGNMENT_START.exec(logical); found !== null; found = ASSIGNMENT_START.exec(logical)) {
         const nameStart = found.index + found[1].length;
         const valueStart = found.index + found[0].length;
-        const end = endOfShellWord(logical, valueStart, at);
+        // Inside a quoted part its value ends where the part does: the text is read only that far, and what follows the part is read for assignments of its own
+        const holder = quoted.endHolding(at[nameStart]);
+        let end: number;
+        if (holder === null) end = endOfShellWord(logical, valueStart, at);
+        else {
+            let low = valueStart;
+            let high = at.length - 1;
+            while (low < high) {
+                const middle = (low + high) >> 1;
+                if (at[middle] >= holder) high = middle;
+                else low = middle + 1;
+            }
+            end = endOfShellWord(logical.slice(0, low), valueStart, at);
+        }
         // The name is read from the joined text (a name can run across a continuation): joined, it can be a known key or a long opaque run that the original text
         // does not show whole to any pass, so it is looked at as it will be said, and a name that is one is not said
         const joinedIsSecret = nameIsSecret(found[2]);
-        spans.push({ start: at[nameStart], end: at[end], text: joinedIsSecret ? HIDDEN : `${found[2]}=${HIDDEN}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
+        spans.push({ start: at[nameStart], end: holder === null ? at[end] : Math.min(at[end], holder), text: joinedIsSecret ? HIDDEN : `${found[2]}=${HIDDEN}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
         ASSIGNMENT_START.lastIndex = Math.max(end, valueStart);
     }
     return spans;
@@ -352,7 +407,8 @@ function urlCredentialSpans(text: string): Span[] {
         for (let i = 0; i < run[0].length && from < 0; i++) {
             if (!/[A-Za-z]/.test(run[0][i])) continue;
             const before = i === 0 ? text[run.index - 1] : run[0][i - 1];
-            if (before === undefined || !/\w/.test(before)) from = run.index + i;
+            // A scheme begins after anything that is not a letter or a digit (an underscore in front of `https://` is no reason to leave the login showing)
+            if (before === undefined || !/[A-Za-z0-9]/.test(before)) from = run.index + i;
         }
         if (from < 0) continue;
         URL_CREDENTIALS_AT.lastIndex = from;
@@ -392,7 +448,7 @@ const COMMAND_SHAPES = /&&|\|\||\$\(|`|\s\|\s|\s>>?\s|\s2>&?1|(^|\s)--?[A-Za-z][
  * where the value ends); parts that touch are hidden together, said as the longest of them says it, and a shape that gives its name to an assignment says it.
  */
 export function redactSecrets(text: string): string {
-    const spans: Span[] = [
+    const found: Span[] = [
         ...spansOf(text, AUTH_HEADER, (found) => ({ start: 0, text: `${found[1]}: ${HIDDEN}`, keep: found[1].length })),
         ...spansOf(text, HEADER_FLAG, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
@@ -400,45 +456,10 @@ export function redactSecrets(text: string): string {
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),
         ...jwtRanges(text).map(([start, end]): Span => ({ start, end, text: HIDDEN })),
         ...spansOf(text, LONG_OPAQUE, () => ({ start: 0, text: HIDDEN })),
-        ...assignmentSpans(text),
     ];
-    // An assignment that begins inside a part that ends in a quote (a `-H "Cookie: a=b"` header) is inside that quoted string: its value ends with the part, and
-    // the quote that closes the string is not one that opens another
-    // Read in one pass over the starts, with the ends of the strong spans that ended in a quote and began before kept in a heap (the one that ends first at the top): each assignment is checked
-    // against every strong span in turn, that took time with the square of the text's size (an assignment every few characters: about a second for 64K)
-    const quoted = spans.filter((one) => !one.weak && /["']$/.test(text.slice(one.start, one.end))).sort((a, b) => a.start - b.start);
-    if (quoted.length > 0) {
-        const ends: number[] = [];
-        const push = (value: number): void => {
-            ends.push(value);
-            for (let at = ends.length - 1; at > 0; ) {
-                const up = (at - 1) >> 1;
-                if (ends[up] <= ends[at]) break;
-                [ends[up], ends[at]] = [ends[at], ends[up]];
-                at = up;
-            }
-        };
-        const pop = (): void => {
-            const last = ends.pop() as number;
-            if (ends.length === 0) return;
-            ends[0] = last;
-            for (let at = 0; ; ) {
-                let small = at;
-                for (const child of [2 * at + 1, 2 * at + 2]) if (child < ends.length && ends[child] < ends[small]) small = child;
-                if (small === at) break;
-                [ends[small], ends[at]] = [ends[at], ends[small]];
-                at = small;
-            }
-        };
-        let next = 0;
-        for (const one of spans.filter((span) => span.weak).sort((a, b) => a.start - b.start)) {
-            while (next < quoted.length && quoted[next].start < one.start) push(quoted[next++].end);
-            // A quoted part that ended at or before where this one begins can end no later one's string either (they begin no earlier)
-            while (ends.length > 0 && ends[0] <= one.start) pop();
-            // The part that is inside a quoted string ends with it: the earliest end of the strings it begins inside
-            if (ends.length > 0 && one.end > ends[0]) one.end = ends[0];
-        }
-    }
+    // An assignment that begins inside a part that ends in a quote (a `-H "Cookie: a=b"` header) is inside that quoted string: its value ends with the part, and the quote that closes the
+    // string is not one that opens another (so what follows the part is read for assignments of its own)
+    const spans: Span[] = [...found, ...assignmentSpans(text, new QuotedParts(found, text))];
     spans.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
     let out = '';
     let at = 0;
