@@ -392,7 +392,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
         };
         let over = false;
-        // The machine's connection closed through the close handshake: it read everything sent before (kept for a stretch that was being proved closed at that moment)
+        // The machine's connection closed through a close handshake this gateway began, after its last input: it read everything sent before (kept for a stretch that was being proved closed at that moment)
         let cleanClose = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
         let limit: ReturnType<typeof setTimeout> | null = null;
@@ -681,8 +681,10 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
         });
         viewer.on('close', () => end(1000, 'Closed'));
         machine.on('close', (code: number) => {
-            // A connection that closed through the close handshake read everything sent before it: an input stretch that was still open is over, and Orbit is told. A cut one proves nothing
-            if (code !== 1006) {
+            // Only a close THIS gateway began is proof: it sent its Close after the last input on the same connection, so the machine read everything before it. A close the
+            // machine began proves nothing (its Close frame can pass input still on the way, and a machine that has sent Close need not read it): the stretch stays open for
+            // the ping's proof, or for its lease to run out. A cut connection proves nothing either
+            if (over && code !== 1006) {
                 cleanClose = true;
                 tellClosed();
             }

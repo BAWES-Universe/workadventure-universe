@@ -332,6 +332,21 @@ describe('waiting, times and what a step did (#2061)', () => {
         ]);
     });
 
+    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode'])(
+        'never shows an argument named for a login code (CodeRabbit on #2207): %s',
+        (key) => {
+            expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+            // also in a batch call's own arguments
+            const batch = stepDetails({ calls: [{ tool: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            expect(JSON.stringify(batch ?? [])).not.toContain('482913');
+        }
+    );
+
+    it.each([['postal_code', '11001'], ['country_code', 'KW'], ['status_code', '404'], ['promo_code', 'SPRING'], ['language_code', 'en'], ['zip', '90210']])('keeps an argument that only has "code" in its name visible: %s', (key, value) => {
+        const lines = stepDetails({ [key]: value });
+        expect(lines?.[0].text).toContain(value);
+    });
+
     it('never shows JSON held in an argument, so a password under a key it cannot see stays hidden', () => {
         expect(stepDetails({ payload: '{"password":"hunter2"}', list: ['[1,2]', 'ok'], note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
     });

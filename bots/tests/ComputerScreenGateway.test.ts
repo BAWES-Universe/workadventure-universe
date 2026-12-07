@@ -1140,7 +1140,7 @@ describe('the screen gateway', () => {
             expect(socket.readyState).toBe(WebSocket.OPEN);
         });
 
-        it('a machine that closes cleanly while a hand back waits for its last check still gets the stretch told closed', async () => {
+        it('a close the gateway began while a hand back waits for its last check still gets the stretch told closed (the machine read everything before the Close)', async () => {
             useGateway({ barrierMs: 600 });
             orbit.open.mockResolvedValue(opened('watch'));
             orbit.switch.mockResolvedValue({ ok: true });
@@ -1152,12 +1152,50 @@ describe('the screen gateway', () => {
             await until(() => orbit.switch.mock.calls.length === 1);
             slow = true;
             await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-1'));
-            // The hand back begins and waits for the check that is out; the machine's connection closes through the close handshake meanwhile
+            // The hand back begins and waits for the check that is out; the person's page closes meanwhile, and the gateway closes the machine's connection after its last input
             socket.send(textFrame({ t: 'watch' }));
             await new Promise((resolve) => setTimeout(resolve, 50));
-            machineSockets[0].close(1000, 'bye');
+            socket.close();
             await until(() => orbit.release.mock.calls.length === 1);
             expect(orbit.release.mock.calls[0][1]).toBe(orbit.switch.mock.calls[0][2]);
+        });
+
+
+        it('a close the machine began proves nothing: the stretch is not told closed (its Close can pass input still on the way), the lease runs out by itself', async () => {
+            useGateway({ barrierMs: 600 });
+            orbit.open.mockResolvedValue(opened('watch'));
+            orbit.switch.mockResolvedValue({ ok: true });
+            let slow = false;
+            orbit.check.mockImplementation((ticket: string) => (slow && ticket === 'in-1' ? new Promise(() => undefined) : Promise.resolve({ ok: true, mode: ticket.startsWith('in-') ? 'input' : 'watch' })));
+            const socket = await viewer('watch-1');
+            await handshaken(socket);
+            socket.send(textFrame({ t: 'input', ticket: 'in-1' }));
+            await until(() => orbit.switch.mock.calls.length === 1);
+            slow = true;
+            await until(() => orbit.check.mock.calls.some((call) => call[0] === 'in-1'));
+            socket.send(textFrame({ t: 'watch' }));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            // The machine's web server sends its own Close, whatever it has read
+            machineSockets[0].close(1000, 'bye');
+            await closed(socket);
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            expect(orbit.release).not.toHaveBeenCalled();
+        });
+
+        it('an input socket whose machine closes first is not told closed either, but one the person closes is', async () => {
+            useGateway({ inputCheckMs: 60_000 });
+            orbit.open.mockResolvedValue(opened('input', { checkEveryMs: 60_000 }));
+            const byMachine = await viewer('in-1');
+            await handshaken(byMachine);
+            machineSockets[0].close(1000, 'bye');
+            await closed(byMachine);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(orbit.release).not.toHaveBeenCalled();
+            const byPerson = await viewer('in-2');
+            await handshaken(byPerson);
+            byPerson.close();
+            await until(() => orbit.release.mock.calls.length === 1);
+            expect(orbit.release.mock.calls[0][0]).toBe('in-2');
         });
 
         it('tells Orbit nothing when it cannot prove what was sent has arrived: the lease runs out by itself', async () => {

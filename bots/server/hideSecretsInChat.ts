@@ -300,6 +300,11 @@ function codeRangesOf(text: string): Array<[number, number]> {
     return ranges;
 }
 
+/** The key rules, each as a test that keeps no place in the text (their own patterns carry one). */
+const KEY_PROBES: RegExp[] = [KNOWN_TOKENS, STRICT_KEYS, LOOSE_KEYS].map((pattern) => new RegExp(pattern.source, pattern.flags.replace('g', '')));
+/** A password label that ends in an opening quote: its value is the quoted words. */
+const QUOTE_BEFORE = /["'“‘`]$/;
+
 /** One piece of text with every credential hidden. */
 function hidePiece(text: string): string {
     let out = text;
@@ -311,6 +316,12 @@ function hidePiece(text: string): string {
     out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
+    // A quoted password is read whole, on the text as it came, before any key inside it is replaced: if the rules below took its first word as a key, the words after it
+    // would no longer show the digit or mark that makes it a password (`password: "AIza… mango lemon river"`)
+    // (only a quoted password that holds a key and no quote of its own: everything else is read by the rules below, as before)
+    const quotedWithKey = (g: string[]) => QUOTE_BEFORE.test(g[1]) && !/["'”’`]/.test(g[2]) && !isFilePath(g[2]) && KEY_PROBES.some((probe) => probe.test(g[2]));
+    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], quotedWithKey);
+    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], quotedWithKey);
     out = replaceAll(out, KNOWN_TOKENS);
     // A web address is not a SendGrid key (`SG.gov.sg`): after `SG.` a key's run is long
     out = replaceAll(out, STRICT_KEYS, undefined, (g) => g[1] !== 'SG.' || g[2].length >= 16 || g[3] !== undefined);
@@ -352,6 +363,8 @@ export function hideSecrets(text: string): string {
     // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
     const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
+    // What the last piece ended in, for the next one (see contextAtEnd)
+    let carry = '';
     for (let from = 0; from < whole.length; ) {
         let to = Math.min(whole.length, from + PIECE);
         // Cut at the last blank of the piece, so a key (which holds none) is never cut in two; one long run with no blank is cut where it is
@@ -376,10 +389,42 @@ export function hideSecrets(text: string): string {
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
         }
-        hidden += hidePiece(whole.slice(from, to));
+        const piece = whole.slice(from, to);
+        // What the piece before ended in (a credential word, or a list of codes that goes on) is put in front of this one while it is read, and taken off again
+        const read = carry + piece;
+        const shown = carry ? hidePiece(carry) : '';
+        const both = carry ? hidePiece(read) : hidePiece(piece);
+        hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
+        carry = to < whole.length ? contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
     return hidden === plain ? text : hidden;
+}
+
+/** How many characters of a credential word's own words are carried into the next piece of a long text. */
+const CARRY_REACH = 140;
+/**
+ * What the next piece of a long text needs in front of it so a secret that goes on across the cut is still read with its label: the credential word and the marks
+ * after it when the piece ends in them (or in the run that follows them, which goes on), or the label of a list of codes that goes on. Empty when the cut is clean.
+ */
+function contextAtEnd(read: string, goesOn: boolean): string {
+    // A list of backup codes that reaches the end of the piece goes on in the next one, which begins with more codes and no label
+    let listEnd = -1;
+    for (const found of read.matchAll(CODE_LIST)) listEnd = (found.index ?? 0) + found[0].length;
+    if (listEnd >= 0 && /^[\s,;]*$/.test(read.slice(listEnd))) return 'backup codes:';
+    // A piece that is only a credential word and its marks (a label at the start of a text whose value is one long run with no blank)
+    if (read.length <= TRIGGER_REACH && holdFrom(read) === 0) return read;
+    if (!goesOn) return '';
+    // A run that goes on across the cut: its credential word (when it is just before it, or at its start) is carried with it
+    const runAt = Math.max(read.lastIndexOf(' '), read.lastIndexOf('\n'), read.lastIndexOf('\t')) + 1;
+    const scanFrom = Math.max(0, runAt - CARRY_REACH);
+    const window = read.slice(scanFrom, Math.min(read.length, runAt + 40));
+    let label = '';
+    for (const found of window.matchAll(TRIGGER)) {
+        const at = scanFrom + (found.index ?? 0);
+        label = read.slice(at, Math.max(runAt, at + found[0].length + 1));
+    }
+    return label;
 }
 
 /**
@@ -397,11 +442,13 @@ function couldBeginSecret(word: string): boolean {
     const bare = tail.slice(0, end);
     if (!bare) return false;
     if (/[\d_\-@=\\٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
-    // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`): it waits for the next piece
+    // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`, and its first letter `p`): it waits for the next piece
     // (one that ends in a sentence mark is finished: `pl.` is not the start of `pl_7Hq2Xk9`)
-    if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{2,6}$/.test(tail)) return true;
+    if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{1,6}$/.test(tail)) return true;
     // A word that begins like a provider's key (`AKIA…`, `AIza…`, `SG.…`) waits for its end: its first characters are already a leak
-    return KEY_STARTS.some((start) => start.startsWith(bare) || bare.startsWith(start));
+    // (also after the marks that open a word: `(AIza`, `"AIza`, a Markdown `*AIza`, where the key's first character is the one after them)
+    const start = bare.replace(/^[("'“‘`\[{<*]+/u, '');
+    return start !== '' && KEY_STARTS.some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
 }
 /** (`eyJ` begins every sign-in token: its first part is public but it is held with the rest, as a token is read whole) */
 const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'eyJ'];

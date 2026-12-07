@@ -462,6 +462,22 @@ function bareLinks(value: string): string {
 
 /** Keys whose values are never shown, even to the person whose reply it is. */
 const SECRET_KEY = /key|token|secret|password|passwd|auth|cookie|session/i;
+/** The words of a name besides `code` that make it a code to sign in with (`postal_code`, `status_code` and `promo_code` are not). */
+const LOGIN_CODE_WORDS = new Set(['login', 'signin', 'sign', 'verification', 'verify', 'confirmation', 'security', 'recovery', 'backup', 'onetime', 'twofactor', 'twostep', 'sms', 'reset', 'access', 'otp', 'totp', 'mfa', '2fa']);
+/** Whether an argument's name says it is a login code (`login_code`, `verificationCode`, `otp`, `2fa`, `mfa_code`, `pin`): its value is never shown, like a password. */
+function isLoginCodeKey(key: string): boolean {
+    const words = key
+        .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+    if (words.some((word) => word === 'otp' || word === 'totp' || word === '2fa' || word === 'mfa' || word === 'pin' || word === 'passcode')) return true;
+    if (words.includes('code') && (words.some((word) => LOGIN_CODE_WORDS.has(word)) || /onetime|twofactor|twostep/.test(words.join('')))) return true;
+    // One word with the name run together (`logincode`, `verificationcode`)
+    return words.some((word) => word.endsWith('code') && word.length > 4 && LOGIN_CODE_WORDS.has(word.slice(0, -4)));
+}
+/** An argument the step never shows: a key, token or password, or a code to sign in with. */
+const isHiddenArgument = (key: string): boolean => SECRET_KEY.test(key) || isLoginCodeKey(key);
 const LINES_MAX = 6;
 const LINE_TEXT_MAX = 160;
 
@@ -510,7 +526,7 @@ export function stepDetails(rawArgs: unknown, result?: unknown, resultIsSafeToSh
             if (lines.length >= LINES_MAX) return;
             const parts: string[] = [];
             for (const [key, value] of Object.entries(inner.args)) {
-                if (SECRET_KEY.test(key)) continue;
+                if (isHiddenArgument(key)) continue;
                 const text = plainValue(value, key);
                 if (text) parts.push(`${plainLabel(tidyName(key))} ${text}`);
             }
@@ -519,7 +535,7 @@ export function stepDetails(rawArgs: unknown, result?: unknown, resultIsSafeToSh
     }
     for (const [key, value] of Object.entries(shownArgs)) {
         if (lines.length >= LINES_MAX) break;
-        if (SECRET_KEY.test(key)) continue;
+        if (isHiddenArgument(key)) continue;
         const text = plainValue(value, key);
         if (text) lines.push({ label: plainLabel(tidyName(key)), text });
     }

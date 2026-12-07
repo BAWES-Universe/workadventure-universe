@@ -840,3 +840,83 @@ describe('hideSecrets: the seventh read (Opus, 7 Dec)', () => {
         expect(Date.now() - started).toBeLessThan(15_000);
     }, 60_000);
 });
+
+describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 Dec)', () => {
+    const stream = (text: string, size: number): { live: string; all: string } => {
+        const hider = new StreamHider();
+        let live = '';
+        for (let i = 0; i < text.length; i += size) live += hider.push(text.slice(i, i + size));
+        return { live, all: live + hider.finish() };
+    };
+    const KEY = 'AIzaSyDabcdefghijklmnopqrstuvwx';
+    // (a made-up key with a digit in it: the quoted words after it are a password because the whole holds one)
+    const DIGIT_KEY = 'AIzaSyD4abcdefghijklmnopqrstuvw';
+
+    it.each([
+        [`The password is "${DIGIT_KEY} mango lemon river" ok`, `The password is "${HIDDEN}" ok`],
+        [`password: "${DIGIT_KEY} mango lemon river"`, `password: "${HIDDEN}"`],
+        [`{"password":"${DIGIT_KEY} mango lemon river","name":"Main"}`, `{"password":"${HIDDEN}","name":"Main"}`],
+        [`pw: '${DIGIT_KEY} sunny day again'`, `pw: '${HIDDEN}'`],
+    ])('a quoted password that begins with a provider key is hidden to its closing quote, whole: %#', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it('a provider key on its own, and one beside a password, are still hidden each in its place', () => {
+        expect(hideSecrets(`Use ${KEY} for maps, and password: "mango 42 lemon"`)).toBe(`Use ${HIDDEN} for maps, and password: "${HIDDEN}"`);
+        expect(hideSecrets(`password: ${KEY}`)).toBe(`password: ${HIDDEN}`);
+    });
+
+    it('a list of backup codes that crosses the 32,000-character piece is hidden to its end, and the words after it stay', () => {
+        const codes = Array.from({ length: 4000 }, (_, i) => String(10_000_000 + i * 7919));
+        const text = `Your backup codes: ${codes.join(', ')}. Keep them safe, and thanks for reading.`;
+        expect(text.length).toBeGreaterThan(32_000);
+        const hidden = hideSecrets(text);
+        // none of the codes is left: not one before the cut, not one after it
+        expect(codes.filter((code) => hidden.includes(code))).toEqual([]);
+        expect(hidden.startsWith(`Your backup codes: ${HIDDEN}`)).toBe(true);
+        expect(hidden.endsWith('. Keep them safe, and thanks for reading.')).toBe(true);
+    });
+
+    it('a list that goes on over two cuts, and one that ends exactly at a cut, are read the same way', () => {
+        const codes = Array.from({ length: 9000 }, (_, i) => String(20_000_000 + i * 7919));
+        const hidden = hideSecrets(`Recovery codes: ${codes.join(' ')}\nThat is all.`);
+        expect(codes.filter((code) => hidden.includes(code))).toEqual([]);
+        expect(hidden.endsWith('\nThat is all.')).toBe(true);
+        // plain talk about codes after a long text is not turned into a list
+        const talk = `${'We keep notes. '.repeat(2400)}backup codes live in a safe place, ok.`;
+        expect(hideSecrets(talk)).toBe(talk);
+    });
+
+    it.each([33_000, 70_000, 200_000])('a credential word at the start of a text whose one value is longer than a piece keeps its label with the value (%i characters)', (size) => {
+        const run = 'aB3xZ9'.repeat(Math.ceil(size / 6));
+        const hidden = hideSecrets(`token: ${run} done`);
+        expect(hidden).not.toContain('aB3xZ9aB3xZ9');
+        expect(hidden.startsWith(`token: ${HIDDEN}`)).toBe(true);
+        expect(hidden.endsWith(' done')).toBe(true);
+    });
+
+    it('a label with a short value is read as before, and a long ordinary text with the word "token" in it is not changed', () => {
+        expect(hideSecrets('token: aB3xZ9aB3xZ9 done')).toBe(`token: ${HIDDEN} done`);
+        const text = `${'The tokens of the game are coins. '.repeat(1500)}token: none left.`;
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['a one-letter prefix of a made-up key', ['Use q', 'l_7Hq2Xk9Zw3Lm4 now'], `Use ${HIDDEN} now`],
+        ['a recognized prefix after an opening bracket', ['Use (AIza', 'SyDabcdefghijklmnopqrstuvwx) now'], `Use (${HIDDEN}) now`],
+        ['a recognized prefix after an opening quote', ['Use "AKIA', 'IOSFODNNABCDEFGH" now'], `Use "${HIDDEN}" now`],
+        ['a recognized prefix after a Markdown mark', ['Use **sk-', 'abcdefghijkl1234567890** now'], `Use **${HIDDEN}** now`],
+    ])('%s is held until it is known, never shown in a piece', (_what, pieces, whole) => {
+        const hider = new StreamHider();
+        const shown = pieces.map((piece) => hider.push(piece));
+        expect(shown.join('') + hider.finish()).toBe(whole);
+        expect(shown.join('')).not.toMatch(/\bq\b|q$|AIza|AKIA|sk-/);
+    });
+
+    it('holding a last short word and an opening mark does not hold up ordinary talk', () => {
+        const hider = new StreamHider();
+        expect(hider.push('Open the door (')).toBe('Open the door (');
+        expect(hider.push('then walk in. A')).toBe('then walk in. ');
+        expect(stream('Hello (there) a friend', 3).all).toBe('Hello (there) a friend');
+    });
+});
