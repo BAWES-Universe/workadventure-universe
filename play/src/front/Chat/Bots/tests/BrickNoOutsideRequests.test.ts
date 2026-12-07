@@ -181,8 +181,8 @@ describe("a Brick's direct message, drawn", () => {
         // Another site's page is not looked up for a card either: the card is drawn from the address alone (no title or picture of the page)
         expect(html).toContain('data-testid="webLinkPreview"');
         expect(html).not.toContain("About it");
-        // Only the Universe's own icons may load: relative or data addresses, never an outside host
-        const outside = autoLoads(html).filter((entry) => !/=(?:data:|\/|blob:)/.test(entry));
+        // Only the Universe's own icons may load: data and blob addresses, or a root-relative path (one slash: "//host/x" is an outside host)
+        const outside = autoLoads(html).filter((entry) => !/=(?:data:|blob:|\/(?!\/))/.test(entry));
         expect(outside).toEqual([]);
     });
 
