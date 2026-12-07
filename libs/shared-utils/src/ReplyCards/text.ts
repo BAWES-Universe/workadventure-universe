@@ -38,12 +38,29 @@ const FORBIDDEN_RANGES: [number, number][] = [
     [0x202a, 0x202e], // bidirectional embeddings and overrides
     [0x2066, 0x2069], // bidirectional isolates
     [0xfeff, 0xfeff], // byte order mark
+    [0x00ad, 0x00ad], // soft hyphen
+    [0x061c, 0x061c], // Arabic letter mark
+    [0x200b, 0x200b], // zero width space
+    [0x200e, 0x200f], // left-to-right and right-to-left marks
+    [0x2060, 0x2064], // word joiner, invisible operators
 ];
 const hex = (code: number): string => "\\u" + code.toString(16).padStart(4, "0");
 const FORBIDDEN = new RegExp(
     `[${FORBIDDEN_RANGES.map(([from, to]) => `${hex(from)}-${hex(to)}`).join("")}]` +
         "|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]"
 );
+
+/**
+ * More that no one can see: the tag characters (U+E0000 block, which can carry a hidden message), and a zero width joiner or non-joiner
+ * that is doubled or stands at an end. One of them inside a word stays allowed: Persian words and emoji sequences need it.
+ */
+const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u200C\u200D]$/u;
+
+/**
+ * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
+ * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
+ */
+const MARKDOWN_OR_HTML = /!?\[[^\]\n]*\]\s*[([]|^\s*\[[^\]]+\]:\s*\S|<\/?[A-Za-z][^>]*>|<!--/;
 
 const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
     typeof Intl !== "undefined" && "Segmenter" in Intl
@@ -69,7 +86,15 @@ export function byteLength(text: string): number {
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
     if (typeof value !== "string") throw new CardRejected("bad_type");
-    if (value.length === 0 || value !== value.trim() || FORBIDDEN.test(value)) throw new CardRejected("bad_text");
+    if (
+        value.length === 0 ||
+        value !== value.trim() ||
+        FORBIDDEN.test(value) ||
+        INVISIBLE.test(value) ||
+        MARKDOWN_OR_HTML.test(value)
+    ) {
+        throw new CardRejected("bad_text");
+    }
     // Cheap checks first: the bytes cap also bounds the work of counting characters
     if (value.length > maxChars * MAX_BYTES_PER_CHAR || byteLength(value) > maxChars * MAX_BYTES_PER_CHAR) {
         throw new CardRejected("too_long");
