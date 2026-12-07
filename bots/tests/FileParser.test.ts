@@ -180,6 +180,21 @@ function mockFetchOnce(data: string | Uint8Array | ArrayBuffer, status = 200) {
     });
 }
 
+/** A body that arrives in the given chunks, with the size the server states (or none). */
+function mockFetchChunks(chunks: Uint8Array[], contentLength?: string) {
+    let at = 0;
+    const reader = {
+        read: async () => (at < chunks.length ? { done: false, value: chunks[at++] } : { done: true, value: undefined as Uint8Array | undefined }),
+        cancel: async () => {},
+    };
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { getReader: () => reader },
+        headers: new Map(contentLength === undefined ? [] : [['content-length', contentLength]]),
+    });
+}
+
 describe('FileParser', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -391,7 +406,9 @@ describe('FileParser', () => {
             const result = await FileParser.parseFile(url, 'application/msword');
 
             expect(result.type).toBe('document');
-            expect(result.text).toContain('Word document');
+            // the sentence itself, not a diagnostic that happens to say "Word document"
+            expect(result.text).toContain('A Word document sent with the old .doc type.');
+            expect(result.outcome).toBeUndefined();
         });
 
         it('says a real legacy .doc cannot be read and asks for .docx or PDF', async () => {
@@ -636,6 +653,60 @@ describe('FileParser', () => {
             expect(result.type).toBe('document');
             expect(result.text).toContain('private');
             expect(globalThis.fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('downloads and Forget (CodeRabbit on #2207)', () => {
+        const enc = (text: string) => new TextEncoder().encode(text);
+
+        it('puts a download together right whether the server states its size, states another one, or none', async () => {
+            for (const stated of ['11', '3', '99', undefined]) {
+                mockFetchChunks([enc('hello '), enc('world')], stated);
+                const result = await FileParser.parseFile('https://cdn.example.com/a.txt', 'text/plain');
+                expect(result.text, String(stated)).toBe('hello world');
+            }
+        });
+
+        it('a text file whose read is ended by Forget while its address is being checked never starts the download, and says it was cancelled', async () => {
+            const controller = new AbortController();
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => controller.abort());
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/notes.txt', 'text/plain', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+                expect(result.text).toMatch(/cancelled/);
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it('a web page whose read is ended by Forget is cancelled the same way, not a failed fetch', async () => {
+            const controller = new AbortController();
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => controller.abort());
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/page', 'text/html', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it('a document whose read is ended by Forget while its address is checked inside the download never starts it', async () => {
+            const controller = new AbortController();
+            let calls = 0;
+            // the first check (before the ticket) passes; the second (inside the download) is when Forget comes
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => {
+                calls += 1;
+                if (calls >= 2) controller.abort();
+            });
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+            } finally {
+                spy.mockRestore();
+            }
         });
     });
 

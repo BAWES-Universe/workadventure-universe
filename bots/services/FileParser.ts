@@ -29,7 +29,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
 import { zipReadingOn } from './filereading/limits';
-import { ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
+import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
@@ -175,7 +175,7 @@ export class FileParser {
 
         // Web pages (HTML) — extract with Readability + Turndown
         if (mt === 'text/html' || mt === 'application/xhtml+xml') {
-            return FileParser.parseWebPage(url, base, maxChars);
+            return FileParser.parseWebPage(url, base, maxChars, options.signal);
         }
 
         // Text-like files — fetch and return inline content
@@ -187,7 +187,7 @@ export class FileParser {
             mt.endsWith('+xml') ||
             mt.endsWith('+json')
         ) {
-            return FileParser.fetchTextFile(url, mimeType, base, maxChars);
+            return FileParser.fetchTextFile(url, mimeType, base, maxChars, options.signal);
         }
 
         // Everything else — not supported
@@ -266,12 +266,13 @@ export class FileParser {
     private static async parseWebPage(
         url: string,
         base: { url: string; mimeType: string },
-        maxChars: number
+        maxChars: number,
+        signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url);
+            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
             const html = new TextDecoder().decode(buffer);
             if (!html || html.length < 50) {
                 return {
@@ -319,6 +320,7 @@ export class FileParser {
                 },
             };
         } catch (error: any) {
+            if (error instanceof PoolRefusal && error.outcome === 'cancelled') return { ...base, type: 'webpage', text: "[Couldn't read this web page: the read was cancelled]", summary: 'Not read: cancelled (web page)', outcome: 'cancelled' };
             return {
                 ...base,
                 type: 'webpage',
@@ -354,6 +356,8 @@ export class FileParser {
             const onCallerAbort = () => controller.abort();
             signal?.addEventListener('abort', onCallerAbort, { once: true });
             try {
+                // An abort that came while the address was being checked ran before the listener above: the download does not start
+                if (signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
                 const response = await fetch(currentUrl, {
                     redirect: 'manual',
                     signal: controller.signal,
@@ -376,10 +380,14 @@ export class FileParser {
                 const reader = response.body?.getReader();
                 if (!reader) throw new Error('No response body');
                 const chunks: Uint8Array[] = [];
+                // A size the server states is allocated once and filled as the file arrives: the chunks are never held next to a second full copy
+                const declared = Number(response.headers.get('content-length'));
+                let whole: Uint8Array | null = Number.isInteger(declared) && declared > 0 && declared <= MAX_BYTES ? new Uint8Array(declared) : null;
                 let total = 0;
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
+                    const before = total;
                     total += value.byteLength;
                     // The pool is told as the file arrives, and may refuse it part way (the download then stops)
                     try {
@@ -392,9 +400,19 @@ export class FileParser {
                         await reader.cancel();
                         throw new Error(`File too large (over ${MAX_BYTES / 1024 / 1024}MB)`);
                     }
-                    chunks.push(value);
+                    if (whole && total <= whole.length) {
+                        whole.set(value, before);
+                    } else {
+                        // The server said another size: what came in so far joins the chunks, and the file is put together at the end
+                        if (whole) chunks.push(whole.subarray(0, before));
+                        whole = null;
+                        chunks.push(value);
+                    }
                 }
-                // Combine chunks into a single ArrayBuffer
+                if (whole && total === whole.length) return whole.buffer as ArrayBuffer;
+                if (whole) chunks.push(whole.subarray(0, total));
+                // Putting the chunks together holds the file twice for a moment: the pool is told so first, and may refuse (it is told the file's own size again right after)
+                onBytes?.(Math.min(total * 2, DOWNLOAD_CAP_BYTES * 2));
                 const combined = new Uint8Array(total);
                 let offset = 0;
                 for (const chunk of chunks) {
@@ -644,12 +662,13 @@ export class FileParser {
         url: string,
         mimeType: string,
         base: { url: string; mimeType: string },
-        maxChars: number
+        maxChars: number,
+        signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url);
+            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
             const text = new TextDecoder().decode(buffer);
             if (text.length > maxChars) {
                 return {
@@ -667,6 +686,7 @@ export class FileParser {
                 summary: `Text file (${text.length} chars)`,
             };
         } catch (error: any) {
+            if (error instanceof PoolRefusal && error.outcome === 'cancelled') return { ...base, type: 'text', text: "[Couldn't read this file: the read was cancelled]", summary: 'Not read: cancelled (text file)', outcome: 'cancelled' };
             return {
                 ...base,
                 type: 'text',
