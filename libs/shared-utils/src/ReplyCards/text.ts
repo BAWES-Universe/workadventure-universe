@@ -72,9 +72,9 @@ export function looksLikeMarkup(text: string): boolean {
             open = true;
         } else if (char === "]" && open) {
             open = false;
-            let next = at + 1;
-            while (next < text.length && /\s/.test(text[next])) next++;
-            if (text[next] === "(" || text[next] === "[") return true;
+            // A link is `](` or a reference `][` with nothing between (markdown allows no space there): "Lamp [white] (2 pack)" is just words
+            const next = text[at + 1];
+            if (next === "(" || next === "[") return true;
         } else if (
             char === "<" &&
             at < lastClose &&
