@@ -6,6 +6,7 @@
  * A choice only picks a direction: nothing is changed, deleted or sent by it. That is why a typed or spoken answer counts
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -78,13 +79,14 @@ export function readQuestion(args: Record<string, unknown>): { ok: true; asked: 
     const choices: QuestionChoice[] = [];
     for (const item of raw) {
         const object: Record<string, unknown> = item && typeof item === 'object' ? (item as Record<string, unknown>) : { label: item };
-        const label = tidy(object.label, LABEL_MAX);
+        // A key or a code in a name is hidden before the names are compared: two names that differ only by a hidden key would look the same to the person
+        const label = hideSecrets(tidy(object.label, LABEL_MAX));
         if (!label) return { ok: false, why: 'Every choice needs a short name.' };
-        const line = tidy(object.line, LINE_MAX);
+        const line = hideSecrets(tidy(object.line, LINE_MAX));
         choices.push({ id: `c${choices.length + 1}`, label, ...(line ? { line } : {}) });
     }
     if (new Set(choices.map((choice) => choice.label.toLowerCase())).size !== choices.length) {
-        return { ok: false, why: 'Every choice needs its own name.' };
+        return { ok: false, why: 'Every choice needs its own name, and a key, token or code cannot be part of a name (it is hidden, so two such names would look the same). Describe each choice in plain words instead.' };
     }
     const before = tidy(args.before, BEFORE_MAX);
     const safeBefore = before && !/https?:\/\/|www\.|[<>{}[\]@\d]/i.test(before) ? before.replace(/[.!?]+$/, '') : '';

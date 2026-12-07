@@ -29,6 +29,8 @@
                 ticket: (mode) => botApiService.screenTicketForBrick(brickId, mode),
                 socketUrl: (ticket) => botApiService.screenSocketUrl(ticket),
                 load: loadNoVnc,
+                // The page opens the screen's socket itself, so taking the keyboard and giving it back is a message on the open screen, not a new connection
+                createSocket: (url) => new WebSocket(url, "binary"),
                 // A tab out of sight closes the screen and a tab seen again opens it
                 visibility: documentVisibility(document),
             },

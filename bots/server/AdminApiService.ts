@@ -181,12 +181,12 @@ export interface BrickReportSend {
     /** sha256 of the chat's message and what the note is about: sent again, Orbit answers the same receipt. */
     ref: string;
     kind: 'problem' | 'cant_do' | 'friction' | 'idea';
-    area: 'apps' | 'computer' | 'pages' | 'chat' | 'voice' | 'map' | 'memory' | 'files' | 'credit' | 'other';
+    area: 'apps' | 'computer' | 'pages' | 'chat' | 'voice' | 'map' | 'memory' | 'files' | 'credit' | 'tasks' | 'other';
     /** One of the Brick's own tools, `app` or `none`. */
     operation: string;
     /** For `app`: the connection it ran on, so Orbit can name the catalog App it came from. */
     appConnectionId?: string;
-    failure: 'failed' | 'signed_out' | 'timed_out' | 'not_allowed' | 'no_result' | 'missing_ability' | 'corrected' | 'idea';
+    failure: 'failed' | 'signed_out' | 'timed_out' | 'not_allowed' | 'no_result' | 'missing_ability' | 'corrected' | 'idea' | 'repeated';
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
@@ -2560,8 +2560,8 @@ export class AdminApiService {
         return { status: response.status, data: response.data ?? {} };
     }
 
-    /** The screen gateway's two calls to Orbit (open a socket with a ticket, check an open one): the status is passed on, never thrown for a 4xx. */
-    async computerScreenCall(step: 'open' | 'check', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
+    /** The screen gateway's calls to Orbit (open a socket with a ticket, check an open one, take the keyboard on an open one, say an input socket is closed): the status is passed on, never thrown for a 4xx. */
+    async computerScreenCall(step: 'open' | 'check' | 'switch' | 'release', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
         const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/screen/${step}`, body).catch((error: unknown) => {
             if (axios.isAxiosError(error) && error.response && error.response.status < 500) return error.response as AxiosResponse<Record<string, unknown>>;
             throw error;
