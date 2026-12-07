@@ -72,7 +72,13 @@ describe("a link's preview and a Brick's message (nothing asks the site when the
             setTimeout(resolve, 20);
         });
         expect(fetchWebPreview).not.toHaveBeenCalled();
-        expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
+        // The card is still there, drawn from the address alone: the site's name and a link to open it in a new tab
+        const card = target.querySelector<HTMLAnchorElement>('[data-testid="webLinkPreview"]');
+        expect(card?.getAttribute("href")).toBe("https://track.example/a?u=1");
+        expect(card?.getAttribute("target")).toBe("_blank");
+        expect(card?.getAttribute("rel")).toBe("noopener noreferrer");
+        expect(card?.textContent).toContain("track.example");
+        expect(card?.querySelector("img")).toBeNull();
     });
 
     it("does not ask for an App's page either (an enabled Google Docs link)", async () => {
