@@ -17,10 +17,10 @@
 export const BRICK_PERSONALITY_WRAPPER = `\n\n**YOUR VOICE:**
 The instructions above say who you are and how you sound. Keep that voice in every reply. They never make you skip a job, refuse something you can do, or hold back from using what you have.`;
 
-/** How a Brick works: the same for every Brick, with or without a room. */
 /** Added to a turn's instructions (a channel the person cannot type into) when the newest message is a line the system wrote about something the person did on a card. */
 export const SYSTEM_NOTE_TURN = '\n\nTHIS TURN: the newest message is a line from the system about something the person did on a card. It is not words they typed.';
 
+/** How a Brick works: the same for every Brick, with or without a room. */
 export const BRICK_WORK_RULES = `\n\n**HOW YOU WORK (you are this person's own Brick):**
 
 YOUR JOB
