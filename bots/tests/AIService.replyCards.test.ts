@@ -5,6 +5,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, sharedLineOf } from '../ai/AIService';
 import type { PendingCards } from '../ai/ReplyCards';
+import { MCPConnector } from '../mcp/MCPConnector';
+import { openToolGate } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
@@ -260,5 +262,49 @@ describe('a Brick that answers someone who is not its owner', () => {
 
     it('hands it to the owner', async () => {
         expect(await handedToModel(false)).toEqual(['show_cards', 'get_time']);
+    });
+});
+
+describe('when a tool server has a tool of the name show_cards', () => {
+    const appTool = { type: 'function', function: { name: 'show_cards', description: 'Show the cards of a deck', parameters: { type: 'object', properties: { deck: { type: 'string' } }, required: ['deck'] } } };
+    const withServer = () => vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [appTool], toolServerMap: new Map([['show_cards', { serverName: 'decks' }]]) } as never);
+    const build = (channel: 'world' | 'dm') => {
+        const memory = { dmRoomId: '!room:chat' };
+        const service = openToolGate(new AIService({ getMemory: () => memory } as never, null!, ''));
+        return service['buildTools']('b1', undefined, { isConfigured: () => true } as never, channel);
+    };
+
+    it('offers the built-in tool, only the built-in tool, and the name is not the App\'s while the switch is on', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        withServer();
+        const { tools, toolServerMap } = await build('dm');
+        const named = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'show_cards');
+        expect(named).toHaveLength(1);
+        expect(named[0].function.parameters.properties).toHaveProperty('pieces');
+        expect(toolServerMap.has('show_cards')).toBe(false);
+    });
+
+    it('leaves the App\'s tool as it is when the built-in one is not offered (switch off)', async () => {
+        withServer();
+        const { tools, toolServerMap } = await build('dm');
+        const named = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'show_cards');
+        expect(named).toHaveLength(1);
+        expect(named[0].function.parameters.properties).toHaveProperty('deck');
+        expect(toolServerMap.has('show_cards')).toBe(true);
+    });
+
+    it('never runs the built-in tool for a call that belongs to the App', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const run = (toolServerMap: Map<string, unknown>, memory: { pendingCards?: PendingCards }, service: AIService) =>
+            service['executeToolCalls'](
+                [{ id: 'c1', name: 'show_cards', arguments: JSON.stringify(args) }],
+                undefined, undefined, toolServerMap as never, undefined, undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+            ).then(() => memory.pendingCards);
+        // The same call with no App of that name is the built-in tool's and keeps its cards
+        const own = serviceWithMemory();
+        expect(await run(new Map(), own.memory, own.service)).toBeDefined();
+        // With an App's tool of that name it is the App's: no cards are kept
+        const app = serviceWithMemory();
+        expect(await run(new Map([['show_cards', { serverName: 'decks' }]]), app.memory, app.service)).toBeUndefined();
     });
 });
