@@ -672,6 +672,8 @@ export class DmReplyService extends BaseBehavior {
             steps.finish([{ id, ok: true }]);
             await showStepsNow();
         }
+        // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -684,7 +686,7 @@ export class DmReplyService extends BaseBehavior {
                 playerId,
                 augmented,
                 // A line the system wrote about a card the person tapped says so in these instructions, which the person cannot type into (their own words can look like it)
-                hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions,
+                turnInstructions,
                 config.aiProviderRef,
                 DM_SPACE_NAME,
                 context,
@@ -778,7 +780,7 @@ export class DmReplyService extends BaseBehavior {
                     botId,
                     playerId,
                     playerMessage: augmented,
-                    chatInstructions,
+                    chatInstructions: turnInstructions,
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,

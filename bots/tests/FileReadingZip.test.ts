@@ -371,6 +371,21 @@ describe('ZIP archives: the review findings on #2207 (CodeRabbit, 7 Dec)', () =>
         expect(text).toContain('none of it fits in the text limit');
     });
 
+    it('keeps the heading and first character of every file the gate admitted when the room is only a little over the minimum (CodeRabbit on #2209, pass 2)', async () => {
+        const longName = `${'folder-name-'.repeat(6)}a.txt`;
+        const zip = makeZip([
+            { name: longName, data: 'x' },
+            { name: 'c.txt', data: 'C'.repeat(1000) },
+        ]);
+        // Sharing the whole room by need would hand the first file less than its heading costs and drop it, though the gate had counted its heading and one character
+        for (const maxChars of [900, 910, 920, 930]) {
+            const text = (await readDocument(archive(maxChars), zip)).text ?? '';
+            expect(text.length, `limit ${maxChars}`).toBeLessThanOrEqual(maxChars);
+            expect(text, `limit ${maxChars}`).toContain('=== [1/2]');
+            expect(text, `limit ${maxChars}`).toContain('=== [2/2] c.txt');
+        }
+    });
+
     it('tells the reader the character numbers belong to this text and to read the kept contents list before seeking', async () => {
         const out = await readDocument(archive(), makeZip([{ name: 'a.txt', data: 'hello' }]));
         expect(out.text).toMatch(/character numbers are for THIS text only/);

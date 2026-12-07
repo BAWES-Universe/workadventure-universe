@@ -287,7 +287,8 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
         const headingOf = (member: Member): string => `=== [${member.info.ordinal}/${listing.total}] ${member.info.name} (${member.label}) ===`;
         // What a file's own heading and its separators take is taken off its share, whatever the name's length
         const overhead = (member: Member): number => headingOf(member).length + 3;
-        // A file's kept length only ever goes down from round to round, so the places in the list settle instead of swinging between two
+        // A file's kept length only ever goes down from round to round, so the places in the list settle instead of swinging between two.
+        // The first round (a list without places, shorter, so more room) only sizes the list: it sets no ceiling, or a file squeezed there by one the later rounds drop would stay squeezed
         const ceiling = new Map<Member, number>();
         const build = (starts: boolean): { text: string; sections: number } => {
             const lines: string[] = [];
@@ -315,7 +316,10 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 minimum += least;
                 fitting.push(i);
             });
-            const gives = allocate(fitting.map((i) => (read[i].text?.length ?? 0) + overhead(read[i])), room);
+            // Each admitted file keeps the heading and the one body character the gate counted; only what is left of the room is shared, by what is left of each body
+            const least = fitting.map((i) => overhead(read[i]) + Math.min(1, read[i].text?.length ?? 0));
+            const extra = allocate(fitting.map((i) => (read[i].text?.length ?? 0) - Math.min(1, read[i].text?.length ?? 0)), room - minimum);
+            const gives = least.map((floor, k) => floor + extra[k]);
             const shown = read.map(() => 0);
             fitting.forEach((i, k) => {
                 shown[i] = Math.max(0, gives[k] - overhead(read[i]));
@@ -325,7 +329,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             shownMembers = [];
             read.forEach((member, i) => {
                 member.shown = Math.min(member.text!.length, shown[i], ceiling.get(member) ?? Number.POSITIVE_INFINITY);
-                ceiling.set(member, member.shown);
+                if (starts) ceiling.set(member, member.shown);
                 if (member.shown <= 0 && member.text!.length > 0) {
                     member.start = undefined;
                     return;
