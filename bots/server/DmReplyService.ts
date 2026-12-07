@@ -829,6 +829,8 @@ export class DmReplyService extends BaseBehavior {
             // reply that is sent, so an answer asked for again after a repeat goes by its own mark.
             askedForRoom = replyText.toUpperCase().includes(ROOM_CARD_MARK);
             // No part of a key, token, password or login code is said, or kept in the chat's memory where the next reply would read it again (the chat's own send hides them too)
+            // When this changes the words of a reply that has cards, the cards are dropped on purpose (cardsForReply: text_changed): the card field
+            // holds the original words, so it must never ride on words that were cleaned of a key. The person gets the cleaned words alone.
             replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();

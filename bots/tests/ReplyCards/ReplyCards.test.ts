@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResponseProcessor } from '../../ai/ResponseProcessor';
 import { CARD_WORDS_BUDGET_MS, PICTURE_LOOKUP_BUDGET_MS, STORE_RESERVE_MS, shieldCards, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
+import { hideSecrets } from '../../server/hideSecretsInChat';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
 import { MAX_BODY_BYTES } from '../../../libs/shared-utils/src/ReplyCards';
 import type { Thumbnail } from '../../services/ImageThumbnail';
@@ -178,6 +179,19 @@ describe('cardsForReply', () => {
         // What finding the pictures took goes all the way to the sending: it decides how long storing may take
         expect(sent.cards?.lookupMs).toBe(pending.lookupMs);
         expect(pending.lookupMs).toBeGreaterThanOrEqual(0);
+    });
+
+    it('drops the cards, and so the key in them, when the secret hider changed the words: a card never carries what the words no longer say', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const withKey = { ...lamps, items: [{ title: 'Lumo Fold Lamp key pl_7Hq2Xk9Wz4Rt', link: 'https://lumo-store.example/fold?token=abc123def456' }] };
+        const pending = (await runShowCards(pieces(withKey), finderAnswering([{ miss: 'no_link' }]))).cards!;
+        const said = hideSecrets(pending.body);
+        expect(said).not.toBe(pending.body);
+        const outcome = cardsForReply(pending, said);
+        expect(outcome.cards).toBeUndefined();
+        expect(outcome.reason).toBe('text_changed');
+        // Nothing of the cards goes out: the field is the only place the original words could ride
+        expect(JSON.stringify(outcome)).not.toContain('pl_7Hq2Xk9Wz4Rt');
     });
 
     it('keeps the cards when words were added after them, as a last segment', async () => {
