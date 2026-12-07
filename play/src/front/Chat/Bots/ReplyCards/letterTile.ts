@@ -2,15 +2,18 @@
 export function letterOf(name: string | undefined): string {
     const trimmed = (name ?? "").trim();
     if (trimmed === "") return "·";
-    // Intl.Segmenter is in every browser the game runs in; the project's typings for the language level do not list it yet
+    // Intl.Segmenter is missing in older browsers (Firefox before 125): there the first code point stands for the first character. The
+    // project's typings for the language level do not list it yet, so it is read through its own small type.
     const Segmenter = (
         Intl as unknown as {
-            Segmenter: new (locale: undefined, options: { granularity: "grapheme" }) => {
+            Segmenter?: new (locale: undefined, options: { granularity: "grapheme" }) => {
                 segment: (text: string) => Iterable<{ segment: string }>;
             };
         }
     ).Segmenter;
-    const first = [...new Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0]?.segment ?? "";
+    const first = Segmenter
+        ? [...new Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0]?.segment ?? ""
+        : Array.from(trimmed)[0] ?? "";
     return first === "" ? "·" : first.toLocaleUpperCase();
 }
 

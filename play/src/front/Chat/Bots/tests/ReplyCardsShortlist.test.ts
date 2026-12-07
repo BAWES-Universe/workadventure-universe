@@ -405,6 +405,19 @@ describe("a picture of a card", () => {
         expect(letterOf("  ")).toBe("·");
         expect(letterOf(undefined)).toBe("·");
     });
+
+    it("still gives a letter in a browser without Intl.Segmenter (the first code point)", () => {
+        const original = (Intl as unknown as { Segmenter?: unknown }).Segmenter;
+        (Intl as unknown as { Segmenter?: unknown }).Segmenter = undefined;
+        try {
+            expect(letterOf("lumo")).toBe("L");
+            expect(letterOf("مصباح")).toBe("م");
+            expect(letterOf("👍 Lamp")).toBe("👍");
+            expect(letterOf("  ")).toBe("·");
+        } finally {
+            (Intl as unknown as { Segmenter?: unknown }).Segmenter = original;
+        }
+    });
 });
 
 describe("a reply with cards between its words", () => {
