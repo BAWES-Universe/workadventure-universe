@@ -5,11 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { readable } from "svelte/store";
-import {
-    buildReplyBlocks,
-    parseReplyBlocks,
-    type ShortlistCard,
-} from "@workadventure/shared-utils/src/ReplyCards";
+import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
 
 let strings: "en-US" | "ar-SA" = "en-US";
