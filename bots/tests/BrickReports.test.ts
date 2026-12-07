@@ -607,6 +607,36 @@ describe('A note in a Brick\'s direct message', () => {
         expect(reportsDelivered).not.toHaveBeenCalled();
     });
 
+    it('a third person who joined while the pictures of its cards were stored never gets the note\'s key or draft words either', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const reportsDelivered = vi.fn(async () => undefined);
+        const BOB = '@bob:matrix.test';
+        const text = 'Here are two lamps. Sent to the Universe team: Failed: read_page.';
+        const blocks = {
+            v: 1,
+            segments: [{ text: 'Here are two lamps. ' }, { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini' }] } }, { text: 'Sent to the Universe team: Failed: read_page.' }],
+        };
+        // Only Bob is not there when the reply is made; he joins while the first picture is being stored
+        client.uploadMedia = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return 'mxc://matrix.test/pic';
+        });
+        deps.reply.mockResolvedValue({
+            text,
+            media: [],
+            bricks: [note],
+            reportsDelivered,
+            cards: { startedAt: Date.now(), blocks, pictures: [{ segment: 1, item: 0, thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } }] },
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me lamps and tell the team'));
+        expect(client.uploadMedia).toHaveBeenCalled();
+        const sent = JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls]);
+        expect(sent).not.toContain('key-1');
+        expect(sent).not.toContain('Links inside pages do not open');
+        expect(reportsDelivered).not.toHaveBeenCalled();
+    });
+
     it('an answer with no note sends plain words, as before', async () => {
         const { bridge, client, deps } = makeBridge();
         deps.reply.mockResolvedValue({ text: 'Hello!', media: [] });

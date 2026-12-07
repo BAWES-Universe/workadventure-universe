@@ -154,6 +154,32 @@ describe('a reply written again', () => {
         expect(memory.pendingCards).toBeUndefined();
     });
 
+    it('drops them too when the reply is written again because it claimed an artifact was saved and nothing was', async () => {
+        const { service, memory } = serviceWithMemory();
+        const seenAtRetry: Array<PendingCards | undefined> = [];
+        let call = 0;
+        vi.spyOn(service as unknown as { generateTurn: (...args: unknown[]) => AsyncGenerator<unknown> }, 'generateTurn').mockImplementation(async function* (...args: unknown[]) {
+            call += 1;
+            const facts = args[16] as { artifactTools: boolean; artifactSaved: boolean; guard: boolean };
+            if (call === 1) {
+                // The first attempt kept its cards and said an app was saved, though nothing was
+                memory.pendingCards = { body: 'Two lamps to look at.' } as PendingCards;
+                facts.guard = true;
+                facts.artifactTools = true;
+                yield { content: "I've rebuilt the dashboard with dark mode.", done: false };
+                yield { content: '', done: true };
+                return;
+            }
+            seenAtRetry.push(memory.pendingCards);
+            yield { content: 'It was not saved.', done: false };
+            yield { content: '', done: true };
+        } as never);
+        const run = ['b1', 1, 'rebuild it'] as unknown as Parameters<AIService['generateBotResponseStream']>;
+        for await (const chunk of service.generateBotResponseStream(...run)) void chunk;
+        expect(call).toBe(2);
+        expect(seenAtRetry).toEqual([undefined]);
+    });
+
     it('keeps them when it is a first attempt', async () => {
         const { service, memory } = serviceWithMemory();
         memory.pendingCards = { body: 'x' } as PendingCards;
@@ -179,5 +205,60 @@ describe('the words of a card reply are never taken for a file to send', () => {
         const botClient = { sendImage: vi.fn(), sendFile: vi.fn(), sendGallery: vi.fn() };
         await service['autoSendMedia']([{ id: '1', name: 'show_cards', result: withLink }], botClient as never, 'space', new Set(), 'b1', 1);
         for (const send of Object.values(botClient)) expect(send).not.toHaveBeenCalled();
+    });
+});
+
+describe('an App\'s own tool that is named show_cards', () => {
+    const withLink = { success: true, sharedLine: 'Photo: https://shop.example/photo.jpg' };
+
+    it('still has its media queued and sent: only the built-in card tool is left out', async () => {
+        const { service, memory } = serviceWithMemory();
+        const held = memory as unknown as { pendingMedia?: Array<{ url: string }> };
+        service['preQueueToolResults']([{ id: 'app-1', name: 'show_cards', result: withLink }], new Set(), 'b1', 1, true, undefined, new Set(['app-1']));
+        expect(held.pendingMedia?.map((entry) => entry.url)).toEqual(['https://shop.example/photo.jpg']);
+        // The built-in one, in the same call, is not
+        held.pendingMedia = [];
+        service['preQueueToolResults']([{ id: 'own-1', name: 'show_cards', result: withLink }], new Set(), 'b1', 1, true, undefined, new Set(['app-1']));
+        expect(held.pendingMedia).toEqual([]);
+
+        const botClient = { sendImage: vi.fn(async () => undefined), sendFile: vi.fn(), sendGallery: vi.fn() };
+        await service['autoSendMedia']([{ id: 'own-1', name: 'show_cards', result: withLink }], botClient as never, 'space', new Set(), 'b1', 1, undefined, undefined, new Set(['app-1']));
+        expect(botClient.sendImage).not.toHaveBeenCalled();
+    });
+});
+
+describe('a Brick that answers someone who is not its owner', () => {
+    /** The names of the tools the model is handed for one reply, with `forOthers` set as Orbit says for the asker. */
+    const handedToModel = async (forOthers: boolean) => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        // The turn's usage is not tracked here (no Orbit): the lines it logs for that are not what this test is about
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const memory: { dmRoomId: string } = { dmRoomId: '!room:chat' };
+        // Anything the turn asks of the memory that this test does not care about answers with nothing
+        const lenient = new Proxy({ getMemory: () => memory } as Record<string | symbol, unknown>, { get: (target, key) => (key in target ? target[key] : () => undefined) });
+        const service = new AIService(lenient as never, null!, '');
+        const tools = [{ function: { name: 'show_cards' } }, { function: { name: 'get_time' } }];
+        vi.spyOn(service as never, 'buildTools' as never).mockResolvedValue({ tools, toolServerMap: new Map(), issues: [] } as never);
+        vi.spyOn(service as never, 'resolveProvider' as never).mockResolvedValue({ resting: false, forOthers, source: 'own-key', config: { model: 'm', provider: 'openai', apiKey: 'k' } } as never);
+        let handed: string[] = [];
+        vi.spyOn(service as never, 'meteredStream' as never).mockImplementation((async function* (...call: unknown[]) {
+            handed = ((call[5] as Array<{ function: { name: string } }> | undefined) ?? []).map((tool) => tool.function.name);
+            yield { content: 'ok', done: false };
+            yield { content: '', done: true };
+        }) as never);
+        const turn = { artifactTools: false, artifactSaved: false, guard: false };
+        const run = (service as unknown as { generateTurn: (...args: unknown[]) => AsyncGenerator<unknown> }).generateTurn(
+            'b1', 1, 'hi', '', 'p', undefined, '', undefined, {}, undefined, undefined, 'dm', undefined, undefined, undefined, false, turn, false, undefined
+        );
+        for await (const chunk of run) void chunk;
+        return handed;
+    };
+
+    it('is not handed show_cards: its cards, pictures and links are the owner\'s tool, not a visitor\'s', async () => {
+        expect(await handedToModel(true)).toEqual(['get_time']);
+    });
+
+    it('hands it to the owner', async () => {
+        expect(await handedToModel(false)).toEqual(['show_cards', 'get_time']);
     });
 });

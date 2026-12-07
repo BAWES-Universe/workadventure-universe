@@ -26,7 +26,8 @@ export type PictureRefusal =
     | 'too_small'
     | 'banner_shape'
     | 'decode_failed'
-    | 'busy';
+    | 'busy'
+    | 'budget';
 
 export class PictureRefused extends Error {
     constructor(public readonly reason: PictureRefusal) {
@@ -287,7 +288,7 @@ export interface Thumbnail {
  * The thumbnail of a picture, or a `PictureRefused` saying why not. `declaredType` is the content type the server gave:
  * it must agree with the file's own bytes.
  */
-export async function makeThumbnail(input: Buffer, declaredType: string): Promise<Thumbnail> {
+export async function makeThumbnail(input: Buffer, declaredType: string, deadline?: number): Promise<Thumbnail> {
     const type = sniffType(input);
     if (!type) throw new PictureRefused('unsupported_type');
     if (DECLARED[declaredType.toLowerCase()] !== type) throw new PictureRefused('type_mismatch');
@@ -301,7 +302,14 @@ export async function makeThumbnail(input: Buffer, declaredType: string): Promis
         throw new PictureRefused('banner_shape');
     }
     // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
-    if (!(await decoders.acquire(DECODE_QUEUE_WAIT_MS))) throw new PictureRefused('busy');
+    const wait = deadline === undefined ? DECODE_QUEUE_WAIT_MS : Math.min(DECODE_QUEUE_WAIT_MS, deadline - Date.now());
+    if (wait <= 0) throw new PictureRefused('budget');
+    if (!(await decoders.acquire(wait))) throw new PictureRefused('busy');
+    // The caller's time ran out while this waited for a place: no decoder is started, the place goes back
+    if (deadline !== undefined && Date.now() >= deadline) {
+        decoders.release();
+        throw new PictureRefused('budget');
+    }
     // The place goes back when the child is gone, not when the answer is: decodeInChild gives it back
     return decodeInChild(input, DECODE_TIMEOUT_MS, () => decoders.release());
 }

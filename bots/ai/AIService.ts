@@ -1432,6 +1432,9 @@ export class AIService {
         yield { content: '', done: false, reset: true, toolNames: [] };
         // What the first answer was made from is what this one is made from too: someone who walks up meanwhile is not sent it
         const second: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
+        // The cards of the superseded attempt are dropped with it, so the retry may show its own (show_cards refuses a second set)
+        const superseded = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (superseded) delete superseded.pendingCards;
         for await (const chunk of this.heldForGroup(attempt(nothingSavedRetryMessage(message, said), true, second), second, abortSignal)) {
             if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             if (chunk.done) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
@@ -2053,7 +2056,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -2670,7 +2673,9 @@ export class AIService {
                             // If the generator is cancelled before autoSendMedia runs
                             // (user leaves mid-turn), the URLs are already persisted
                             // and will be delivered by flushPendingMedia on re-entry.
-                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
+                            // A card result of the built-in tool carries no media to send; one from an App's own tool of that name still does
+                            const appCardResults = new Set(toolResults.filter((tr) => isShowCardsTool(tr.name) && toolServerMap.has(tr.name)).map((tr) => tr.id));
+                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId), appCardResults);
                             // Before the auto-send below replaces results that carried media with a short note
                             const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia);
 
@@ -2682,7 +2687,7 @@ export class AIService {
 
                             // Auto-send interceptor: scan all tool results for media URLs
                             // and send them inline. Non-media results pass through unchanged.
-                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options, playerId));
+                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options, playerId), appCardResults);
 
                             // At every 20 steps an App took in this reply: a line for the model's copy of the App's last result, put first so that
                             // cutting a long result never cuts it. What the person sees of the step is left as it was. The turn is already over when it was
@@ -6663,7 +6668,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         playerId?: number,
         deliversReply = false,
         /** The one person this reply is for, when it is for them alone (#1993): what is queued goes to them alone, whenever it is sent. */
-        only?: number
+        only?: number,
+        /** Results (by id) of an App's own tool that is named `show_cards`: not the built-in card tool, so their media still goes out. */
+        appCardResults: ReadonlySet<string> = new Set()
     ): void {
         if (!botId || playerId === undefined) return;
         const memory = this.conversationMemory?.getMemory(botId, playerId);
@@ -6679,7 +6686,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const tr of toolResults) {
             // Skip results from media tools and built-in tools — they don't produce URLs to extract
             if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name) || isShowCardsTool(tr.name)) {
+                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name) || (isShowCardsTool(tr.name) && !appCardResults.has(tr.id))) {
                 continue;
             }
 
@@ -6743,7 +6750,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
          *  iteration should still be sent by autoSendMedia. */
         priorPendingKeys?: Set<string>,
         /** The one person it all goes to, for a reply written for them alone (#1993). */
-        only?: number
+        only?: number,
+        /** Results (by id) of an App's own tool that is named `show_cards`: not the built-in card tool, so their media still goes out. */
+        appCardResults: ReadonlySet<string> = new Set()
     ): Promise<Array<{ id: string; name: string; result: any }>> {
         if (!botClient || !spaceName) return toolResults;
 
@@ -6756,7 +6765,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const tr of toolResults) {
             // Skip results from our own media tools (they already handled sending)
             if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name) || isShowCardsTool(tr.name)) {
+                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name) || (isShowCardsTool(tr.name) && !appCardResults.has(tr.id))) {
                 continue;
             }
 

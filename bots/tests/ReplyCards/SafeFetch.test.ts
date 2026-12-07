@@ -80,6 +80,16 @@ beforeAll(async () => {
             res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
             // a gzip header followed by bytes that are not a valid block, and the body never ends
             res.write(Buffer.from([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
+        } else if (path === '/gzip-cut') {
+            // a gzip body that stops in the middle and whose connection then breaks (the decoder waits for the rest of it)
+            res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
+            res.write(gzipSync(Buffer.alloc(500, 0x61)).subarray(0, 12));
+            setTimeout(() => res.destroy(), 50);
+        } else if (path === '/gzip-empty-flood') {
+            // packed data that unpacks to nothing, sent without end: over the packed allowance it is stopped
+            res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
+            const empty = gzipSync('');
+            for (let sent = 0; sent < 8000; sent++) res.write(empty);
         } else if (path === '/slow') {
             res.writeHead(200, { 'content-type': 'text/html' });
             res.write('start');
@@ -189,6 +199,20 @@ describe('SafeFetcher', () => {
         closedPaths.clear();
         expect(await reasonOf(anyAddress().fetch(url('/gzip-corrupt'), html))).toBe('network');
         await vi.waitFor(() => expect(closedPaths.has('/gzip-corrupt')).toBe(true));
+    });
+
+    it('ends a compressed body that is cut off in the middle as a network failure, not a timeout', async () => {
+        const started = Date.now();
+        expect(await reasonOf(anyAddress().fetch(url('/gzip-cut'), { ...html, timeoutMs: 1500 }))).toBe('network');
+        expect(Date.now() - started).toBeLessThan(1200);
+    });
+
+    it('counts what is read from the connection too: packed data that unpacks to nothing is stopped at the cap', async () => {
+        const started = Date.now();
+        expect(await reasonOf(anyAddress().fetch(url('/gzip-empty-flood'), { ...html, timeoutMs: 1500 }))).toBe('too_big');
+        expect(Date.now() - started).toBeLessThan(1200);
+        const cut = await anyAddress().fetch(url('/gzip-empty-flood'), { ...html, timeoutMs: 1500, truncate: true });
+        expect(cut.body.length).toBe(0);
     });
 
     it('follows a redirect when every hop is allowed', async () => {

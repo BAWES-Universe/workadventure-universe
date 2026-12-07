@@ -1,5 +1,5 @@
 import { createCanvas } from '@napi-rs/canvas';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CardPictureFinder, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
 import { SafeFetchError, type SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from '../../services/SafeFetch';
 
@@ -152,6 +152,28 @@ describe('CardPictureFinder.find', () => {
         }
     });
 
+    it('reads a path the way the shop reads it: an encoded personal word is still personal (R5), and a path that does not decode is refused', () => {
+        for (const link of [
+            'https://lumo-store.example/%75nsubscribe/abc',
+            'https://lumo-store.example/p/%63onfirm/email',
+            'https://lumo-store.example/%2561ccount/settings',
+            'https://lumo-store.example/a%2Fconfirm',
+            'https://lumo-store.example/p/%E0%A4%A',
+        ]) {
+            expect(looksPrivate(link), link).toBe(true);
+        }
+        // ordinary encoded product names stay eligible
+        for (const link of [
+            'https://lumo-store.example/p/lampe-%C3%A9clair',
+            'https://lumo-store.example/p/%D9%85%D8%B5%D8%A8%D8%A7%D8%AD',
+            'https://lumo-store.example/p/desk%20lamp',
+        ]) {
+            expect(looksPrivate(link), link).toBe(false);
+        }
+        // the shop image host's one-letter folders stay allowed for a picture, encoded or not
+        expect(looksPrivate('https://cdn.lumo-store.example/%73/files/lamp.png', true)).toBe(false);
+    });
+
     it('still opens an ordinary product link (words, numbers and a plain query)', () => {
         for (const link of [
             'https://lumo-store.example/products/fold-lamp',
@@ -204,6 +226,28 @@ describe('CardPictureFinder.find', () => {
             'https://pics.other.example/lamp.png': { body: png(), contentType: 'image/png' },
         });
         expect('thumbnail' in (await new CardPictureFinder(named.fetcher).find(item, soon()))).toBe(true);
+    });
+
+    it("takes another site's picture only from the Product that is this item (a name and its pictures stay together)", async () => {
+        const away = '<meta property="og:image" content="https://pics.other.example/chair.png">';
+        const both =
+            '<script type="application/ld+json">[' +
+            '{"@type":"Product","name":"Lumo Fold Lamp","image":"https://pics.other.example/lamp.png"},' +
+            '{"@type":"Product","name":"Oslo Recliner Chair","image":"https://pics.other.example/chair.png"}]</script>';
+        const wrong = fakeFetcher({
+            [PAGE]: { body: product(away + both), contentType: 'text/html' },
+            'https://pics.other.example/chair.png': { body: png(), contentType: 'image/png' },
+        });
+        // the page names the chair's picture as the chair's own: it is not this lamp's
+        expect(await new CardPictureFinder(wrong.fetcher).find(item, soon())).toEqual({ miss: 'other_site' });
+        expect(wrong.asked).toEqual([PAGE]);
+
+        const own = '<meta property="og:image" content="https://pics.other.example/lamp.png">';
+        const right = fakeFetcher({
+            [PAGE]: { body: product(own + both), contentType: 'text/html' },
+            'https://pics.other.example/lamp.png': { body: png(), contentType: 'image/png' },
+        });
+        expect('thumbnail' in (await new CardPictureFinder(right.fetcher).find(item, soon()))).toBe(true);
     });
 
     it('does not take a picture over plain http or with a sign-in part', async () => {
@@ -263,19 +307,21 @@ describe('CardPictureFinder: redirects', () => {
         expect(asked[0]).toBe(PAGE);
     });
 
-    it('judges a picture again at the address it really came from: a redirect to another site, or to a logo, gives no picture', async () => {
+    it('judges a picture again at each address it is sent on to: a redirect to another site, or to a logo, is never requested', async () => {
         const page = { [PAGE]: { body: product(og('https://lumo-store.example/lamp-fold.png')), contentType: 'text/html' } };
         const away = redirectingFetcher(
             { ...page, 'https://pics.other.example/x.png': { body: png(), contentType: 'image/png' } },
             { 'https://lumo-store.example/lamp-fold.png': 'https://pics.other.example/x.png' }
         );
-        expect(await new CardPictureFinder(away.fetcher).find(item, soon())).toEqual({ miss: 'other_site' });
+        expect(await new CardPictureFinder(away.fetcher).find(item, soon())).toEqual({ miss: 'fetch_refused_url' });
+        expect(away.asked).not.toContain('https://pics.other.example/x.png');
 
         const logo = redirectingFetcher(
             { ...page, 'https://lumo-store.example/img/logo.png': { body: png(), contentType: 'image/png' } },
             { 'https://lumo-store.example/lamp-fold.png': 'https://lumo-store.example/img/logo.png' }
         );
-        expect(await new CardPictureFinder(logo.fetcher).find(item, soon())).toEqual({ miss: 'logo_or_banner' });
+        expect(await new CardPictureFinder(logo.fetcher).find(item, soon())).toEqual({ miss: 'fetch_refused_url' });
+        expect(logo.asked).not.toContain('https://lumo-store.example/img/logo.png');
 
         // the page's own schema.org product picture may live on another site, and is still accepted at that address
         const ld = `<script type="application/ld+json">{"@type":"Product","name":"Lumo Fold Lamp","image":"https://pics.other.example/x.png"}</script>`;
@@ -322,6 +368,32 @@ describe('CardPictureFinder: redirects', () => {
     });
 });
 
+describe('CardPictureFinder: no new stage after the deadline', () => {
+    it('starts no picture request when the page arrived after the deadline', async () => {
+        const deadline = Date.now() + 80;
+        const asked: string[] = [];
+        const fetcher = {
+            async fetch(url: string): Promise<SafeFetchResult> {
+                asked.push(url);
+                if (url === PAGE) {
+                    // the page comes just before the deadline and its parsing is done after it
+                    await new Promise((resolve) => setTimeout(resolve, 120));
+                    return { body: Buffer.from(product('<meta property="og:image" content="https://lumo-store.example/p.png">')), contentType: 'text/html', finalUrl: PAGE };
+                }
+                return { body: png(), contentType: 'image/png', finalUrl: url };
+            },
+        } as unknown as SafeFetcher;
+        expect(await new CardPictureFinder(fetcher).find(item, deadline)).toEqual({ miss: 'budget' });
+        expect(asked).toEqual([PAGE]);
+    });
+
+    it('starts nothing at all when the deadline has already passed', async () => {
+        const { fetcher, asked } = fakeFetcher({});
+        expect(await new CardPictureFinder(fetcher).find(item, Date.now() - 1)).toEqual({ miss: 'budget' });
+        expect(asked).toEqual([]);
+    });
+});
+
 describe('CardPictureFinder.findAll', () => {
     it('answers in the order of the items, looking up several at a time', async () => {
         const table: Record<string, { body: Buffer | string; contentType: string }> = {};
@@ -347,14 +419,27 @@ describe('CardPictureFinder.findAll', () => {
     });
 
     it('ends the wait at the deadline itself, not later, and a late answer changes nothing', async () => {
-        const late = {
-            fetch: () => new Promise((_resolve, reject) => setTimeout(() => reject(new SafeFetchError('status')), 700)),
-        } as unknown as SafeFetcher;
-        const started = Date.now();
-        const answers = await new CardPictureFinder(late).findAll([{ title: 'Lamp one', link: PAGE }], 200);
-        expect(Date.now() - started).toBeLessThan(450);
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        expect(answers).toEqual([{ miss: 'budget' }]);
+        vi.useFakeTimers();
+        try {
+            const late = {
+                fetch: () => new Promise((_resolve, reject) => setTimeout(() => reject(new SafeFetchError('status')), 700)),
+            } as unknown as SafeFetcher;
+            let answers: unknown;
+            const pending = new CardPictureFinder(late).findAll([{ title: 'Lamp one', link: PAGE }], 200).then((value) => {
+                answers = value;
+            });
+            // still waiting a moment before the deadline, answered at the deadline
+            await vi.advanceTimersByTimeAsync(199);
+            expect(answers).toBeUndefined();
+            await vi.advanceTimersByTimeAsync(1);
+            await pending;
+            expect(answers).toEqual([{ miss: 'budget' }]);
+            // the late rejection (at 700 ms) cannot change what was returned
+            await vi.advanceTimersByTimeAsync(600);
+            expect(answers).toEqual([{ miss: 'budget' }]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('answers an empty list at once', async () => {

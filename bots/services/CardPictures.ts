@@ -103,9 +103,23 @@ export function looksPrivate(address: string, asPicture = false): boolean {
     if (url.hash.length > 1 && /(?:token|key|sig|code|session|secret)=/i.test(url.hash)) return true;
     // A very long query is an identifier of someone, not of a product
     if (url.search.length > 200) return true;
-    if (url.pathname.split('/').some((part) => opaque(part, 28))) return true;
+    // The path as the shop's server reads it: `%75nsubscribe` is `unsubscribe`. A path that does not decode is refused.
+    const path = decodedPath(url.pathname);
+    if (path === undefined) return true;
+    if (path.split('/').some((part) => opaque(part, 28))) return true;
     // A picture's address has the folders of a shop's image host in it (`/s/files/...`): the one-letter folders are not personal there
-    return PERSONAL_PATH.test(asPicture ? url.pathname.replace(/(?:^|\/)[sur](?=\/)/gi, '/x') : url.pathname);
+    return PERSONAL_PATH.test(asPicture ? path.replace(/(?:^|\/)[sur](?=\/)/gi, '/x') : path);
+}
+
+/** A path with its percent-encoded parts decoded (up to three times, for an address encoded twice), or undefined when it does not decode. */
+function decodedPath(pathname: string): string | undefined {
+    let path = pathname;
+    try {
+        for (let pass = 0; pass < 3 && /%[0-9a-f]{2}/i.test(path); pass++) path = decodeURIComponent(path);
+    } catch {
+        return undefined;
+    }
+    return path;
 }
 
 /** Names that mean "not this item's photo". */
@@ -144,8 +158,10 @@ interface PageFacts {
     isProduct: boolean;
     titles: string[];
     ogImage?: string;
-    /** The pictures the page's schema.org Product names. */
+    /** The pictures the page's schema.org Product names (all of the Products' together). */
     productImages: string[];
+    /** Each schema.org Product with its own name and pictures, kept together. */
+    products: { name?: string; images: string[] }[];
 }
 
 function textOf(value: unknown): string | undefined {
@@ -185,6 +201,7 @@ export function readPageFacts(html: string): PageFacts {
     push(meta('twitter:title'));
     push(textOf(document.querySelector('title')?.textContent));
     const productImages: string[] = [];
+    const products: { name?: string; images: string[] }[] = [];
     let isProduct = /^(?:og:)?product(?:\.|$)/i.test(meta('og:type') ?? '');
     if (!isProduct) {
         isProduct = Array.from(document.querySelectorAll('meta[property], meta[name]')).some((tag: any) =>
@@ -201,10 +218,12 @@ export function readPageFacts(html: string): PageFacts {
         for (const product of productsIn(parsed)) {
             isProduct = true;
             push(textOf(product.name));
-            productImages.push(...imagesOf(product.image));
+            const images = imagesOf(product.image);
+            productImages.push(...images);
+            products.push({ name: textOf(product.name), images });
         }
     }
-    return { isProduct, titles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages };
+    return { isProduct, titles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages, products };
 }
 
 export class CardPictureFinder {
@@ -225,7 +244,10 @@ export class CardPictureFinder {
     }
 
     private async lookUp(title: string, link: string, deadline: number): Promise<PictureResult> {
-        const left = () => Math.max(1, Math.min(FETCH_TIMEOUT_MS, deadline - Date.now()));
+        // No stage starts once the time is spent (and a stage never gets more than what is left)
+        const remaining = () => deadline - Date.now();
+        const left = () => Math.min(FETCH_TIMEOUT_MS, remaining());
+        if (remaining() <= 0) return { miss: 'budget' };
         let page;
         try {
             page = await this.fetcher.fetch(link, {
@@ -252,9 +274,15 @@ export class CardPictureFinder {
             return { miss: 'no_image' };
         }
         if (image.protocol !== 'https:' || image.username || image.password) return { miss: 'no_image' };
-        // The evidence rule, for the address named on the page and again for the address the picture really came from
+        // The evidence rule, for the address named on the page and again for the address the picture really came from.
+        // Another site's picture counts only when the page names it as the picture of a Product that is THIS item (a name and
+        // its pictures stay together: another product's picture on the same page proves nothing). A Product without a name
+        // counts only when it is the page's one Product.
         const named = new Set<string>();
-        for (const entry of facts.productImages) {
+        const matching = facts.products.filter((entry) =>
+            entry.name === undefined ? facts.products.length === 1 : titleIsAbout(title, [entry.name])
+        );
+        for (const entry of matching.flatMap((own) => own.images)) {
             try {
                 named.add(new URL(entry, page.finalUrl).href);
             } catch {
@@ -270,19 +298,30 @@ export class CardPictureFinder {
         };
         const refused = evidence(image);
         if (refused) return { miss: refused };
+        if (remaining() <= 0) return { miss: 'budget' };
         const picture = await this.fetcher.fetch(image.href, {
             maxBytes: PICTURE_MAX_BYTES,
             timeoutMs: left(),
             accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
-            // The same rule as for the page, before the picture and each redirect is requested (R5)
-            allowUrl: (address) => !looksPrivate(address, true),
+            // The same rules as for the page, before the picture and each redirect is requested (R5): not a personal address,
+            // and not a site the page gives no evidence for (a hop is requested, even when its answer is thrown away)
+            allowUrl: (address) => {
+                if (looksPrivate(address, true)) return false;
+                try {
+                    return evidence(new URL(address)) === undefined;
+                } catch {
+                    return false;
+                }
+            },
         });
         // A picture that was sent on to another address (a redirect) is judged again at the address it came from
         if (picture.finalUrl !== image.href) {
             const arrived = evidence(new URL(picture.finalUrl));
             if (arrived) return { miss: arrived };
         }
-        return { thumbnail: await makeThumbnail(picture.body, picture.contentType) };
+        if (remaining() <= 0) return { miss: 'budget' };
+        // A decode that waited for a place and finds the time spent does not start (it gives the place back)
+        return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline) };
     }
 
     /**

@@ -30,6 +30,9 @@ export type FetchRefusal =
     | 'wrong_type'
     | 'network';
 
+/** What a packed (gzip, deflate, br) body may be over the size limit of what it unpacks to: its own overhead. */
+const PACKED_ALLOWANCE_BYTES = 65_536;
+
 export class SafeFetchError extends Error {
     constructor(public readonly reason: FetchRefusal) {
         super(reason);
@@ -150,8 +153,13 @@ export class SafeFetcher {
                 },
                 (response) => {
                     // A response that will not be used is closed with its connection, not drained: a host that never ends it
-                    // cannot keep the connection (and its file) open. Closing it makes the response itself report an error: ignored.
-                    response.on('error', () => undefined);
+                    // cannot keep the connection (and its file) open. Closing it makes the response itself report an error, which
+                    // is ignored after an early refusal (the promise has settled). A connection that breaks while the body is
+                    // coming (the decoder would wait for the rest of it) ends the request as a network failure at once.
+                    response.on('error', () => {
+                        req.destroy();
+                        finish(() => reject(new SafeFetchError('network')));
+                    });
                     const status = response.statusCode ?? 0;
                     if (status >= 300 && status < 400) {
                         const location = response.headers.location;
@@ -191,6 +199,21 @@ export class SafeFetcher {
                     const source = decoder ? response.pipe(decoder) : response;
                     const chunks: Buffer[] = [];
                     let total = 0;
+                    if (decoder) {
+                        // What is read from the connection is counted too: data that unpacks to little or nothing could otherwise be
+                        // sent until the time ran out. Packed data is never much bigger than what it unpacks to.
+                        let packed = 0;
+                        response.on('data', (chunk: Buffer) => {
+                            packed += chunk.length;
+                            if (packed <= options.maxBytes + PACKED_ALLOWANCE_BYTES) return;
+                            finish(() =>
+                                options.truncate
+                                    ? resolve({ body: Buffer.concat(chunks), contentType })
+                                    : reject(new SafeFetchError('too_big'))
+                            );
+                            req.destroy();
+                        });
+                    }
                     source.on('data', (chunk: Buffer) => {
                         total += chunk.length;
                         if (total > options.maxBytes) {

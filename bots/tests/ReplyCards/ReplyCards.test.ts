@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResponseProcessor } from '../../ai/ResponseProcessor';
 import { CARD_WORDS_BUDGET_MS, PICTURE_LOOKUP_BUDGET_MS, STORE_RESERVE_MS, shieldCards, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
+import { MAX_BODY_BYTES } from '../../../libs/shared-utils/src/ReplyCards';
 import type { Thumbnail } from '../../services/ImageThumbnail';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -125,7 +126,9 @@ describe('runShowCards', () => {
 
     it('does not send cards the shared parser refuses: the model is told, and nothing goes out', async () => {
         const finder = finderAnswering([]);
-        const outcome = await runShowCards(pieces({ ...lamps, items: [{ title: 'Lamp', link: 'http://insecure.example/x' }] }), finder);
+        // A valid shortlist, but its prose is past the body the shared parser reads: the card is refused by the parser, not by the card check
+        const long = { pieces: [{ text: 'Here are three lamps. '.repeat(MAX_BODY_BYTES) }, { card: lamps }] };
+        const outcome = await runShowCards(long, finder);
         expect(outcome.result.success).toBe(false);
         expect(outcome.result.sharedLine).toBeUndefined();
         expect(outcome.cards).toBeUndefined();

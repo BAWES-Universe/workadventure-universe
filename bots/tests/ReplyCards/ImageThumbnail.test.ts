@@ -88,6 +88,12 @@ describe('makeThumbnail', () => {
         expect([read.width, read.height]).toEqual([256, 192]);
     });
 
+    it('starts no decoder when the time given by the caller is already spent, and still decodes inside it', async () => {
+        await expect(makeThumbnail(picture(600, 400), 'image/png', Date.now() - 1)).rejects.toMatchObject({ reason: 'budget' });
+        const thumb = await makeThumbnail(picture(600, 400), 'image/png', Date.now() + 10_000);
+        expect(thumb.mime).toBe('image/jpeg');
+    });
+
     it('does not make a small picture bigger', async () => {
         const thumb = await makeThumbnail(picture(200, 150, 'jpeg'), 'image/jpeg');
         expect([thumb.width, thumb.height]).toEqual([200, 150]);

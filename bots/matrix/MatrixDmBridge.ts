@@ -2621,13 +2621,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
             const reports = reply.bricks?.flatMap((note) => (note.kind === 'report' ? [{ id: note.id, key: note.key, kind: note.noteKind, area: note.area, title: note.title, failure: note.failure, retried: note.retried, ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}), sentAt: note.sentAt }] : [])) ?? [];
-            // Checked right before the words go (no wait between): a third person who joined while the reply was made must never get a note's
-            // take-back key or the person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them
-            const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             // Reply cards (`show_cards`): the pictures are stored in this chat first, within a short time; a picture that is not ready is a tile. The
             // field rides on the words event itself: the words never go separately, and nothing is sent or edited later to add a picture
             const cardsField = reply.text && reply.cards ? await this.cardsField(botUserId, reply.text, reply.cards) : {};
+            // Checked right before the words go (no wait between, so AFTER the pictures above): a third person who joined while the reply was made, or
+            // while its pictures were stored, must never get a note's take-back key or the person's draft words. Then the notes go without them and
+            // are not confirmed, so Orbit withdraws them
+            const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
+            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
