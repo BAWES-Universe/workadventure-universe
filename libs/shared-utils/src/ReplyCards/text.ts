@@ -65,13 +65,14 @@ const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u2
 export function looksLikeMarkup(text: string): boolean {
     if (text.includes("<!--")) return true;
     const lastClose = text.lastIndexOf(">");
-    let open = false;
+    // How many `[` are open: link text may hold balanced brackets of its own (`[a[b]](c)`), and the `]` that ends the text is the last of them
+    let depth = 0;
     for (let at = 0; at < text.length; at++) {
         const char = text[at];
         if (char === "[") {
-            open = true;
-        } else if (char === "]" && open) {
-            open = false;
+            depth++;
+        } else if (char === "]" && depth > 0) {
+            depth--;
             // A link is `](` or a reference `][` with nothing between (markdown allows no space there): "Lamp [white] (2 pack)" is just words
             const next = text[at + 1];
             if (next === "(" || next === "[") return true;
