@@ -56,6 +56,17 @@ const FORBIDDEN = new RegExp(
  */
 const INVISIBLE = /[\u{E0000}-\u{E007F}]|[\u200C\u200D]{2,}|^[\u200C\u200D]|[\u200C\u200D]$/u;
 
+const HTML_TAGS: ReadonlySet<string> = new Set(
+    (
+        "a abbr address applet area article aside audio b base big blockquote body br button canvas caption center code col colgroup " +
+        "data dd del details dfn dialog div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 " +
+        "head header hr html i iframe img input ins kbd label legend li link main map mark marquee math menu meta meter nav noscript " +
+        "object ol optgroup option output p param picture pre progress q rp rt ruby s samp script section select slot small source " +
+        "span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt u ul var " +
+        "video wbr"
+    ).split(" ")
+);
+
 /**
  * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
  * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
@@ -67,6 +78,9 @@ export function looksLikeMarkup(text: string): boolean {
     const lastClose = text.lastIndexOf(">");
     // How many `[` are open: link text may hold balanced brackets of its own (`[a[b]](c)`), and the `]` that ends the text is the last of them
     let depth = 0;
+    // A `<name ...` whose attributes are not closed yet, and whether an `=` came inside it (`<x y=1>`)
+    let open = false;
+    let assigned = false;
     for (let at = 0; at < text.length; at++) {
         const char = text[at];
         if (char === "[") {
@@ -76,12 +90,24 @@ export function looksLikeMarkup(text: string): boolean {
             // A link is `](` or a reference `][` with nothing between (markdown allows no space there): "Lamp [white] (2 pack)" is just words
             const next = text[at + 1];
             if (next === "(" || next === "[") return true;
-        } else if (
-            char === "<" &&
-            at < lastClose &&
-            /[A-Za-z]/.test(text[at + 1] === "/" ? text[at + 2] ?? "" : text[at + 1] ?? "")
-        ) {
-            return true;
+        } else if (char === "<") {
+            if (open && assigned && at < lastClose) return true;
+            open = false;
+            assigned = false;
+            const start = text[at + 1] === "/" ? at + 2 : at + 1;
+            let end = start;
+            while (end < text.length && /[A-Za-z0-9:-]/.test(text[end])) end++;
+            if (end === start || !/[A-Za-z]/.test(text[start]) || at >= lastClose) continue;
+            const after = text[end] ?? "";
+            // A known tag, or any name shut at once (`<x>`, `</x>`, `<x/>`), is markup. "x<y and z>" and "a < b" are just words
+            if (HTML_TAGS.has(text.slice(start, end).toLowerCase()) || after === ">" || after === "/") return true;
+            // An unknown name with attributes is markup only when one is assigned before the tag shuts
+            open = /\s/.test(after);
+        } else if (open && char === "=") {
+            assigned = true;
+        } else if (open && char === ">") {
+            if (assigned) return true;
+            open = false;
         }
     }
     // A reference definition (`[1]: https://...`) at the start of a line

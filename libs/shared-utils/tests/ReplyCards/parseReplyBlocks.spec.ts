@@ -274,6 +274,32 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         }
     });
 
+    it("a stray angle bracket in ordinary words is accepted; real tags stay refused", () => {
+        for (const good of [
+            "x<y and z>",
+            "a < b > c",
+            "if a<k then c>d",
+            "Lamp <3 and more>",
+            "5 < 6 and 7 > 2",
+            "<y and z>",
+        ]) {
+            expect(() => readText(good, MAX_TITLE_CHARS)).not.toThrow();
+        }
+        for (const bad of [
+            "<img src=x>",
+            "</b>",
+            "<br/>",
+            "<x>",
+            "a <custom-tag> b",
+            "a <foo bar=1> b",
+            "x <B onclick=1> y",
+            "<script async>",
+            "Lamp <b>bold</b>",
+        ]) {
+            expect(() => readText(bad, MAX_TITLE_CHARS), bad).toThrow("bad_text");
+        }
+    });
+
     it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {
         const splits: Array<[string, string, string]> = [
             [
