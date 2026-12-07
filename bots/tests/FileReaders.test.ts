@@ -61,6 +61,15 @@ describe('Word files: words in order, links as plain text', () => {
         expect(text).not.toMatch(/<(p|strong|ul|table|a)\b/);
     });
 
+    it('a table inside a table cell keeps the outer row\'s cell separators (CodeRabbit on #2207)', () => {
+        const text = wordHtmlToText('<table><tr><td>A</td><td><table><tr><td>x</td><td>y</td></tr></table></td><td>C</td><td>D</td></tr><tr><td>1</td><td>2</td></tr></table>');
+        // every cell of the outer row is still apart from the one before it, after the inner table's row closed
+        expect(text).toMatch(/\bC \| D\b/);
+        expect(text).toContain('A | ');
+        expect(text).toContain('x | y');
+        expect(text).toMatch(/1 \| 2$/);
+    });
+
     it('says an old .doc cannot be read, and what to send instead; it does not call a locked .docx an old one', async () => {
         const legacy = await readDocument(job('word', { mimeType: 'application/msword' }), oleBytes());
         expect(legacy.outcome).toBe('unsupported');
@@ -299,6 +308,24 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(cut.text).toMatch(/… and \d+ more tabs not listed here/);
         const whole = await readDocument(job('spreadsheet', { maxChars: 50_000 }), bytes);
         expect(whole.truncated).toBeFalsy();
+    });
+
+    it('says a workbook was cut when the tab list leaves names out, even if no tab is cut (CodeRabbit on #2207)', async () => {
+        const sheets = [{ name: 'Data', rows: [['a', 1]] }, ...Array.from({ length: 320 }, (_, i) => ({ name: `Hidden tab number ${i + 1}`, rows: [[1]], hidden: 1 as const }))];
+        const out = await readDocument(job('spreadsheet', { maxChars: 10_000 }), workbook(sheets));
+        expect(out.text).toMatch(/… and \d+ more tabs not listed here/);
+        expect(out.truncated).toBe(true);
+    });
+
+    it('does not say all rows are shown beside a tab the text limit cut or never reached (CodeRabbit on #2207)', async () => {
+        const rows = Array.from({ length: 150 }, (_, i) => [`line ${i} ${'padding '.repeat(10)}`]);
+        const out = await readDocument(job('spreadsheet', { maxChars: 3000 }), workbook([{ name: 'A', rows }, { name: 'B', rows }, { name: 'C', rows }]));
+        expect(out.text).toMatch(/1\. A — .*only the first part of them shown/);
+        expect(out.text).toMatch(/2\. B — .*none of them shown.*not shown: text limit reached/);
+        expect(out.text).not.toMatch(/all 150 rows with data shown/);
+        // a workbook that fits keeps the plain wording
+        const fits = await readDocument(job('spreadsheet'), workbook([{ name: 'A', rows: rows.slice(0, 3) }]));
+        expect(fits.text).toMatch(/all 3 rows with data shown/);
     });
 
     it('keeps the tab names of a workbook with nothing in it', async () => {

@@ -5,9 +5,14 @@ import { ReadRefusal, type ReadJob, type ReadOutput } from './types';
 
 export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutput> {
     const maxChars = job.maxChars;
+    // The time for this file counts from here, so the first load of the PDF library is part of it
+    const startedAt = Date.now();
     try {
         // Dynamic import: pdf-parse v2 uses the class-based API (PDFParse)
         const { PDFParse } = await import('pdf-parse');
+        // The load took the time that was left: refuse before any extraction starts
+        const left = job.timeLimitMs - (Date.now() - startedAt);
+        if (left <= 0) throw new ReadRefusal('timeout', 'it took too long to read');
         const parser = new PDFParse({ data: new Uint8Array(bytes) });
         let pageCount = 0;
         let timedOut = false;
@@ -19,10 +24,12 @@ export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                 timer = setTimeout(() => {
                     timedOut = true;
                     reject(new ReadRefusal('timeout', 'it took too long to read'));
-                }, Math.max(1, job.timeLimitMs));
+                }, Math.max(1, left));
             });
             const extract = async () => {
                 const info = await parser.getInfo();
+                // destroy() does nothing while the document is still loading: a load that finishes after the time is up must not go on to read the text
+                if (timedOut || Date.now() - startedAt > job.timeLimitMs) throw new ReadRefusal('timeout', 'it took too long to read');
                 pageCount = info.total || 0;
                 return parser.getText();
             };
