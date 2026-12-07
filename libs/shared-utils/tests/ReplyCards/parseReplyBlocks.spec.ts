@@ -13,7 +13,7 @@ import {
     type ReplyBlocks,
     type ReplyCard,
 } from "../../src/ReplyCards";
-import { lampShortlist, lampShortlistAr, oneOfEachKind } from "../../src/ReplyCards/fixtures";
+import { lampCompare, lampShortlist, lampShortlistAr, oneOfEachKind } from "../../src/ReplyCards/fixtures";
 import { readText } from "../../src/ReplyCards/text";
 
 /** A reply the way the bot server sends it: some words, a card, some words. */
@@ -58,6 +58,16 @@ describe("parseReplyBlocks: good replies", () => {
         );
     });
 
+    it("names the recommended column in the plain text, and says nothing more when there is none", () => {
+        const withBest = (column: number) =>
+            plainText({ ...lampCompare, best: { column, reason: "Preferred option" } } as ReplyCard);
+        expect(withBest(0)).toContain("★ 1 · Preferred option");
+        expect(withBest(1)).toContain("★ 2 · Preferred option");
+        expect(withBest(0)).not.toBe(withBest(1));
+        const { best: _best, ...withoutBest } = lampCompare as ReplyCard & { best?: unknown };
+        expect(plainText(withoutBest as ReplyCard)).not.toMatch(/^★ \d+ · /m);
+    });
+
     it("has no cards and one text for a reply that never had the field", () => {
         const read = parseReplyBlocks("Hello", undefined);
         expect(read).toEqual({ segments: [{ text: "Hello" }], hasCards: false, dropped: [] });
@@ -66,8 +76,10 @@ describe("parseReplyBlocks: good replies", () => {
     it("joins neighbouring text so a list keeps going across a dropped card", () => {
         const bad = clone(lampShortlist) as unknown as Record<string, unknown>;
         bad.kind = "mystery";
-        const { body, blocks } = reply(bad);
+        // The card's segment keeps valid text (a card of an unknown kind has no plain version), so it is the card that is dropped, not the field
+        const { body, blocks } = replyWith(bad, plainText(lampShortlist));
         const read = parseReplyBlocks(body, blocks);
+        expect(read.dropped).toEqual(["card_dropped:unknown_kind"]);
         expect(read.segments).toEqual([{ text: body }]);
     });
 });
@@ -278,6 +290,25 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
         expect(read.hasCards).toBe(false);
         expect(read.dropped).toEqual(["card_dropped:bad_text"]);
+    });
+
+    it("takes ordinary bracketed words, and still refuses a complete link", () => {
+        for (const good of ["Lamp [white] (2 pack)", "Lamp [white] [2 pack]", "Set [A] of (3)", "Lamp (white) [2]"]) {
+            const { body, blocks } = reply(
+                (() => {
+                    const card = clone(lampShortlist) as unknown as Record<string, unknown>;
+                    (card.items as Record<string, unknown>[])[0].title = good;
+                    return card;
+                })()
+            );
+            const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
+            expect(read.dropped).toEqual([]);
+            expect(read.hasCards).toBe(true);
+        }
+        const link = clone(lampShortlist) as unknown as Record<string, unknown>;
+        (link.items as Record<string, unknown>[])[0].title = "[white](https://example.org)";
+        const { body, blocks } = reply(link);
+        expect(parseReplyBlocks(body, blocks as unknown as ReplyBlocks).dropped).toEqual(["card_dropped:bad_text"]);
     });
 
     it("takes a normal card with brackets and angle signs in its words, and the fixtures", () => {

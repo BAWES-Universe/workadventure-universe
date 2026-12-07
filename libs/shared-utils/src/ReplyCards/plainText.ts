@@ -33,7 +33,8 @@ export function plainText(card: ReplyCard): string {
         case "compare":
             return [
                 ...head(card.title),
-                ...(card.best ? [card.best.reason, ""] : []),
+                // The recommended column is named by its number (the same one its line below starts with), so the words say which one
+                ...(card.best ? [line(`★ ${card.best.column + 1}`, card.best.reason), ""] : []),
                 ...card.columns.flatMap((column, index) => [
                     `${index + 1}. ${line(column.title, column.source, column.link)}`,
                     ...card.rows.map((row) => `   - ${row.label}: ${row.values[index]}`),
