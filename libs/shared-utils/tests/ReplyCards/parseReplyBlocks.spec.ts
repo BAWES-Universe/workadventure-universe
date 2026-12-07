@@ -243,6 +243,50 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         }
     });
 
+    it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {
+        const splits: Array<[string, string, string]> = [
+            [
+                "[lumo-store.example",
+                "x](https://evil.example/x)",
+                "a link labelled with the shop, going to another site",
+            ],
+            ["<img src=https://t.example/p.png alt=", "x>", "a picture an older app loads from outside"],
+            ["![", "x](https://t.example/p.png)", "a markdown picture"],
+            ["Lamp <b", "bold>", "an HTML tag"],
+        ];
+        for (const [title, source] of splits) {
+            const card = withChange((entry) => {
+                firstItem(entry).title = title;
+                firstItem(entry).source = source;
+            });
+            // Each field alone is harmless
+            expect(() => readText(title, MAX_TITLE_CHARS)).not.toThrow();
+            expect(() => readText(source, MAX_TITLE_CHARS)).not.toThrow();
+            const { body, blocks } = reply(card);
+            const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
+            expect(read.hasCards).toBe(false);
+            expect(read.dropped).toEqual(["card_dropped:bad_text"]);
+        }
+    });
+
+    it("markup split across two LINES (two items) is refused too, however far apart", () => {
+        const card = withChange((entry) => {
+            firstItem(entry).title = "Lamp [";
+            (entry.items as Record<string, unknown>[])[1].title = "x](https://evil.example/x)";
+        });
+        const { body, blocks } = reply(card);
+        const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
+        expect(read.hasCards).toBe(false);
+        expect(read.dropped).toEqual(["card_dropped:bad_text"]);
+    });
+
+    it("takes a normal card with brackets and angle signs in its words, and the fixtures", () => {
+        for (const good of [...oneOfEachKind, lampShortlistAr]) {
+            const { body, blocks } = reply(good);
+            expect(parseReplyBlocks(body, blocks as unknown as ReplyBlocks).dropped).toEqual([]);
+        }
+    });
+
     it("does not stall on a long run of openers with nothing closing them (no quadratic search)", () => {
         for (const bad of [
             "[".repeat(24_000),
