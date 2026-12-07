@@ -2560,8 +2560,8 @@ export class AdminApiService {
         return { status: response.status, data: response.data ?? {} };
     }
 
-    /** The screen gateway's two calls to Orbit (open a socket with a ticket, check an open one): the status is passed on, never thrown for a 4xx. */
-    async computerScreenCall(step: 'open' | 'check', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
+    /** The screen gateway's calls to Orbit (open a socket with a ticket, check an open one, take the keyboard on an open one, say an input socket is closed): the status is passed on, never thrown for a 4xx. */
+    async computerScreenCall(step: 'open' | 'check' | 'switch' | 'release', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
         const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/screen/${step}`, body).catch((error: unknown) => {
             if (axios.isAxiosError(error) && error.response && error.response.status < 500) return error.response as AxiosResponse<Record<string, unknown>>;
             throw error;
