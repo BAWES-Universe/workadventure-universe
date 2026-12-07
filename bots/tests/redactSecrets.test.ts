@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createComputerRunner, whyOf, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
 import { runnerEventOf } from '../server/ComputerTurnStream';
-import { HIDDEN, PLAIN_STEP, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
+import { HIDDEN, KNOWN_TOKENS, PLAIN_STEP, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
 
 // The shapes seen on a real machine on dev: the job's own key in an assignment in front of the command, "+ N commands" after it
 const KEY = 'cjt_8f3kQ2mZp0Lx9RtYvB4nWc7HdSa1JeUg';
@@ -626,5 +626,43 @@ describe('a part of the original text that the replacement copies is never a sec
         expect(redactSecrets('authorization=Bearer hunter2')).toBe(`authorization: ${HIDDEN}`);
         expect(redactSecrets('curl -H "X-Key: abc" url')).toBe(`curl -H ${HIDDEN} url`);
         expect(redactSecrets('sent Bearer hunter2abc to the service')).toBe(`sent Bearer ${HIDDEN} to the service`);
+    });
+});
+
+describe('the sign-in token shape (eyJ…) is read in straight-line time and still hides a real token', () => {
+    const SIZE = 65_536;
+    const repeated = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+    // Every text below is made of `eyJ` starts, most of which never make a token: each start used to read to the end of the run before it found no dot (a quadratic read: 64K characters took about 1.6 s).
+    // `none` says that no token is in the text at all; the others hold some (a part of one run or another is a token, and is hidden)
+    const shapes: Array<[string, string, boolean]> = [
+        ['eyJ- over and over', repeated('eyJ-'), true],
+        ['eyJ with eight letters and a dash, over and over', repeated('eyJabcdefgh-'), true],
+        ['one header and a dot, then eyJ- over and over', `eyJabcdefgh.${repeated('eyJ-')}`, true],
+        ['two parts and a dot, then eyJ- over and over', `eyJabcdefgh.abcdefgh.${repeated('eyJ-')}`, false],
+        ['a header and a dot, then a long run of eyJ-, over and over', repeated(`eyJabcdefgh.${'eyJ-'.repeat(2000)}`), false],
+        ['a dot every 400 characters', repeated(`eyJ${'a'.repeat(400)}.`), false],
+        ['a dot every 7,000 characters', repeated(`eyJ${'a'.repeat(7000)}.`), false],
+        ['a dot every 20 characters', repeated(`eyJ${'a'.repeat(20)}.`), false],
+    ];
+
+    it.each(shapes)('is read in straight-line time: %s', (_name, text, none) => {
+        const began = Date.now();
+        const found = text.match(KNOWN_TOKENS);
+        // (a shared CI runner is several times slower than a laptop; the quadratic read was about ten times over this)
+        expect(Date.now() - began).toBeLessThan(300);
+        if (none) expect(found).toBeNull();
+    });
+
+    it('still hides a real token, with a header, a payload and a signature of the sizes real ones have', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        const jwt = (header: number, payload: number, signature: number) => `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+        expect(redactSecrets('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r')).toBe(HIDDEN);
+        for (const [header, payload, signature] of [[37, 300, 342], [100, 4000, 683], [400, 8000, 2000]]) {
+            const token = jwt(header, payload, signature);
+            expect(redactSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+        }
+        // a token that follows a long run of starts that were never one is found too
+        expect(redactSecrets(`${'eyJ-'.repeat(5000)} then ${jwt(37, 300, 342)} end`)).toContain(' end');
+        expect(redactSecrets(`${'eyJ-'.repeat(5000)} then ${jwt(37, 300, 342)} end`)).not.toContain('Ab1_-Ab1_-');
     });
 });

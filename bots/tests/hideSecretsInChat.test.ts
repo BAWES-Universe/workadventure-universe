@@ -423,6 +423,16 @@ describe('hideSecrets: the Opus security read (6 Dec)', () => {
     };
     const ZW = '​';
 
+    it('a long run of sign-in token starts (eyJ-eyJ-…) with no dot is read in straight-line time, and a real token after it is still hidden', () => {
+        const run = 'eyJ-'.repeat(16_384);
+        const began = Date.now();
+        expect(hideSecrets(run)).toBe(run);
+        // (a shared CI runner is several times slower than a laptop; the quadratic read was several times over this)
+        expect(Date.now() - began).toBeLessThan(300);
+        const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+        expect(hideSecrets(`${run} ${jwt} end`)).toBe(`${run} ${HIDDEN} end`);
+    });
+
     it('a long run of zero-width characters is read in linear time, whole and streamed', () => {
         let started = Date.now();
         expect(hideSecrets(`a${ZW.repeat(60_000)}b`)).toBe(`a${ZW.repeat(60_000)}b`);
