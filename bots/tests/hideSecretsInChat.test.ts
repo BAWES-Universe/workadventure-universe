@@ -690,15 +690,15 @@ describe('hideSecrets: the fifth read (CodeRabbit, 6 Dec)', () => {
     it('a long unfinished token is not shown in the next piece when its label has left the window', () => {
         const hider = new StreamHider();
         let shown = hider.push(`token: ${'a1'.repeat(1600)}`);
-        expect(shown).toBe(`token: ${HIDDEN}`);
+        // (the key is held from its first character until it ends, so neither its start nor its rest is shown while it streams)
+        expect(shown).not.toMatch(/a1/);
         shown += hider.push('a1'.repeat(500));
         shown += hider.push('a1'.repeat(300));
-        expect(shown).toBe(`token: ${HIDDEN}`);
+        expect(shown).not.toMatch(/a1/);
         shown += hider.push(' and that is all, thanks.');
         shown += hider.finish();
         expect(shown).not.toMatch(/a1a1/);
-        expect(shown.startsWith(`token: ${HIDDEN}`)).toBe(true);
-        expect(shown.endsWith('thanks.')).toBe(true);
+        expect(shown).toBe(`token: ${HIDDEN} and that is all, thanks.`);
     });
 
     it('a long unfinished token is still held when the first piece ends at the very end of the run and the next one goes on', () => {
@@ -712,6 +712,77 @@ describe('hideSecrets: the fifth read (CodeRabbit, 6 Dec)', () => {
     it('hostile quoted passwords are read in time', () => {
         const started = Date.now();
         for (const text of ['password: "' + 'x1"'.repeat(60_000), '{"password":"'.repeat(20_000), 'password: "' + 'a'.repeat(200_000)]) hideSecrets(text);
+        expect(Date.now() - started).toBeLessThan(15_000);
+    }, 60_000);
+});
+
+describe('hideSecrets: the sixth read (Opus, 7 Dec)', () => {
+    const stream = (text: string, size: number): { live: string; all: string } => {
+        const hider = new StreamHider();
+        let live = '';
+        for (let i = 0; i < text.length; i += size) live += hider.push(text.slice(i, i + size));
+        return { live, all: live + hider.finish() };
+    };
+    // a made-up long key with no blanks (the shape of a cloud session token): letters, digits, + and /
+    const longKey = (length: number): string => {
+        const set = 'AbCdEfGh0123456789+/xYzQwErTy';
+        let key = 'IQoJb3JpZ2luX2VjEJr';
+        while (key.length < length) key += set[(key.length * 7) % set.length];
+        return key;
+    };
+
+    it.each([150, 450, 700, 3500, 9000])('a %i character key with no blanks never shows its first characters while it streams', (length) => {
+        for (const size of [1, 7, 50, 300]) {
+            const { live, all } = stream(`The token is ${longKey(length)} thanks`, size);
+            expect(live, `live, pieces of ${size}`).not.toMatch(/IQo/);
+            expect(all, `end, pieces of ${size}`).not.toMatch(/IQo/);
+            expect(all.endsWith('thanks')).toBe(true);
+        }
+    });
+
+    it('a long key with no label is held until it ends, while the words before it are shown at once', () => {
+        const { live } = stream(`Here you go, friend: ${longKey(2000)}`, 40);
+        expect(live).toBe('Here you go, friend: ');
+    });
+
+    it.each([
+        ['Backup codes: 12345678, 23456789', `Backup codes: ${HIDDEN}`],
+        ['Your recovery codes are: 12345678, 23456789, 34567890 and keep them safe', `Your recovery codes are: ${HIDDEN} and keep them safe`],
+        ['Backup codes:\n- 4k8d9fh2\n- 7m2q5zx1\n- 3p6v8wc4\nKeep them safe.', `Backup codes:\n- ${HIDDEN}\nKeep them safe.`],
+        ['Your backup code is 12345678', `Your backup code is ${HIDDEN}`],
+        ['Recovery codes: 4k8d-9fh2 7m2q-5zx1 3p6v-8wc4', `Recovery codes: ${HIDDEN}`],
+    ])('a whole list of backup codes is hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it.each(['We keep backup codes in a safe place.', 'Backup codes are described in the guide, page 42.', 'Create recovery codes under Settings.'])('talk about backup codes is left alone: %s', (text) => {
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it.each([
+        ['The code from Apple: 482913', `The code from Apple: ${HIDDEN}`],
+        ['Your code from Apple is 482913', `Your code from Apple is ${HIDDEN}`],
+        ['the code from Mr. Lee: 482913 please', `the code from Mr. Lee: ${HIDDEN} please`],
+    ])('a code named by its sender is hidden: %s', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected);
+    });
+
+    it('a key with a short prefix after a hash mark is hidden; a hashtag is not', () => {
+        expect(hideSecrets('Value #re_XWcA8Yvo1234 end')).toBe(`Value #${HIDDEN} end`);
+        expect(hideSecrets('See #re_summit2026 and #hf_Launch today')).toBe('See #re_summit2026 and #hf_Launch today');
+    });
+
+    it.each(['Backup codes: 12345678, 23456789, 34567890 and keep them', 'The code from Apple: 482913 is yours', 'Value #re_XWcA8Yvo1234 end'])('streamed in pieces, never shows a code or a key: %s', (text) => {
+        for (const size of [1, 2, 5]) {
+            const { live, all } = stream(text, size);
+            expect(live, `live, pieces of ${size}`).not.toMatch(/\d{4}|XWcA8/);
+            expect(all, `end, pieces of ${size}`).not.toMatch(/\d{4}|XWcA8/);
+        }
+    });
+
+    it('hostile backup code lists are read in time', () => {
+        const started = Date.now();
+        for (const text of ['backup codes: ' + '1234 '.repeat(100_000), 'recovery codes are '.repeat(30_000), 'backup code ' + 'ab12-'.repeat(60_000), 'The code from ' + 'Ab '.repeat(60_000) + ': 1']) hideSecrets(text);
         expect(Date.now() - started).toBeLessThan(15_000);
     }, 60_000);
 });
