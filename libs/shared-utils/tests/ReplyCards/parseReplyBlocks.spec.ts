@@ -239,6 +239,9 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "![[a]](https://tracker.example/p.png)",
             "[[[a]b]c](https://evil.example/x)",
             "[1]: https://evil.example/x",
+            "- [shot]: https://pictures.example/p.png",
+            "> [shot]: https://pictures.example/p.png",
+            "1. [shot]: https://pictures.example/p.png",
             "<img src=x>",
             "Lamp <b>bold</b>",
             "<!-- hidden -->",
@@ -290,19 +293,13 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
     });
 
     it("a stray angle bracket in ordinary words is accepted; real tags stay refused", () => {
-        for (const good of [
-            "x<y and z>",
-            "a < b > c",
-            "if a<k then c>d",
-            "Lamp <3 and more>",
-            "Wow <! great",
-            "what <? now",
-            "5 < 6 and 7 > 2",
-            "<y and z>",
-        ]) {
+        for (const good of ["a < b > c", "Lamp <3 and more>", "Wow <! great", "what <? now", "5 < 6 and 7 > 2"]) {
             expect(() => readText(good, MAX_TITLE_CHARS)).not.toThrow();
         }
         for (const bad of [
+            "x<y and z>",
+            "<y and z>",
+            "if a<k then c>d",
             "<img src=x>",
             "</b>",
             "<br/>",
@@ -315,6 +312,24 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         ]) {
             expect(() => readText(bad, MAX_TITLE_CHARS), bad).toThrow("bad_text");
         }
+    });
+
+    it("a reference definition the card's own list lines make is refused (a label and a value written as `[x]: https://...` in a list)", () => {
+        const card = {
+            kind: "facts",
+            title: "![shot]",
+            facts: [{ label: "[shot]", value: "https://pictures.example/p.png" }],
+        };
+        // Each field alone is harmless; the card's text has `- [shot]: https://...` in it
+        expect(() => readText("[shot]", MAX_TITLE_CHARS)).not.toThrow();
+        expect(plainText(card as unknown as ReplyCard)).toMatch(/^- \[shot\]: https:/m);
+        const { body, blocks } = reply(card);
+        const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
+        expect(read.hasCards).toBe(false);
+        expect(read.dropped).toEqual(["card_dropped:bad_text"]);
+        // Ordinary bracketed words in a list stay fine
+        const fine = { ...card, title: "Lamps", facts: [{ label: "Size [cm]", value: "20 x 30" }] };
+        expect(parseReplyBlocks(...(Object.values(reply(fine)) as [string, ReplyBlocks])).dropped).toEqual([]);
     });
 
     it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {

@@ -76,6 +76,9 @@ const HTML_TAGS: ReadonlySet<string> = new Set(
     ).split(" ")
 );
 
+/** A markdown reference definition at the start of a line, with the list markers and quote marks that may come before it. */
+const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
+
 /**
  * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
  * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
@@ -87,9 +90,8 @@ export function looksLikeMarkup(text: string): boolean {
     const lastClose = text.lastIndexOf(">");
     // How many `[` are open: link text may hold balanced brackets of its own (`[a[b]](c)`), and the `]` that ends the text is the last of them
     let depth = 0;
-    // A `<name ...` whose attributes are not closed yet, and whether an `=` came inside it (`<x y=1>`)
+    // A `<name ...` whose attributes are not closed yet (`<x y>`, `<x y=1>`): HTML reads it as a tag, with or without a value
     let open = false;
-    let assigned = false;
     for (let at = 0; at < text.length; at++) {
         const char = text[at];
         if (char === "[") {
@@ -102,27 +104,23 @@ export function looksLikeMarkup(text: string): boolean {
         } else if (char === "<") {
             // A declaration or an instruction (`<!DOCTYPE`, `<![CDATA[`, `<?xml`): no tag name, but still markup once something shuts it
             if ((text[at + 1] === "!" || text[at + 1] === "?") && at < lastClose) return true;
-            if (open && assigned && at < lastClose) return true;
+            if (open && at < lastClose) return true;
             open = false;
-            assigned = false;
             const start = text[at + 1] === "/" ? at + 2 : at + 1;
             let end = start;
             while (end < text.length && /[A-Za-z0-9:-]/.test(text[end])) end++;
             if (end === start || !/[A-Za-z]/.test(text[start]) || at >= lastClose) continue;
             const after = text[end] ?? "";
-            // A known tag, or any name shut at once (`<x>`, `</x>`, `<x/>`), is markup. "x<y and z>" and "a < b" are just words
+            // A known tag, or any name shut at once (`<x>`, `</x>`, `<x/>`), is markup
             if (HTML_TAGS.has(text.slice(start, end).toLowerCase()) || after === ">" || after === "/") return true;
-            // An unknown name with attributes is markup only when one is assigned before the tag shuts
+            // A name, a space, and a `>` after it (`<y and z>`) is a tag with attributes. "a < b > c" (a space after the `<`) is just words
             open = /\s/.test(after);
-        } else if (open && char === "=") {
-            assigned = true;
         } else if (open && char === ">") {
-            if (assigned) return true;
-            open = false;
+            return true;
         }
     }
-    // A reference definition (`[1]: https://...`) at the start of a line
-    return text.split("\n").some((line) => /^\s*\[[^\]]{1,600}\]:\s*\S/.test(line));
+    // A reference definition (`[1]: https://...`) at the start of a line, also inside a list item or a quote (`- [1]: https://...`)
+    return text.split("\n").some((line) => REFERENCE_DEFINITION.test(line));
 }
 
 const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
@@ -134,10 +132,41 @@ const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
           ).Segmenter(undefined, { granularity: "grapheme" })
         : undefined;
 
+/**
+ * Without `Intl.Segmenter`: code points, where a mark that joins the one before it counts for nothing (a combining mark, a variation
+ * selector, a skin tone, a joiner and what follows it, the second letter of a flag). Close to the grapheme count for emoji and Arabic.
+ */
+function approximateGraphemes(text: string): number {
+    let count = 0;
+    let joined = false;
+    let flagHalf = false;
+    for (const char of text) {
+        const code = char.codePointAt(0) ?? 0;
+        if (char === "\u200D") {
+            joined = true;
+            continue;
+        }
+        if (/\p{M}/u.test(char) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0x1f3fb && code <= 0x1f3ff)) continue;
+        const flag = code >= 0x1f1e6 && code <= 0x1f1ff;
+        if (joined) {
+            joined = false;
+            flagHalf = false;
+            continue;
+        }
+        if (flag && flagHalf) {
+            flagHalf = false;
+            continue;
+        }
+        flagHalf = flag;
+        count++;
+    }
+    return count;
+}
+
 /** The number of user-perceived characters (an emoji with its modifiers, an Arabic letter with its marks, count as one). */
 export function graphemeLength(text: string): number {
     if (segmenter) return Array.from(segmenter.segment(text)).length;
-    return Array.from(text).length;
+    return approximateGraphemes(text);
 }
 
 const encoder = new TextEncoder();
