@@ -250,6 +250,18 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             `tags${code(0xe0041, 0xe0042)}hidden`,
             `${code(0x200d)}leading joiner`,
             `trailing joiner${code(0x200c)}`,
+            `format${code(0x206a)}control`,
+            `format${code(0x206f)}control`,
+            `selector${code(0xe0100)}hidden`,
+            `selector${code(0xe01ef)}hidden`,
+            `mongolian${code(0x180b)}selector`,
+            `hangul${code(0x3164)}filler`,
+            `braille${code(0x2800)}blank`,
+            `grapheme${code(0x034f)}joiner`,
+            `note${code(0xfff9)}hidden${code(0xfffb)}`,
+            "<!DOCTYPE html>",
+            "a <![CDATA[x]]> b",
+            "<?xml version=1?>",
             `doubled${code(0x200d, 0x200d)}joiners`,
         ]) {
             dropsTo(
@@ -266,6 +278,8 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             `https://shop.example/p?x=1${code(0x200c)}`,
             `https://shop.example/p#a${code(0xe0041, 0xe0042)}`,
             `https://shop.example/${code(0x200d, 0x200d)}lamp`,
+            `https://shop.example/p#a${code(0xe0100)}`,
+            `https://shop.example/p${code(0x206a)}/lamp`,
         ]) {
             dropsTo(
                 withChange((card) => (firstItem(card).link = bad)),
@@ -280,6 +294,8 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "a < b > c",
             "if a<k then c>d",
             "Lamp <3 and more>",
+            "Wow <! great",
+            "what <? now",
             "5 < 6 and 7 > 2",
             "<y and z>",
         ]) {
