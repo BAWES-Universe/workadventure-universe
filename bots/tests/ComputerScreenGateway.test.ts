@@ -340,9 +340,28 @@ describe('the screen gateway', () => {
     let machineReceived: Buffer[];
     let machineSockets: WebSocket[];
     let connectedTo: string[];
+    // The gateway's own end of each machine connection, and a way to hold back its 'close' event so a test can run something between the machine's Close and that event
+    let gatewaySockets: WebSocket[];
+    let holdMachineClose: boolean;
+    let heldCloses: Array<() => void>;
     const orbit = { open: vi.fn(), check: vi.fn(), switch: vi.fn(), release: vi.fn() } satisfies ScreenOrbit;
     const opened = (mode: ScreenMode = 'watch', over: Record<string, unknown> = {}) => ({ ok: true as const, upstream: 'https://m1.agent37.app/?a37_token=zzz', mode, checkEveryMs: 1000, maxMs: 60_000, ...over });
     const viewers: WebSocket[] = [];
+
+    const openMachine = (url: string) => {
+        connectedTo.push(url);
+        const socket = new WebSocket(machineUrl, 'binary');
+        gatewaySockets.push(socket);
+        const emit = socket.emit.bind(socket) as (event: string | symbol, ...args: unknown[]) => boolean;
+        socket.emit = ((event: string | symbol, ...args: unknown[]) => {
+            if (event === 'close' && holdMachineClose) {
+                heldCloses.push(() => emit(event, ...args));
+                return true;
+            }
+            return emit(event, ...args);
+        }) as typeof socket.emit;
+        return socket;
+    };
 
     beforeEach(async () => {
         orbit.open.mockReset();
@@ -354,6 +373,9 @@ describe('the screen gateway', () => {
         machineReceived = [];
         machineSockets = [];
         connectedTo = [];
+        gatewaySockets = [];
+        holdMachineClose = false;
+        heldCloses = [];
         machineServer = new WebSocketServer({ port: 0, host: '127.0.0.1', handleProtocols: (protocols) => (protocols.has('binary') ? 'binary' : false) });
         machineServer.on('connection', (socket) => {
             machineSockets.push(socket);
@@ -363,10 +385,7 @@ describe('the screen gateway', () => {
         machineUrl = `ws://127.0.0.1:${(machineServer.address() as AddressInfo).port}`;
         gateway = createScreenGateway({
             orbit,
-            connect: (url) => {
-                connectedTo.push(url);
-                return new WebSocket(machineUrl, 'binary');
-            },
+            connect: openMachine,
             log: { warn: () => undefined, error: () => undefined },
         });
         http = createServer((_request, response) => response.end('ok'));
@@ -662,7 +681,7 @@ describe('the screen gateway', () => {
         };
         const useGateway = (extra: Record<string, unknown> = {}) => {
             gateway.close();
-            gateway = createScreenGateway({ orbit, connect: (url) => (connectedTo.push(url), new WebSocket(machineUrl, 'binary')), inputCheckMs: 100, barrierMs: 400, log: { warn: () => undefined, error: () => undefined }, ...extra });
+            gateway = createScreenGateway({ orbit, connect: openMachine, inputCheckMs: 100, barrierMs: 400, log: { warn: () => undefined, error: () => undefined }, ...extra });
         };
 
         it('takes the keyboard on the open socket: no second connection to the machine, nothing typed is sent before Orbit says yes, and everything after it is', async () => {
@@ -1222,6 +1241,23 @@ describe('the screen gateway', () => {
             machineSockets[0].close(1000, 'bye');
             await closed(socket);
             await new Promise((resolve) => setTimeout(resolve, 900));
+            expect(orbit.release).not.toHaveBeenCalled();
+        });
+
+        it('a machine that began the close first is not proof even when the gateway ends the connection before the machine\'s close is seen (a viewer that leaves in between)', async () => {
+            useGateway({ inputCheckMs: 60_000 });
+            orbit.open.mockResolvedValue(opened('input', { checkEveryMs: 60_000 }));
+            const socket = await viewer('in-1');
+            await handshaken(socket);
+            holdMachineClose = true;
+            // The machine's Close arrives first: the gateway's end of the connection is closing by the machine's doing
+            machineSockets[0].close(1000, 'bye');
+            await until(() => gatewaySockets[0].readyState === WebSocket.CLOSING || gatewaySockets[0].readyState === WebSocket.CLOSED);
+            // ...and then the viewer leaves, so the gateway ends the connection before the machine's 'close' is seen
+            socket.close();
+            await closed(socket);
+            heldCloses.splice(0).forEach((run) => run());
+            await new Promise((resolve) => setTimeout(resolve, 300));
             expect(orbit.release).not.toHaveBeenCalled();
         });
 

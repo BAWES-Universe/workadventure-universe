@@ -404,6 +404,8 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
         };
         let over = false;
+        // This gateway sent the machine its Close frame (the machine's socket was open when it did). `over` alone is not that: it is also set when the machine had begun the close first
+        let beganClose = false;
         // The machine's connection closed through a close handshake this gateway began, after its last input: it read everything sent before (kept for a stretch that was being proved closed at that moment)
         let cleanClose = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -426,6 +428,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             if (yesDeadline) clearTimeout(yesDeadline);
             for (const socket of [viewer, machine]) {
                 try {
+                    if (socket === machine && socket.readyState === WebSocket.OPEN) beganClose = true;
                     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(code, why);
                     // A socket that does not close in a moment is cut
                     setTimeout(() => socket.terminate(), 2000).unref();
@@ -698,7 +701,7 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             // Only a close THIS gateway began is proof: it sent its Close after the last input on the same connection, so the machine read everything before it. A close the
             // machine began proves nothing (its Close frame can pass input still on the way, and a machine that has sent Close need not read it): the stretch stays open for
             // the ping's proof, or for its lease to run out. A cut connection proves nothing either
-            if (over && code !== 1006) {
+            if (beganClose && code !== 1006) {
                 cleanClose = true;
                 tellClosed();
             }
