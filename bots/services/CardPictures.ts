@@ -16,6 +16,7 @@
  */
 import * as Sentry from '@sentry/node';
 import { parseHTML } from 'linkedom';
+import { isIP } from 'node:net';
 import { parse as parseHost } from 'psl';
 import { SafeFetchError, SafeFetcher } from './SafeFetch';
 import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
@@ -81,7 +82,7 @@ function opaque(value: string, length: number): boolean {
  * Whether an address looks like one only its person should open: a key in it, a personal page, a private share site, a long
  * opaque identifier. The server fetches product pages only, so these are skipped (never fetched, not even to look).
  */
-export function looksPrivate(address: string): boolean {
+export function looksPrivate(address: string, asPicture = false): boolean {
     let url: URL;
     try {
         url = new URL(address);
@@ -98,7 +99,8 @@ export function looksPrivate(address: string): boolean {
     // A very long query is an identifier of someone, not of a product
     if (url.search.length > 200) return true;
     if (url.pathname.split('/').some((part) => opaque(part, 28))) return true;
-    return PERSONAL_PATH.test(url.pathname);
+    // A picture's address has the folders of a shop's image host in it (`/s/files/...`): the one-letter folders are not personal there
+    return PERSONAL_PATH.test(asPicture ? url.pathname.replace(/(?:^|\/)[sur](?=\/)/gi, '/x') : url.pathname);
 }
 
 /** Names that mean "not this item's photo". */
@@ -110,7 +112,9 @@ const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|
  * place (an address written as numbers, a bare name) is its own site.
  */
 export function siteOf(host: string): string {
-    const name = host.toLowerCase().replace(/\.$/, '');
+    const name = host.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+    // An address written as numbers is its own site: the list would take "1.2.3.4" and "9.9.3.4" for two hosts of the site "3.4"
+    if (isIP(name) !== 0) return name;
     const parsed = parseHost(name);
     return 'domain' in parsed && typeof parsed.domain === 'string' ? parsed.domain : name;
 }
@@ -265,6 +269,8 @@ export class CardPictureFinder {
             maxBytes: PICTURE_MAX_BYTES,
             timeoutMs: left(),
             accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
+            // The same rule as for the page, before the picture and each redirect is requested (R5)
+            allowUrl: (address) => !looksPrivate(address, true),
         });
         // A picture that was sent on to another address (a redirect) is judged again at the address it came from
         if (picture.finalUrl !== image.href) {

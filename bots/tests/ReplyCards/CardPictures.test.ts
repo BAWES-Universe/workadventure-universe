@@ -75,6 +75,10 @@ describe('words and sites', () => {
         expect(siteOf('bob.github.io')).not.toBe(siteOf('alice.github.io'));
         expect(siteOf('cdn.alice.github.io')).toBe(siteOf('alice.github.io'));
         expect(siteOf('alice.myshopify.com')).not.toBe(siteOf('bob.myshopify.com'));
+        // addresses written as numbers are each their own site
+        expect(siteOf('1.2.3.4')).not.toBe(siteOf('9.9.3.4'));
+        expect(siteOf('1.2.3.4')).toBe('1.2.3.4');
+        expect(siteOf('[2001:db8::1]')).not.toBe(siteOf('[2001:db8::2]'));
     });
 
     it('says a title is about an item when at least half its words are there', () => {
@@ -274,6 +278,31 @@ describe('CardPictureFinder: redirects', () => {
             { 'https://lumo-store.example/lamp-fold.png': 'https://pics.other.example/x.png' }
         );
         expect('thumbnail' in (await new CardPictureFinder(named.fetcher).find(item, soon()))).toBe(true);
+    });
+
+    it('never requests a personal page a picture address sends on to, nor a picture address with a key in it (R5)', async () => {
+        const page = { [PAGE]: { body: product(og('https://lumo-store.example/lamp-fold.png')), contentType: 'text/html' } };
+        const sendsOn = redirectingFetcher(page, { 'https://lumo-store.example/lamp-fold.png': 'https://lumo-store.example/confirm?token=abc' });
+        expect(await new CardPictureFinder(sendsOn.fetcher).find(item, soon())).toEqual({ miss: 'fetch_refused_url' });
+        expect(sendsOn.asked).toEqual([PAGE, 'https://lumo-store.example/lamp-fold.png']);
+
+        const keyed = redirectingFetcher(
+            { [PAGE]: { body: product(og('https://lumo-store.example/lamp-fold.png?token=abc')), contentType: 'text/html' } },
+            {}
+        );
+        expect(await new CardPictureFinder(keyed.fetcher).find(item, soon())).toEqual({ miss: 'fetch_refused_url' });
+        expect(keyed.asked).toEqual([PAGE]);
+    });
+
+    it('still takes a picture from a shop image host whose folders are one letter (/s/files/...)', async () => {
+        const shopify = 'https://lumo-store.example/s/files/1/lamp-fold.png';
+        const { fetcher } = redirectingFetcher(
+            { [PAGE]: { body: product(og(shopify)), contentType: 'text/html' }, [shopify]: { body: png(), contentType: 'image/png' } },
+            {}
+        );
+        expect('thumbnail' in (await new CardPictureFinder(fetcher).find(item, soon()))).toBe(true);
+        // ...while the same folders are still a personal page for a PAGE address
+        expect(looksPrivate('https://lumo-store.example/s/files/1/lamp')).toBe(true);
     });
 
     it('does not take a picture across two tenants of one hosting domain', async () => {
