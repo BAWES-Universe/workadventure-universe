@@ -23,6 +23,7 @@ export type FetchRefusal =
     | 'dns_failed'
     | 'too_many_redirects'
     | 'bad_redirect'
+    | 'refused_url'
     | 'status'
     | 'too_big'
     | 'timeout'
@@ -49,6 +50,11 @@ export interface SafeFetchOptions {
     maxRedirects?: number;
     /** More than `maxBytes` ends the body there instead of refusing it (a page's tags come first). */
     truncate?: boolean;
+    /**
+     * Asked about every address before it is requested, the first one and each redirect's destination (a hop's address is
+     * judged before the request goes out, not after the answer). A `false` ends the fetch with `refused_url`.
+     */
+    allowUrl?: (url: string) => boolean;
 }
 
 export interface SafeFetchResult {
@@ -75,6 +81,7 @@ export class SafeFetcher {
         const deadline = Date.now() + options.timeoutMs;
         let current = url;
         for (let hop = 0; hop <= (options.maxRedirects ?? 3); hop++) {
+            if (options.allowUrl && !options.allowUrl(current)) throw new SafeFetchError('refused_url');
             const answer = await this.once(current, options, deadline);
             if (answer.redirect === undefined) return { body: answer.body, contentType: answer.contentType, finalUrl: current };
             let next: string;
@@ -142,25 +149,28 @@ export class SafeFetcher {
                     ...(this.ca ? { ca: this.ca } : {}),
                 },
                 (response) => {
+                    // A response that will not be used is closed with its connection, not drained: a host that never ends it
+                    // cannot keep the connection (and its file) open. Closing it makes the response itself report an error: ignored.
+                    response.on('error', () => undefined);
                     const status = response.statusCode ?? 0;
                     if (status >= 300 && status < 400) {
                         const location = response.headers.location;
-                        response.resume();
+                        req.destroy();
                         if (!location) return finish(() => reject(new SafeFetchError('bad_redirect')));
                         return finish(() => resolve({ redirect: location, body: Buffer.alloc(0), contentType: '' }));
                     }
                     if (status < 200 || status >= 300) {
-                        response.resume();
+                        req.destroy();
                         return finish(() => reject(new SafeFetchError('status')));
                     }
                     const contentType = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
                     if (!options.accept.includes(contentType)) {
-                        response.resume();
+                        req.destroy();
                         return finish(() => reject(new SafeFetchError('wrong_type')));
                     }
                     const declared = Number(response.headers['content-length']);
                     if (Number.isFinite(declared) && declared > options.maxBytes && !response.headers['content-encoding'] && !options.truncate) {
-                        response.resume();
+                        req.destroy();
                         return finish(() => reject(new SafeFetchError('too_big')));
                     }
                     const encoding = String(response.headers['content-encoding'] ?? 'identity').toLowerCase();
@@ -175,7 +185,7 @@ export class SafeFetcher {
                                   ? undefined
                                   : null;
                     if (decoder === null) {
-                        response.resume();
+                        req.destroy();
                         return finish(() => reject(new SafeFetchError('wrong_type')));
                     }
                     const source = decoder ? response.pipe(decoder) : response;
@@ -196,7 +206,11 @@ export class SafeFetcher {
                         chunks.push(chunk);
                     });
                     source.on('end', () => finish(() => resolve({ body: Buffer.concat(chunks), contentType })));
-                    source.on('error', () => finish(() => reject(new SafeFetchError('network'))));
+                    source.on('error', () => {
+                        // A body that does not decode: the pipe lets go of the response but does not close it
+                        req.destroy();
+                        finish(() => reject(new SafeFetchError('network')));
+                    });
                 }
             );
             const timer = setTimeout(() => {

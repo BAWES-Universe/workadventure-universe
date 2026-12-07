@@ -55,6 +55,8 @@ const PRLIMIT = '/usr/bin/prlimit';
 /** Decoders running at once for the whole bot server (every Brick shares it), and how long a picture waits for a place before it is a tile. */
 export const MAX_CONCURRENT_DECODES = 3;
 export const DECODE_QUEUE_WAIT_MS = 1_500;
+/** After a SIGKILL, how long a decoder's place is held for the child to be gone before it is given back anyway (so the cap can never drain). */
+export const KILL_GRACE_MS = 2_000;
 
 /** A few places for a job to run at once. Waiters go in order; one that waits too long gives up. */
 export class Gate {
@@ -136,12 +138,36 @@ process.stdin.on('end', async () => {
 });
 `;
 
-/** Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is `decode_failed`. */
-function decodeInChild(input: Buffer, timeoutMs: number): Promise<Thumbnail> {
+/**
+ * Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is
+ * `decode_failed`, and it is said at once. `release` gives the decoder's place back: when the child is really gone (a killed
+ * child still counts until it has exited, so no more than the cap run at the same time), or `KILL_GRACE_MS` after the kill
+ * when it does not go. It is called exactly once, whatever happens.
+ */
+function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): Promise<Thumbnail> {
     return new Promise((resolve, reject) => {
         const fail = () => reject(new PictureRefused('decode_failed'));
+        let released = false;
+        let grace: NodeJS.Timeout | undefined;
+        const giveBack = () => {
+            if (released) return;
+            released = true;
+            if (grace) clearTimeout(grace);
+            release();
+        };
         const args = ['-e', CHILD_SOURCE, require.resolve('@napi-rs/canvas'), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
-        const child = spawnDecoder(args);
+        let child: ChildProcessByStdio<Writable, Readable, null>;
+        try {
+            child = spawnDecoder(args);
+        } catch {
+            giveBack();
+            return fail();
+        }
+        const kill = () => {
+            child.kill('SIGKILL');
+            grace = setTimeout(giveBack, KILL_GRACE_MS);
+        };
+        child.on('exit', giveBack);
         const out: Buffer[] = [];
         let size = 0;
         let done = false;
@@ -152,16 +178,20 @@ function decodeInChild(input: Buffer, timeoutMs: number): Promise<Thumbnail> {
             action();
         };
         const timer = setTimeout(() => {
-            child.kill('SIGKILL');
+            kill();
             end(fail);
         }, timeoutMs);
-        child.on('error', () => end(fail));
+        child.on('error', () => {
+            // The child could not be started, or could not be killed: either way there is nothing more to wait for
+            giveBack();
+            end(fail);
+        });
         child.stdin.on('error', () => undefined);
         child.stdout.on('data', (chunk: Buffer) => {
             size += chunk.length;
             // A thumbnail is a few kilobytes; much more is not ours
             if (size > 2_000_000) {
-                child.kill('SIGKILL');
+                kill();
                 end(fail);
                 return;
             }
@@ -272,9 +302,6 @@ export async function makeThumbnail(input: Buffer, declaredType: string): Promis
     }
     // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
     if (!(await decoders.acquire(DECODE_QUEUE_WAIT_MS))) throw new PictureRefused('busy');
-    try {
-        return await decodeInChild(input, DECODE_TIMEOUT_MS);
-    } finally {
-        decoders.release();
-    }
+    // The place goes back when the child is gone, not when the answer is: decodeInChild gives it back
+    return decodeInChild(input, DECODE_TIMEOUT_MS, () => decoders.release());
 }

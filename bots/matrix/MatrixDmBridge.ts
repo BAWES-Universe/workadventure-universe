@@ -3858,7 +3858,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const left = storeBudgetMs(cards.startedAt);
             const stored = await Promise.all(
                 cards.pictures.map(async (picture) => {
-                    const mxc = await storeWithin(() => this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg'), left);
+                    // The upload is told to stop when the time is up, so a picture that was left out is not stored in the chat afterwards
+                    const mxc = await storeWithin((signal) => this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal), left);
                     return mxc ? { picture, mxc } : null;
                 })
             );

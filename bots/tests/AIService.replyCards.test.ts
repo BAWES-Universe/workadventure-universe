@@ -161,3 +161,23 @@ describe('a reply written again', () => {
         expect(memory.pendingCards).toBeDefined();
     });
 });
+
+describe('the words of a card reply are never taken for a file to send', () => {
+    const withLink = { success: true, sharedLine: 'Photo: https://shop.example/photo.jpg and the list below.' };
+
+    it('queues no attachment for an image link in the words of a show_cards result, and still does for another tool', () => {
+        const { service, memory } = serviceWithMemory();
+        const held = memory as unknown as { pendingMedia?: Array<{ url: string }> };
+        service['preQueueToolResults']([{ id: '1', name: 'show_cards', result: withLink }], new Set(), 'b1', 1, true);
+        expect(held.pendingMedia ?? []).toEqual([]);
+        service['preQueueToolResults']([{ id: '2', name: 'some_other_tool', result: withLink }], new Set(), 'b1', 1, true);
+        expect(held.pendingMedia?.map((entry) => entry.url)).toEqual(['https://shop.example/photo.jpg']);
+    });
+
+    it('sends nothing automatically for them either', async () => {
+        const { service } = serviceWithMemory();
+        const botClient = { sendImage: vi.fn(), sendFile: vi.fn(), sendGallery: vi.fn() };
+        await service['autoSendMedia']([{ id: '1', name: 'show_cards', result: withLink }], botClient as never, 'space', new Set(), 'b1', 1);
+        for (const send of Object.values(botClient)) expect(send).not.toHaveBeenCalled();
+    });
+});

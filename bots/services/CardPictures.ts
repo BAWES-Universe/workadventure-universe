@@ -16,14 +16,16 @@
  */
 import * as Sentry from '@sentry/node';
 import { parseHTML } from 'linkedom';
+import { parse as parseHost } from 'psl';
 import { SafeFetchError, SafeFetcher } from './SafeFetch';
 import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
 
 /** Engineering limits (not product choices). */
 export const PAGE_MAX_BYTES = 1_000_000;
 export const PICTURE_MAX_BYTES = 4_000_000;
-/** One fetch (page or picture), and every item's pictures together: the reply goes out when this is spent, picture or not. */
+/** One fetch (page or picture). */
 export const FETCH_TIMEOUT_MS = 3_000;
+/** Every item's pictures together, when the caller gives no shorter budget (the card reply gives `PICTURE_LOOKUP_BUDGET_MS`, so storing keeps its share of its four seconds). */
 export const PICTURES_BUDGET_MS = 4_000;
 /** Items looked up at the same time. */
 export const PICTURE_CONCURRENCY = 4;
@@ -102,14 +104,15 @@ export function looksPrivate(address: string): boolean {
 /** Names that mean "not this item's photo". */
 const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|hero|social[-_]?share|og[-_]?default|blank|spacer|pixel)(?:[/_.-]|$)/i;
 
-const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'or', 'ne']);
-
-/** The part of a host that is one site's: `shop.lumo-store.example` and `www.lumo-store.example` are the same site. */
+/**
+ * The part of a host that is one site's, by the Public Suffix List (its private part too): `shop.lumo-store.example` and
+ * `www.lumo-store.example` are the same site, while `alice.github.io` and `bob.github.io` are two. A host the list does not
+ * place (an address written as numbers, a bare name) is its own site.
+ */
 export function siteOf(host: string): string {
-    const labels = host.toLowerCase().replace(/\.$/, '').split('.');
-    if (labels.length <= 2) return labels.join('.');
-    const take = labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
-    return labels.slice(-take).join('.');
+    const name = host.toLowerCase().replace(/\.$/, '');
+    const parsed = parseHost(name);
+    return 'domain' in parsed && typeof parsed.domain === 'string' ? parsed.domain : name;
 }
 
 /** The words of a title that can tell two things apart: letters and numbers, three or more, lower case. */
@@ -117,13 +120,15 @@ export function wordsOf(title: string): string[] {
     return [...new Set((title.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).slice(0, 40))];
 }
 
-/** Whether a page is about the item: at least half of the item's words (and at least one) are in one of the page's titles. */
+/** Whether a page is about the item: at least half of the item's words (and at least one) are in ONE of the page's titles (matches are never added up across titles). */
 export function titleIsAbout(itemTitle: string, pageTitles: string[]): boolean {
     const wanted = wordsOf(itemTitle);
     if (wanted.length === 0) return false;
-    const have = new Set(pageTitles.flatMap(wordsOf));
-    const shared = wanted.filter((word) => have.has(word)).length;
-    return shared >= 1 && shared >= wanted.length / 2;
+    return pageTitles.some((title) => {
+        const have = new Set(wordsOf(title));
+        const shared = wanted.filter((word) => have.has(word)).length;
+        return shared >= 1 && shared >= wanted.length / 2;
+    });
 }
 
 interface PageFacts {
@@ -219,6 +224,9 @@ export class CardPictureFinder {
                 timeoutMs: left(),
                 accept: ['text/html', 'application/xhtml+xml'],
                 truncate: true,
+                // Every address is judged before it is requested, a redirect's destination too: a product link that sends
+                // on to someone's confirm or sign-in page is never opened (R5)
+                allowUrl: (address) => !looksPrivate(address),
             });
         } catch (error) {
             if (error instanceof SafeFetchError) return { miss: `page_${error.reason}` };
@@ -235,23 +243,34 @@ export class CardPictureFinder {
             return { miss: 'no_image' };
         }
         if (image.protocol !== 'https:' || image.username || image.password) return { miss: 'no_image' };
-        if (NOT_A_PHOTO.test(image.pathname)) return { miss: 'logo_or_banner' };
-        const pageHost = new URL(page.finalUrl).hostname;
-        const sameSite = siteOf(image.hostname) === siteOf(pageHost);
-        // Another site's picture counts only when the page names it again as the product's own (schema.org)
-        const named = facts.productImages.some((entry) => {
+        // The evidence rule, for the address named on the page and again for the address the picture really came from
+        const named = new Set<string>();
+        for (const entry of facts.productImages) {
             try {
-                return new URL(entry, page.finalUrl).href === image.href;
+                named.add(new URL(entry, page.finalUrl).href);
             } catch {
-                return false;
+                // an address that is not one names nothing
             }
-        });
-        if (!sameSite && !named) return { miss: 'other_site' };
+        }
+        const pageSite = siteOf(new URL(page.finalUrl).hostname);
+        const evidence = (address: URL): PictureMiss | undefined => {
+            if (NOT_A_PHOTO.test(address.pathname)) return 'logo_or_banner';
+            // Another site's picture counts only when the page names it again as the product's own (schema.org)
+            if (siteOf(address.hostname) !== pageSite && !named.has(address.href)) return 'other_site';
+            return undefined;
+        };
+        const refused = evidence(image);
+        if (refused) return { miss: refused };
         const picture = await this.fetcher.fetch(image.href, {
             maxBytes: PICTURE_MAX_BYTES,
             timeoutMs: left(),
             accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
         });
+        // A picture that was sent on to another address (a redirect) is judged again at the address it came from
+        if (picture.finalUrl !== image.href) {
+            const arrived = evidence(new URL(picture.finalUrl));
+            if (arrived) return { miss: arrived };
+        }
         return { thumbnail: await makeThumbnail(picture.body, picture.contentType) };
     }
 
@@ -272,11 +291,11 @@ export class CardPictureFinder {
         const workers = Array.from({ length: Math.min(PICTURE_CONCURRENCY, items.length) }, worker);
         let timer: NodeJS.Timeout | undefined;
         const spent = new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, budgetMs + 250);
+            timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
         });
         await Promise.race([Promise.all(workers), spent]);
         if (timer) clearTimeout(timer);
-        // Anything still in flight when the budget ended is a miss, whatever it answers later
+        // The answers as they stand at the deadline: anything still in flight is a miss, whatever it answers later
         return results.map((entry) => ({ ...entry }));
     }
 }

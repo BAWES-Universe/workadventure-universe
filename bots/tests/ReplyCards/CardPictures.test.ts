@@ -1,7 +1,7 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
 import { CardPictureFinder, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
-import { SafeFetchError, type SafeFetcher, type SafeFetchResult } from '../../services/SafeFetch';
+import { SafeFetchError, type SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from '../../services/SafeFetch';
 
 function png(width = 300, height = 300): Buffer {
     const canvas = createCanvas(width, height);
@@ -33,6 +33,31 @@ function fakeFetcher(table: Record<string, { body: Buffer | string; contentType:
     } as unknown as SafeFetcher;
     return { fetcher, asked };
 }
+/** Like `fakeFetcher`, and it follows `redirects` by hand the way SafeFetcher does: the caller's address policy is asked before each hop is requested. */
+function redirectingFetcher(
+    table: Record<string, { body: Buffer | string; contentType: string }>,
+    redirects: Record<string, string>
+) {
+    const asked: string[] = [];
+    const fetcher = {
+        async fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+            let current = url;
+            for (let hop = 0; hop < 4; hop++) {
+                if (options.allowUrl && !options.allowUrl(current)) throw new SafeFetchError('refused_url');
+                asked.push(current);
+                if (redirects[current]) {
+                    current = redirects[current];
+                    continue;
+                }
+                const answer = table[current];
+                if (!answer) throw new SafeFetchError('status');
+                return { body: Buffer.from(answer.body), contentType: answer.contentType, finalUrl: current };
+            }
+            throw new SafeFetchError('too_many_redirects');
+        },
+    } as unknown as SafeFetcher;
+    return { fetcher, asked };
+}
 const soon = () => Date.now() + 10_000;
 const item = { title: 'Lumo Fold Lamp', link: PAGE };
 
@@ -45,12 +70,22 @@ describe('words and sites', () => {
         expect(siteOf('localhost')).toBe('localhost');
     });
 
+    it('keeps the independent sites of a shared hosting domain apart (the Public Suffix List, private part too)', () => {
+        expect(siteOf('alice.github.io')).toBe('alice.github.io');
+        expect(siteOf('bob.github.io')).not.toBe(siteOf('alice.github.io'));
+        expect(siteOf('cdn.alice.github.io')).toBe(siteOf('alice.github.io'));
+        expect(siteOf('alice.myshopify.com')).not.toBe(siteOf('bob.myshopify.com'));
+    });
+
     it('says a title is about an item when at least half its words are there', () => {
         expect(wordsOf('Lumo Fold Lamp!')).toEqual(['lumo', 'fold', 'lamp']);
         expect(titleIsAbout('Lumo Fold Lamp', ['Lumo Fold Lamp | Lumo Store'])).toBe(true);
         expect(titleIsAbout('Lumo Fold Lamp', ['Fold Lamp'])).toBe(true);
         expect(titleIsAbout('Lumo Fold Lamp', ['Cheap Phone Cases'])).toBe(false);
         expect(titleIsAbout('Lumo Fold Lamp', [])).toBe(false);
+        // matches are never added up across titles: each of these has one of three words
+        expect(titleIsAbout('Lumo Fold Lamp', ['Lumo Candles', 'Fold Desks'])).toBe(false);
+        expect(titleIsAbout('Lumo Fold Lamp', ['Lumo Candles', 'Fold Lamp'])).toBe(true);
         expect(titleIsAbout('A B', ['A B C'])).toBe(false);
         expect(titleIsAbout('مصباح لومو القابل للطي', ['مصباح لومو - المتجر'])).toBe(true);
     });
@@ -196,6 +231,62 @@ describe('CardPictureFinder.find', () => {
     });
 });
 
+describe('CardPictureFinder: redirects', () => {
+    const og = (address: string) => `<meta property="og:image" content="${address}">`;
+
+    it('never opens a personal page a product link sends on to (R5): it is refused before it is requested', async () => {
+        const { fetcher, asked } = redirectingFetcher({}, { [PAGE]: 'https://lumo-store.example/confirm?token=abc' });
+        expect(await new CardPictureFinder(fetcher).find(item, soon())).toEqual({ miss: 'page_refused_url' });
+        expect(asked).toEqual([PAGE]);
+    });
+
+    it('still follows a redirect to an ordinary product page', async () => {
+        const target = 'https://lumo-store.example/products/fold-lamp';
+        const { fetcher, asked } = redirectingFetcher(
+            {
+                [target]: { body: product(og('https://lumo-store.example/lamp-fold.png')), contentType: 'text/html' },
+                'https://lumo-store.example/lamp-fold.png': { body: png(), contentType: 'image/png' },
+            },
+            { [PAGE]: target }
+        );
+        expect('thumbnail' in (await new CardPictureFinder(fetcher).find(item, soon()))).toBe(true);
+        expect(asked[0]).toBe(PAGE);
+    });
+
+    it('judges a picture again at the address it really came from: a redirect to another site, or to a logo, gives no picture', async () => {
+        const page = { [PAGE]: { body: product(og('https://lumo-store.example/lamp-fold.png')), contentType: 'text/html' } };
+        const away = redirectingFetcher(
+            { ...page, 'https://pics.other.example/x.png': { body: png(), contentType: 'image/png' } },
+            { 'https://lumo-store.example/lamp-fold.png': 'https://pics.other.example/x.png' }
+        );
+        expect(await new CardPictureFinder(away.fetcher).find(item, soon())).toEqual({ miss: 'other_site' });
+
+        const logo = redirectingFetcher(
+            { ...page, 'https://lumo-store.example/img/logo.png': { body: png(), contentType: 'image/png' } },
+            { 'https://lumo-store.example/lamp-fold.png': 'https://lumo-store.example/img/logo.png' }
+        );
+        expect(await new CardPictureFinder(logo.fetcher).find(item, soon())).toEqual({ miss: 'logo_or_banner' });
+
+        // the page's own schema.org product picture may live on another site, and is still accepted at that address
+        const ld = `<script type="application/ld+json">{"@type":"Product","name":"Lumo Fold Lamp","image":"https://pics.other.example/x.png"}</script>`;
+        const named = redirectingFetcher(
+            { [PAGE]: { body: product(og('https://lumo-store.example/lamp-fold.png') + ld), contentType: 'text/html' }, 'https://pics.other.example/x.png': { body: png(), contentType: 'image/png' } },
+            { 'https://lumo-store.example/lamp-fold.png': 'https://pics.other.example/x.png' }
+        );
+        expect('thumbnail' in (await new CardPictureFinder(named.fetcher).find(item, soon()))).toBe(true);
+    });
+
+    it('does not take a picture across two tenants of one hosting domain', async () => {
+        const page = 'https://alice.github.io/lamp';
+        const { fetcher, asked } = fakeFetcher({
+            [page]: { body: product(og('https://bob.github.io/lamp.png')), contentType: 'text/html' },
+            'https://bob.github.io/lamp.png': { body: png(), contentType: 'image/png' },
+        });
+        expect(await new CardPictureFinder(fetcher).find({ title: 'Lumo Fold Lamp', link: page }, soon())).toEqual({ miss: 'other_site' });
+        expect(asked).toEqual([page]);
+    });
+});
+
 describe('CardPictureFinder.findAll', () => {
     it('answers in the order of the items, looking up several at a time', async () => {
         const table: Record<string, { body: Buffer | string; contentType: string }> = {};
@@ -218,6 +309,17 @@ describe('CardPictureFinder.findAll', () => {
         const answers = await new CardPictureFinder(slow).findAll([{ title: 'Lamp one', link: PAGE }, { title: 'Lamp two', link: PAGE }], 300);
         expect(Date.now() - started).toBeLessThan(1500);
         expect(answers).toEqual([{ miss: 'budget' }, { miss: 'budget' }]);
+    });
+
+    it('ends the wait at the deadline itself, not later, and a late answer changes nothing', async () => {
+        const late = {
+            fetch: () => new Promise((_resolve, reject) => setTimeout(() => reject(new SafeFetchError('status')), 700)),
+        } as unknown as SafeFetcher;
+        const started = Date.now();
+        const answers = await new CardPictureFinder(late).findAll([{ title: 'Lamp one', link: PAGE }], 200);
+        expect(Date.now() - started).toBeLessThan(450);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        expect(answers).toEqual([{ miss: 'budget' }]);
     });
 
     it('answers an empty list at once', async () => {

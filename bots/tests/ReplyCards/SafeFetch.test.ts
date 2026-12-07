@@ -6,7 +6,7 @@ import { AddressInfo } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { gzipSync } from 'zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SAFE_FETCH_CLIENT_NAME, SafeFetcher, SafeFetchError } from '../../services/SafeFetch';
 
 let server: Server;
@@ -14,6 +14,8 @@ let port: number;
 let cert: string;
 let directory: string;
 const seen: Array<Record<string, string | string[] | undefined>> = [];
+const seenPaths: string[] = [];
+const closedPaths = new Set<string>();
 
 beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), 'safefetch-'));
@@ -26,6 +28,8 @@ beforeAll(async () => {
     server = createServer({ key: readFileSync(join(directory, 'k.pem')), cert }, (req, res) => {
         seen.push(req.headers);
         const path = req.url ?? '/';
+        seenPaths.push(path);
+        res.on('close', () => closedPaths.add(path));
         if (path === '/ok') {
             res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
             res.end('<html>hello</html>');
@@ -62,6 +66,20 @@ beforeAll(async () => {
         } else if (path === '/missing') {
             res.writeHead(404, { 'content-type': 'text/html' });
             res.end('no');
+        } else if (path === '/redirect-open') {
+            // a redirect whose body never ends
+            res.writeHead(302, { location: '/ok' });
+            res.write('x');
+        } else if (path === '/missing-open') {
+            res.writeHead(404, { 'content-type': 'text/html' });
+            res.write('x');
+        } else if (path === '/png-open') {
+            res.writeHead(200, { 'content-type': 'image/png' });
+            res.write('x');
+        } else if (path === '/gzip-corrupt') {
+            res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' });
+            // a gzip header followed by bytes that are not a valid block, and the body never ends
+            res.write(Buffer.from([0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
         } else if (path === '/slow') {
             res.writeHead(200, { 'content-type': 'text/html' });
             res.write('start');
@@ -118,17 +136,59 @@ describe('SafeFetcher', () => {
     );
 
     it('refuses a redirect to an address written as numbers', async () => {
-        let first = true;
-        const fetcher = new SafeFetcher((address) => (first ? ((first = false), true) : address !== '127.0.0.1'), cert);
-        // the first hop (localhost) is allowed; /to-ip sends it on to 127.0.0.1
+        // the first hop (localhost) is allowed whatever it resolves to; /to-ip sends it on to 127.0.0.1
+        const fetcher = new SafeFetcher((address) => address !== '127.0.0.1' || seenPaths.length === 0, cert);
+        seenPaths.length = 0;
         expect(await reasonOf(fetcher.fetch(url('/to-ip'), html))).toBe('private_address');
+        expect(seenPaths).toEqual(['/to-ip']);
     });
 
     it('checks the address on every hop: a redirect to a refused address is refused', async () => {
-        let calls = 0;
-        const fetcher = new SafeFetcher(() => ++calls === 1, cert);
+        // every address is allowed until the server has seen the first request, none after it: no matter how many addresses
+        // the name has, the first hop is fetched and it is the redirect that is refused
+        const fetcher = new SafeFetcher(() => seenPaths.length === 0, cert);
+        seenPaths.length = 0;
         expect(await reasonOf(fetcher.fetch(url('/redirect'), html))).toBe('private_address');
-        expect(calls).toBe(2);
+        expect(seenPaths).toEqual(['/redirect']);
+    });
+
+    it('asks the caller about each address before it is requested: a redirect it refuses is never fetched', async () => {
+        const asked: string[] = [];
+        seenPaths.length = 0;
+        const reason = await reasonOf(
+            anyAddress().fetch(url('/redirect'), {
+                ...html,
+                allowUrl: (address) => (asked.push(address), !address.endsWith('/ok')),
+            })
+        );
+        expect(reason).toBe('refused_url');
+        expect(asked).toEqual([url('/redirect'), url('/ok')]);
+        // the refused destination was never requested
+        expect(seenPaths).toEqual(['/redirect']);
+    });
+
+    it('lets a fetch through when the caller allows every address', async () => {
+        const answer = await anyAddress().fetch(url('/redirect'), { ...html, allowUrl: () => true });
+        expect(answer.body.toString()).toContain('hello');
+    });
+
+    it('closes an answer it will not use, even when the host never ends it', async () => {
+        closedPaths.clear();
+        const followed = await anyAddress().fetch(url('/redirect-open'), html);
+        expect(followed.body.toString()).toContain('hello');
+        expect(await reasonOf(anyAddress().fetch(url('/missing-open'), html))).toBe('status');
+        expect(await reasonOf(anyAddress().fetch(url('/png-open'), html))).toBe('wrong_type');
+        await vi.waitFor(() => {
+            expect(closedPaths.has('/redirect-open')).toBe(true);
+            expect(closedPaths.has('/missing-open')).toBe(true);
+            expect(closedPaths.has('/png-open')).toBe(true);
+        });
+    });
+
+    it('closes the connection when a compressed body does not decode', async () => {
+        closedPaths.clear();
+        expect(await reasonOf(anyAddress().fetch(url('/gzip-corrupt'), html))).toBe('network');
+        await vi.waitFor(() => expect(closedPaths.has('/gzip-corrupt')).toBe(true));
     });
 
     it('follows a redirect when every hop is allowed', async () => {

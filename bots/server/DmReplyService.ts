@@ -12,7 +12,7 @@
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { cardsForReply, shieldCards, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -777,6 +777,14 @@ export class DmReplyService extends BaseBehavior {
                     : undefined;
                 // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after)
                 const shield = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replyText);
+                // What the checks left of the cards goes back into the reply, and into what is kept for the send
+                const keepCards = (restored: { pending?: PendingCards | null }) => {
+                    if (restored.pending === undefined) return;
+                    const held = memory.getMemory(botId, playerId);
+                    if (!held) return;
+                    if (restored.pending) held.pendingCards = restored.pending;
+                    else delete held.pendingCards;
+                };
                 const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
                 const regenerated = await this.regenerateOnRepetition({
                     botId,
@@ -798,16 +806,22 @@ export class DmReplyService extends BaseBehavior {
                     toolTimeoutSeconds: config.toolTimeoutSeconds,
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
+                    // A replacement attempt may make cards of its own: they stand aside for its checks the same way
+                    shieldReplacement: (replacement) => {
+                        const own = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replacement);
+                        return {
+                            text: own.text,
+                            restore: (checked) => {
+                                const restoredOwn = own.restore(checked);
+                                keepCards(restoredOwn);
+                                return restoredOwn.text;
+                            },
+                        };
+                    },
                 });
                 const restored = shield.restore(regenerated.processedMessage);
                 replyText = restored.text;
-                if (restored.pending !== undefined) {
-                    const held = memory.getMemory(botId, playerId);
-                    if (held) {
-                        if (restored.pending) held.pendingCards = restored.pending;
-                        else delete held.pendingCards;
-                    }
-                }
+                keepCards(restored);
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the

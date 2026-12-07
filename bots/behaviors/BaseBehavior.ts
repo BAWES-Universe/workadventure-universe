@@ -1813,6 +1813,11 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
+        /**
+         * A reply's cards stand aside while its answer checks run. Given for a direct message: it is asked for each replacement attempt's
+         * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
+         */
+        shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
     }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string }> {
         const {
             botId,
@@ -1973,16 +1978,17 @@ export abstract class BaseBehavior {
 
                 // Process the regenerated response
                 if (regeneratedParsed.cleanedResponse.trim() && this.responseProcessor) {
+                    const shielded = params.shieldReplacement?.(regeneratedParsed.cleanedResponse);
                     // Use the same responseTime and tokenUsage from the original response
                     const reprocessed = this.responseProcessor.processResponse(
                         botId,
                         playerId,
-                        regeneratedParsed.cleanedResponse,
+                        shielded ? shielded.text : regeneratedParsed.cleanedResponse,
                         chatInstructions,
                         responseTime, // Use original response time
                         tokenUsage    // Use original token usage
                     );
-                    processedMessage = reprocessed.cleaned;
+                    processedMessage = shielded ? shielded.restore(reprocessed.cleaned) : reprocessed.cleaned;
                     currentRepetitionScore = reprocessed.metrics.repetitionScore;
                     currentMessage = regeneratedParsed.cleanedResponse;
                     processed = reprocessed; // Update processed for next iteration check

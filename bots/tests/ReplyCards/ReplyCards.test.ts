@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResponseProcessor } from '../../ai/ResponseProcessor';
-import { CARD_WORDS_BUDGET_MS, shieldCards, MIN_STORE_MS, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
+import { CARD_WORDS_BUDGET_MS, PICTURE_LOOKUP_BUDGET_MS, STORE_RESERVE_MS, shieldCards, cardsForReply, latencyBucket, storeBudgetMs, storeWithin, OFFERED_CARD_KINDS, readPieces, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition, SHOW_CARDS_TOOL } from '../../ai/ReplyCards';
 import type { CardPictureFinder, PictureResult } from '../../services/CardPictures';
 import type { Thumbnail } from '../../services/ImageThumbnail';
 
@@ -77,7 +77,7 @@ describe('readPieces', () => {
 
 describe('runShowCards', () => {
     it('builds one reply: the words are the body, the cards ride beside it, and the tool ends the turn with the body as the line', async () => {
-        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'not_product_page' }, { miss: 'no_link' }]);
+        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'not_product_page' }]);
         const outcome = await runShowCards(pieces(), finder);
         expect(outcome.result.success).toBe(true);
         expect(outcome.result.sharedLine).toBe(outcome.cards?.body);
@@ -89,14 +89,38 @@ describe('runShowCards', () => {
         expect(outcome.report).toMatchObject({ cards: 1, items: 3, pictures: 1, misses: { not_product_page: 1, no_link: 1 } });
     });
 
-    it('asks the finder only for the items, with their titles and links, in order', async () => {
-        const finder = finderAnswering([{ miss: 'budget' }, { miss: 'budget' }, { miss: 'budget' }]);
+    it('asks the finder only for the items that have a page, with their titles and links, in order, inside the lookup budget', async () => {
+        const finder = finderAnswering([{ miss: 'budget' }, { miss: 'budget' }]);
         await runShowCards(pieces(), finder);
-        expect(finder.findAll).toHaveBeenCalledWith([
-            { segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' },
-            { segment: 1, item: 1, title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
-            { segment: 1, item: 2, title: 'Classic Arm Lamp', link: undefined },
-        ]);
+        expect(finder.findAll).toHaveBeenCalledWith(
+            [
+                { segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' },
+                { segment: 1, item: 1, title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
+            ],
+            PICTURE_LOOKUP_BUDGET_MS
+        );
+    });
+
+    it('lets items without a page take no picture place: ten of them do not keep a later linked item from its picture', async () => {
+        const bare = { kind: 'shortlist', title: 'Ten bare', items: Array.from({ length: 10 }, (_, n) => ({ title: `Plain lamp ${n}` })) };
+        const linked = { kind: 'shortlist', title: 'One linked', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }] };
+        const finder = finderAnswering([{ thumbnail: thumb }]);
+        const outcome = await runShowCards({ pieces: [{ text: 'Two lists.' }, { card: bare }, { card: linked }] }, finder);
+        expect(outcome.result.success).toBe(true);
+        expect(finder.findAll).toHaveBeenCalledWith([{ segment: 3, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }], PICTURE_LOOKUP_BUDGET_MS);
+        expect(outcome.cards?.pictures).toHaveLength(1);
+        expect(outcome.report).toMatchObject({ items: 11, pictures: 1, misses: { no_link: 10 } });
+    });
+
+    it('gives the model a sentence, not an error, for a card the shared validator refuses (items: null and the like)', async () => {
+        for (const card of [{ kind: 'shortlist', items: null }, { kind: 'shortlist', items: [null] }, { kind: 'shortlist', items: [{ title: 5 }] }, { kind: 'shortlist', items: 'x' }]) {
+            const finder = finderAnswering([]);
+            const outcome = await runShowCards({ pieces: [{ text: 'Here.' }, { card }] }, finder);
+            expect(outcome.result.success).toBe(false);
+            expect(typeof outcome.result.error).toBe('string');
+            expect(outcome.cards).toBeUndefined();
+            expect(finder.findAll).not.toHaveBeenCalled();
+        }
     });
 
     it('does not send cards the shared parser refuses: the model is told, and nothing goes out', async () => {
@@ -117,7 +141,7 @@ describe('runShowCards', () => {
     });
 
     it('never puts a word, an address or a picture in the report line', async () => {
-        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'title_mismatch' }, { miss: 'no_link' }]);
+        const finder = finderAnswering([{ thumbnail: thumb }, { miss: 'title_mismatch' }]);
         const outcome = await runShowCards(pieces(), finder);
         const line = reportLine(outcome.report);
         expect(line).toMatch(/^\[ReplyCards\] cards=1 items=3 pictures=1 picture_refused:title_mismatch=1 picture_refused:no_link=1 latency=<\d/);
@@ -179,11 +203,41 @@ describe('cardsForReply', () => {
 });
 
 describe('the words wait for the pictures one budget in all', () => {
-    it('gives storing what is left of the budget counted from the tool call, never less than a short minimum', () => {
+    it('is four seconds in all, and finding the pictures leaves the last of it for storing', () => {
+        expect(CARD_WORDS_BUDGET_MS).toBe(4_000);
+        expect(PICTURE_LOOKUP_BUDGET_MS + STORE_RESERVE_MS).toBe(CARD_WORDS_BUDGET_MS);
+    });
+
+    it('gives storing what is left of the budget counted from the tool call, and nothing once it is spent', () => {
         expect(storeBudgetMs(1_000, 1_000)).toBe(CARD_WORDS_BUDGET_MS);
         expect(storeBudgetMs(1_000, 3_000)).toBe(CARD_WORDS_BUDGET_MS - 2_000);
-        expect(storeBudgetMs(1_000, 5_900)).toBe(MIN_STORE_MS);
-        expect(storeBudgetMs(1_000, 90_000)).toBe(MIN_STORE_MS);
+        expect(storeBudgetMs(1_000, 5_000)).toBe(0);
+        expect(storeBudgetMs(1_000, 90_000)).toBe(0);
+    });
+
+    it('stores nothing, and never starts the upload, when no time is left', async () => {
+        const store = vi.fn(async () => 'mxc://matrix.test/abc');
+        expect(await storeWithin(store, 0)).toBeNull();
+        expect(store).not.toHaveBeenCalled();
+    });
+
+    it('tells the upload to stop when the time is up, and not when it finished in time', async () => {
+        vi.useFakeTimers();
+        try {
+            let signal: AbortSignal | undefined;
+            const slow = storeWithin((given) => ((signal = given), new Promise(() => undefined)), 500);
+            await vi.advanceTimersByTimeAsync(499);
+            expect(signal?.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(await slow).toBeNull();
+            expect(signal?.aborted).toBe(true);
+            let quick: AbortSignal | undefined;
+            expect(await storeWithin(async (given) => ((quick = given), 'mxc://matrix.test/abc'), 500)).toBe('mxc://matrix.test/abc');
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(quick?.aborted).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('answers null when storing takes longer, and leaves no timer running either way', async () => {
@@ -260,10 +314,53 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
         expect(a).not.toBe(b);
         const checker = processor();
         const shown = checker.processResponse('b1', 7, a, '', 10, undefined);
-        expect(shown.repetitionScore ?? 0).toBeLessThan(1);
-        expect(checker.processResponse('b1', 7, b, '', 10, undefined).issues).not.toContain('BLOCKED: Exact duplicate');
+        expect(shown.metrics.repetitionScore).toBeLessThan(1);
+        const second = checker.processResponse('b1', 7, b, '', 10, undefined);
+        expect(second.issues).not.toContain('BLOCKED: Exact duplicate');
+        // below the line at which a reply is asked for again (0.85), though the words around the card are the same
+        expect(second.metrics.repetitionScore).toBeLessThan(0.85);
         // The same cards again are, correctly, a repeat
         expect(checker.processResponse('b1', 7, a, '', 10, undefined).issues).toContain('BLOCKED: Exact duplicate');
+    });
+
+    it('tells two cards apart by everything in them, the compare offer included, wherever the words around them touch', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const make2 = async (compare: boolean, glued: boolean) => {
+            const card = { kind: 'shortlist', title: 'Same books', compare, items: [{ title: 'Emma', link: 'https://books.example/emma' }, { title: 'Dune', link: 'https://books.example/dune' }] };
+            const pending = (await runShowCards({ pieces: [{ text: 'Here are the books.' }, { card }] }, finderAnswering([{ miss: 'no_link' }, { miss: 'no_link' }]))).cards!;
+            // `glued` writes the words straight against the first marker, as a model's last word and the card can touch
+            const shield = shieldCards(pending, pending.body);
+            return glued ? shield.text.replace(/\s+(?=\uE000)/, '') : shield.text;
+        };
+        const withCompare = await make2(true, false);
+        const without = await make2(false, false);
+        expect(withCompare).not.toBe(without);
+        expect(await make2(true, true)).not.toBe(await make2(true, false));
+        // two identical cards stand for the same: an exact repeat, as the words would be
+        expect(await make2(true, false)).toBe(withCompare);
+    });
+
+    it('moves a card pictures with the card when the checks take words away before it', async () => {
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+        const finder = finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]);
+        const two = {
+            pieces: [
+                { text: 'Intro first. (tool call: show_cards) Look.' },
+                { card: { kind: 'shortlist', title: 'One', items: [{ title: 'Alpha', link: 'https://a.example/a' }] } },
+                { card: { kind: 'shortlist', title: 'Two', items: [{ title: 'Beta', link: 'https://b.example/b' }] } },
+            ],
+        };
+        const cards = (await runShowCards(two, finder)).cards!;
+        expect(cards.pictures.map((picture) => picture.segment)).toEqual([1, 3]);
+        const shield = shieldCards(cards, cards.body);
+        // the check takes the whole opening line away: the first card now opens the reply
+        const checked = shield.text.replace(/^[^\uE000]*/, '');
+        const restored = shield.restore(checked);
+        const segments = restored.pending!.blocks.segments;
+        expect(restored.pending!.pictures.map((picture) => segments[picture.segment].card?.kind)).toEqual(['shortlist', 'shortlist']);
+        // each picture still belongs to its own card: the first card's picture is on the first card
+        const titles = restored.pending!.pictures.map((picture) => (segments[picture.segment].card as { title?: string }).title);
+        expect(titles).toEqual(['One', 'Two']);
     });
 
     it('does nothing when the words were not the cards body, or the checks wrote the reply again (no marker left)', async () => {
@@ -279,7 +376,8 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     it('puts the cards own words back and sends no card when a marker was doubled', async () => {
         const cards = await make();
         const shield = shieldCards(cards, cards.body);
-        const marker = shield.text.match(/\uE000[^\uE001]+\uE001/)![0];
+        // the whole run of tokens that stands for the card (one card here)
+        const marker = shield.text.match(/\uE000[\s\S]*\uE001/)![0];
         // Only card marker gone: the words were written again, nothing of the old cards is put back
         expect(shield.restore(shield.text.replace(marker, ''))).toEqual({ text: shield.text.replace(marker, '') });
         const doubled = shield.restore(`${shield.text} ${marker}`);

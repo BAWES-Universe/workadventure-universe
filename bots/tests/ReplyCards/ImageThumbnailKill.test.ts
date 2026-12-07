@@ -1,0 +1,95 @@
+/** The decoder's place is kept until its child has really exited: a killed child is not yet gone, and no more than the cap may run. */
+import { createCanvas } from '@napi-rs/canvas';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+class FakeChild extends EventEmitter {
+    stdin = new PassThrough();
+    stdout = new PassThrough();
+    killed: string[] = [];
+    kill(signal: string) {
+        this.killed.push(signal);
+        return true;
+    }
+}
+
+const spawned: FakeChild[] = [];
+vi.mock('node:child_process', () => ({
+    spawn: () => {
+        const child = new FakeChild();
+        spawned.push(child);
+        return child;
+    },
+}));
+
+import { DECODE_TIMEOUT_MS, KILL_GRACE_MS, MAX_CONCURRENT_DECODES, PictureRefused, makeThumbnail } from '../../services/ImageThumbnail';
+
+function png(): Buffer {
+    const canvas = createCanvas(300, 300);
+    canvas.getContext('2d').fillRect(0, 0, 300, 300);
+    return canvas.toBuffer('image/png');
+}
+
+const reasonOf = async (promise: Promise<unknown>) => {
+    try {
+        await promise;
+    } catch (error) {
+        return error instanceof PictureRefused ? error.reason : `other:${String(error)}`;
+    }
+    return 'none';
+};
+
+describe('a decoder that is killed keeps its place until it has exited', () => {
+    beforeEach(() => {
+        spawned.length = 0;
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        // let every place go back so the next test starts with all of them free
+        for (const child of spawned) child.emit('exit', null, 'SIGKILL');
+        vi.useRealTimers();
+    });
+
+    it('does not start a replacement while the killed child is still running, and does when it exits', async () => {
+        const picture = png();
+        const first = Array.from({ length: MAX_CONCURRENT_DECODES }, () => reasonOf(makeThumbnail(picture, 'image/png')));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        // a fourth waits for a place, a little before the others time out
+        await vi.advanceTimersByTimeAsync(DECODE_TIMEOUT_MS - 100);
+        const fourth = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(100);
+        // they time out: the answer is given at once and the children are killed...
+        expect(await Promise.all(first)).toEqual(Array(MAX_CONCURRENT_DECODES).fill('decode_failed'));
+        expect(spawned.every((child) => child.killed.includes('SIGKILL'))).toBe(true);
+        // ...but none has exited yet, so the fourth has no place and starts nothing
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        // one exits: its place goes to the fourth
+        spawned[0].emit('exit', null, 'SIGKILL');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES + 1);
+        spawned[3].emit('exit', null, 'SIGKILL');
+        spawned[3].emit('close', null, 'SIGKILL');
+        expect(await fourth).toBe('decode_failed');
+    });
+
+    it('gives a place back after a grace time when a killed child never exits, so the places cannot drain', async () => {
+        const picture = png();
+        const first = Array.from({ length: MAX_CONCURRENT_DECODES }, () => reasonOf(makeThumbnail(picture, 'image/png')));
+        await vi.advanceTimersByTimeAsync(DECODE_TIMEOUT_MS - 100);
+        const next = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(100);
+        await Promise.all(first);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        // the waiter's own wait ends first (busy); after the grace the places are free again for a new picture
+        await vi.advanceTimersByTimeAsync(KILL_GRACE_MS + 10);
+        expect(await next).toBe('busy');
+        const again = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES + 1);
+        spawned[MAX_CONCURRENT_DECODES].emit('exit', 0, null);
+        spawned[MAX_CONCURRENT_DECODES].emit('close', 1, null);
+        expect(await again).toBe('decode_failed');
+    });
+});
