@@ -125,7 +125,10 @@ export class ModelTaskRunner implements BrickTaskModel {
     private tellOnce(run: DueRun, result: TaskResult, seenText: string): TaskResult {
         if (result.kind === 'cannot' || !result.records) return result;
         const records: CheckRecords = { raised: onlySeen(result.records.raised, seenText), held: onlySeen(result.records.held, seenText), complete: result.records.complete };
-        if ((run.kind === 'watch' || run.kind === 'goal') && result.kind === 'tell' && allRepeats(run.checkpoint ?? null, records.raised)) {
+        // An id that did not come back as written is left out of the records, but the message may be about that very thing: it is never
+        // taken for a repeat, so a message is silenced only when every id it named was verified and every one is a repeat.
+        const namedAll = records.raised.length === result.records.raised.length;
+        if ((run.kind === 'watch' || run.kind === 'goal') && result.kind === 'tell' && namedAll && allRepeats(run.checkpoint ?? null, records.raised)) {
             const quiet: CheckRecords = { raised: [], held: [...records.held, ...records.raised], complete: records.complete };
             return { kind: 'nothing_new', progress: result.progress, ...(hasRecords(quiet) ? { records: quiet } : {}) };
         }
