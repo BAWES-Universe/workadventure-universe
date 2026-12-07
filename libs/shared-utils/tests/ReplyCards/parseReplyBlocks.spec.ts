@@ -14,6 +14,7 @@ import {
     type ReplyCard,
 } from "../../src/ReplyCards";
 import { lampShortlist, lampShortlistAr, oneOfEachKind } from "../../src/ReplyCards/fixtures";
+import { readText } from "../../src/ReplyCards/text";
 
 /** A reply the way the bot server sends it: some words, a card, some words. */
 function reply(card: unknown, intro = "Three warm lamps.", outro = "Want me to compare them?") {
@@ -239,6 +240,33 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
                 withChange((card) => (firstItem(card).title = bad)),
                 "bad_text"
             );
+        }
+    });
+
+    it("does not stall on a long run of openers with nothing closing them (no quadratic search)", () => {
+        for (const bad of [
+            "[".repeat(24_000),
+            "<a".repeat(12_000),
+            `![${"x".repeat(24_000)}`,
+            `<${"a".repeat(24_000)}`,
+        ]) {
+            const started = Date.now();
+            expect(() => readText(bad, MAX_TITLE_CHARS)).toThrow("too_long");
+            expect(Date.now() - started).toBeLessThan(500);
+        }
+        // Inside the byte cap too, the worst case is quick
+        for (const worst of [
+            "[".repeat(MAX_TITLE_CHARS * 4),
+            "<a".repeat(MAX_TITLE_CHARS * 2),
+            `![${"x".repeat(MAX_TITLE_CHARS * 3)}`,
+        ]) {
+            const started = Date.now();
+            try {
+                readText(worst, MAX_TITLE_CHARS);
+            } catch {
+                // refused is fine: only the time matters here
+            }
+            expect(Date.now() - started).toBeLessThan(500);
         }
     });
 
