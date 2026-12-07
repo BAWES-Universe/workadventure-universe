@@ -223,8 +223,10 @@
     setContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT, {
         accountId: () => (room instanceof MatrixChatRoom ? room.accountId() : null),
         usable: () => room instanceof MatrixChatRoom && room.type === "direct" && room.stillJoined(),
-        send: (words) =>
-            room instanceof MatrixChatRoom ? room.sendMessageConfirmed(words) : Promise.reject(new Error("no chat")),
+        send: (words, pick) =>
+            room instanceof MatrixChatRoom
+                ? room.sendMessageConfirmed(words, pick)
+                : Promise.reject(new Error("no chat")),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)

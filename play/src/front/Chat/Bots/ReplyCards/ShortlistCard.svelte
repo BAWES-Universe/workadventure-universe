@@ -4,7 +4,15 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import CardPicture from "./CardPicture.svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./replyCardsContext";
-    import { compareWords, pickWords, siteOfLink, type PickTemplates } from "./replyCardWords";
+    import {
+        compareWords,
+        pickWords,
+        shownSite,
+        shownSource,
+        shownTitle,
+        siteOfLink,
+        type PickTemplates,
+    } from "./replyCardWords";
     import { IconExternalLink } from "@wa-icons";
 
     export let card: ShortlistCard;
@@ -12,6 +20,8 @@
     export let botName: string;
     /** The message was edited or deleted: its buttons no longer act. */
     export let stale = false;
+    /** The message this card is in: sent along with a tap, so the Brick knows which card and which item the person picked. */
+    export let messageId: string | undefined = undefined;
 
     const actions = hasContext(REPLY_CARDS_CONTEXT) ? getContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT) : undefined;
     // A card acts only for the account it was drawn for
@@ -30,7 +40,7 @@
     } as PickTemplates;
     $: canAct = !stale && actions !== undefined;
 
-    async function send(key: string, words: string) {
+    async function send(key: string, words: string, pick: { item?: number; compare?: true }) {
         // A second tap while one is on its way, a card of an edited message, or a chat that is no longer this account's: nothing is sent
         if (pending !== undefined || !actions || stale || sent.has(key)) return;
         if (!actions.usable() || actions.accountId() !== drawnFor) {
@@ -40,7 +50,7 @@
         pending = key;
         failed = undefined;
         try {
-            await actions.send(words);
+            await actions.send(words, messageId ? { event: messageId, ...pick } : undefined);
             sent = new Set(sent).add(key);
         } catch (error) {
             console.warn("A card's choice could not be sent", error instanceof Error ? error.name : "error");
@@ -82,9 +92,11 @@
             <li class="item">
                 <CardPicture reference={item.picture?.media} name={item.source ?? item.title} />
                 <div class="text">
-                    <b class="name" dir="auto">{item.title}</b>
+                    <b class="name" dir="auto">{shownTitle(item)}</b>
                     {#if item.source || item.caption}
-                        <span class="detail" dir="auto">{[item.source, item.caption].filter(Boolean).join(" · ")}</span>
+                        <span class="detail" dir="auto"
+                            >{[shownSource(item), item.caption].filter(Boolean).join(" · ")}</span
+                        >
                     {/if}
                     {#if item.price || item.rating !== undefined}
                         <span class="chips">
@@ -103,11 +115,14 @@
                                 href={item.link}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                aria-label={$LL.chat.replyCards.openLabel({ title: item.title, site })}
+                                aria-label={$LL.chat.replyCards.openLabel({
+                                    title: shownTitle(item),
+                                    site: shownSite(site),
+                                })}
                             >
                                 {$LL.chat.replyCards.open()}
                                 <IconExternalLink font-size={12} aria-hidden="true" />
-                                <span class="site" dir="ltr">{site}</span>
+                                <span class="site" dir="ltr">{shownSite(site)}</span>
                             </a>
                         {/if}
                         {#if canAct}
@@ -115,8 +130,8 @@
                                 class="pill pick"
                                 type="button"
                                 disabled={pending !== undefined || sent.has(key)}
-                                aria-label={$LL.chat.replyCards.pickLabel({ title: item.title })}
-                                on:click={() => send(key, pickWords(item, say))}
+                                aria-label={$LL.chat.replyCards.pickLabel({ title: shownTitle(item) })}
+                                on:click={() => send(key, pickWords(item, say), { item: index })}
                             >
                                 {$LL.chat.replyCards.pick()}
                             </button>
@@ -136,7 +151,7 @@
             class="pill quiet wide"
             type="button"
             disabled={pending !== undefined || sent.has("compare")}
-            on:click={() => send("compare", compareWords(card, say, $locale))}
+            on:click={() => send("compare", compareWords(card, say, $locale), { compare: true })}
         >
             {$LL.chat.replyCards.compare({ name: botName })}
         </button>
@@ -203,11 +218,7 @@
     .name {
         font-size: 13.5px;
         line-height: 1.3;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
+        /* No clamp: the title is cut to what a tap sends (56 characters), so everything that is sent is seen */
         overflow-wrap: anywhere;
     }
     .detail {
@@ -273,10 +284,8 @@
         font-weight: 400;
         font-size: 10.5px;
         opacity: 0.7;
-        max-width: 110px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        /* Never cut by the box: a long site is cut from its START in the words, so the real domain always shows */
+        overflow-wrap: anywhere;
     }
     .state {
         font-size: 11px;

@@ -61,6 +61,7 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
 import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
@@ -864,7 +865,7 @@ export class MatrixChatRoom
      * Sends the words and answers once the chat server has them; rejects when it did not. For words written while a Brick's
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
-    async sendMessageConfirmed(message: string): Promise<void> {
+    async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         const before = new Set(this.matrixRoom.getPendingEvents());
         try {
@@ -872,6 +873,8 @@ export class MatrixChatRoom
                 body: message,
                 msgtype: MsgType.Text,
                 formatted_body: message,
+                // A tap on a card says which card and item it was about (the words are all the person saw and said)
+                ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
             });
         } catch (error) {
             // The event the chat kept for a try again is dropped: only the person's own next try may send these words

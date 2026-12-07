@@ -11,6 +11,8 @@
     export let content: Readable<ChatMessageContent>;
     export let botName: string;
     export let stale = false;
+    /** The message these cards are in. */
+    export let messageId: string | undefined = undefined;
     export let hasDepth = false as const;
 
     const dispatch = createEventDispatcher<{ updateMessageBody: void }>();
@@ -24,7 +26,7 @@
 
 {#each pieces as piece, index (index)}
     {#if piece.segment.card?.kind === "shortlist"}
-        <ShortlistCard card={piece.segment.card} {botName} {stale} />
+        <ShortlistCard card={piece.segment.card} {botName} {stale} {messageId} />
     {:else if piece.segment.text.trim() !== ""}
         <!-- Words, or a card this game does not draw yet: its plain text says all of it -->
         <MessageText content={piece.words} {hasDepth} on:updateMessageBody={() => dispatch("updateMessageBody")} />

@@ -2,6 +2,7 @@
     import { getContext, hasContext, onDestroy } from "svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./replyCardsContext";
     import { letterOf, tileColour } from "./letterTile";
+    import { isOwnServerMedia } from "./mediaReference";
 
     /** A media reference on this chat's own server (a thumbnail the Brick's server stored), or nothing: the tile shows. */
     export let reference: string | undefined = undefined;
@@ -15,8 +16,8 @@
     let hold: { release: () => void } | undefined;
 
     // One box of one size from the first draw, so a picture that arrives late never moves the chat: placeholder, then picture, or the tile
-    if (reference?.startsWith("mxc://") && actions) {
-        const held = actions.holdPicture(reference);
+    if (actions && isOwnServerMedia(reference, actions.accountId())) {
+        const held = actions.holdPicture(reference as string);
         hold = held;
         held.url
             .then((resolved) => {

@@ -334,6 +334,7 @@
                             segments={replyCards.segments}
                             {content}
                             botName={sender?.username ?? "Brick"}
+                            messageId={id}
                             on:updateMessageBody={updateMessageBody}
                         />
                         {#if !linkIsInACard}
