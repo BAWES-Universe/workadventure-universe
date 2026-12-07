@@ -150,6 +150,7 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob, budget?:
                 text: '[PowerPoint presentation — no extractable text content]',
                 summary: `PowerPoint presentation (${slideCount} slides, no extractable text)`,
                 metadata: { slideCount },
+                noText: true,
             };
         }
 

@@ -207,6 +207,14 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             }
             try {
                 const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, budget);
+                // A member that came in on its last in-budget chunk can end after the deadline: no reader is started for it then (text members stay on their path)
+                if (what.kind !== 'text' && Date.now() > deadline) {
+                    stopped = 'the time limit was reached before this file';
+                    member.skipped = stopped;
+                    continue;
+                }
+                // A Word file or a workbook inside an archive is counted against its own limit too, as it would be on its own, and its bytes still count toward the archive's total
+                const officeBudget = new ByteBudget(READ_LIMITS.office.maxTotalBytes, budget);
                 const sub: ReadJob = { kind: 'word', mimeType: '', maxChars: Math.min(maxChars, 1_000_000), timeLimitMs: Math.max(1, deadline - Date.now()) };
                 let out: ReadOutput | null = null;
                 if (what.kind === 'text') {
@@ -218,17 +226,17 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                     const kept = text.slice(0, sub.maxChars);
                     out = { type: 'document', text: kept, summary: '', truncated: text.length > kept.length, totalChars: text.length };
                 } else if (what.kind === 'word') {
-                    out = await readWord(content, { ...sub, kind: 'word', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, budget);
+                    out = await readWord(content, { ...sub, kind: 'word', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, officeBudget);
                 } else if (what.kind === 'sheet') {
-                    out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', mimeType: extensionOf(info.path) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, budget);
+                    out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', mimeType: extensionOf(info.path) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, officeBudget);
                 } else if (what.kind === 'slides') {
                     out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, budget);
                 } else {
                     out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' });
                 }
-                // Only what a reader says about itself tells that it failed: the words of a text file are the file's own, and a text
-                // that happens to start like a diagnostic is still text
-                const failed = what.kind === 'text' ? !out.text : Boolean(out.outcome) || !out.text || /^\[(Couldn't read|Failed to|[^\]\n]{0,60} — no extractable)/.test(out.text.trim());
+                // Only what a reader says about itself (an outcome, or `noText`) tells that it failed: the words of a file are the file's own, and a
+                // text that happens to start like a diagnostic ("[Failed to connect]" as a first paragraph) is still text
+                const failed = what.kind === 'text' ? !out.text : Boolean(out.outcome) || out.noText === true || !out.text;
                 if (failed) {
                     if (what.kind === 'text') member.skipped = 'it is empty';
                     else if (out.outcome === 'timeout') member.skipped = 'the time limit was reached while reading it';
@@ -266,7 +274,7 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
         const header = (): string => {
             const lines = [
                 `ZIP archive: ${chars(listing.total)} ${listing.total === 1 ? 'entry' : 'entries'} found${folderCount ? ` (${chars(fileCount)} files, ${chars(folderCount)} folders${listing.more ? ' in the part listed' : ''})` : ''}. Text extracted from ${read.length} of them; ${members.filter((m) => !m.info.directory && m.skipped).length} could not be read here${listing.more ? `; ${chars(listing.total - listing.entries.length)} more entries ${listing.stoppedBy === 'time' ? 'were not listed or read because the time limit was reached' : `are past the ${chars(limits.maxEntries)}-entry limit and were not listed or read`}` : ''}.`,
-                'Found and extracted are not the same as reviewed: nothing in this list shows that any file was reviewed. Each file below is numbered; open_file with the character number given reads from where its text begins.',
+                'Found and extracted are not the same as reviewed: nothing in this list shows that any file was reviewed. Each file below is numbered; open_file with the character number given reads from where its text begins. The character numbers are for THIS text only: when the reply is shorter than the kept file, read the kept contents list first (open_file from the start of the kept file) and use the numbers in that list.',
             ];
             return lines.join('\n');
         };
@@ -296,7 +304,18 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
             const more = members.length > count ? `\n… and ${chars(members.length - count)} more entries not listed here (the list is limited to its share of the text)` : '';
             const top = `${header()}\n\nContents:\n${lines.join('\n')}${more}`;
             const room = Math.max(0, maxChars - top.length - 2);
-            const shown = allocate(read.map((member) => (member.text?.length ?? 0) + overhead(member)), room).map((give, i) => Math.max(0, give - overhead(read[i])));
+            // Only files whose heading and at least one character of body fit are given a share (in the archive's order): sharing the room among all of
+            // them would leave every body empty when each heading alone costs more than an equal share
+            let fits = 0;
+            let minimum = 0;
+            for (const member of read) {
+                const least = overhead(member) + Math.min(1, member.text?.length ?? 0);
+                if (minimum + least > room) break;
+                minimum += least;
+                fits += 1;
+            }
+            const gives = allocate(read.slice(0, fits).map((member) => (member.text?.length ?? 0) + overhead(member)), room);
+            const shown = read.map((member, i) => (i < fits ? Math.max(0, gives[i] - overhead(member)) : 0));
             const parts = [top];
             let length = top.length;
             shownMembers = [];

@@ -41,6 +41,7 @@ export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                     text: '[PDF document — no extractable text content]',
                     summary: `PDF (${pageCount} pages, no extractable text)`,
                     metadata: { pageCount },
+                    noText: true,
                 };
             }
             const truncated = text.length > maxChars;

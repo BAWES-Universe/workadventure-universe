@@ -384,6 +384,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                 truncated: emptyText.length > maxChars || emptyLayout.listed < tabs.length || tabs.some((tab) => tab.fate !== undefined && tab.fate !== 'shown'),
                 summary: `Spreadsheet (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, no data)`,
                 metadata: { sheetCount: tabs.length, rowCount: 0 },
+                noText: true,
             };
         }
         const rowCount = tabs.reduce((sum, tab) => sum + (tab.lastRow ?? 0), 0);

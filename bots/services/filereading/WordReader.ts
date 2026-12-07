@@ -229,7 +229,7 @@ export async function readWord(bytes: Uint8Array, job: ReadJob, budget?: ByteBud
         const text = wordHtmlToText(result.value);
         spent();
         if (!text) {
-            return { type: 'document', text: '[Word document — no extractable text content]', summary: 'Word document (no extractable text)' };
+            return { type: 'document', text: '[Word document — no extractable text content]', summary: 'Word document (no extractable text)', noText: true };
         }
         const truncated = text.length > maxChars;
         return {
