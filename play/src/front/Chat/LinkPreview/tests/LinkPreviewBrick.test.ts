@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
 vi.mock("../../../Connection/ConnectionManager", () => ({
-    connectionManager: { applications: [], youtubeToolActivated: true },
+    connectionManager: { applications: [], youtubeToolActivated: true, googleDocsToolActivated: true },
 }));
 vi.mock("../../../Stores/CoWebsiteStore", () => ({
     coWebsites: { add: vi.fn() },
@@ -73,6 +73,26 @@ describe("a link's preview and a Brick's message (nothing asks the site when the
         });
         expect(fetchWebPreview).not.toHaveBeenCalled();
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
+    });
+
+    it("does not ask for an App's page either (an enabled Google Docs link)", async () => {
+        preview = new LinkPreview({
+            target,
+            props: { body: "https://docs.google.com/document/d/abc123/edit", alone: true, brick: true },
+        });
+        await tick();
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        expect(fetchWebPreview).not.toHaveBeenCalled();
+    });
+
+    it("still asks for an App's page in a person's message (the control)", async () => {
+        preview = new LinkPreview({
+            target,
+            props: { body: "https://docs.google.com/document/d/abc123/edit", alone: true },
+        });
+        await vi.waitFor(() => expect(fetchWebPreview).toHaveBeenCalledTimes(1));
     });
 
     it("still gives a person's message its card", async () => {

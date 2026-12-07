@@ -85,9 +85,9 @@
                 })
                 .catch((error) => console.error(error));
         } else if (kind.kind === "app" || kind.kind === "web") {
-            // A Brick's link to another site is not looked up when the message is read: that request is a signal to the site (a read
-            // receipt for a tracking link). The link shows as the words say it.
-            if (brick && kind.kind === "web") return;
+            // A Brick's link to another site (a web page or an App's page, Google Docs and the like) is not looked up when the message is
+            // read: that request is a signal to the site (a read receipt for a tracking link). The link shows as the words say it.
+            if (brick) return;
             fetchWebPreview(kind.url)
                 .then((result) => {
                     if (loadedFor === url) web = result;
