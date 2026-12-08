@@ -54,8 +54,8 @@ describe("the key-refused card (8 Dec mock)", () => {
         expect(text()).toContain("OpenAI turned this request down for gpt-6.2-sol on your key. Sending it again won't help.");
         expect(byId("botKeyRefusedPick")?.textContent?.trim()).toBe("Pick another model");
         expect(byId("botKeyRefusedUniverseAi")?.textContent?.trim()).toBe("Use Universe AI for this Brick");
-        expect(text()).toContain("Only you see this");
-        expect(text()).not.toContain("sent once");
+        expect(text()).toContain("Sent only to you");
+        expect(text()).not.toContain("once");
     });
 
     it("opens the Brick's Mind on the press, never changes anything itself", async () => {
@@ -86,7 +86,7 @@ describe("the key-refused card (8 Dec mock)", () => {
         expect(text()).toContain(
             "Your Brick tried to answer on gpt-6.2-sol and OpenAI turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press."
         );
-        expect(text()).toContain("Only you see this · sent once");
+        expect(text()).toContain("Sent only to you · once");
         expect(byId("botKeyRefusedPick")).not.toBeNull();
     });
 

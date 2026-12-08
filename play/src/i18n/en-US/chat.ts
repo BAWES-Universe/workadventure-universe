@@ -959,8 +959,8 @@ const chat: BaseTranslation = {
         noticeNoModel: "Your Brick tried to answer and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
         pickModel: "Pick another model",
         useUniverseAi: "Use Universe AI for this Brick",
-        onlyYou: "Only you see this",
-        onlyYouOnce: "Only you see this · sent once",
+        onlyYou: "Sent only to you",
+        onlyYouOnce: "Sent only to you · once",
     },
     toolSignIn: {
         titleOne: "{name} needs signing in again",

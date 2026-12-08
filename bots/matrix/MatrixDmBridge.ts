@@ -2274,7 +2274,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (batch?.troubleSent) return;
             if (batch) batch.troubleSent = true;
             // The owner of a Brick on their own key is told why it could not answer, with the way out (key-refused message); anyone else gets the plain note
-            const sent = failure?.askerIsOwner ? await this.sendKeyRefused(botId, event.room_id, failure) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            // ...and only while the room is still theirs alone, checked right before it goes in (someone may have joined while the reply was made)
+            const forOwner = !!failure?.askerIsOwner && this.stillTheirs(event.room_id, botUserId, event.sender);
+            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };

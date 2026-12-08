@@ -3319,6 +3319,18 @@ describe('MatrixDmBridge', () => {
             expect(noteStates()).toEqual(['trouble']);
         });
 
+        it('sends the plain note, not the card, when a third person joined while the reply was made', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockImplementationOnce(async () => {
+                // Someone else joins while the reply is being made
+                await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
+                return { text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
         it('tells the owner once more, right under it, when this was the third refusal in a row', async () => {
             await bridge.onEvent(invite());
             deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) });
