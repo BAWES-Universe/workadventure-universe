@@ -71,3 +71,11 @@ export function readBotKeyRefused(
         botName: botName.trim().slice(0, NAME_MAX),
     };
 }
+
+/** How long the buttons stay on a card: a day later the key may well be fixed, so only the reason stays. */
+export const KEY_REFUSED_BUTTONS_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** The card's buttons show while it is new. A card with no known time (a message still arriving) counts as new. */
+export function keyRefusedButtonsFresh(sentAt: Date | null | undefined, now = Date.now()): boolean {
+    return !sentAt || now - sentAt.getTime() <= KEY_REFUSED_BUTTONS_FOR_MS;
+}

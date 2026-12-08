@@ -18,7 +18,7 @@ vi.mock("../../admin-api/index", () => ({ canOpenOrbit: mocks.canOpenOrbit, open
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { modalVisibilityStore } from "../../../Stores/ModalStore";
-import { askBrickMind, takeBrickMindWish } from "../brickMindWish";
+import { askBrickMind, MIND_WISH_LIFETIME_MS, takeBrickMindWish } from "../brickMindWish";
 import type { BotAiOptions, BotData } from "../types";
 import MindGroup from "./page/MindGroup.svelte";
 
@@ -478,6 +478,18 @@ describe("the bot page's Mind group (#1375)", () => {
             await settle();
             expect(byTestId("bot-model-list")).toHaveLength(1);
             expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it("a wish nobody took in time is let go, so it never opens a question later", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                askBrickMind("b1", "universe-ai");
+                vi.setSystemTime(Date.now() + MIND_WISH_LIFETIME_MS + 1000);
+                await mountRefusing(refusing());
+                expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+            } finally {
+                vi.useRealTimers();
+            }
         });
 
         it("a wish for another Brick is left for that Brick's page", async () => {

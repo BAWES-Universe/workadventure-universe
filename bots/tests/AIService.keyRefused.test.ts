@@ -123,8 +123,8 @@ describe("AIService – why a reply on a person's own key failed", () => {
     const emptyAnswer = async function* () {
         yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
     };
-    const ask = (service: any, ref = "key-abc", botId = "bot-1") =>
-        drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", ref, "space-1", ""));
+    const ask = (service: any, ref = "key-abc", botId = "bot-1", channel: "dm" | "world" = "dm") =>
+        drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", ref, "space-1", "", undefined, undefined, undefined, undefined, channel));
 
     async function setup(owner: string | null = "test-uuid", over: Record<string, unknown> = {}) {
         const { admin, memory } = buildMocks();
@@ -191,6 +191,48 @@ describe("AIService – why a reply on a person's own key failed", () => {
         const unknown = await setup(null);
         await ask(unknown.service);
         expect(unknown.service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(false);
+    });
+
+    it("knows the owner by their WorkAdventure uuid when Orbit sent it, whatever Orbit's own id for them is", async () => {
+        const { admin, memory } = buildMocks();
+        admin.getBotAiCredentials.mockResolvedValue(ownKey());
+        const service = new AIService(memory, admin, "http://admin.local");
+        // Orbit's id for the owner is not the id a chat names them by: only the uuid matches the person talking
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "orbit-user-id", ownerUuid: "test-uuid" });
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(true);
+    });
+
+    it("without the uuid, Orbit's own id still counts when it is the one the chat names", async () => {
+        const { service } = await setup("test-uuid");
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(true);
+    });
+
+    it("a stranger is never the owner, even with no uuid on either side", async () => {
+        const { admin, memory } = buildMocks();
+        memory.getMemory.mockReturnValue({});
+        admin.getBotAiCredentials.mockResolvedValue(ownKey());
+        const service = new AIService(memory, admin, "http://admin.local");
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "orbit-user-id" });
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(false);
+    });
+
+    it("keeps nothing for a failure nearby: only a direct chat can show the card, and it does not use up the notice", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        // Three refusals nearby never tell the owner (nothing could show it) and leave nothing for a later chat to pick up
+        for (let i = 0; i < 3; i++) {
+            await ask(service, "key-abc", "bot-1", "world");
+            expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+        }
+        // The first refusal in a chat is the first of the run, not the fourth
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.noticeNow).toBe(false);
     });
 
     it("names the provider only from the fixed list", async () => {

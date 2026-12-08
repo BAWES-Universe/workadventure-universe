@@ -41,8 +41,8 @@ describe("the key-refused card (8 Dec mock)", () => {
         target.remove();
     });
 
-    async function show(value: BotKeyRefused) {
-        shown = new BotKeyRefusedCard({ target, props: { keyRefused: value } });
+    async function show(value: BotKeyRefused, sentAt?: Date) {
+        shown = new BotKeyRefusedCard({ target, props: { keyRefused: value, sentAt } });
         await tick();
     }
     const text = () => (target.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -101,5 +101,15 @@ describe("the key-refused card (8 Dec mock)", () => {
         shown?.$destroy();
         await show(card({ kind: "notice", model: "" }));
         expect(text()).toContain("Your Brick tried to answer and OpenAI turned each one down.");
+    });
+
+    it("keeps only the reason on a card from days ago: the key may be fixed by now", async () => {
+        await show(card(), new Date(Date.now() - 3 * 24 * 60 * 60 * 1000));
+        expect(text()).toContain("Couldn't answer: this model can't run a Brick yet");
+        expect(byId("botKeyRefusedPick")).toBeNull();
+        expect(byId("botKeyRefusedUniverseAi")).toBeNull();
+        shown?.$destroy();
+        await show(card(), new Date(Date.now() - 60_000));
+        expect(byId("botKeyRefusedPick")).not.toBeNull();
     });
 });

@@ -345,7 +345,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
                 await keyReplies(privateService, 3, "bot-2");
                 // The alert still goes (a key id, a status, a count), the words do not
                 expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
-                expect(warnLines(warn2)).toEqual(Array(3).fill("[AIService] Bot bot-2 did not answer in full on deepseek-v4-flash (key-abc): the provider failed (400) (a request field is refused; fields: max_tokens) [model_refused]"));
+                expect(warnLines(warn2)).toEqual(Array(3).fill("[AIService] Bot bot-2 did not answer in full on deepseek-v4-flash (key-abc): the provider failed (400) (a request field is refused; fields: max_tokens)"));
                 warn2.mockRestore();
             });
         });

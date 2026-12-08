@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { BotKeyRefused } from "../../Bots/BotKeyRefused";
+    import { keyRefusedButtonsFresh, type BotKeyRefused } from "../../Bots/BotKeyRefused";
     import LL from "../../../../i18n/i18n-svelte";
     import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
     import { IconAlertTriangle, IconBell, IconEye } from "@wa-icons";
@@ -10,6 +10,9 @@
      * open the Brick's Mind. Nothing moves until the owner presses and confirms there. Only they see it; no AI wrote it.
      */
     export let keyRefused: BotKeyRefused;
+    /** When the card was sent. Its buttons are for the moment it happens: a day later the key may well be fixed, so only the reason stays. */
+    export let sentAt: Date | undefined = undefined;
+    $: fresh = keyRefusedButtonsFresh(sentAt);
 
     $: provider = keyRefused.provider || $LL.chat.keyRefused.unknownProvider();
     $: providerFirst = keyRefused.provider || $LL.chat.keyRefused.unknownProviderFirst();
@@ -60,7 +63,7 @@
             <p class="key-refused-line m-0" dir="auto">{line}</p>
         </div>
     </div>
-    {#if keyRefused.wayOut}
+    {#if keyRefused.wayOut && fresh}
         <button
             class="key-refused-cta"
             on:click={() => openBrickMind(keyRefused.botId, "pick-model")}

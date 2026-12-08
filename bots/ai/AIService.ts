@@ -4352,6 +4352,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private knownBricks = new Set<string>();
     /** Whose each known Brick is, by their Orbit id (from the Brick's own settings): who its own small calls are asked as. */
     private brickOwners = new Map<string, string>();
+    /** The same people by their WorkAdventure uuid, which is what a chat names the person talking by (Orbit sends it with the Brick). */
+    private brickOwnerUuids = new Map<string, string>();
 
     /**
      * Notes how the reply that just ended went on a person's own key, and keeps why it failed for the chat (`takeKeyFailure`). A reply that worked
@@ -4373,6 +4375,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             this.keyFailures.delete(asked);
             return undefined;
         }
+        // Only a direct chat can show the card, and only it reads the reason back: a failure nearby is kept for no one, and does not use up the
+        // notice that is told once
+        if (channel !== 'dm') {
+            this.keyFailures.delete(asked);
+            return undefined;
+        }
         // Only the model refusing the request counts toward "told once"; anything else leaves the run as it is
         const noticeNow = reason ? this.refusalRuns.note(keyId, isRefusal(reason) ? 'refused' : 'other') : false;
         if (!reason) {
@@ -4385,7 +4393,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             reason,
             provider: providerLabelOf(config.settings?.kind),
             model: modelNameOf(config.model),
-            askerIsOwner: !!owner && talker.userId === owner,
+            // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
+            // id for its owner, and by the uuid Orbit sends with it: either one is the owner
+            askerIsOwner: !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId)),
             noticeNow,
         };
         // Moved to the end so the oldest is the one forgotten
@@ -4453,13 +4463,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      */
     private helperBricks = new Set<string>();
 
-    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string } | undefined, name?: string): void {
+    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
         if (brick && !brick.deleted) this.knownBricks.add(botId);
         else this.knownBricks.delete(botId);
         if (brick && !brick.deleted && brick.ownerId) this.brickOwners.set(botId, brick.ownerId);
         else this.brickOwners.delete(botId);
+        if (brick && !brick.deleted && brick.ownerUuid) this.brickOwnerUuids?.set(botId, brick.ownerUuid);
+        else this.brickOwnerUuids?.delete(botId);
         if (brick?.isDefault && !brick.deleted) this.helperBricks.add(botId);
         else this.helperBricks.delete(botId);
         if (brick && !brick.deleted) this.ownBricks.add(botId);

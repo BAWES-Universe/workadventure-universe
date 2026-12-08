@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readBotKeyRefused } from "../BotKeyRefused";
+import { KEY_REFUSED_BUTTONS_FOR_MS, keyRefusedButtonsFresh, readBotKeyRefused } from "../BotKeyRefused";
 
 const BOT_ID = "0b7c1d2e-1111-4222-8333-944455556666";
 const BOT_CHAT_ID = `@bot_${BOT_ID}:matrix.bawes.net`;
@@ -44,5 +44,18 @@ describe("readBotKeyRefused", () => {
     it("shows the buttons only when the bot server said there is a way out", () => {
         expect(readBotKeyRefused(BOT_CHAT_ID, notice({ ...FIELD, wayOut: "yes" }), "Nora")?.wayOut).toBe(false);
         expect(readBotKeyRefused(BOT_CHAT_ID, notice({ ...FIELD, wayOut: false }), "Nora")?.wayOut).toBe(false);
+    });
+});
+
+describe("keyRefusedButtonsFresh", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    it("keeps the buttons on a new card, and takes them off after a day", () => {
+        expect(keyRefusedButtonsFresh(new Date(now - 60_000), now)).toBe(true);
+        expect(keyRefusedButtonsFresh(new Date(now - KEY_REFUSED_BUTTONS_FOR_MS), now)).toBe(true);
+        expect(keyRefusedButtonsFresh(new Date(now - KEY_REFUSED_BUTTONS_FOR_MS - 1), now)).toBe(false);
+    });
+    it("treats a card with no time as new", () => {
+        expect(keyRefusedButtonsFresh(undefined, now)).toBe(true);
+        expect(keyRefusedButtonsFresh(null, now)).toBe(true);
     });
 });
