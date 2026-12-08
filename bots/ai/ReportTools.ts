@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AdminApiService, BrickReportSend } from '../server/AdminApiService';
 import type { BrickNote, ReportSentNote } from './BrickTools';
 import { isInstantTool } from './InstantTools';
+import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const REPORT_TOOL = 'send_to_universe_team';
 
@@ -34,10 +35,12 @@ export function isReportTool(name: string): boolean {
 
 const KINDS = ['problem', 'cant_do', 'friction', 'idea'] as const;
 type Kind = (typeof KINDS)[number];
-const AREAS = ['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'other'] as const;
+const AREAS = ['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'tasks', 'other'] as const;
 const EFFECTS = ['stopped', 'slowed', 'idea'] as const;
-export const REPORT_FAILURES = ['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea'] as const;
+export const REPORT_FAILURES = ['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea', 'repeated'] as const;
 export type ReportFailure = (typeof REPORT_FAILURES)[number];
+/** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
+const REASONS = ['repeated_alert'] as const;
 /** The person's own words, as the Brick drafts them for the person to check (Orbit cleans them and cuts them to 280). */
 const WORDS_MAX = 1200;
 /** Notes one reply sends: one per problem, and a reply is about one or two. */
@@ -72,6 +75,12 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     area: { type: 'string', enum: [...AREAS], description: 'Where it happened.' },
                     effect: { type: 'string', enum: [...EFFECTS], description: 'stopped: it stopped the work. slowed: it slowed it. idea: just an idea.' },
+                    reason: {
+                        type: 'string',
+                        enum: [...REASONS],
+                        description:
+                            'Only when one of their repeating checks (a briefing, watch or goal) told them something it had already told them: repeated_alert. The note is then about Checks and goals, and no step is named. Never for anything else.',
+                    },
                     step: { type: 'string', description: 'Optional: the name of the tool you called in this reply that the note is about, exactly as you called it.' },
                     words: {
                         type: 'string',
@@ -229,17 +238,19 @@ const NOT_CONFIRMED =
 
 /** Runs send_to_universe_team. Never throws: the Brick is told in plain words what happened. */
 export async function runReportTool(args: Record<string, unknown>, context: ReportToolContext): Promise<Record<string, unknown>> {
-    const kind = oneOf(args.kind, KINDS);
+    const repeated = oneOf(args.reason, REASONS) === 'repeated_alert';
+    // A repeated alert is always a problem in "Checks and goals", whatever else the model said; no step of this reply is what it is about
+    const kind = repeated ? 'problem' : oneOf(args.kind, KINDS);
     if (!kind) return { sent: false, error: 'Say what kind of note it is: problem, cant_do, friction or idea.' };
-    const area = oneOf(args.area, AREAS) ?? 'other';
+    const area = repeated ? 'tasks' : oneOf(args.area, AREAS) ?? 'other';
     const effect = oneOf(args.effect, EFFECTS) ?? (kind === 'idea' ? 'idea' : 'slowed');
-    const step = stepOf(context.turn, kind, args.step);
+    const step = repeated ? undefined : stepOf(context.turn, kind, args.step);
     const operation = step?.operation ?? 'none';
-    const failure = step?.failure ?? FAILURE_OF_KIND[kind];
+    const failure = repeated ? 'repeated' : step?.failure ?? FAILURE_OF_KIND[kind];
     // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
     const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
-    const draftWords = typeof args.words === 'string' && args.words.trim() ? args.words.trim().slice(0, WORDS_MAX) : undefined;
+    const draftWords = typeof args.words === 'string' && args.words.trim() ? hideSecrets(args.words).trim().slice(0, WORDS_MAX) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart

@@ -15,6 +15,8 @@ import { keptTextOf, kindOf, piecesOf, storeOf, TEXT_PIECE_CHARS, type ChatUploa
 const RETRY_AFTER_MS = 2_000;
 /** Whole files read again at once, so a burst of uploads doesn't load a small server that hosts every bot. */
 const READS_AT_ONCE = 2;
+/** When the file reader was busy for a file being kept, it is asked again after these waits, and then given up (the file stays listed, its text not kept). */
+const BUSY_RETRY_AFTER_MS = [10_000, 30_000, 90_000];
 /** The longest line Orbit takes with a file. */
 const MAX_LINE_SENT = 2_000;
 /** The most people Orbit takes as having been there with a file. */
@@ -97,10 +99,15 @@ export class ChatFileKeeper {
     private applied = new Map<string, number>();
     private reads: (() => Promise<void>)[] = [];
     private reading = 0;
+    /** Reads in the file reader or waiting for it, by bot and person, so a Forget can end them (their process is stopped). */
+    private inFlight = new Map<string, Set<AbortController>>();
+    /** Reads waiting for their retry (the file reader was busy), by bot and person, so a Forget drops them with the file's link they hold. */
+    private waitingRetries = new Map<string, Set<{ cancel: () => void }>>();
 
     constructor(
-        private parse: Parse = (url, mimeType, maxChars) => FileParser.parseFile(url, mimeType, maxChars),
-        private retryAfterMs = RETRY_AFTER_MS
+        private parse: Parse = (url, mimeType, maxChars, options) => FileParser.parseFile(url, mimeType, maxChars, options),
+        private retryAfterMs = RETRY_AFTER_MS,
+        private busyRetryAfterMs: number[] = BUSY_RETRY_AFTER_MS
     ) {}
 
     /**
@@ -128,7 +135,20 @@ export class ChatFileKeeper {
             this.applied.set(`${botId}|${key}`, now + keepMs);
             return true;
         };
-        const bump = (key: string) => this.forgets.set(key, (this.forgets.get(key) ?? 0) + 1);
+        const bump = (key: string) => {
+            this.forgets.set(key, (this.forgets.get(key) ?? 0) + 1);
+            // What is being read for them stops now: its process is ended and nothing it found is kept
+            const [bot, who] = key.split('|');
+            for (const [flightKey, controllers] of this.inFlight) {
+                const [flightBot, flightWho] = flightKey.split('|');
+                if (flightBot === bot && (who === '*' || flightWho === who)) for (const controller of controllers) controller.abort();
+            }
+            // A read waiting out its retry is dropped too: its timer would keep the job and its upload link (and `idle()` waiting for it)
+            for (const [retryKey, waiting] of this.waitingRetries) {
+                const [retryBot, retryWho] = retryKey.split('|');
+                if (retryBot === bot && (who === '*' || retryWho === who)) for (const entry of [...waiting]) entry.cancel();
+            }
+        };
         if (notice.rows && notice.rows.length > 0) {
             for (const row of notice.rows) {
                 if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ?? '*'}`);
@@ -154,17 +174,63 @@ export class ChatFileKeeper {
             await this.keepText(admin, job, added.ref, job.text, wanted);
         } else if (job.readAgain) {
             const readAgain = job.readAgain;
-            this.queueRead(async () => {
-                if (!wanted()) return;
-                let text: string | null = null;
-                try {
-                    text = keptTextOf(await this.parse(job.upload.url, readAgain.mimeType, job.maxTextChars));
-                } catch {
-                    text = null;
-                }
-                if (!wanted()) return;
-                await this.keepText(admin, job, added.ref, text, wanted);
-            });
+            const flightKey = `${job.call.botId}|${job.personRef ?? ''}`;
+            const attempt = (n: number): void =>
+                this.queueRead(async () => {
+                    if (!wanted()) return;
+                    let text: string | null = null;
+                    let busy = false;
+                    const controller = new AbortController();
+                    const flight = this.inFlight.get(flightKey) ?? new Set<AbortController>();
+                    flight.add(controller);
+                    this.inFlight.set(flightKey, flight);
+                    try {
+                        const parsed = await this.parse(job.upload.url, readAgain.mimeType, job.maxTextChars, {
+                            owner: flightKey,
+                            priority: 'background',
+                            signal: controller.signal,
+                        });
+                        busy = parsed.outcome === 'busy';
+                        text = keptTextOf(parsed);
+                    } catch {
+                        text = null;
+                    } finally {
+                        flight.delete(controller);
+                        if (flight.size === 0) this.inFlight.delete(flightKey);
+                    }
+                    if (!wanted()) return;
+                    // The file reader was busy, which says nothing about the file: ask again later, and do not mark its text as failed
+                    if (busy && n < this.busyRetryAfterMs.length) {
+                        this.retrying += 1;
+                        const waiting = this.waitingRetries.get(flightKey) ?? new Set<{ cancel: () => void }>();
+                        this.waitingRetries.set(flightKey, waiting);
+                        let settled = false;
+                        // Counted down exactly once: when the wait ends, or when a Forget drops it
+                        const settle = (): boolean => {
+                            if (settled) return false;
+                            settled = true;
+                            this.retrying -= 1;
+                            waiting.delete(entry);
+                            if (waiting.size === 0) this.waitingRetries.delete(flightKey);
+                            return true;
+                        };
+                        const timer = setTimeout(() => {
+                            if (!settle()) return;
+                            if (wanted()) attempt(n + 1);
+                        }, this.busyRetryAfterMs[n]);
+                        const entry = {
+                            cancel: () => {
+                                if (settle()) clearTimeout(timer);
+                            },
+                        };
+                        waiting.add(entry);
+                        timer.unref?.();
+                        return;
+                    }
+                    if (busy) return;
+                    await this.keepText(admin, job, added.ref, text, wanted);
+                });
+            attempt(0);
         }
         return added.ref;
     }
@@ -239,9 +305,12 @@ export class ChatFileKeeper {
         }
     }
 
-    /** Resolves once every read waiting or running has finished (for tests). */
+    /** Reads that were told the file reader was busy and are waiting to ask again. */
+    private retrying = 0;
+
+    /** Resolves once every read waiting, running or waiting to ask again has finished (for tests). */
     async idle(): Promise<void> {
-        while (this.reading > 0 || this.reads.length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+        while (this.reading > 0 || this.reads.length > 0 || this.retrying > 0) await new Promise((resolve) => setTimeout(resolve, 5));
     }
 }
 

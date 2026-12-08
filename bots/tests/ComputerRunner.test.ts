@@ -8,6 +8,9 @@ import {
     RESUME_PROMPT,
     RESTARTED_HEAD,
     RESTARTED_PERSON,
+    RESUMED_HEAD,
+    WATCH_RULE,
+    resumedPrompt,
     RESTARTED_SIGNED_OUT,
     restartedPrompt,
     CONTINUE_PROMPT,
@@ -17,6 +20,7 @@ import {
     whyOf,
     continuePrompt,
     jobPrompt,
+    WATCH_RULE_LOOK_ONLY,
     outputFolderOf,
     probeRelay,
     POOL_BUSY_WHY,
@@ -127,6 +131,13 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, writes: false, brief: null })).toContain('only to look');
     });
 
+    it('does not tell a look-only job to open a progress page of its own: that is making something (CodeRabbit on #2207)', () => {
+        const look = jobPrompt({ ...JOB, writes: false, brief: null });
+        expect(look).toContain('Home page');
+        expect(look).not.toMatch(/progress page you made/);
+        expect(jobPrompt(JOB)).toMatch(/open a progress page you made/);
+    });
+
     it('tells a job that writes the folder of its own to save what it makes in, and a look-only job none: the folder is what Orbit hands over', () => {
         expect(outputFolderOf('job-1')).toBe('Outputs/job-1');
         expect(jobPrompt(JOB)).toContain('save it in the folder Outputs/job-1 in your home folder');
@@ -138,6 +149,49 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).toContain('Outputs/job-2');
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).not.toContain('Outputs/job-1');
         expect(jobPrompt({ ...JOB, writes: false })).not.toContain('Outputs/');
+    });
+});
+
+describe('what the agent is told about the screen the person may be watching', () => {
+    const everyPrompt = (): Record<string, string> => ({
+        'the first turn of a job': jobPrompt(JOB),
+        'a look-only job': jobPrompt({ ...JOB, writes: false }),
+        'a job carried on after a pause': resumedPrompt(JOB),
+        'a job carried on after a pause that cut the person off': resumedPrompt(JOB, true),
+        'a hand back': RESUME_PROMPT,
+        'a restart with an ask open': restartedPrompt({ kind: 'signin', what: null, where: null }),
+        'a restart with no ask open': RESTARTED_PERSON,
+    });
+
+    it('says it once in every turn that starts or carries on a job: keep the page in front, and never a blank tab', () => {
+        for (const [when, prompt] of Object.entries(everyPrompt())) {
+            // (a look-only job gets its own wording, which has no page of its own to make)
+            const rule = when === 'a look-only job' ? WATCH_RULE_LOOK_ONLY : WATCH_RULE;
+            expect([when, prompt.split(rule).length - 1]).toEqual([when, 1]);
+        }
+        expect(WATCH_RULE_LOOK_ONLY).toContain('Keep the page you are looking at in front.');
+        expect(WATCH_RULE_LOOK_ONLY).toContain('Never leave a blank tab in front.');
+        expect(WATCH_RULE).toContain('The person may be watching your screen.');
+        expect(WATCH_RULE).toContain('Keep the page you are working on in front.');
+        expect(WATCH_RULE).toContain('Never leave a blank tab in front.');
+    });
+
+    it('names the Home page the computer opens on, by the address Orbit puts it at', () => {
+        expect(WATCH_RULE).toContain('file:///usr/local/share/universe/home/index.html');
+    });
+
+    it('names no vendor and does not call the computer private or safe', () => {
+        expect(WATCH_RULE).not.toMatch(/matrix|agent37|hermes|composio|openai|anthropic|claude|google|private|safe/i);
+    });
+
+    it('leaves the words that must not change as they were: the handover line, how to end, and where a job’s files go', () => {
+        expect(jobPrompt(JOB)).toContain('[[handover KIND | what | where]]');
+        expect(jobPrompt(JOB)).toContain('save it in the folder Outputs/job-1');
+        expect(RESUME_PROMPT.startsWith('The person used this computer and has handed it back.')).toBe(true);
+        expect(RESUME_PROMPT).toContain('[[done]], [[failed]] or [[handover KIND | what | where]].');
+        expect(RESUMED_HEAD.length).toBeGreaterThan(0);
+        expect(RESTARTED_HEAD).toContain('Then ask them the same thing again, ending your reply with exactly this line:');
+        expect(RESTARTED_PERSON).toContain('end your reply with [[handover answer]].');
     });
 });
 

@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { hideSecrets } from './hideSecretsInChat';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
@@ -28,6 +29,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
@@ -670,6 +672,8 @@ export class DmReplyService extends BaseBehavior {
             steps.finish([{ id, ok: true }]);
             await showStepsNow();
         }
+        // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -681,7 +685,8 @@ export class DmReplyService extends BaseBehavior {
                 botId,
                 playerId,
                 augmented,
-                chatInstructions,
+                // A line the system wrote about a card the person tapped says so in these instructions, which the person cannot type into (their own words can look like it)
+                turnInstructions,
                 config.aiProviderRef,
                 DM_SPACE_NAME,
                 context,
@@ -775,7 +780,7 @@ export class DmReplyService extends BaseBehavior {
                     botId,
                     playerId,
                     playerMessage: augmented,
-                    chatInstructions,
+                    chatInstructions: turnInstructions,
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,
@@ -798,7 +803,8 @@ export class DmReplyService extends BaseBehavior {
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
             // reply that is sent, so an answer asked for again after a repeat goes by its own mark.
             askedForRoom = replyText.toUpperCase().includes(ROOM_CARD_MARK);
-            replyText = withoutRoomCardMark(replyText);
+            // No part of a key, token, password or login code is said, or kept in the chat's memory where the next reply would read it again (the chat's own send hides them too)
+            replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
             toolSignInDelivery?.(false);

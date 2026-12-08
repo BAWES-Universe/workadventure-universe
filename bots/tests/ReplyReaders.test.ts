@@ -314,13 +314,13 @@ describe('BotClient: who a reply is sent to', () => {
         bot.sendStreamMessage(SPACE, REPLY, 'Your interview ', false);
 
         await join(SARA);
-        bot.sendStreamMessage(SPACE, REPLY, 'is at 10.', false);
-        bot.sendStreamMessage(SPACE, REPLY, '', true, 'Your interview is at 10.');
+        bot.sendStreamMessage(SPACE, REPLY, 'is at noon.', false);
+        bot.sendStreamMessage(SPACE, REPLY, '', true, 'Your interview is at noon.');
 
         expect(sent()).toEqual([
             { token: 'Your interview ', final: undefined, onlyFor: 'room-1_7', stopped: undefined },
-            { token: 'is at 10.', final: undefined, onlyFor: 'room-1_7', stopped: undefined },
-            { token: '', final: 'Your interview is at 10.', onlyFor: 'room-1_7', stopped: undefined },
+            { token: 'is at noon.', final: undefined, onlyFor: 'room-1_7', stopped: undefined },
+            { token: '', final: 'Your interview is at noon.', onlyFor: 'room-1_7', stopped: undefined },
         ]);
     });
 

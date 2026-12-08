@@ -200,6 +200,8 @@ export interface MatrixDmBridgeDeps {
      * Without it, or when Orbit cannot say, the continuation is not carried on.
      */
     appConnected?(botId: string, userUuid: string, app: string): Promise<boolean>;
+    /** The name Orbit gives an App this person has connected, or null (game #2209: a name is never taken from the person's own event, which can hold any words). */
+    appName?(botId: string, userUuid: string, app: string): Promise<string | null>;
     /**
      * The Apps this person asked for that are ready and not yet told. Orbit holds each one it answers with for a while (so two Bricks do not
      * both say it); `confirm` marks the ones whose note really went out as told, and `release` gives back the ones that did not. A claim
@@ -799,10 +801,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
+    /** Orbit's name for an App this person has connected; the App's key (letters, digits, dashes only) when Orbit has none to give or cannot be asked. */
+    private async trustedAppName(event: MatrixEvent, app: string): Promise<string> {
+        const key = app.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'the App';
+        try {
+            const botId = await this.botForRoom(event.room_id);
+            const user = botId ? (await this.access(botId, event.sender)).user : undefined;
+            if (!botId || !user || !this.deps.appName) return key;
+            const name = await this.deps.appName(botId, user.uuid, app);
+            const clean = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+            return clean || key;
+        } catch {
+            return key;
+        }
+    }
+
     private async onAppConnected(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         if (botIdFromMatrixId(this.config.domain, event.sender)) return;
-        const connected = connectedAppOf(event.content);
-        if (!connected) return;
+        const asked = connectedAppOf(event.content);
+        if (!asked) return;
+        // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
+        const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
             const note = `[The person signed in to ${connected.name} on its own page, and you may use ${connected.name} now. Start your answer with the one word “Connected.” in their language, then carry on with what they asked just before, using it. This line is from the system, not words they typed.]`;

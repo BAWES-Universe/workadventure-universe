@@ -16,6 +16,7 @@ import { MCPConnector } from '../mcp/MCPConnector';
 import { BotBusyError, BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from '../voice/VoiceHello';
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
+import { LoadMeter } from '../services/filereading/LoadMeter';
 import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
 import { buildCarryCopy, buildGuestBrickMedia, CarryNotNowError, copyCarriedMedia, type CarryCopy } from './GuestBrickMedia';
 import type { CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
@@ -462,6 +463,11 @@ export class BotAPI {
             res.json({ status: 'ok', timestamp: new Date().toISOString() });
         });
         
+        // How the bot server is holding up while it reads files (the operator's view; counts and timings only, nothing of a file or a person)
+        this.app.get('/api/file-reading/stats', requireOperator, (req, res) => {
+            res.json(LoadMeter.shared().snapshot(req.query.reset === '1'));
+        });
+
         // Debug endpoint to check environment variables
         this.app.get('/api/debug/env', (req, res) => {
             res.json({

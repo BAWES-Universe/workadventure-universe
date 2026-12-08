@@ -213,6 +213,19 @@ export function whyOf(words: string): string | null {
  */
 export const outputFolderOf = (jobId: string): string => `Outputs/${jobId}`;
 
+/**
+ * What the agent is told about the screen (5 Dec plan, "Brick computers: a real first screen"). The person may be watching, and a screen left on a blank tab tells them nothing. Every computer
+ * opens its browser on a Home page (a file in the computer's image, kept up to date by Orbit: the job's name, whether it works, waits or is done, and how long it has gone), so the agent is told to keep
+ * the page it works on in front, and to come back to Home (or a page of its own) when the work runs out of sight. The address is the one Orbit's image puts the page at (HOME_PAGE_URL in Orbit's
+ * lib/agent37/home-page.ts). Said in the job's first words, after a pause, after a hand back and after a restart.
+ */
+export const WATCH_RULE =
+    'The person may be watching your screen. Keep the page you are working on in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone) or open a progress page you made. Never leave a blank tab in front.';
+
+/** The same for a job that is only to look: it never opens a page of its own, which would be making something. */
+export const WATCH_RULE_LOOK_ONLY =
+    'The person may be watching your screen. Keep the page you are looking at in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone). Never leave a blank tab in front.';
+
 /** The first turn of a job: the job in the person's words, and how to say how it ended. */
 export function jobPrompt(job: { jobId: string; title: string; brief: string | null; writes: boolean }): string {
     return [
@@ -228,6 +241,8 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         ...(job.writes
             ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it. In a Markdown file, write each paragraph on one line and never wrap lines by hand at a width, and write lines that must stay apart as a list (one item per line) or with two spaces at the end of each line.`]
             : []),
+        // A look-only job makes nothing, not even a page of its own: it brings forward the page it is on, or the Home page
+        `- ${job.writes ? WATCH_RULE : WATCH_RULE_LOOK_ONLY}`,
         '- When the job is finished, end your reply with [[done]].',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',
         '- Keep your replies short. Do not repeat what you did. Never write a password, key or number the person gave you in your reply.',
@@ -249,7 +264,7 @@ export function continuePrompt(job: { jobId: string; title: string; brief: strin
 }
 
 export const RESUME_PROMPT =
-    'The person used this computer and has handed it back. Look at the current page first, since it may have changed, then carry on with the job from where it stands. Remember how to end your reply: [[done]], [[failed]] or [[handover KIND | what | where]].';
+    `The person used this computer and has handed it back. Look at the current page first, since it may have changed, then carry on with the job from where it stands. Remember how to end your reply: [[done]], [[failed]] or [[handover KIND | what | where]]. ${WATCH_RULE}`;
 
 export const CONTINUE_PROMPT = 'Carry on with the job. If it is finished, end your reply with [[done]]. If you need the person, end with [[handover KIND | what | where]]. If you cannot go on, end with [[failed]].';
 
@@ -271,11 +286,11 @@ export const resumedPrompt = (job: { jobId: string; title: string; brief: string
  */
 const RESTARTED_FACTS =
     'The person had this computer restarted before taking over, so everything on it was closed, the browser and every page you had open included. The job is still on and its files are kept.';
-export const RESTARTED_HEAD = `${RESTARTED_FACTS} Sign-ins the browser saved are usually kept too. Open the page you were on again and get it ready for the person as it was. Do nothing else first, and start nothing again besides the browser: the person restarted to close what was running. Then ask them the same thing again, ending your reply with exactly this line:`;
+export const RESTARTED_HEAD = `${RESTARTED_FACTS} Sign-ins the browser saved are usually kept too. Open the page you were on again and get it ready for the person as it was. Do nothing else first, and start nothing again besides the browser: the person restarted to close what was running. ${WATCH_RULE} Then ask them the same thing again, ending your reply with exactly this line:`;
 /** Said after the line for every ask but a sign-in: a restart keeps what the browser saved to disk, not sign-ins that lasted only while it ran. */
 export const RESTARTED_SIGNED_OUT = 'If the site signed you out, ask for the sign-in instead and end with [[handover signin]].';
 /** A restart after a take over in the middle of Brick's work, with no ask open: nothing to ask again, the person wanted the screen. */
-export const RESTARTED_PERSON = `${RESTARTED_FACTS} Open the page you were on again and change nothing. The person wanted to use the computer themselves: say in one short line that it is ready for them, and end your reply with [[handover answer]].`;
+export const RESTARTED_PERSON = `${RESTARTED_FACTS} Open the page you were on again and change nothing. ${WATCH_RULE} The person wanted to use the computer themselves: say in one short line that it is ready for them, and end your reply with [[handover answer]].`;
 
 /** The handover line to say again, exactly as it was asked before the restart. */
 export const handoverLineOf = (ask: { kind: string; what: string | null; where: string | null }): string =>

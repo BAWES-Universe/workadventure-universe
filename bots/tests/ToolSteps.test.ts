@@ -39,6 +39,19 @@ describe('the summary of forgets that ended in different words (Sentry)', () => 
     });
 });
 
+describe('a step never shows part of a key, token or login code (mock "tell once", frame 1)', () => {
+    it("the tool's own words and the steps line are cleaned where the line is made", () => {
+        expect(describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"a song about the key re_XWcA8Yvo1234 and login code is 482913"}' }, 'Make a song').detail).toBe('a song about the key [hidden] and login code is [hidden]');
+        const steps = new ReplySteps();
+        // Even a detail that reached the line by a route that skipped the reader is cleaned when the field is made
+        steps.start([{ id: 'b', doing: 'Using a tool', done: 'Used a tool', detail: 'token: Zx81aQ92mLp0Rt5v', group: 'tool:x', kind: 'write' } as never]);
+        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92|mLp0Rt5v/);
+        // Nothing of the token stays next to the mark: the detail is the word and the mark, exactly
+        expect(JSON.stringify(steps.field())).toContain('token: [hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/\[hidden\][A-Za-z0-9]/);
+    });
+});
+
 describe('ToolSteps', () => {
     it('tidies a tool name into words when its server gave no title', () => {
         expect(tidyName('generate_music')).toBe('Generate music');
@@ -317,6 +330,34 @@ describe('waiting, times and what a step did (#2061)', () => {
             { label: 'Link', text: 'https://x.test/p' },
             { label: 'Result', text: 'Draft updated' },
         ]);
+    });
+
+    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode', 'passCode', 'pass_code', 'pass-code'])(
+        'never shows an argument named for a login code (CodeRabbit on #2207): %s',
+        (key) => {
+            expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+            // also in a batch call's own arguments
+            const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            // the batch filter really ran (the other argument is shown), and the code is not
+            expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+            expect(JSON.stringify(batch ?? [])).not.toContain('482913');
+        }
+    );
+
+    it.each([['482913'], [482913], ['1234'], ['0123456789']])('never shows a bare "code" that holds only a login-code sized number (Opus on #2209): %s', (value) => {
+        expect(stepDetails({ code: value, note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+        const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+        expect(JSON.stringify(batch ?? [])).not.toContain(String(value));
+    });
+
+    it.each([['print(1)'], ['123'], ['12345678901'], ['abc123'], ['KW']])('still shows a bare "code" that is program code or too short or long to be a login code: %s', (value) => {
+        expect(stepDetails({ code: value })?.[0].text).toContain(value);
+    });
+
+    it.each([['postal_code', '11001'], ['country_code', 'KW'], ['status_code', '404'], ['promo_code', 'SPRING'], ['language_code', 'en'], ['zip', '90210']])('keeps an argument that only has "code" in its name visible: %s', (key, value) => {
+        const lines = stepDetails({ [key]: value });
+        expect(lines?.[0].text).toContain(value);
     });
 
     it('never shows JSON held in an argument, so a password under a key it cannot see stays hidden', () => {

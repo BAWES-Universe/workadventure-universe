@@ -199,6 +199,11 @@ async function searchFor(term: string): Promise<void> {
 const byId = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const allById = (id: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const words = (element: HTMLElement | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+/** A group's chip as a person using a screen reader finds it: a radio in the chip group, named by the group's name (its count follows the name). */
+const chipNamed = (name: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="appsChips"] [role="radio"]')].find((chip) =>
+        words(chip).startsWith(name)
+    );
 async function click(id: string, index = 0): Promise<void> {
     allById(id)[index]?.click();
     await settle();
@@ -371,10 +376,11 @@ describe("the Apps home and the page of an App that is not connected", () => {
         it("searches every App even when a group chip was picked before", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
-            const chat = allById("appsChip").find((chip) => words(chip).includes("Chat"));
+            const chat = chipNamed("Chat");
             expect(chat).toBeDefined();
             chat!.click();
             await settle();
+            expect(chipNamed("Chat")?.getAttribute("aria-checked")).toBe("true");
             game.getAppDirectory.mockClear();
             game.getAppDirectory.mockResolvedValue({
                 total: 1,
@@ -554,6 +560,89 @@ describe("the Apps home and the page of an App that is not connected", () => {
             await click("appsShowMore");
             expect(byId("appsMoreFailed")).not.toBeNull();
             expect(allById("appsListRow")).toHaveLength(1);
+        });
+
+        // The list reads its next page as its end comes into view, so anything under it could only be reached after every App
+        describe("what used to sit under the list", () => {
+            const before = (first: HTMLElement | null, second: HTMLElement | null) =>
+                Boolean(first && second && first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+            const nothingAfter = (last: HTMLElement | undefined, ids: string[]) =>
+                ids.every((id) => allById(id).every((one) => !before(last ?? null, one)));
+
+            beforeEach(() => {
+                game.getMyAppUniverses.mockResolvedValue({
+                    universes: [{ id: "u1", name: "BAWES Universe", apps: 2 }],
+                });
+                game.getAppDirectory.mockResolvedValue({
+                    total: 2141,
+                    apps: [row(), row({ key: "sap", name: "SAP", connect: "setup" })],
+                    nextCursor: "c2",
+                });
+            });
+
+            it("puts Your universes, Don't see your App? and the setup note before the list, with nothing under it", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                const title = byId("appsListTitle");
+                expect(words(title)).toBe("All Apps · 2,141");
+                expect(before(byId("appsPopularGrid"), byId("appsUniverses"))).toBe(true);
+                expect(before(byId("appsUniverseRow"), byId("appsDontSee"))).toBe(true);
+                expect(before(byId("appsDontSee"), title)).toBe(true);
+                expect(before(title, byId("appsSetupNote"))).toBe(true);
+                expect(before(byId("appsSetupNote"), allById("appsListRow")[0])).toBe(true);
+                expect(allById("appsDontSee")).toHaveLength(1);
+                expect(
+                    nothingAfter(allById("appsListRow").at(-1), ["appsDontSee", "appsUniverses", "appsSetupNote"])
+                ).toBe(true);
+                await click("appsDontSee");
+                expect(byId("missingAppPage")).not.toBeNull();
+            });
+
+            it("keeps Don't see your App? before a group's list, without Your universes", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                chipNamed("Chat")?.click();
+                await settle();
+                expect(chipNamed("Chat")?.getAttribute("aria-checked")).toBe("true");
+                expect(words(byId("appsListTitle"))).toBe("Chat · 120 Apps");
+                expect(byId("appsUniverses")).toBeNull();
+                expect(before(byId("appsDontSee"), byId("appsListTitle"))).toBe(true);
+                expect(nothingAfter(allById("appsListRow").at(-1), ["appsDontSee", "appsSetupNote"])).toBe(true);
+            });
+
+            it("keeps Don't see your App? after what a search found, and the setup note under its count", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                game.getAppDirectory.mockResolvedValue({
+                    total: 1,
+                    apps: [row({ key: "sap", name: "SAP", connect: "setup" })],
+                    nextCursor: null,
+                });
+                await searchFor("sap");
+                expect(byId("appsUniverses")).toBeNull();
+                expect(allById("appsDontSee")).toHaveLength(1);
+                expect(before(allById("appsListRow").at(-1) ?? null, byId("appsDontSee"))).toBe(true);
+                expect(before(byId("appsFound"), byId("appsSetupNote"))).toBe(true);
+                expect(before(byId("appsSetupNote"), allById("appsListRow")[0])).toBe(true);
+            });
+
+            it("keeps the setup note over rows kept from before a read that failed", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                game.getAppDirectory.mockResolvedValue({
+                    total: 1,
+                    apps: [row({ key: "sap", name: "SAP", connect: "setup" })],
+                    nextCursor: null,
+                });
+                await searchFor("sap");
+                expect(allById("appsListRow")).toHaveLength(1);
+                game.getAppDirectory.mockRejectedValue(new Error("down"));
+                await searchFor("sa");
+                expect(byId("appsListFailed")).not.toBeNull();
+                expect(allById("appsListRow")).toHaveLength(1);
+                expect(before(byId("appsListFailed"), byId("appsSetupNote"))).toBe(true);
+                expect(before(byId("appsSetupNote"), allById("appsListRow")[0])).toBe(true);
+            });
         });
 
         describe("GitHub, once Orbit has Universe's own GitHub App", () => {

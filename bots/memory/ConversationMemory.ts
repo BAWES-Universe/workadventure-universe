@@ -8,6 +8,7 @@
  * - Relationship context (how they met, important events)
  */
 
+import { hideSecrets } from '../server/hideSecretsInChat';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -351,6 +352,9 @@ export class ConversationMemory {
         let cleanedMessage = message;
         if (sender === 'bot') {
             cleanedMessage = this.cleanBotMessage(message);
+            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
+            // Read AFTER the cleaning: taking out a tool marker joins the two halves of a key that a read before it sees apart
+            cleanedMessage = hideSecrets(cleanedMessage);
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
