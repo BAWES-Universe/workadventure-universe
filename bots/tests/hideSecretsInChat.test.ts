@@ -1107,4 +1107,26 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(out.endsWith(' thanks')).toBe(true);
         }
     });
+    it.each([[','], [';'], ['•']])('a list of 7-digit backup codes joined by %j is hidden whole whatever the cut falls on (Opus on #2209, low)', (sep) => {
+        // the cut can land right before a separator: shifting the list by a few characters moves it across every alignment
+        const codes = Array.from({ length: 8750 }, (_, n) => String(1_000_000 + n * 7)).join(sep);
+        for (let shift = 0; shift < 12; shift++) {
+            const out = hideSecrets(`${'a'.repeat(shift)} Backup codes: ${codes} thanks`);
+            expect(out).not.toMatch(/\d{7}/);
+            expect(out.endsWith(' thanks')).toBe(true);
+        }
+    });
+    it.each([[' '], [', '], [',']])('a list of backup codes joined by %j is never shown live past the window of a long reply (Opus on #2209, streaming)', (sep) => {
+        const codes = Array.from({ length: 1500 }, (_, n) => String(10_000_000 + n * 7)).join(sep);
+        for (const size of [7, 40, 333]) {
+            const text = `Here are your backup codes: ${codes} and that is all.`;
+            const hider = new StreamHider();
+            let live = '';
+            for (let at = 0; at < text.length; at += size) live += hider.push(text.slice(at, at + size));
+            live += hider.finish();
+            expect(live).not.toMatch(/\d{8}/);
+            expect(hider.all()).not.toMatch(/\d{8}/);
+            expect(hider.all().endsWith('that is all.')).toBe(true);
+        }
+    });
 });

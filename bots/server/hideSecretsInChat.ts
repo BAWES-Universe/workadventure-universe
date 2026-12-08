@@ -501,6 +501,10 @@ export function hideSecrets(text: string): string {
                 const listEnd = codeListEnd(head);
                 const inCode = listEnd >= 0 ? /[-,;*•][A-Za-z0-9-]{0,10}$/.exec(head) : null;
                 if (inCode && inCode.index + 1 > carry.length && listEnd >= head.length - 12) to = from + inCode.index + 1 - carry.length;
+            } else if (whole[to] && /[,;*•]/.test(whole[to]) && /[A-Za-z0-9]/.test(whole[to - 1])) {
+                // The cut falls right before a separator, which would begin the next piece (`backup codes:,10001…` is no list): the separator stays with the code before it
+                const head = carry + whole.slice(from, to);
+                if (codeListEnd(head) === head.length) to += 1;
             }
         }
         const piece = whole.slice(from, to);
@@ -649,6 +653,8 @@ export class StreamHider {
     private wordStart = 0;
     /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
     private quoted = new QuotedPasswordWatch();
+    /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
+    private listLabel = '';
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
@@ -694,6 +700,13 @@ export class StreamHider {
         this.begins = [];
         this.wordStart = 0;
         this.quoted = new QuotedPasswordWatch();
+        this.listLabel = '';
+    }
+
+    /** Whether a list of backup codes reaches the end of this text (its codes go on in what comes next, with no label of their own). */
+    private static listGoesOn(read: string): boolean {
+        const listEnd = codeListEnd(read);
+        return listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i.test(read.slice(listEnd));
     }
 
     private show(text: string): string {
@@ -725,12 +738,15 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            const shownBefore = hideSecrets(text.slice(start, this.shownRaw));
-            const hidden = hideSecrets(text.slice(start));
+            // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
+            const lead = this.listLabel;
+            const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
+            const hidden = hideSecrets(lead + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
                 this.lost = true;
                 return '';
             }
+            this.listLabel = StreamHider.listGoesOn(lead + text.slice(start)) ? 'backup codes: ' : '';
             this.shownRaw = text.length;
             const more = hidden.slice(shownBefore.length);
             this.out += more;
@@ -744,6 +760,7 @@ export class StreamHider {
         const more = hidden.slice(this.out.length);
         this.out = hidden;
         this.shownRaw = text.length;
+        this.listLabel = StreamHider.listGoesOn(text) ? 'backup codes: ' : '';
         return more;
     }
 }
