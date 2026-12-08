@@ -1129,4 +1129,18 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hider.all().endsWith('that is all.')).toBe(true);
         }
     });
+    it('a backup-code list whose label lies around the 3,000-character mark is never shown live whatever the window falls on (Opus on #2209, streaming)', () => {
+        const codes = Array.from({ length: 400 }, (_, n) => String(10_000_000 + n * 7)).join(' ');
+        for (const lead of [122, 123, 130]) {
+            for (const size of [7, 13]) {
+                const text = `${'Plain words go here and on. '.repeat(lead)}Backup codes: ${codes}\n\nThat is all.`;
+                const hider = new StreamHider();
+                let live = '';
+                for (let at = 0; at < text.length; at += size) live += hider.push(text.slice(at, at + size));
+                live += hider.finish();
+                expect(live).not.toMatch(/\d{8}/);
+                expect(hider.all()).not.toMatch(/\d{8}/);
+            }
+        }
+    });
 });

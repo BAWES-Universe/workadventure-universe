@@ -701,12 +701,21 @@ export class StreamHider {
         this.wordStart = 0;
         this.quoted = new QuotedPasswordWatch();
         this.listLabel = '';
+        this.listCodesAt = 0;
     }
 
-    /** Whether a list of backup codes reaches the end of this text (its codes go on in what comes next, with no label of their own). */
-    private static listGoesOn(read: string): boolean {
-        const listEnd = codeListEnd(read);
-        return listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i.test(read.slice(listEnd));
+    /** Where the first code of that list is in the raw text (the window of a long reply begins there, so it never begins inside the label). */
+    private listCodesAt = 0;
+
+    /** Where the codes of a list of backup codes that reaches the end of this text begin in it (its codes go on in what comes next, with no label of their own); -1 when no list does. */
+    private static listGoesOn(read: string): number {
+        let end = -1;
+        let codesAt = -1;
+        for (const found of read.matchAll(CODE_LIST)) {
+            end = (found.index ?? 0) + found[0].length;
+            codesAt = (found.index ?? 0) + found[1].length;
+        }
+        return end >= 0 && /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i.test(read.slice(end)) ? codesAt : -1;
     }
 
     private show(text: string): string {
@@ -740,13 +749,17 @@ export class StreamHider {
             }
             // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
             const lead = this.listLabel;
+            // (the window of such a list begins at its first code, not inside its label, which would be no label)
+            if (lead && this.listCodesAt > start && this.listCodesAt <= this.shownRaw) start = this.listCodesAt;
             const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
             const hidden = hideSecrets(lead + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
                 this.lost = true;
                 return '';
             }
-            this.listLabel = StreamHider.listGoesOn(lead + text.slice(start)) ? 'backup codes: ' : '';
+            const codesAt = StreamHider.listGoesOn(lead + text.slice(start));
+            this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
+            if (codesAt >= lead.length) this.listCodesAt = start + codesAt - lead.length;
             this.shownRaw = text.length;
             const more = hidden.slice(shownBefore.length);
             this.out += more;
@@ -760,7 +773,9 @@ export class StreamHider {
         const more = hidden.slice(this.out.length);
         this.out = hidden;
         this.shownRaw = text.length;
-        this.listLabel = StreamHider.listGoesOn(text) ? 'backup codes: ' : '';
+        const codesAt = StreamHider.listGoesOn(text);
+        this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
+        if (codesAt >= 0) this.listCodesAt = codesAt;
         return more;
     }
 }
