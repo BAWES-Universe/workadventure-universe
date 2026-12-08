@@ -775,6 +775,22 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets("x 'P=secret';echo hi")).toBe(`x 'P=${HIDDEN}';echo hi`);
     });
 
+    it('quoted values and substitutions glued to a header are part of it, and a quote inside a substitution closes nothing (CodeRabbit on #2210)', () => {
+        expect(redactSecrets(`curl -H 'X: a=b'PASSWORD="hunter2" --url x`)).toBe(`curl -H ${HIDDEN} --url x`);
+        expect(redactSecrets(`curl -H 'X: a=b'PASS='w x y' ok`)).toBe(`curl -H ${HIDDEN} ok`);
+        expect(redactSecrets(`curl -H 'X: a=b'T="a b"'c d' ok`)).toBe(`curl -H ${HIDDEN} ok`);
+        expect(redactSecrets(`export "TOKEN=$(printf "%s" hunter2)" done`)).toBe(`export "TOKEN=${HIDDEN}" done`);
+        expect(redactSecrets(`echo "P=$(echo "a b")" tail`)).toBe(`echo "P=${HIDDEN}" tail`);
+        expect(redactSecrets(`curl -H "Cookie: 'A=b'done'" PASSWORD=hunter2`)).not.toContain('hunter2');
+    });
+
+    it('a value that opens thousands of substitutions inside one another is hidden, and does not throw', () => {
+        for (const text of [`"P=$(`.repeat(10_000), `P="$(`.repeat(10_000), `P=$(`.repeat(10_000)]) {
+            expect(() => redactSecrets(text)).not.toThrow();
+            expect(redactSecrets(text)).not.toContain('$(');
+        }
+    });
+
     it('a command substitution glued to a header keeps its dollar sign', () => {
         expect(redactSecrets('curl -H \'X: a=b\'$(cat pw)')).toBe(`curl -H ${HIDDEN}$(cat pw)`);
     });
