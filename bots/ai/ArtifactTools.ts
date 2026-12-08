@@ -406,6 +406,9 @@ export function cutOffStepDone(name: string): string {
     return name === CHANGE_ARTIFACT_TOOL ? "Couldn't finish the change" : "Couldn't finish the artifact";
 }
 
+/** What the chat says when the second try, built in parts, was cut off too: the fixed words that stand in for whatever the model wrote. */
+export const STILL_CUT_OFF_SAID = "I couldn't finish it: it was too long for one reply, even in parts.";
+
 /** What the chat says when a bot said it made or changed an artifact and nothing was saved (Orbit #666). */
 export const NOTHING_SAVED_LINE = 'No new version was saved.';
 

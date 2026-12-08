@@ -178,6 +178,40 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
     });
 
+    it("never shows the second try's words when it is cut off too: one fixed sentence and the fixed line", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(makesCutOff)
+            .mockImplementationOnce(says(LIE))
+            .mockImplementationOnce(makesCutOff)
+            .mockImplementationOnce(says("Here is your Autonode page, open the card."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).not.toContain("is in this chat");
+        expect(said(chunks)).not.toContain("Here is your Autonode page");
+        expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
+        expect(admin.makeArtifact).not.toHaveBeenCalled();
+        expect(mockGenerateStream).toHaveBeenCalledTimes(4);
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+        expect(chunks[chunks.length - 1].done).toBe(true);
+    });
+
+    it("lets held words out before the step of the next call, which proves they were narration", async () => {
+        const { admin, memory } = buildMocks();
+        const service = new AIService(memory, admin, "http://admin.local");
+        const turn = { artifactTools: true, artifactSaved: false, artifactCutOff: true, guard: true };
+        async function* stream() {
+            yield { content: "Trying again in parts.", done: false };
+            yield { content: "", done: false, toolSteps: [{ id: "next", doing: "Making an artifact" }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 1, latency: 1, error: false } };
+        }
+        const out: any[] = [];
+        for await (const chunk of service["heldWhenCutOff"](stream(), turn, { dropped: false })) out.push(chunk);
+        const words = out.findIndex((chunk) => chunk.content === "Trying again in parts.");
+        const step = out.findIndex((chunk) => chunk.toolSteps);
+        expect(words).toBeGreaterThanOrEqual(0);
+        expect(words).toBeLessThan(step);
+    });
+
     it("lets the words out when the Brick builds it in parts itself in the same turn", async () => {
         const { admin, memory } = buildMocks();
         mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(makesSmall).mockImplementationOnce(says("Made the page in two parts, open the card."));

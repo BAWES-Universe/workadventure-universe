@@ -130,6 +130,7 @@ import {
     writesArtifact,
     artifactCutOffResult,
     cutOffRetryMessage,
+    STILL_CUT_OFF_SAID,
     NOTHING_SAVED_LINE,
     claimsArtifactSaved,
     nothingSavedRetryMessage,
@@ -1429,11 +1430,16 @@ export class AIService {
             console.warn(`[AIService] Bot ${botId} wrote an artifact that was cut off and nothing was saved; building it in parts once, whatever the reply said`);
             hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             const retried: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
-            for await (const chunk of this.heldForGroup(attempt(cutOffRetryMessage(message), true, retried), retried, abortSignal)) {
+            // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
+            const again = { dropped: false };
+            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
+            for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
                     // Whatever the second try said, the person is told in one fixed line when it saved nothing either
-                    if (!retried.artifactSaved && !chunk.metadata?.error && !abortSignal?.aborted) yield { content: `\n\n${NOTHING_SAVED_LINE}`, done: false };
+                    if (!retried.artifactSaved && !chunk.metadata?.error && !abortSignal?.aborted) {
+                        yield { content: again.dropped ? `${STILL_CUT_OFF_SAID}\n\n${NOTHING_SAVED_LINE}` : `\n\n${NOTHING_SAVED_LINE}`, done: false };
+                    }
                     hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
                 }
                 yield chunk;
@@ -1485,7 +1491,8 @@ export class AIService {
                 yield chunk;
                 continue;
             }
-            if (chunk.reset || !holding()) yield* release();
+            // A new call starting (steps) or a later round (reset) means the held words were narration, said ahead of the work
+            if (chunk.reset || chunk.toolSteps?.length || !holding()) yield* release();
             if (chunk.content && !chunk.reset && holding()) {
                 held.push(chunk);
                 // Whatever else the chunk carries (usage, steps) goes on at once without its words
@@ -5870,7 +5877,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // A reply cut off at its length cap can end inside the file's text, and the cut arguments are mended before they are read: a file
                         // that may be cut short is never sent as complete
                         if (replyCutOff) {
-                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE };
+                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true };
                             break;
                         }
                         result = await this.runMakeFileToolCall(

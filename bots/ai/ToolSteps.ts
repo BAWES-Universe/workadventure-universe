@@ -251,6 +251,8 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
         if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
             return { id, ok: false, done: cutOffStepDone(name), note: CUT_OFF_STEP_NOTE };
         }
+        // A file made with make_file cut off the same way: nothing was sent
+        if (r.cutOff === true && name === MAKE_FILE_TOOL) return { id, ok: false, done: "Couldn't finish the file", note: 'Too long for one reply. Nothing was sent' };
         // A card is waiting for someone's OK: nothing ran, so the step must not read "Used ..." (#1657)
         if (r.status === 'waiting_for_ok') return { id, ok: false, waiting: true, note: 'Waiting for your OK. Nothing ran yet' };
         // Forgetting that removed nothing (asked which memory they mean, a question, already gone): the step must not read
