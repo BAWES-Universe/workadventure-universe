@@ -1143,4 +1143,22 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             }
         }
     });
+    it('a backup-code list inside a key block that is not closed yet never shows the key live in a long reply (Opus on #2209, streaming)', () => {
+        const codes = Array.from({ length: 60 }, (_, n) => String(10_000_000 + n * 7)).join(' ');
+        const body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n'.repeat(40);
+        const words = 'Plain words go here and on. ';
+        const shapes = [
+            `${words.repeat(120)}-----BEGIN PRIVATE KEY-----\nBackup codes: ${codes}\n${body}-----END PRIVATE KEY-----\nDone.`,
+            `-----BEGIN PRIVATE KEY-----\n${words.repeat(120)}Backup codes: ${codes}\n${body}-----END PRIVATE KEY-----\nDone.`,
+            `${words.repeat(100)}-----BEGIN PRIVATE KEY-----\nMIIEvQ\nBackup codes: ${codes}\n${body}${'x'.repeat(3000)}`,
+        ];
+        for (const text of shapes) {
+            for (const size of [40, 333]) {
+                const hider = new StreamHider();
+                let live = '';
+                for (let at = 0; at < text.length; at += size) live += hider.push(text.slice(at, at + size));
+                expect(live).not.toMatch(/MIIEv|BADANBgk|\d{8}/);
+            }
+        }
+    });
 });

@@ -735,6 +735,11 @@ export class StreamHider {
                 const blankIn = Math.max(back.lastIndexOf(' '), back.lastIndexOf('\n'));
                 if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
             }
+            // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
+            const lead = this.listLabel;
+            // (the window of such a list begins at its first code, not inside its label, which would be no label)
+            if (lead && this.listCodesAt > start && this.listCodesAt <= this.shownRaw) start = this.listCodesAt;
+            // (a key block that began further back still wins: it is read from its first line, below)
             // A key block that began before the window and is not closed yet, or that closes in text not shown yet, is read from its first line, whatever its length
             let begin = -1;
             for (let i = this.begins.length - 1; i >= 0; i--) {
@@ -747,10 +752,6 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
-            const lead = this.listLabel;
-            // (the window of such a list begins at its first code, not inside its label, which would be no label)
-            if (lead && this.listCodesAt > start && this.listCodesAt <= this.shownRaw) start = this.listCodesAt;
             const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
             const hidden = hideSecrets(lead + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
