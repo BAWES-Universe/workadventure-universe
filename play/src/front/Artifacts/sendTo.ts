@@ -38,11 +38,20 @@ export function receiverOf(
 }
 
 /**
- * Who sees "Send to…" on a document: its owner always, and anyone else only while the document opens by its link. On a
- * document that only people in its chat can open, a Send to from someone else would pass it on past the owner's choice.
+ * Who sees "Send to…" on a document: its owner always, and anyone else only while the document opens by its link, and the link opens
+ * for people: something is published, or it is an older page whose link shows every change. On a document that only people in its
+ * chat can open, a Send to from someone else would pass it on past the owner's choice; on one nothing is published for, it would
+ * send a link that opens for nobody.
  */
-export function mayOfferSendTo(access: { owner: boolean; openScope: ArtifactOpenScope | string | undefined }): boolean {
-    return access.owner || access.openScope === "link" || access.openScope === "public";
+export function mayOfferSendTo(access: {
+    owner: boolean;
+    openScope: ArtifactOpenScope | string | undefined;
+    published?: ArtifactPublished | null;
+    followsLatest?: boolean;
+}): boolean {
+    if (access.owner) return true;
+    if (access.openScope !== "link" && access.openScope !== "public") return false;
+    return !!access.published || (access.followsLatest === true && access.openScope === "link");
 }
 
 /** The plain line under "A link to this doc", one for each thing a link can do for this receiver. */
@@ -87,7 +96,13 @@ export function sendLinkChoice(input: {
     switch (openScope) {
         case "link":
         case "public": {
-            if (!owner) return { usable: true, line: { kind: "byOwner" } };
+            if (!owner) {
+                // Someone else's link opens for people only once the owner has published (or while an older page shows every change)
+                const opens = !!input.published || (input.followsLatest === true && openScope === "link");
+                return opens
+                    ? { usable: true, line: { kind: "byOwner" } }
+                    : { usable: false, line: { kind: "nothingPublished" } };
+            }
             if (published) {
                 return { usable: true, line: { kind: "published", behind: published.version < latest } };
             }

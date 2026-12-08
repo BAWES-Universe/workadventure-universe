@@ -322,8 +322,8 @@
         followsLatest: opened?.artifact.followsLatest,
         latest,
     });
-    // Whether the link shows anything to a visitor, and so whether it can be copied or shared. Only its owner is told what was
-    // published: anyone else is taken at the owner's word that the link opens.
+    // Whether the link shows anything to a visitor, and so whether it can be copied or shared. Anyone else is told what was
+    // published, and the owner alone whether that version is still there.
     $: linkOpens = opened?.you.owner
         ? publishState.kind === "published" || publishState.kind === "live"
         : sharedByLinkNow && (openScope === "link" || !!published);
@@ -402,7 +402,12 @@
     $: canSendTo =
         kind === "markdown" &&
         !!opened &&
-        mayOfferSendTo({ owner: opened.you.owner, openScope: opened.artifact.openScope });
+        mayOfferSendTo({
+            owner: opened.you.owner,
+            openScope: opened.artifact.openScope,
+            published: opened.artifact.published,
+            followsLatest: opened.artifact.followsLatest,
+        });
     $: if (!textReady) downloadOpen = false;
 
     // Open when the window starts, and again whenever a version other than the one showing is asked for.
@@ -1087,7 +1092,7 @@
     }
 
     // A visitor with the page open: asked now and then whether its owner published something else, and only told (Load update).
-    $: watching = phase === "ready" && !!opened && !opened.you.owner && isLatest;
+    $: watching = phase === "ready" && !!opened && !opened.you.owner && !opened.you.inChat && isLatest;
     $: setPolling(watching);
 
     function setPolling(on: boolean) {
@@ -1861,7 +1866,11 @@
                                     data-testid="artifactRestoreRow"
                                     on:click={askRestore}>{$LL.chat.artifacts.restore()}</button
                                 >
-                                <small>{$LL.chat.artifacts.restoreHelp()}</small>
+                                <small
+                                    >{publishState.kind === "live"
+                                        ? $LL.chat.artifacts.restoreHelpLive()
+                                        : $LL.chat.artifacts.restoreHelp()}</small
+                                >
                             </div>
                         {/if}
                     {/each}
@@ -1890,7 +1899,11 @@
                         ></span
                     >
                 </div>
-                <p class="p">{$LL.chat.artifacts.restoreBody()}</p>
+                <p class="p">
+                    {publishState.kind === "live"
+                        ? $LL.chat.artifacts.restoreBodyLive()
+                        : $LL.chat.artifacts.restoreBody()}
+                </p>
                 {#if restoreFailed}<p class="menu-note" role="alert" data-testid="artifactRestoreFailed">
                         {$LL.chat.artifacts.restoreFailed()}
                     </p>{/if}

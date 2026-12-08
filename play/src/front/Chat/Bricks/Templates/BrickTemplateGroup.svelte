@@ -7,7 +7,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { NO_CHOICES, type MakerChoices, type MakerTemplate, type TemplateLook } from "./Template";
     import TemplateLookSheet from "./TemplateLookSheet.svelte";
-    import { readMakerTemplate, readTemplateLook, shareTemplateLook, stopSharingTemplate } from "./Templates";
+    import { readMakerTemplate, readTemplateLook, stopSharingTemplate } from "./Templates";
     import { IconCheck, IconChevronRight, IconLock, IconPlugConnected, IconSparkles, IconTemplate } from "@wa-icons";
     import "../BrickGroups.css";
 
@@ -151,29 +151,6 @@
         });
     }
 
-    // "Publish changes": the look that was read is what goes out, as in the sheet. When it cannot go as it is (the Brick changed
-    // meanwhile, something that looks like a secret, nothing read yet) the sheet opens and says why.
-    let publishing = false;
-    async function publishNow() {
-        if (publishing) return;
-        if (!look || look.blocked || lookState !== "read") {
-            openLook();
-            return;
-        }
-        publishing = true;
-        const done = await shareTemplateLook(brickId, look, choices, template?.audience);
-        // eslint-disable-next-line require-atomic-updates
-        publishing = false;
-        if (gone) return;
-        if (done.done) {
-            installed(done.template);
-            readLook().catch((error) => console.error(error));
-            return;
-        }
-        if (done.why === "changed" || done.why === "secret") openLook();
-        else warningMessageStore.addWarningMessage(t.shareFailed());
-    }
-
     async function stop() {
         if (stopping) return;
         stopping = true;
@@ -210,10 +187,8 @@
             </div>
             {#if template.hasChanges}
                 <div class="bkg-acts">
-                    <PageButton tall testId="templateReviewGoes" on:click={openLook}>{t.reviewWhatGoes()}</PageButton>
-                    <PageButton tall go disabled={publishing} testId="templateShareLatest" on:click={publishNow}
-                        >{t.shareLatest()}</PageButton
-                    >
+                    <!-- The sheet shows what goes out, and is where it is published: nothing is sent from the group itself -->
+                    <PageButton tall go testId="templateShareLatest" on:click={openLook}>{t.shareLatest()}</PageButton>
                 </div>
             {:else}
                 <p class="bkg-note" data-testid="templateUpToDate">{t.upToDate()}</p>

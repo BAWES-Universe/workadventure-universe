@@ -314,7 +314,16 @@ describe("the Send to sheet", () => {
                 "Not published yet, so a link would open for nobody else. Publish it in Share, or send the file.",
                 false,
             ],
-            [docLink("link", { owner: false }), "Opens in Universe. Shows what its owner shares by link.", true],
+            [
+                docLink("link", { owner: false, published: { version: 2, at: "2026-11-27T10:00:00.000Z" } }),
+                "Opens in Universe. Shows what its owner shares by link.",
+                true,
+            ],
+            [
+                docLink("link", { owner: false }),
+                "Not published yet, so a link would open for nobody else. Publish it in Share, or send the file.",
+                false,
+            ],
         ];
         for (const [link, line, usable] of cases) {
             await show(request(link), { direct: [laura] });

@@ -1487,7 +1487,6 @@ const chat: BaseTranslation = {
             publishedTag: "Published",
             publishedOn: "Published · on {name}'s card, and in “Start from a template”",
             unpublishedChanges: "Unpublished changes",
-            reviewWhatGoes: "Review what goes",
             upToDate: "Nothing new to publish.",
             madeFromCount: "{count:number} {{Brick|Bricks}} made from it",
             updatesNote:
@@ -2641,9 +2640,12 @@ const chat: BaseTranslation = {
         wasPublished: "Was published {when}",
         restore: "Restore",
         restoreHelp: "Restore makes it your current version. Visitors keep seeing what's published until you publish.",
+        restoreHelpLive: "Restore makes it your current version, and the link shows it straight away.",
         restoreTitle: "Restore version {version}?",
         restoreBody:
             "It becomes your current version, with its own title and picture. Nothing changes for visitors until you publish.",
+        restoreBodyLive:
+            "It becomes your current version, with its own title and picture. People with the link see it straight away.",
         unpublishTitle: "Unpublish this page?",
         unpublishBody: "People you shared it with can't open it any more, even if it's open right now.",
         unpublishStill: "You and people in this chat still can. Publish again any time.",

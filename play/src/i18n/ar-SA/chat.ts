@@ -929,7 +929,6 @@ const chat: DeepPartial<Translation["chat"]> = {
             publishedTag: "منشور",
             publishedOn: "منشور · على بطاقة {name}، وفي «ابدأ من قالب»",
             unpublishedChanges: "تغييرات غير منشورة",
-            reviewWhatGoes: "مراجعة ما يُشارَك",
             upToDate: "لا جديد لنشره.",
             madeFromCount: "{count} {{Bricks|Brick|Bricks|Bricks|Brick|Brick}} صُنعت منه",
             updatesNote:
@@ -1092,8 +1091,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         wasPublished: "كانت منشورة {when}",
         restore: "استعادة",
         restoreHelp: "الاستعادة تجعلها نسختك الحالية. يبقى الزوار يرون المنشور حتى تنشر.",
+        restoreHelpLive: "الاستعادة تجعلها نسختك الحالية، ويعرضها الرابط فورًا.",
         restoreTitle: "استعادة النسخة {version}؟",
         restoreBody: "تصبح نسختك الحالية، بعنوانها وصورتها. لا شيء يتغير للزوار حتى تنشر.",
+        restoreBodyLive: "تصبح نسختك الحالية، بعنوانها وصورتها. من لديهم الرابط يرونها فورًا.",
         unpublishTitle: "إلغاء نشر هذه الصفحة؟",
         unpublishBody: "من شاركتها معهم لن يتمكنوا من فتحها، حتى لو كانت مفتوحة الآن.",
         unpublishStill: "أنت والأشخاص في هذه المحادثة ما زلتم تستطيعون. يمكنك النشر مجددًا في أي وقت.",

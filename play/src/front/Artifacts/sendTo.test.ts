@@ -44,10 +44,16 @@ describe("who is offered Send to on a document", () => {
         }
     });
 
-    it("is everyone else only when it opens by its link", () => {
-        expect(mayOfferSendTo({ owner: false, openScope: "link" })).toBe(true);
-        expect(mayOfferSendTo({ owner: false, openScope: "public" })).toBe(true);
-        expect(mayOfferSendTo({ owner: false, openScope: "chat" })).toBe(false);
+    it("is everyone else only when it opens by its link, and the link opens for people", () => {
+        const published = { version: 2, at: "2026-11-27T10:00:00.000Z", available: true };
+        expect(mayOfferSendTo({ owner: false, openScope: "link", published })).toBe(true);
+        expect(mayOfferSendTo({ owner: false, openScope: "public", published })).toBe(true);
+        expect(mayOfferSendTo({ owner: false, openScope: "link", followsLatest: true })).toBe(true);
+        // Nothing published: a link sent from here would open for nobody
+        expect(mayOfferSendTo({ owner: false, openScope: "link" })).toBe(false);
+        expect(mayOfferSendTo({ owner: false, openScope: "link", published: null })).toBe(false);
+        expect(mayOfferSendTo({ owner: false, openScope: "public", followsLatest: true })).toBe(false);
+        expect(mayOfferSendTo({ owner: false, openScope: "chat", published })).toBe(false);
         expect(mayOfferSendTo({ owner: false, openScope: "me" })).toBe(false);
         expect(mayOfferSendTo({ owner: false, openScope: undefined })).toBe(false);
     });
@@ -130,6 +136,11 @@ describe("what a link to the document does for the receiver", () => {
             expect(choice({ openScope, owner: false, published })).toEqual({
                 usable: true,
                 line: { kind: "byOwner" },
+            });
+            // Nothing published: it would open for nobody
+            expect(choice({ openScope, owner: false })).toEqual({
+                usable: false,
+                line: { kind: "nothingPublished" },
             });
         }
     });

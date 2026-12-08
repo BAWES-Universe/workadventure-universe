@@ -584,7 +584,6 @@ describe("Brick templates, the game half (#2008)", () => {
             });
             await open();
             expect(byId("templateShareLatest")?.textContent).toContain("Publish changes");
-            expect(byId("templateReviewGoes")).not.toBeNull();
             expect(byId("templateUnpublished")?.textContent).toContain("Unpublished changes");
             // Nothing in it talks of a version number
             expect(byId("templateShared")?.textContent).not.toMatch(/version/i);
@@ -601,19 +600,15 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("templateUpToDate")).not.toBeNull();
         });
 
-        it("publishes the changes straight from the group with the look that was read", async () => {
+        it("opens the sheet that shows what goes out from Publish changes, and sends nothing from the group itself", async () => {
             game.getMakerTemplate.mockResolvedValue({
                 template: maker({ shared: true, version: 2, madeFrom: 3, hasChanges: true, latest: look() }),
             });
             game.lookAtTemplate.mockResolvedValue({ look: look() });
-            game.shareTemplate.mockResolvedValue({
-                template: maker({ shared: true, version: 3, madeFrom: 3, hasChanges: false, latest: look() }),
-            });
             await open();
             await click("templateShareLatest");
-            expect(game.shareTemplate).toHaveBeenCalledTimes(1);
-            expect(byId("templateShareLatest")).toBeNull();
-            expect(byId("templateUnpublished")).toBeNull();
+            expect(game.shareTemplate).not.toHaveBeenCalled();
+            expect(byId("templateUnpublished")).not.toBeNull();
         });
 
         it("does not say it needs nothing when what it needs could not be read, and reads it again on Try again", async () => {
