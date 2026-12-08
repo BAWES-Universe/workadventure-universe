@@ -124,12 +124,13 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
 const MAX_TOOL_CALLS_SETTINGS = 500;
 
 /**
- * Passes a stream's chunks on, binding the reply id in use before each one is handed over (#1993): the caller writes a
- * chunk into the id it holds when it gets it, so that id is bound before its first piece goes out.
+ * Passes a stream's chunks on, binding the reply id in use before each one the caller writes is handed over (#1993): the caller
+ * writes text, or its last piece, into the id it holds when it gets the chunk, so that id is bound before its first piece goes
+ * out. An id that is moved on from with nothing written (a tool round that opens the reply) is never bound, so it is never kept.
  */
 async function* bindEachReply(stream: AsyncIterable<AIStreamChunk>, bind: () => void): AsyncGenerator<AIStreamChunk> {
     for await (const chunk of stream) {
-        bind();
+        if (chunk.content || chunk.done) bind();
         yield chunk;
     }
 }
@@ -2111,7 +2112,8 @@ export abstract class BaseBehavior {
             // Drain LLM-generated answers first (one-shot, no new generation)
             while (state.pendingAnswers.length > 0) {
                 const answer = state.pendingAnswers.shift()!;
-                const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
+                // Named for the person, so it goes as the turn it answers went (to them alone when that turn was theirs alone), never to everyone by default (#1993)
+                const answerId = `bot-answer-player-${senderId}-${crypto.randomUUID()}`;
                 this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer);
             }
             if (state.messageQueue.length > 0) {
@@ -2157,7 +2159,7 @@ export abstract class BaseBehavior {
         // Send update acknowledgment before starting new generation
         const convState = this.activeConversations.get(senderId);
         if (convState?.pendingUpdateMessage) {
-            this.sendStatusAck(spaceName, convState.pendingUpdateMessage);
+            this.sendStatusAck(spaceName, convState.pendingUpdateMessage, senderId);
             convState.pendingUpdateMessage = undefined;
         }
 
@@ -2328,7 +2330,7 @@ export abstract class BaseBehavior {
                 currentState.pendingAnswers = [];
                 currentState.pendingUpdateMessage = undefined;
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 return 'cancelled';
             }
@@ -2366,7 +2368,7 @@ export abstract class BaseBehavior {
             default: {
                 // Send the LLM-generated acknowledgment immediately
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard);
                 return 'queued';
@@ -2405,7 +2407,7 @@ export abstract class BaseBehavior {
 
         if (state.messageQueue.length >= this.MAX_QUEUED_MESSAGES) {
             // The busy line is fixed text, never an AI call (#1159): a burst of messages must not cost replies
-            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
+            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE, senderId);
             return;
         }
 
@@ -2448,10 +2450,11 @@ export abstract class BaseBehavior {
         this.bot?.sendReplyLimitCard(spaceName, playerId, limit);
     }
 
-    private sendStatusAck(spaceName: string, text: string): void {
+    private sendStatusAck(spaceName: string, text: string, playerId?: number): void {
         if (!this.bot) return;
         const botId = this.bot.getBotId();
-        const statusId = `bot-${botId}-status-${crypto.randomUUID()}`;
+        // An answer to what one person said is named for them, so it goes as their turn went (to them alone when it was theirs alone, #1993)
+        const statusId = playerId === undefined ? `bot-${botId}-status-${crypto.randomUUID()}` : `bot-${botId}-status-player-${playerId}-${crypto.randomUUID()}`;
         this.bot.sendStreamMessage(spaceName, statusId, '', true, text);
     }
 

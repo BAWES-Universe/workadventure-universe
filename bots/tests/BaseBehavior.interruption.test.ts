@@ -548,3 +548,27 @@ describe('BaseBehavior: when an answer is finished (#1220)', () => {
         expect(behavior.isBusyWith(7)).toBe(false);
     });
 });
+
+describe('lines that answer a person outside their turn (#1993, Opus read of #2217: P3)', () => {
+    it('name that person, so they go as the turn they answer went, never to everyone by default', async () => {
+        const behavior = new TestableBehavior();
+        const bot = createBotMock();
+        behavior.setBot(bot as never);
+        const { playerOfReply, ReplyReaders } = await import('../client/ReplyReaders');
+        behavior.testStartGeneration(7, 'space-1');
+        const state = behavior.getState(7);
+        state.pendingAnswers = ['Your interview is at 10.'];
+        behavior.testFinishGeneration(7, false);
+        const answer = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Your interview is at 10.');
+        expect(answer).toBeTruthy();
+        expect(playerOfReply(answer![1] as string)).toBe(7);
+        // Their turn was theirs alone, and someone has walked up since: the answer still goes to them only
+        const readers = new ReplyReaders();
+        readers.starts('space-1', 7, true);
+        expect(readers.readerOf('space-1', answer![1] as string, { alone: () => false, spaceUserIdOf: (id) => `room_${id}` })).toBe('room_7');
+
+        (behavior as unknown as { sendStatusAck(space: string, text: string, playerId?: number): void }).sendStatusAck('space-1', 'On it after this.', 7);
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'On it after this.');
+        expect(playerOfReply(ack![1] as string)).toBe(7);
+    });
+});

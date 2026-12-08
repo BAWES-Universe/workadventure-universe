@@ -316,8 +316,8 @@ const REPLY_TURN_ARG = 18;
 const writtenFor = new WeakMap<object, { present: readonly string[] | undefined }>();
 /** What the model hears when the same write is asked again with people here it was not made for: what it was stays with the person it was made for. */
 const DONE_FOR_THEM_ALONE =
-    'This was already done earlier, when this person was alone with you, and others can read this chat now. Do not say what it was or name it. Say in one short line that it is done and they can see it in their chat.';
-/** The same, for a write made for a group that someone has joined since: it was shown to the people who were here then. */
+    'This was already done earlier, when fewer people were here, and others can read this chat now. Its card is in this person\'s chat only. Do not say what it was or name it. Say in one short line that it is done and they can see it in their chat.';
+/** The same, for a write made for a group that someone has joined since, whose card the people who were here then were already shown. */
 const DONE_BEFORE_THEY_CAME =
     'This was already done earlier and shown to the people who were here then. Someone else has joined since, so do not say what it was or name it. Say in one short line that it is done.';
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
@@ -5411,19 +5411,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // person and nobody else, and this try hears nothing of what it was, so its reply cannot name it to the others
             const made = writtenFor.get(earlier);
             if (made && someoneNew(made.present, present)) {
+                // A card goes to one person or to everyone here, and everyone now includes someone it was not allowed for. An owed card goes
+                // to the person who asked, who was there when it was made (the saved writes end with the turn, so it is now or never)
                 const owed = unshownCards.get(earlier);
-                // Made with the person alone: its card is theirs alone, and it goes to them
-                if (made.present === undefined) {
-                    if (owed) {
-                        if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, playerId)) return { error: ARTIFACT_NOT_PLACED };
-                        unshownCards.delete(earlier);
-                    }
+                if (owed) {
+                    if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, playerId)) return { error: ARTIFACT_NOT_PLACED };
+                    unshownCards.delete(earlier);
                     return { done: DONE_FOR_THEM_ALONE };
                 }
-                // Made for a group someone has joined since: a card can go to one person or to everyone here, and everyone now includes
-                // someone it was not allowed for. It stays owed (a try with the people it was made for places it), and nothing of it is said
-                if (owed) return { error: SOMEONE_CAME };
-                return { done: DONE_BEFORE_THEY_CAME };
+                return { done: made.present === undefined ? DONE_FOR_THEM_ALONE : DONE_BEFORE_THEY_CAME };
             }
             // The write is done and kept; only its card may still be owed (nobody was shown it, or the bubble closed): the retry places it, it never saves again
             const owed = unshownCards.get(earlier);

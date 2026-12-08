@@ -258,6 +258,45 @@ describe('each reply id is bound to its own turn (#1993, Opus read of #2217: R1,
         expect(t.pieces.every((p) => p.reader === 'room-1_7')).toBe(true);
     });
 
+    it('P1: never binds an id the reply moved on from with nothing written, so a tool-first reply leaves nothing behind', async () => {
+        const t = setup();
+        const stream = t.streams.make(
+            () => true,
+            async function* () {
+                // Two tool rounds before any text
+                yield { content: '', done: false, reset: true };
+                yield { content: '', done: false, reset: true };
+                yield { content: 'Here you go.', done: false };
+                yield { content: '', done: true };
+            },
+            (alone) => t.readers.starts(SPACE, PLAYER, alone)
+        );
+        await t.behavior.run(stream, `bot-bot-1-player-${PLAYER}-first`);
+        // Neither the first id nor the one after the first round was written: neither is kept
+        expect(t.readers.knownReaderOf(`bot-bot-1-player-${PLAYER}-first`)).toBeNull();
+        expect(t.readers.knownReaderOf(`bot-bot-1-player-${PLAYER}-rotated-1`)).toBeNull();
+        // The one that was written is bound to its reader, and its last piece went out
+        expect(t.readers.knownReaderOf(`bot-bot-1-player-${PLAYER}-rotated-2`)).toBe('room-1_7');
+        expect(t.pieces.every((p) => p.reader === 'room-1_7')).toBe(true);
+        expect(t.pieces.at(-1)).toMatchObject({ isFinal: true });
+    });
+
+    it('P1: thousands of tool-first replies in a space the bot stays in never stop it answering', async () => {
+        const t = setup();
+        for (let i = 0; i < 3100; i++) {
+            const stream = t.streams.make(
+                () => true,
+                async function* () {
+                    yield { content: '', done: false, reset: true };
+                    yield { content: '', done: true };
+                }
+            );
+            await t.behavior.run(stream, `bot-bot-1-player-${PLAYER}-tool-first-${i}`);
+        }
+        t.readers.starts(SPACE, 9, false);
+        expect(t.readers.readerOf(SPACE, 'bot-bot-1-player-9-public', now)).toBeUndefined();
+    });
+
     it('binds a group turn\'s replies to everyone there, whatever a newer turn for the same person says', async () => {
         const t = setup();
         t.setAlone(false);

@@ -313,7 +313,7 @@ describe('artifact tools in AIService', () => {
         expect(JSON.stringify((await call(['uuid-2', 'uuid-4']))[0].result)).not.toContain('Quests board');
     });
 
-    it('keeps a card made for a group owed, and names nothing, when someone has joined since; the people it was made for get it on the next try (#1993)', async () => {
+    it('gives an owed card made for a group to the person who asked, and names nothing, when someone has joined since (#1993)', async () => {
         const client = botClient();
         const memory: Record<string, unknown> = {};
         const orbit = admin();
@@ -326,15 +326,16 @@ describe('artifact tools in AIService', () => {
         const [held] = await call(['uuid-2']);
         expect(held.result).toHaveProperty('notShown');
         came.mockReturnValue(false as never);
-        // Asked again with A, B and C: a card goes to one person or to everyone, and C was not asked about, so it stays owed
+        // Asked again with A, B and C: C was not asked about, so the card goes to A (who was there) and to nobody else, and the try
+        // C reads hears nothing of what it was
         const [withNewcomer] = await call(['uuid-2', 'uuid-3']);
-        expect(client.sendChatMessage).not.toHaveBeenCalled();
-        expect(JSON.stringify(withNewcomer.result)).not.toContain('Quests board');
-        expect(withNewcomer.result).toHaveProperty('error');
-        // With the people it was made for, it goes to all of them, not to the asker alone
-        await call(['uuid-2']);
         expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
-        expect(client.sendChatMessage).toHaveBeenCalledWith('bubble-1', '::artifact:art-1:1:app::Quests board');
+        expect(client.sendChatMessage).toHaveBeenCalledWith('bubble-1', '::artifact:art-1:1:app::Quests board', 7);
+        expect(JSON.stringify(withNewcomer.result)).not.toContain('Quests board');
+        expect(withNewcomer.result).toHaveProperty('done');
+        // Placed once, never saved again
+        await call(['uuid-2', 'uuid-3']);
+        expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
     });
 
