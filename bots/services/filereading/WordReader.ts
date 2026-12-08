@@ -57,6 +57,8 @@ export function wordHtmlToText(html: string): string {
     const lists: Array<{ ordered: boolean; n: number }> = [];
     let cellsInRow = 0;
     let rowOpen = false;
+    // A table inside a cell has rows of its own: the outer row's state is kept while it is open and comes back when its row closes
+    const rowStack: Array<{ cellsInRow: number; rowOpen: boolean }> = [];
     let separator = '';
     // Inside a table cell a paragraph does not start a new line (that would split the row), and none starts at the cell's first word
     let inCell = false;
@@ -130,11 +132,14 @@ export function wordHtmlToText(html: string): string {
                 break;
             case 'tr':
                 if (!closing) {
+                    rowStack.push({ cellsInRow, rowOpen });
                     startBlock('\n');
                     cellsInRow = 0;
                     rowOpen = true;
                 } else {
-                    rowOpen = false;
+                    const outer = rowStack.pop() ?? { cellsInRow: 0, rowOpen: false };
+                    cellsInRow = outer.cellsInRow;
+                    rowOpen = outer.rowOpen;
                 }
                 break;
             case 'td':
@@ -206,7 +211,13 @@ export async function readWord(bytes: Uint8Array, job: ReadJob, budget?: ByteBud
         const limits = READ_LIMITS.office;
         await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, budget ?? new ByteBudget(limits.maxTotalBytes));
 
+        // The time may be spent by now (the unpacking count ended just before it): no conversion is started then, and none that ends after it is accepted
+        const spent = () => {
+            if (Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
+        };
+        spent();
         const mammoth = await import('mammoth');
+        spent();
         const result = await mammoth.convertToHtml(
             { buffer: data },
             {
@@ -214,9 +225,11 @@ export async function readWord(bytes: Uint8Array, job: ReadJob, budget?: ByteBud
                 convertImage: mammoth.images.imgElement((async (image: { altText?: string }) => ({ src: '', alt: image.altText ?? '' })) as never),
             }
         );
+        spent();
         const text = wordHtmlToText(result.value);
+        spent();
         if (!text) {
-            return { type: 'document', text: '[Word document — no extractable text content]', summary: 'Word document (no extractable text)' };
+            return { type: 'document', text: '[Word document — no extractable text content]', summary: 'Word document (no extractable text)', noText: true };
         }
         const truncated = text.length > maxChars;
         return {

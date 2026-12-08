@@ -129,6 +129,9 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob, budget?:
             length += sectionText.length + 2;
         }
 
+        // The last slide can end after the time is spent, with no next turn of the loop to notice: such a read did not finish in time
+        if (!stoppedEarly && Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
+
         const text = sections.join('\n\n').trim();
         const hasContent = sections.some((section) => section.includes('\n') || /^Slide \d+: /.test(section));
         if (!hasContent && stoppedEarly) {
@@ -147,6 +150,7 @@ export async function readPresentation(bytes: Uint8Array, job: ReadJob, budget?:
                 text: '[PowerPoint presentation — no extractable text content]',
                 summary: `PowerPoint presentation (${slideCount} slides, no extractable text)`,
                 metadata: { slideCount },
+                noText: true,
             };
         }
 
@@ -193,11 +197,14 @@ async function readZipParts(
     const parts = new Map<string, Buffer>();
     let total = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // The part being read: when the read fails it is stopped, so it no longer charges the shared budget or keeps its chunks
+    let activeStream: { destroy(): void } | undefined;
     const reading = new Promise<Map<string, Buffer>>((resolve, reject) => {
         let settled = false;
         const fail = (error: Error) => {
             if (settled) return;
             settled = true;
+            activeStream?.destroy();
             zip.close();
             reject(error);
         };
@@ -225,6 +232,7 @@ async function readZipParts(
                     fail(err || new Error(`could not open ${entry.fileName}`));
                     return;
                 }
+                activeStream = stream;
                 const chunks: Buffer[] = [];
                 let size = 0;
                 stream.on('data', (chunk: Buffer) => {
