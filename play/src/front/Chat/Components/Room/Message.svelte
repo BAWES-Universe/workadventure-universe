@@ -54,13 +54,24 @@
     let barRef: HTMLDivElement | undefined;
     /** "side": next to the bubble, in the empty space toward the middle of the chat. "above": over its inner top corner. */
     let barPlacement: "side" | "above" = "side";
+    /**
+     * Forward's arrow is in the bar only where the bar still has room for it (as wide as the bar was without it). Where it has not, Forward is the first
+     * row of "More" instead, so the bar is never wider than it was and never reaches past the row.
+     */
+    let forwardInBar = true;
+    /** One bar button and the gap before it. */
+    const BAR_BUTTON_WIDTH = 31;
 
     function placeBar() {
         if (!barRef || !bubbleRef || !messageRef) return;
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
         const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
-        barPlacement = room >= barRef.offsetWidth + 12 ? "side" : "above";
+        // The width without Forward's arrow, whether or not it is showing now, so the answer does not change with it
+        const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
+        const withoutArrow = barRef.offsetWidth - (arrow ? BAR_BUTTON_WIDTH : 0);
+        barPlacement = room >= withoutArrow + 12 ? "side" : "above";
+        forwardInBar = barPlacement === "side" && room >= withoutArrow + BAR_BUTTON_WIDTH + 12;
     }
     let swipeProgress = 0;
 
@@ -379,7 +390,7 @@
                 class:mine={isMyMessage}
                 data-testid="messageHoverBar"
             >
-                <MessageOptions {message} {messageRef} bind:open={barOpen} />
+                <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
             </div>
         {/if}
     </div>

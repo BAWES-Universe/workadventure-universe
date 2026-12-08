@@ -133,7 +133,38 @@ describe("Forward on a message's menus", () => {
         expect(get(forwardRequest)?.material.words).toBe("hello");
     });
 
-    it("is not on the More menu: it has its own place next to Reply", async () => {
+    it("moves into More when the bar has no room for its arrow, so the bar is never wider than it was", async () => {
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        expect(q("forwardMessageButton")).toBeNull();
+        expect(q("messageMoreButton")).not.toBeNull();
+    });
+
+    it("is the first row of More when asked, and opens the same sheet", async () => {
+        shown = new MessageMoreMenu({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }),
+                trigger: document.createElement("button"),
+                onClose: vi.fn(),
+                withForward: true,
+            },
+        });
+        await tick();
+        expect(rows()[0]).toBe("Forward");
+        q("moreForwardButton")?.click();
+        await tick();
+        expect(get(forwardRequest)?.material.words).toBe("hello");
+    });
+
+    it("is not on the More menu while the bar has its arrow", async () => {
         shown = new MessageMoreMenu({
             target: document.body,
             props: { message: message("file", FILE), trigger: document.createElement("button"), onClose: vi.fn() },

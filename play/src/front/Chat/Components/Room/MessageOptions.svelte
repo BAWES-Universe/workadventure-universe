@@ -20,6 +20,8 @@
     export let messageRef: HTMLDivElement | undefined;
     /** True while the "More" menu or the emoji picker is open, so the bar stays visible. */
     export let open = false;
+    /** Forward's arrow is in the bar. When the bar has no room for it, Forward is the first row of "More". */
+    export let forwardInBar = true;
 
     const actions = availableActions(message);
 
@@ -28,7 +30,13 @@
     let closePicker: (() => void) | undefined;
 
     $: files = $actions.files;
-    $: hasMore = $actions.copyText !== undefined || $actions.pin !== undefined || $actions.edit || $actions.delete;
+    $: forwardInMore = $actions.forward && !forwardInBar;
+    $: hasMore =
+        forwardInMore ||
+        $actions.copyText !== undefined ||
+        $actions.pin !== undefined ||
+        $actions.edit ||
+        $actions.delete;
     $: saveLabel = areAllPhotos(files)
         ? files.length > 1
             ? $LL.chat.messageActions.savePhotos({ count: files.length })
@@ -48,6 +56,7 @@
             MessageMoreMenu,
             {
                 message,
+                withForward: forwardInMore,
                 trigger: moreButton,
                 onClose: () => closeMore?.(),
             },
@@ -110,7 +119,7 @@
             <IconArrowBackUp font-size={18} />
         </button>
     {/if}
-    {#if $actions.forward}
+    {#if $actions.forward && forwardInBar}
         <button
             class="bar-button"
             title={$LL.chat.forward.action()}
