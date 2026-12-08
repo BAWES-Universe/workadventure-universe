@@ -4370,35 +4370,34 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         emptyAnswer: boolean
     ): KeyFailure | undefined {
         const asked = `${botId}:${playerId}`;
+        // A run is one Brick's on one key: a refusal in a stranger's chat is no part of what its owner is told
+        const run = `${botId}:${keyId}`;
         const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
         if (!lastCall.failed && !emptyAnswer) {
-            this.refusalRuns.note(keyId, 'worked');
+            this.refusalRuns.note(run, 'worked');
             this.keyFailures.delete(asked);
             return undefined;
         }
         // Only a direct chat can show the card, and only it reads the reason back: a failure nearby is kept for no one, and does not use up the
         // notice that is told once
-        if (channel !== 'dm') {
-            this.keyFailures.delete(asked);
-            return undefined;
-        }
-        // Only the model refusing the request counts toward "told once"; anything else leaves the run as it is
-        const noticeNow = reason ? this.refusalRuns.note(keyId, isRefusal(reason) ? 'refused' : 'other') : false;
-        if (!reason) {
+        if (channel !== 'dm' || !reason) {
             this.keyFailures.delete(asked);
             return undefined;
         }
         const talker = this.whoTalked(botId, playerId, channel);
         const owner = this.ownerRefOf(botId);
+        // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
+        // id for its owner, and by the uuid Orbit sends with it: either one is the owner
+        const askerIsOwner = !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId));
+        // Only the owner's own chat counts toward "told once", and only the model refusing the request; anything else leaves the run as it is
+        const noticeNow = askerIsOwner ? this.refusalRuns.note(run, isRefusal(reason) ? 'refused' : 'other') : false;
         const failure: KeyFailure = {
             reason,
             provider: providerLabelOf(config.settings?.kind),
             model: modelNameOf(config.model),
-            // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
-            // id for its owner, and by the uuid Orbit sends with it: either one is the owner
-            askerIsOwner: !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId)),
+            askerIsOwner,
             noticeNow,
-            noticeSent: () => this.refusalRuns.told(keyId),
+            noticeSent: () => this.refusalRuns.told(run),
         };
         // Moved to the end so the oldest is the one forgotten
         this.keyFailures.delete(asked);

@@ -290,6 +290,32 @@ describe("AIService – why a reply on a person's own key failed", () => {
         expect(service.takeKeyFailure("bot-1", 42)).toMatchObject({ reason: "cut_off" });
     });
 
+    it("counts a Brick's refusals apart from another Brick's on the same key, and only in its owner's own chats: a stranger's chat never brings the notice to the owner", async () => {
+        const { admin, memory } = buildMocks();
+        // Player 99 is a stranger, player 42 the owner
+        memory.getMemory.mockImplementation((_bot: string, player: number) => ({ userUuid: player === 99 ? "stranger-uuid" : "test-uuid" }));
+        admin.getBotAiCredentials.mockResolvedValue(ownKey());
+        const service = new AIService(memory, admin, "http://admin.local");
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "test-uuid" });
+        service.noteBrick("bot-2", { isDefault: false, ownerId: "test-uuid" });
+        mockGenerateStream.mockImplementation(status(400));
+        const as = async (botId: string, player: number) => {
+            await drain(service.generateBotResponseStream(botId, player, "hello", "You are a bot.", "key-abc", "space-1", "", undefined, undefined, undefined, undefined, "dm"));
+            return service.takeKeyFailure(botId, player);
+        };
+        // Brick A is refused twice in a stranger's chat: the stranger gets the plain note, and nothing is counted for anyone
+        expect((await as("bot-1", 99))?.noticeNow).toBe(false);
+        expect((await as("bot-1", 99))?.noticeNow).toBe(false);
+        expect((await as("bot-1", 99))?.noticeNow).toBe(false);
+        expect((await as("bot-1", 99))?.askerIsOwner).toBe(false);
+        // Brick B's owner is refused once and twice: still not the third, whatever happened to A
+        expect((await as("bot-2", 42))?.noticeNow).toBe(false);
+        expect((await as("bot-2", 42))?.noticeNow).toBe(false);
+        // Brick A's owner is on their own first refusal of A, not the fifth
+        expect((await as("bot-1", 42))?.noticeNow).toBe(false);
+        expect((await as("bot-2", 42))?.noticeNow).toBe(true);
+    });
+
     it("a busy provider in between neither counts nor breaks the run", async () => {
         const { service } = await setup();
         const told: boolean[] = [];

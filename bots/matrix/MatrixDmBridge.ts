@@ -1869,7 +1869,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * Universe AI for this Brick): nothing moves by itself. After the third refusal in a row the owner is also told once, right under it. Only the
      * owner is sent this; anyone else in the chat gets the plain "Couldn't answer". Returns whether the card reached the chat.
      */
-    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure): Promise<boolean> {
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string): Promise<boolean> {
         const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
         const sent = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'reply', ...card }))).then(
             () => true,
@@ -1878,8 +1878,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return false;
             }
         );
-        if (sent && failure.noticeNow) {
-            // Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
+        if (sent && failure.noticeNow && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true) {
+            // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
+            // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
             const told = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'notice', ...card }))).then(
                 () => true,
                 (error) => {
@@ -2283,7 +2284,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // ...and only while the room is still theirs alone, asked of the homeserver right before it goes in: what the bot was last told is not enough,
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
-            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };

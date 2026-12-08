@@ -3356,6 +3356,20 @@ describe('MatrixDmBridge', () => {
             expect(noteStates()).toEqual(['trouble']);
         });
 
+        it('asks for the members again right before the notice, which is a second send: a third person who joined after the card gets no notice, and it stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            deps.reply.mockImplementationOnce(async () => ({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent }) }));
+            // Two members when the card is checked; a third joins as the card goes, so by the time the notice would go there are three
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(noticeSent).not.toHaveBeenCalled();
+        });
+
         it('marks the notice as told only when it reached the chat, so a failed one stays owed', async () => {
             await bridge.onEvent(invite());
             const noticeSent = vi.fn();
