@@ -114,7 +114,8 @@ import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
-import { replyProblem } from './replyProblem';
+import { replyProblem, refusalReason } from './replyProblem';
+import { KeyFailureRuns } from './keyFailureRuns';
 import { providerErrorText } from './providers/ownKeyHttp';
 /** Ends a direct-message reply that answers where the bot is or invites the person over because they asked. */
 export { ROOM_CARD_MARK } from './systemPrompt';
@@ -347,6 +348,8 @@ type AppPart = JudgedPart & { entry: ToolServerEntry; whole?: true };
 export class AIService {
     private adminApiService: AdminApiService;
     private conversationMemory: ConversationMemory;
+    /** Own keys whose replies keep failing: told to Sentry once the third in a row fails (8 Dec). */
+    private readonly keyFailureRuns = new KeyFailureRuns();
     private adminApiUrl: string;
     private credentialCache: Map<string, CachedCredentials> = new Map();
     private readonly CREDENTIAL_TTL = 60 * 60 * 1000; // 1 hour
@@ -3386,9 +3389,29 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                               maxTokens: config.maxTokens,
                           })
                         : undefined;
+                    // Why the provider refused, in fixed words only (#1498 left the status alone, so a refusal that repeated never said why). The
+                    // provider's own sentence is never copied: it can quote what was sent (#1841). In the log line only: the span and PostHog keep the status.
+                    const said = lastCall?.failed ? refusalReason(lastCall.errorText) : undefined;
                     if (problem) {
-                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}`);
+                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}`);
                         parentSpan?.setStatus({ code: 2, message: problem });
+                    }
+                    // A person's own key that fails reply after reply is told to us once, whatever the provider answered
+                    if (reportHealth && streamCompleted && !abortSignal?.aborted && lastCall) {
+                        const run = this.keyFailureRuns.note(usageProviderId, { failed: lastCall.failed, status: lastCall.status });
+                        if (run) {
+                            try {
+                                Sentry.captureMessage(`An AI key's replies keep failing (${run.count} in a row${run.status ? `, ${run.status}` : ''})`, {
+                                    level: 'error',
+                                    // One issue per key: the count grows, nothing else does
+                                    fingerprint: ['bot-key-failing', usageProviderId],
+                                    tags: { area: 'bot-key-failing', key: usageProviderId, model: config.model, ...(run.status ? { status: String(run.status) } : {}) },
+                                    ...(said ? { extra: { said } } : {}),
+                                });
+                            } catch (alertError) {
+                                console.warn('[AIService] Could not tell Sentry a key keeps failing:', alertError instanceof Error ? alertError.message : alertError);
+                            }
+                        }
                     }
 
                     // Non-tool-call path: capture $ai_generation for the first (only) LLM call
@@ -4959,6 +4982,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             admin,
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
+            // Only the Brick's owner's list answers; for anyone else Orbit refuses and the note goes without an App
+            ...(uuid && !uuid.startsWith('temp-') ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),

@@ -22,7 +22,7 @@
  * A note whose receipt never got out (the send failed or was suppressed) is withdrawn by Orbit after 15 minutes, exactly like Take it back.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import type { AdminApiService, BrickReportSend } from '../server/AdminApiService';
+import type { AdminApiService, BrickReportSend, OfferableApp } from '../server/AdminApiService';
 import type { BrickNote, ReportSentNote } from './BrickTools';
 import { isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
@@ -62,7 +62,7 @@ export function reportToolDefinition(): ToolDefinition {
                 '(3) someone corrected you or was unhappy with your answer; (4) you have a clear idea that would make you more useful. ' +
                 'Always use it when someone asks you to report a problem, file or draft an issue, or tell the team: this is the only way a report reaches the team. ' +
                 'Never make a page, document or file as a report instead. ' +
-                'The note holds no words: only the kind, the area and which step of this reply it is about; what ran and how it failed are filled in for you. ' +
+                'The note holds no words: only the kind, the area and which step (or which listed App) it is about; what ran and how it failed are filled in for you. ' +
                 'Only when the person asked to tell the team something, put what they want to say in `words`: they see the exact words and send them themselves. ' +
                 'Once it is sent, say so in one short sentence in their language and carry on helping. Send one note per problem.',
             parameters: {
@@ -82,6 +82,11 @@ export function reportToolDefinition(): ToolDefinition {
                             'Only when one of their repeating checks (a briefing, watch or goal) told them something it had already told them: repeated_alert. The note is then about Checks and goals, and no step is named. Never for anything else.',
                     },
                     step: { type: 'string', description: 'Optional: the name of the tool you called in this reply that the note is about, exactly as you called it.' },
+                    app: {
+                        type: 'string',
+                        description:
+                            'Optional: when the note is about an App you could not use because it is not switched on for you, is signed out, or is not connected, its key exactly as listed in your "Apps" note. Leave it out when you ran one of its tools: use step then.',
+                    },
                     words: {
                         type: 'string',
                         description: 'Only when the person asked you to tell the team something: what they want to say, in their words, short. Leave it out otherwise.',
@@ -203,9 +208,43 @@ function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): Repor
     return undefined;
 }
 
+/** What a note says about an App the Brick could not use, from Orbit's list for this Brick: never from the model's words. */
+export interface AppAboutNote {
+    /** `app:<catalog key>` when the key is one a catalog entry can have, else `app`. Orbit keeps the App's name only when its catalog has the key. */
+    operation: string;
+    appConnectionId?: string;
+    failure: ReportFailure;
+    /** What keeps two Apps' notes apart. */
+    which: string;
+}
+
+const CATALOG_KEY = /^[a-z0-9][a-z0-9_.-]{0,59}$/;
+
+/**
+ * Why this Brick could not use an App, read from Orbit's list for it: connected and signed in but not switched on for this Brick is
+ * "not allowed"; connected but not working is "signed out"; not connected at all is "can't do it yet". The model only names the App by the
+ * key from its Apps note; a key that is not on the list names nothing. An App the Brick may use is no reason for a note.
+ */
+export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAboutNote | undefined {
+    if (typeof key !== 'string') return undefined;
+    const wanted = key.trim().toLowerCase();
+    const app = wanted ? apps.find((one) => one.key.toLowerCase() === wanted) : undefined;
+    if (!app || app.usable) return undefined;
+    const failure: ReportFailure = app.connected ? 'not_allowed' : app.connectionId ? 'signed_out' : 'missing_ability';
+    const catalogKey = app.key.toLowerCase();
+    return {
+        operation: CATALOG_KEY.test(catalogKey) ? `app:${catalogKey}` : 'app',
+        ...(app.connectionId && UUID.test(app.connectionId) ? { appConnectionId: app.connectionId } : {}),
+        failure,
+        which: `app-key:${catalogKey}`,
+    };
+}
+
 export interface ReportToolContext {
-    admin: Pick<AdminApiService, 'sendBrickReport'>;
+    admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor'>>;
     botId: string;
+    /** The person's game uuid, to ask Orbit which Apps this Brick may use (only to name the App a note is about). */
+    userId?: string;
     /** Who was in the chat (person:<id>, guest:<id>), counted by Orbit as a one-way hash only. */
     personKey?: string;
     /** This reply's steps and reference. */
@@ -242,11 +281,15 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // A repeated alert is always a problem in "Checks and goals", whatever else the model said; no step of this reply is what it is about
     const kind = repeated ? 'problem' : oneOf(args.kind, KINDS);
     if (!kind) return { sent: false, error: 'Say what kind of note it is: problem, cant_do, friction or idea.' };
-    const area = repeated ? 'tasks' : oneOf(args.area, AREAS) ?? 'other';
     const effect = oneOf(args.effect, EFFECTS) ?? (kind === 'idea' ? 'idea' : 'slowed');
-    const step = repeated ? undefined : stepOf(context.turn, kind, args.step);
-    const operation = step?.operation ?? 'none';
-    const failure = repeated ? 'repeated' : step?.failure ?? FAILURE_OF_KIND[kind];
+    // An App it could not use (no tool of it ran): named from Orbit's list for this Brick, with why (not allowed, signed out, not connected). A step
+    // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.
+    const namesAStep = typeof args.step === 'string' && !!args.step && (context.turn?.steps ?? []).some((one) => one.name === args.step);
+    const about = !repeated && !namesAStep && (kind === 'problem' || kind === 'cant_do') ? await appAboutNote(args.app, context) : undefined;
+    const step = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    const area = repeated ? 'tasks' : about ? 'apps' : oneOf(args.area, AREAS) ?? 'other';
+    const operation = step?.operation ?? about?.operation ?? 'none';
+    const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];
     // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
     const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
@@ -254,7 +297,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart
-    const which = operation === 'app' ? (step?.appConnectionId ?? (step?.apps ? `apps:${step.apps}` : undefined) ?? step?.name ?? '') : '';
+    const which = about ? about.which : operation === 'app' ? (step?.appConnectionId ?? (step?.apps ? `apps:${step.apps}` : undefined) ?? step?.name ?? '') : '';
     const ref = createHash('sha256').update([replyRef, context.botId, kind, area, operation, failure, which].join('|')).digest('hex');
 
     const report: BrickReportSend = {
@@ -264,7 +307,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         kind,
         area,
         operation,
-        ...(step?.appConnectionId ? { appConnectionId: step.appConnectionId } : {}),
+        ...((step?.appConnectionId ?? about?.appConnectionId) ? { appConnectionId: step?.appConnectionId ?? about?.appConnectionId } : {}),
         failure,
         retried,
         effect,
@@ -301,6 +344,17 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         return told;
     } finally {
         flying.delete(ref);
+    }
+}
+
+/** Asks Orbit which Apps this Brick may use and names the one the note is about; nothing when Orbit cannot say (the note then goes as before). */
+async function appAboutNote(key: unknown, context: ReportToolContext): Promise<AppAboutNote | undefined> {
+    if (typeof key !== 'string' || !key.trim() || !context.userId || !context.admin.appsOfferableFor) return undefined;
+    try {
+        return aboutAnApp(key, await context.admin.appsOfferableFor(context.botId, context.userId));
+    } catch (error) {
+        console.warn('[ReportTools] Could not read the Apps to name one in a note:', error instanceof Error ? error.message : error);
+        return undefined;
     }
 }
 

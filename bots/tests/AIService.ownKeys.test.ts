@@ -9,9 +9,11 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const mockCaptureMessage = vi.fn();
 vi.mock("@sentry/node", () => ({
+    captureMessage: (...args: unknown[]) => mockCaptureMessage(...args),
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
-        callback({ end: vi.fn(), setAttribute: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
+        callback({ end: vi.fn(), setAttribute: vi.fn(), setStatus: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
     ),
     startInactiveSpan: vi.fn(),
     getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
@@ -271,6 +273,81 @@ describe("AIService – finding a bot's AI by bot id", () => {
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
             expect(mockGenerateStream.mock.calls[0][3].ownKey).toEqual({ addressTyped: true });
+        });
+
+        describe("a key whose replies keep failing (8 Dec)", () => {
+            async function* refused() {
+                yield {
+                    content: "",
+                    done: true,
+                    metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 Unsupported parameter: 'max_tokens' is not supported with this model." },
+                };
+            }
+            const keyReplies = async (service: any, count: number, botId = "bot-1") => {
+                for (let i = 0; i < count; i++) await drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", "key-abc", "space-1", ""));
+            };
+            const warnLines = (warn: any) => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("did not answer in full"));
+
+            it("tells Sentry once on the third failed reply in a row, with the key and status and no words of the chat", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey({ model: "gpt-6.2-sol" }));
+                mockGenerateStream.mockImplementation(refused);
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await keyReplies(service, 2);
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                await keyReplies(service, 1);
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                const [text, options] = mockCaptureMessage.mock.calls[0];
+                expect(text).toBe("An AI key's replies keep failing (3 in a row, 400)");
+                expect(options).toMatchObject({ level: "error", fingerprint: ["bot-key-failing", "key-abc"], tags: { area: "bot-key-failing", key: "key-abc", status: "400" } });
+                expect(JSON.stringify(options)).not.toContain("hello");
+                // The line says why, in the provider's own words with the names it quoted
+                expect(warnLines(warn)[2]).toContain("the provider failed (400) (a request field is refused; fields: max_tokens)");
+                expect(JSON.stringify(options)).not.toContain("not supported with this model");
+                // The fourth does not tell again
+                await keyReplies(service, 1);
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                warn.mockRestore();
+            });
+
+            it("a reply that works clears the run", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey());
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                mockGenerateStream.mockImplementation(refused);
+                await keyReplies(service, 2);
+                mockGenerateStream.mockImplementation(answer);
+                await keyReplies(service, 1);
+                mockGenerateStream.mockImplementation(refused);
+                await keyReplies(service, 2);
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                warn.mockRestore();
+            });
+
+            it("is not told for a bot on a server provider, and a private Brick's alert carries no words either", async () => {
+                const { admin, memory } = buildMocks();
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                mockGenerateStream.mockImplementation(refused);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                warn.mockRestore();
+
+                const { admin: admin2, memory: memory2 } = buildMocks();
+                admin2.getBotAiCredentials.mockResolvedValue(ownKey());
+                admin2.isBotPrivate = vi.fn().mockResolvedValue(true);
+                const warn2 = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const privateService = new AIService(memory2, admin2, "http://admin.local");
+                await keyReplies(privateService, 3, "bot-2");
+                // The alert still goes (a key id, a status, a count), the words do not
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                expect(warnLines(warn2)).toEqual(Array(3).fill("[AIService] Bot bot-2 did not answer in full on deepseek-v4-flash (key-abc): the provider failed (400) (a request field is refused; fields: max_tokens)"));
+                warn2.mockRestore();
+            });
         });
 
         describe("images", () => {

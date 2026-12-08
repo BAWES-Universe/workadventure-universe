@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { replyProblem } from '../ai/replyProblem';
+import { replyProblem, refusalReason } from '../ai/replyProblem';
 import { providerErrorText } from '../ai/providers/ownKeyHttp';
 
 const quiet = { error: false, answered: false, outputTokens: 0, reasoningTokens: 0 };
@@ -94,5 +94,49 @@ describe('providerErrorText', () => {
     it('reads a plain string and an empty error', () => {
         expect(providerErrorText('timeout')).toBe('timeout');
         expect(providerErrorText(new Error(''))).toBe('unknown error');
+    });
+});
+
+describe('refusalReason (8 Dec)', () => {
+    const openai = (message: string, extra: Record<string, unknown> = {}) => `OpenAI API error: 400 ${JSON.stringify({ error: { message, type: 'invalid_request_error', ...extra } })}`;
+
+    it('names a refused request field, with the param and code OpenAI gives', () => {
+        expect(refusalReason(openai("Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.", { param: 'max_tokens', code: 'unsupported_parameter' }))).toBe(
+            'a request field is refused; fields: max_tokens, max_completion_tokens; param max_tokens; code unsupported_parameter'
+        );
+    });
+
+    it('names tools that need the Responses API', () => {
+        expect(refusalReason(openai('Function tools with reasoning_effort are not supported for gpt-6.2-sol in /v1/chat/completions. Tool calling requires the Responses API.'))).toBe(
+            'needs the Responses API + tools not supported; fields: tools, reasoning_effort'
+        );
+    });
+
+    it('names a model that is not there, a key out of credit and a rejected key', () => {
+        expect(refusalReason(openai('The model `chat-nope` does not exist or you do not have access to it.', { code: 'model_not_found' }))).toBe('model not found for this key; code model_not_found');
+        expect(refusalReason('OpenAI API error: 429 {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","code":"insufficient_quota"}}')).toBe(
+            'out of credit; code insufficient_quota'
+        );
+        expect(refusalReason('OpenAI API error: 401 Incorrect API key provided: sk-proj-abc.')).toBe('key rejected');
+    });
+
+    it('copies none of the provider\'s sentence: a quote, an echoed word, a number or an address never rides in (#1841)', () => {
+        const echo = refusalReason(openai("Invalid 'messages[2].content': 'my secret plan is to move to Lisbon, call +965 5551234 or mail me@example.com'. Unsupported parameter."));
+        expect(echo).toBe('a request field is refused; fields: messages');
+        expect(echo).not.toMatch(/secret|Lisbon|965|example/);
+        expect(refusalReason('This request was refused: CANARY-PROVIDER-quince-5507')).toBe('blocked by the provider\'s policy');
+        expect(refusalReason('Something went wrong with CANARY-PROVIDER-quince-5507')).toBe('kind not recognised');
+    });
+
+    it('takes a param or code only when it is shaped like one', () => {
+        const odd = refusalReason(openai('Unsupported parameter', { param: 'my secret plan', code: 'Call me on 555' }));
+        expect(odd).toBe('a request field is refused');
+        expect(refusalReason(openai('Unsupported parameter', { param: 'tools[3].function.name' }))).toBe('tools not supported + a request field is refused; fields: tools; param tools[3].function.name');
+    });
+
+    it('is at most 160 characters, and nothing when there is nothing', () => {
+        expect(refusalReason(`OpenAI API error: 400 ${'too long, unsupported parameter, tools not supported, Responses API, model not found, quota, ' .repeat(5)} max_tokens temperature top_p stream_options tools reasoning_effort prompt_cache_key`)!.length).toBeLessThanOrEqual(160);
+        expect(refusalReason(undefined)).toBeUndefined();
+        expect(refusalReason('')).toBeUndefined();
     });
 });
