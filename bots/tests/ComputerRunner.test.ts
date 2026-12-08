@@ -6,6 +6,8 @@ import { createComputerModelRelay, RELAY_GUARDS } from '../server/ComputerModelR
 import { describe, expect, it, vi } from 'vitest';
 import {
     RESUME_PROMPT,
+    BRICK_ANSWERED_PROMPT,
+    brickAnswerBlock,
     RESTARTED_HEAD,
     RESTARTED_PERSON,
     RESUMED_HEAD,
@@ -3847,5 +3849,101 @@ describe('a turn stopped while its stream is being opened', () => {
             expect(escaped(rig)).toEqual([]);
             expect(rig.seen.cancels).toBeGreaterThanOrEqual(1);
         });
+    });
+});
+
+describe('the Brick answers a job’s plain question itself before the person is called', () => {
+    const answererRun = async (orbit: RunnerOrbit, answerer: NonNullable<Parameters<typeof createComputerRunner>[0]['answerer']>) => {
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0] }, answerer });
+        orbit.running = async () => [JOB];
+        await runner.tick();
+        await runner.idle();
+    };
+    const handovers = (seen: { actions: Array<Record<string, unknown>> }) => seen.actions.filter((a) => a.action === 'handover');
+
+    it('carries on with the Brick’s answer, quoted and said to be the Brick’s, and never calls the person', async () => {
+        const { orbit, seen } = fakeOrbit([done('Which country should the visa be for? [[handover answer]]'), done('[[done]]')]);
+        const answerer = vi.fn(async () => ({ kind: 'answer' as const, text: 'Kuwait.\nTwo people.' }));
+        await answererRun(orbit, answerer);
+        expect(handovers(seen)).toEqual([]);
+        expect(seen.turns[1]).toBe(brickAnswerBlock('Kuwait.\nTwo people.'));
+        expect(seen.turns[1]).toContain('not by the person');
+        expect(seen.turns[1]).toContain('> Kuwait.\n> Two people.');
+        expect(finished(seen)).toEqual([{ action: 'finish', outcome: 'done' }]);
+        // what the Brick is asked: the job, and the question without the handover line
+        expect(answerer).toHaveBeenCalledTimes(1);
+        const [asked, question] = answerer.mock.calls[0] as unknown as [{ jobId: string; botId: string; title: string; brief: string | null }, string, () => Promise<boolean>];
+        expect(asked).toEqual({ jobId: 'job-1', botId: 'brick-1', title: 'Visa form', brief: 'Two people, Kuwait' });
+        expect(question).toBe('Which country should the visa be for?');
+    });
+
+    it('calls the person exactly as before when the Brick cannot answer for certain', async () => {
+        const { orbit, seen } = fakeOrbit([done('Which one? [[handover answer]]'), done('[[done]]')]);
+        const answerer = vi.fn(async () => ({ kind: 'person' as const }));
+        await answererRun(orbit, answerer);
+        expect(answerer).toHaveBeenCalledTimes(1);
+        expect(handovers(seen)).toEqual([{ action: 'handover', waitingFor: 'answer', responseId: 'r' }]);
+        expect(seen.turns[1]).toBe(RESUME_PROMPT);
+    });
+
+    it('calls the person when the Brick’s run throws or never comes back with words', async () => {
+        const { orbit, seen } = fakeOrbit([done('Which one? [[handover answer]]'), done('[[done]]')]);
+        await answererRun(orbit, async () => {
+            throw new Error('model down');
+        });
+        expect(handovers(seen)).toHaveLength(1);
+    });
+
+    it('is never asked for details, a sign-in, a file, a payment or a submit: those are the person’s', async () => {
+        for (const line of ['[[handover details | Your passport number | visa.example.com]]', '[[handover signin]]', '[[handover upload]]', '[[handover pay]]', '[[handover submit]]']) {
+            const { orbit, seen } = fakeOrbit([done(line), done('[[done]]')]);
+            const answerer = vi.fn(async () => ({ kind: 'answer' as const, text: 'yes' }));
+            await answererRun(orbit, answerer);
+            expect(answerer).not.toHaveBeenCalled();
+            expect(handovers(seen)).toHaveLength(1);
+        }
+    });
+
+    it('answers a question once, and the next plain question straight after goes to the person (never twice with no other stop between)', async () => {
+        const { orbit, seen } = fakeOrbit([done('First? [[handover answer]]'), done('Again? [[handover answer]]'), done('[[done]]')]);
+        const answerer = vi.fn(async () => ({ kind: 'answer' as const, text: 'Kuwait' }));
+        await answererRun(orbit, answerer);
+        expect(answerer).toHaveBeenCalledTimes(1);
+        expect(handovers(seen)).toHaveLength(1);
+        // and after a stop of another kind it may try again
+        const second = fakeOrbit([done('First? [[handover answer]]'), done('[[handover signin]]'), done('Third? [[handover answer]]'), done('[[done]]')]);
+        const again = vi.fn(async () => ({ kind: 'answer' as const, text: 'Kuwait' }));
+        await answererRun(second.orbit, again);
+        expect(again).toHaveBeenCalledTimes(2);
+        expect(handovers(second.seen).map((a) => a.waitingFor)).toEqual(['signin']);
+    });
+
+    it('is not asked when the turn was told to ask the person something of their own (a pause cut their step short)', async () => {
+        const { orbit, seen } = fakeOrbit([done('What were you doing? [[handover answer]]'), done('[[done]]')], () => ({ status: 'running', control: 'brick', generation: 1, resumed: true, askAgain: true }));
+        const answerer = vi.fn(async () => ({ kind: 'answer' as const, text: 'Nothing' }));
+        await answererRun(orbit, answerer);
+        expect(answerer).not.toHaveBeenCalled();
+        expect(handovers(seen)).toHaveLength(1);
+    });
+
+    it('asks the Brick to run only while the job is still running and still the Brick’s (the permit it is given reads the job)', async () => {
+        let control = 'brick';
+        const { orbit } = fakeOrbit([done('Which one? [[handover answer]]'), done('[[done]]')], () => ({ status: 'running', control }));
+        const seenPermit: boolean[] = [];
+        await answererRun(orbit, async (_job, _question, permit) => {
+            seenPermit.push(await permit());
+            control = 'person';
+            seenPermit.push(await permit());
+            control = 'brick';
+            return { kind: 'person' };
+        });
+        expect(seenPermit).toEqual([true, false]);
+    });
+
+    it('does nothing different without an answerer', async () => {
+        const { orbit, seen } = fakeOrbit([done('Which one? [[handover answer]]'), done('[[done]]')]);
+        await runJob(orbit);
+        expect(handovers(seen)).toHaveLength(1);
+        expect(BRICK_ANSWERED_PROMPT).toContain('[[handover KIND | what | where]]');
     });
 });
