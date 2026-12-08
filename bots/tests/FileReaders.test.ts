@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { readDocument } from '../services/filereading/DocumentReaders';
+import { readWord } from '../services/filereading/WordReader';
 import { ByteBudget, meterOfficeFile } from '../services/filereading/ZipInspector';
 import { wordHtmlToText } from '../services/filereading/WordReader';
 import type { ReadJob } from '../services/filereading/types';
@@ -61,6 +62,15 @@ describe('Word files: words in order, links as plain text', () => {
         expect(text).not.toMatch(/<(p|strong|ul|table|a)\b/);
     });
 
+    it('a table inside a table cell keeps the outer row\'s cell separators (CodeRabbit on #2207)', () => {
+        const text = wordHtmlToText('<table><tr><td>A</td><td><table><tr><td>x</td><td>y</td></tr></table></td><td>C</td><td>D</td></tr><tr><td>1</td><td>2</td></tr></table>');
+        // every cell of the outer row is still apart from the one before it, after the inner table's row closed
+        expect(text).toMatch(/\bC \| D\b/);
+        expect(text).toContain('A | ');
+        expect(text).toContain('x | y');
+        expect(text).toMatch(/1 \| 2$/);
+    });
+
     it('says an old .doc cannot be read, and what to send instead; it does not call a locked .docx an old one', async () => {
         const legacy = await readDocument(job('word', { mimeType: 'application/msword' }), oleBytes());
         expect(legacy.outcome).toBe('unsupported');
@@ -74,6 +84,16 @@ describe('Word files: words in order, links as plain text', () => {
     it('reads a .docx sent with the old .doc type (the type is the sender\'s guess; the bytes decide)', async () => {
         const out = await readDocument(job('word', { mimeType: 'application/msword' }), makeDocx(para('Hello')));
         expect(out.text).toBe('Hello');
+    });
+
+    it('counts a readable Word file\'s parts before the library is given it: over a small limit it is refused for the limit, under it the same file is read (CodeRabbit on #2207)', async () => {
+        const padded = makeDocx(para('Readable words'), {}, [{ name: 'customXml/pad.xml', data: Buffer.alloc(2 * 1024 * 1024, 0x20) }]);
+        const refused = await readWord(padded, job('word'), new ByteBudget(1024 * 1024));
+        expect(refused.outcome).toBe('safety_limit');
+        expect(refused.text).not.toContain('Readable words');
+        const control = await readWord(padded, job('word'), new ByteBudget(8 * 1024 * 1024));
+        expect(control.outcome).toBeUndefined();
+        expect(control.text).toBe('Readable words');
     });
 
     it('refuses a Word file that unpacks to more than is safe before the library that unpacks it is given it', async () => {
@@ -165,7 +185,26 @@ describe('Spreadsheets: every tab named, row numbers kept, previews that say wha
 
     it('shows dates as dates and booleans as TRUE/FALSE, whatever the time zone', async () => {
         const out = await readDocument(job('spreadsheet'), workbook([{ name: 'Types', rows: [[new Date(Date.UTC(2024, 4, 17)), true, 0.5]] }]));
-        expect(out.text).toMatch(/R1: 2024-05-1[67] \| TRUE \| 0\.5/);
+        expect(out.text).toMatch(/R1: 2024-05-17 \| TRUE \| 0\.5/);
+    });
+
+    it('shows a date stored in the file as the same calendar day in any time zone (CodeRabbit on #2207)', async () => {
+        // The day is fixed in the workbook bytes (serial 45429 is 17 May 2024, formatted as a date), not made from a clock
+        const wb = XLSX.utils.book_new();
+        const ws: XLSX.WorkSheet = { '!ref': 'A1:C1', A1: { t: 'n', v: 45429, z: 'yyyy-mm-dd' }, B1: { t: 'b', v: true }, C1: { t: 'n', v: 0.5 } };
+        XLSX.utils.book_append_sheet(wb, ws, 'Types');
+        const bytes = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
+        const zone = process.env.TZ;
+        try {
+            for (const tz of ['UTC', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/Los_Angeles']) {
+                process.env.TZ = tz;
+                const out = await readDocument(job('spreadsheet'), bytes);
+                expect([tz, out.text]).toEqual([tz, expect.stringMatching(/R1: 2024-05-17 \| TRUE \| 0\.5/)]);
+            }
+        } finally {
+            if (zone === undefined) delete process.env.TZ;
+            else process.env.TZ = zone;
+        }
     });
 
     it('lists merged ranges and does not lose the tab', async () => {
@@ -299,6 +338,24 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(cut.text).toMatch(/… and \d+ more tabs not listed here/);
         const whole = await readDocument(job('spreadsheet', { maxChars: 50_000 }), bytes);
         expect(whole.truncated).toBeFalsy();
+    });
+
+    it('says a workbook was cut when the tab list leaves names out, even if no tab is cut (CodeRabbit on #2207)', async () => {
+        const sheets = [{ name: 'Data', rows: [['a', 1]] }, ...Array.from({ length: 320 }, (_, i) => ({ name: `Hidden tab number ${i + 1}`, rows: [[1]], hidden: 1 as const }))];
+        const out = await readDocument(job('spreadsheet', { maxChars: 10_000 }), workbook(sheets));
+        expect(out.text).toMatch(/… and \d+ more tabs not listed here/);
+        expect(out.truncated).toBe(true);
+    });
+
+    it('does not say all rows are shown beside a tab the text limit cut or never reached (CodeRabbit on #2207)', async () => {
+        const rows = Array.from({ length: 150 }, (_, i) => [`line ${i} ${'padding '.repeat(10)}`]);
+        const out = await readDocument(job('spreadsheet', { maxChars: 3000 }), workbook([{ name: 'A', rows }, { name: 'B', rows }, { name: 'C', rows }]));
+        expect(out.text).toMatch(/1\. A — .*only the first part of them shown/);
+        expect(out.text).toMatch(/2\. B — .*none of them shown.*not shown: text limit reached/);
+        expect(out.text).not.toMatch(/all 150 rows with data shown/);
+        // a workbook that fits keeps the plain wording
+        const fits = await readDocument(job('spreadsheet'), workbook([{ name: 'A', rows: rows.slice(0, 3) }]));
+        expect(fits.text).toMatch(/all 3 rows with data shown/);
     });
 
     it('keeps the tab names of a workbook with nothing in it', async () => {

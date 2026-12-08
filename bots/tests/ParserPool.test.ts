@@ -264,10 +264,55 @@ describe('the parser process', () => {
     }, 20_000);
 });
 
+describe('a read that has its slot keeps its bytes until it ends (CodeRabbit on #2207)', () => {
+    it('letting go of the ticket while the file is being read does not free its bytes or let another file in over them', async () => {
+        const g = gate();
+        // room for one 25 MiB-sized read at a time
+        const pool = new ParserPool(config({ executor: g.executor, maxTickets: 1, maxHeldBytes: 25 * 1024 * 1024 }));
+        const first = pool.admit({ owner: 'a', priority: 'interactive' });
+        first.setBytes(24 * 1024 * 1024);
+        const read = first.run(JOB, BYTES);
+        await tick();
+        expect(g.started.length).toBe(1);
+        first.release();
+        // the read is still going: its bytes and its place are still held, so nobody else is admitted over them
+        expect(pool.stats().heldBytes).toBe(24 * 1024 * 1024);
+        expect(() => pool.admit({ owner: 'b', priority: 'interactive' })).toThrow(/busy/);
+        g.finishOne();
+        await read;
+        // settled: given back
+        expect(pool.stats().heldBytes).toBe(0);
+        expect(pool.stats().ticketsOut).toBe(0);
+        expect(() => pool.admit({ owner: 'b', priority: 'interactive' })).not.toThrow();
+    });
+
+    it('a read that only waits for a slot is still dropped at once when its ticket is released', async () => {
+        const g = gate();
+        const pool = new ParserPool(config({ executor: g.executor, maxTickets: 4 }));
+        const running = pool.admit({ owner: 'a', priority: 'interactive' });
+        const waiting = pool.admit({ owner: 'b', priority: 'interactive' });
+        const first = running.run(JOB, BYTES);
+        await tick();
+        const second = waiting.run(JOB, BYTES);
+        const caught = second.catch((error: unknown) => error);
+        await tick();
+        waiting.release();
+        expect(await caught).toBeInstanceOf(PoolRefusal);
+        expect(pool.stats().ticketsOut).toBe(1);
+        g.finishOne();
+        await first;
+    });
+});
+
 describe('what the parser process is given to run with', () => {
     it('gets every number the reader would accept from the bot server, not only whole ones (1.5, 1e2, padded)', () => {
         const env = childEnvironment({ PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1.5', BOT_ZIP_MAX_TOTAL_MB: '1e2', BOT_OFFICE_MAX_PART_MB: ' 64 ', BOT_ZIP_MAX_ENTRIES: '12abc', BOT_OFFICE_MAX_ENTRIES: '-5', BOT_ZIP_MAX_X: '1.5.5' });
-        expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1.5', BOT_ZIP_MAX_TOTAL_MB: '1e2', BOT_OFFICE_MAX_PART_MB: '64' });
+        expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1.5', BOT_ZIP_MAX_TOTAL_MB: '100', BOT_OFFICE_MAX_PART_MB: '64' });
+    });
+
+    it('gets a number with a signed exponent in its plain form, so the child reads what the bot server read (1e+0 is 1 MiB, not the 5 MiB default)', () => {
+        const env = childEnvironment({ PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1e+0', BOT_ZIP_MAX_TOTAL_MB: '2.5E+1', BOT_OFFICE_MAX_PART_MB: '1', BOT_ZIP_MAX_ENTRIES: '5e+', BOT_OFFICE_MAX_ENTRIES: 'e+3' });
+        expect(env).toEqual({ NODE_ENV: 'production', PATH: '/usr/bin', BOT_ZIP_MAX_MEMBER_MB: '1', BOT_ZIP_MAX_TOTAL_MB: '25', BOT_OFFICE_MAX_PART_MB: '1' });
     });
 
     it('gets the reader\'s own limit settings and nothing else of the bot server\'s environment', () => {

@@ -12,15 +12,22 @@ export type YauzlEntry = import('yauzl').Entry;
 /** A running total of bytes unpacked: one for a whole archive, so an Office file inside one is charged to the same budget. */
 export class ByteBudget {
     private used = 0;
-    constructor(public readonly limit: number) {}
+    /** `also` is a bigger budget this one sits inside (an Office file's own limit inside an archive's): every byte counted here is counted there too. */
+    constructor(
+        public readonly limit: number,
+        private readonly also?: ByteBudget
+    ) {}
 
     get remaining(): number {
-        return Math.max(0, this.limit - this.used);
+        const own = Math.max(0, this.limit - this.used);
+        return this.also ? Math.min(own, this.also.remaining) : own;
     }
 
-    /** Count `bytes` more; throws once the total passes the limit. */
+    /** Count `bytes` more; throws once the total passes the limit (this one's, or the bigger one's). */
     charge(bytes: number): void {
         this.used += bytes;
+        // (the bigger budget is charged first: what a refused file unpacked to still counts toward the archive)
+        this.also?.charge(bytes);
         if (this.used > this.limit) throw new ReadRefusal('safety_limit', 'it unpacks to more than is safe to read here');
     }
 }
