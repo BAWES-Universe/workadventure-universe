@@ -226,7 +226,7 @@ const CODE_LIST = new RegExp(
     'giu'
 );
 /** The label of a list of codes, or the start of it, at the very end of a text: `Backup codes:`, `your recovery codes are`, `Backup` (the cut came at a blank inside it). */
-const CODE_LABEL_END = /(?<![\p{L}\p{N}])(?:backup|recovery)(?:\s+codes?(?:[\s:=\-–—()"'“]|is|are|was){0,8}|\s*)$/iu;
+const CODE_LABEL_END = new RegExp(`(?<![\\p{L}\\p{N}])(?:backup|recovery)(?:\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){0,8}${DECOR}|\\s*)$`, 'iu');
 const CODE_LETTERS = new RegExp(
     `(?<![\\p{L}\\p{N}])(${CODE_WORD.replace('(?:verification|', '(?:recovery|backup|verification|')}${DECOR}${CODE_LINK}${DECOR})((?=[A-Za-z0-9-]{0,24}\\d)(?=[A-Za-z0-9-]{0,24}[A-Za-z])[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3})(?![A-Za-z0-9])`,
     'giu'
@@ -739,6 +739,15 @@ export class StreamHider {
             const lead = this.listLabel;
             // (the window of such a list begins at its first code, not inside its label, which would be no label)
             if (lead && this.listCodesAt > start && this.listCodesAt <= this.shownRaw) start = this.listCodesAt;
+            else if (lead && start > this.listCodesAt) {
+                // The window falls inside the list: it begins at a whole code, not inside one or at the word between two (`and`, `or`), so the label in front of it is read as one of a list
+                if (start < this.shownRaw && /[A-Za-z0-9]/.test(text[start - 1]) && /[A-Za-z0-9]/.test(text[start])) {
+                    const next = /[\s,;*•-]/.exec(text.slice(start, Math.min(this.shownRaw, start + 14)));
+                    if (next) start += next.index + 1;
+                }
+                const gap = /^(?:[\s,;]|and(?![A-Za-z0-9])|or(?![A-Za-z0-9])|[-*•])+/i.exec(text.slice(start, this.shownRaw));
+                if (gap) start += gap[0].length;
+            }
             // (a key block that began further back still wins: it is read from its first line, below)
             // A key block that began before the window and is not closed yet, or that closes in text not shown yet, is read from its first line, whatever its length
             let begin = -1;

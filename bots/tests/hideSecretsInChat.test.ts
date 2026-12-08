@@ -1161,4 +1161,21 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             }
         }
     });
+    it('a continued list is read from a whole code, not from the word between two codes, so the live stream never shows a code (CodeRabbit on #2209, pass 5)', () => {
+        for (const word of ['and', 'or']) {
+            const hider = new StreamHider();
+            const pieces = [`Backup codes: ${`12345678 ${word} `.repeat(400)}12345678 `, `23456789 ${word} `.repeat(13), `34567890 ${word} `.repeat(13)];
+            let live = '';
+            for (const piece of pieces) live += hider.push(piece);
+            live += hider.finish();
+            expect(live).not.toMatch(/\d{8}/);
+        }
+    });
+
+    it.each([['**Backup codes:** '], ['**Backup codes**: '], ['`Backup codes`: '], ['*Recovery codes*: ']])('a decorated label %j keeps its codes hidden across every cut (CodeRabbit on #2209, pass 5)', (lead) => {
+        const codes = Array.from({ length: 8000 }, (_, n) => String(10_000_000 + n * 7)).join(',');
+        const out = hideSecrets(`${lead}${codes} thanks`);
+        expect(out).not.toMatch(/\d{8}/);
+        expect(out.endsWith(' thanks')).toBe(true);
+    });
 });
