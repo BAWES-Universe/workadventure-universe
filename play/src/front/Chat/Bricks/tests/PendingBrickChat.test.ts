@@ -18,6 +18,7 @@ const BRICK: BrickCard = {
     isDefault: true,
     createdAt: "2026-11-11T10:00:00.000Z",
     hello: null,
+    madeBy: null,
 };
 
 /** A screen with a clock and timers that only move when the test moves them. */

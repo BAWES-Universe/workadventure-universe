@@ -27,6 +27,7 @@ import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
+import { FIRST_MAX, HELLO_MAX, INSTRUCTIONS_MAX, KNOWN_MAX, LINE_MAX, SHOW_MAX } from '../ai/NewBrickBrief';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
@@ -140,13 +141,18 @@ export function connectedAppOf(value: unknown): { app: string; name: string } | 
 /** The Brick a tapped suggestion described, when the message carries one that is whole. */
 function offeredBrickOf(value: unknown): OfferedBrick | null {
     if (!value || typeof value !== 'object') return null;
-    const { topic, name, line, instructions } = value as Record<string, unknown>;
+    const { topic, name, line, instructions, known, first, show, hello } = value as Record<string, unknown>;
     if (typeof topic !== 'string' || typeof name !== 'string' || !topic.trim() || !name.trim()) return null;
+    const oneLine = (text: unknown, max: number) => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, max) : '');
     return {
         topic: topic.trim().slice(0, 60),
         name: name.replace(/\s+/g, ' ').trim().slice(0, 40),
-        line: typeof line === 'string' ? line.replace(/\s+/g, ' ').trim().slice(0, 120) : '',
-        instructions: typeof instructions === 'string' ? instructions.trim().slice(0, 4000) : '',
+        line: oneLine(line, LINE_MAX),
+        instructions: typeof instructions === 'string' ? instructions.trim().slice(0, INSTRUCTIONS_MAX) : '',
+        known: typeof known === 'string' ? known.trim().slice(0, KNOWN_MAX) : '',
+        first: oneLine(first, FIRST_MAX),
+        show: oneLine(show, SHOW_MAX),
+        hello: oneLine(hello, HELLO_MAX),
     };
 }
 
@@ -2658,10 +2664,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const offer = reply.text ? reply.bricks?.find((note) => note.kind === 'offer') : undefined;
             const topic = offer && offer.kind === 'offer' && reply.claimOffer ? await reply.claimOffer() : null;
             if (offer && offer.kind === 'offer' && topic) {
-                const { ask, name, line, instructions } = offer;
+                const { ask, name, job, hello } = offer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 3eed7eeb6)
-                const content = { msgtype: 'm.text', body: ask, [BRICK_OFFER_KEY]: { topic, ask, name, line, instructions }, [NOTICE_TXN_KEY]: txnId };
+                const content = { msgtype: 'm.text', body: ask, [BRICK_OFFER_KEY]: { topic, ask, name, line: job.line, instructions: job.instructions, known: job.known, first: job.first, show: job.show, hello }, [NOTICE_TXN_KEY]: txnId };
                 // Orbit counted it as shown when it allowed it, so a send that fails once is tried again; one that fails twice gives the claim back (releaseOffer) only when the card is not in the room.
                 // Both tries are one message to Matrix: a first try that arrived but whose answer was lost is not sent twice.
                 await out
