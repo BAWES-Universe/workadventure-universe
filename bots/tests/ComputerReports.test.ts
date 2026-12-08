@@ -31,6 +31,7 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    screenYours: false,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -749,7 +750,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,screen_back,reminder' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1132,6 +1133,32 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(computerReportOf({ ...raw, kind: 'back_in_line' })).toMatchObject({ kind: 'back_in_line', seq: 1, pausedWhy: null, heldScreen: false });
         expect(computerReportOf({ ...raw, kind: 'back_in_line', seq: undefined })).toBeNull();
         expect(reportText(computerReportOf({ ...raw, kind: 'back_in_line' }) as ComputerReport)).toBe('“Visa form” is back in line. It carries on by itself when its turn comes.');
+    });
+
+    it('says once that Brick took the screen back when the person left it, and reminds once halfway through a wait (8 Dec)', () => {
+        const back = computerReportOf({ ...raw, kind: 'screen_back' }) as ComputerReport;
+        expect(reportText(back)).toBe('You closed my screen, so I took it back and carried on with “Visa form”. Tap Take over any time.');
+        const reminder = computerReportOf({ ...raw, kind: 'reminder' }) as ComputerReport;
+        expect(reportText(reminder)).toBe('“Visa form” is still waiting for you. Tap Take over to see what it needs.');
+        // Told by their number, like every telling: one without a number could not be marked for that one only
+        expect(computerReportOf({ ...raw, kind: 'screen_back', seq: undefined })).toBeNull();
+        expect(computerReportOf({ ...raw, kind: 'reminder', seq: undefined })).toBeNull();
+        for (const one of [back, reminder]) expect(reportText(one)).not.toMatch(/\$|\d/);
+    });
+
+    it('a wait the person already holds the screen for says what to do on it, never to take over', () => {
+        for (const waitingFor of ['details', 'signin', 'upload', 'pay', 'submit', 'answer']) {
+            const yours = computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor, ready: { what: 'Your name', where: 'visa-portal.example' }, screenYours: true }) as ComputerReport;
+            expect(yours.screenYours).toBe(true);
+            expect(reportText(yours)).toContain('You have the screen');
+            expect(reportText(yours)).not.toContain('Take over');
+            const usual = computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor, ready: { what: 'Your name', where: 'visa-portal.example' } }) as ComputerReport;
+            expect(usual.screenYours).toBe(false);
+            expect(reportText(usual)).toContain('Take over');
+        }
+        // Only true says it, and only on a wait
+        expect(computerReportOf({ ...raw, kind: 'needs', seq: 1, waitingFor: 'signin', screenYours: 'yes' })?.screenYours).toBe(false);
+        expect(computerReportOf({ ...raw, kind: 'screen_back', screenYours: true })?.screenYours).toBe(false);
     });
 
     it('a limit reached while the person held the screen: Brick took the screen back, and says the two section 7 lines once, in place of the usual pause line', () => {

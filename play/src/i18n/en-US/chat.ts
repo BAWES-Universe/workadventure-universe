@@ -1676,6 +1676,10 @@ const chat: BaseTranslation = {
             barQueued: "{count} waiting",
             barJobsWaiting: "{line} · {queued}",
             barAskYou: "Waiting for you · {what}",
+            // The screen is the person's (they took over): the bar says so and offers Hand back, never Take over (8 Dec)
+            barYours: "You have the screen · {job} waits for you",
+            barYoursNoJob: "You have the screen",
+            barHandBack: "Hand back",
             barInLine: "Waiting its turn",
             barUsedUp: "Waiting · this month's computer time is used up",
             // A paused job on the bar: "<title> · paused", and why when the month's computer time ran out (decided 23 Nov)

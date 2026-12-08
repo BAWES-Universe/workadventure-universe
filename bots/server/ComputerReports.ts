@@ -24,7 +24,7 @@
 
 import type { StepsField } from '../ai/ToolSteps';
 
-export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line';
+export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line' | 'screen_back' | 'reminder';
 /** Why Orbit paused a job by itself (computers plan, piece 3): the person's month of computer time is used up, or a spending limit they set was reached. */
 export type PausedWhy = 'allowance' | 'rule';
 export type Waiting = 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer';
@@ -87,9 +87,11 @@ export interface ComputerReport {
     pausedWhy: PausedWhy | null;
     /** Only for `paused`: the person held the job's screen when the limit was reached, so Brick took the screen back to pause it (decisions 23 Nov, section 7). False for every other kind. */
     heldScreen: boolean;
+    /** Only for `needs`: the person already holds the screen (they took over before they were told, or it was theirs when the wait began), so there is nothing to take over. False for every other kind. */
+    screenYours: boolean;
 }
 
-const KINDS: readonly ReportKind[] = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line'];
+const KINDS: readonly ReportKind[] = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder'];
 
 /** The longest an App's name is said, and how many are named before "and N more": a follow-up is one short message. */
 const APP_NAME_MAX = 40;
@@ -173,7 +175,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
     const pausedWhy = kind === 'paused' && (report.pausedWhy === 'allowance' || report.pausedWhy === 'rule') ? (report.pausedWhy as PausedWhy) : null;
     if (kind === 'paused' && (seq === null || pausedWhy === null)) return null;
     // Carrying on by itself, and "it can carry on now" (something changed while it waited, so it asks): each told once, by its number, the way Orbit names them
-    if ((kind === 'carried_on' || kind === 'can_carry_on' || kind === 'back_in_line') && seq === null) return null;
+    if ((kind === 'carried_on' || kind === 'can_carry_on' || kind === 'back_in_line' || kind === 'screen_back' || kind === 'reminder') && seq === null) return null;
     return {
         key: report.key,
         jobId: report.jobId,
@@ -202,6 +204,7 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         through,
         pausedWhy,
         heldScreen: kind === 'paused' && report.heldScreen === true,
+        screenYours: kind === 'needs' && report.screenYours === true,
     };
 }
 
@@ -296,6 +299,16 @@ const NEEDS_NEXT: Record<Waiting, string> = {
     answer: 'I need something from you. Tap Take over to see what, then hand it back.',
 };
 
+/** The same asks when the screen is already the person's (8 Dec): nothing to take over, so it says what to do on the screen they have. */
+const NEEDS_NEXT_YOURS: Record<Waiting, string> = {
+    details: 'You have the screen: tap “Fill in my details”.',
+    signin: 'You have the screen: sign in, then hand it back and I’ll carry on.',
+    upload: 'You have the screen: choose the file to upload, then hand it back.',
+    pay: 'The next step is paying, and that is always yours. You have the screen: pay, then hand it back.',
+    submit: 'The next step is submitting, and that is always yours. You have the screen: look it over, submit, then hand it back.',
+    answer: 'I need something from you. You have the screen: have a look, then hand it back.',
+};
+
 /** What Brick says, in its own voice. The first sentence is the news: a locked phone shows it as the title. */
 export function reportText(report: ComputerReport): string {
     const name = nameOf(report.title);
@@ -307,7 +320,7 @@ export function reportText(report: ComputerReport): string {
             return `${name} is done.${thenReceipt(receiptOf(report))}${attached}${saved}`;
         }
         case 'needs': {
-            const next = NEEDS_NEXT[report.waitingFor ?? 'answer'];
+            const next = (report.screenYours ? NEEDS_NEXT_YOURS : NEEDS_NEXT)[report.waitingFor ?? 'answer'];
             const ready =
                 report.waitingFor === 'details' && report.ready && !report.effects.some((effect) => effect.kind === 'details' && (effect.state === 'done' || effect.state === 'unknown'))
                     ? ` I'm ready to put in ${report.ready.what.trim().replace(/[.!?]+$/, '')} at ${report.ready.where.trim().replace(/[.!?]+$/, '')}, and nothing of yours has reached it yet.`
@@ -352,6 +365,12 @@ export function reportText(report: ComputerReport): string {
         // More time arrived, but something about the job changed while it waited (or the person held its screen), so it asks: a yes is the person's own resume
         case 'can_carry_on':
             return `“${name}” can carry on now. Want me to?`;
+        // The person's screen was gone (closed, hidden, or they left Universe) and did not come back, so Orbit gave the computer back (8 Dec): said once
+        case 'screen_back':
+            return `You closed my screen, so I took it back and carried on with “${name}”. Tap Take over any time.`;
+        // Halfway through a wait nobody answered: one reminder, never another (the wait itself ends as it always did)
+        case 'reminder':
+            return `“${name}” is still waiting for you. Tap Take over to see what it needs.`;
         case 'late': {
             // Only what Orbit's record proves: the provider's log confirmed it later, nothing was ever charged for it. Said once, as one message, whatever the number of Apps
             // The count of ALL the distinct Apps Orbit named (the names kept are only the first few): "and N more" is how many were left out, whatever the limit of names kept
