@@ -51,7 +51,9 @@ describe("the key-refused card (8 Dec mock)", () => {
     it("says the model can't run a Brick, names the model, and offers both ways out", async () => {
         await show(card());
         expect(text()).toContain("Couldn't answer: this model can't run a Brick yet");
-        expect(text()).toContain("OpenAI turned this request down for gpt-6.2-sol on your key. Sending it again won't help.");
+        expect(text()).toContain(
+            "OpenAI turned this request down for gpt-6.2-sol on your key. Sending it again won't help."
+        );
         expect(byId("botKeyRefusedPick")?.textContent?.trim()).toBe("Pick another model");
         expect(byId("botKeyRefusedUniverseAi")?.textContent?.trim()).toBe("Use Universe AI for this Brick");
         expect(text()).toContain("Sent only to you");

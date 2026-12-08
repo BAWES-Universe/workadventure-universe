@@ -956,7 +956,8 @@ const chat: BaseTranslation = {
         busy: "{providerFirst} is busy. Try again in a minute.",
         cutOff: "The reply was cut off. Send it again, or ask for a shorter answer.",
         notice: "Your Brick tried to answer on {model} and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
-        noticeNoModel: "Your Brick tried to answer and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
+        noticeNoModel:
+            "Your Brick tried to answer and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
         pickModel: "Pick another model",
         useUniverseAi: "Use Universe AI for this Brick",
         onlyYou: "Sent only to you",

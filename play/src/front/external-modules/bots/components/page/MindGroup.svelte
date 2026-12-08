@@ -330,7 +330,9 @@
                 <p class="bp-ask-t">{page.mind.universeAiAsk({ bot: bot.name ?? "" })}</p>
                 <p>{page.mind.universeAiAskPay()}</p>
                 <div class="bp-ask-actions">
-                    <PageButton tall on:click={() => (askUniverseAi = false)}>{page.mind.universeAiAskKeep()}</PageButton>
+                    <PageButton tall on:click={() => (askUniverseAi = false)}
+                        >{page.mind.universeAiAskKeep()}</PageButton
+                    >
                     <PageButton go tall testId="bot-universe-ai-confirm" on:click={useUniverseAi}
                         >{page.mind.universeAiAskGo()}</PageButton
                     >

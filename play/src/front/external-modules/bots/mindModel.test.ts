@@ -346,7 +346,8 @@ describe("unlentKeyNames", () => {
 
 describe("replies in a row a key's model refused (key-refused message)", () => {
     it("is said only from the third refusal, and only while the key still works", () => {
-        const on = (over: Partial<BotAiOptions["keys"][number]>) => options({ keys: [key("key-1", over)], current: "key-1" });
+        const on = (over: Partial<BotAiOptions["keys"][number]>) =>
+            options({ keys: [key("key-1", over)], current: "key-1" });
         expect(refusedRunOf(on({ refusedReplies: 2 }), "key-1")).toBe(0);
         expect(refusedRunOf(on({ refusedReplies: 3 }), "key-1")).toBe(3);
         expect(refusedRunOf(on({ refusedReplies: 120 }), "key-1")).toBe(99);

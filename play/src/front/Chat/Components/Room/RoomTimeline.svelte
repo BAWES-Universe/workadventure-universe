@@ -1781,7 +1781,10 @@
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
                         {:else if entry.message.keyRefused}
-                            <BotKeyRefusedCard keyRefused={entry.message.keyRefused} sentAt={entry.message.date ?? undefined} />
+                            <BotKeyRefusedCard
+                                keyRefused={entry.message.keyRefused}
+                                sentAt={entry.message.date ?? undefined}
+                            />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
                         {:else}
