@@ -734,6 +734,22 @@ describe('redactSecrets reads long texts in straight-line time (the same parts h
         // a long run of scheme characters in front is read once, and the login after it is still hidden
         expect(redactSecrets(`${'a.'.repeat(30_000)}https://u:p@h.test`)).toBe(`${'a.'.repeat(30_000)}https://${HIDDEN}@h.test`);
     });
+
+    it('a login ends at ? or # when no colon came before it, and a user:password login that holds them is still hidden (CodeRabbit on #2210)', () => {
+        for (const text of ['https://host.test?alice@example.test', '_https://host.test?alice@example.test', 'https://host.test#alice@example.test', '_https://host.test#alice@example.test']) {
+            expect(redactSecrets(text)).toBe(text);
+        }
+        expect(redactSecrets('https://user:pa?ss@host.test/x')).toBe(`https://${HIDDEN}@host.test/x`);
+        expect(redactSecrets('_https://user:pa#ss@host.test/x')).toBe(`_https://${HIDDEN}@host.test/x`);
+        expect(redactSecrets('https://alice:pw@host.test/x')).toBe(`https://${HIDDEN}@host.test/x`);
+        expect(redactSecrets('https://token@host.test/x')).toBe(`https://${HIDDEN}@host.test/x`);
+        expect(redactSecrets('https://:pw@host.test')).toBe(`https://${HIDDEN}@host.test`);
+        // read in time on a long login that has no @
+        const started = Date.now();
+        redactSecrets(`https://${'a:'.repeat(30_000)}`);
+        redactSecrets(`https://${'a?'.repeat(30_000)}`);
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
 });
 describe('redactSecrets: what is glued to a header, and quoted assignments (Opus on #2210, L2 and L3)', () => {
     it('an assignment glued to the closing quote of a header is part of the header and goes with it', () => {

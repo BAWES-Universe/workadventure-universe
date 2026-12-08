@@ -73,7 +73,8 @@ const HEADER_GLUED = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S]
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
  * of `a.a.a.` or `sk-sk-` would start a try that read the whole run before it found no `://`, a quadratic read of about a second for 64K characters).
  */
-const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@'"]+@/y;
+// The login ends at `/`, `?` or `#` when no `:` came before it (`https://host.test?alice@example.test` has no login); a login with a `:` (user:password) may hold `?` and `#`, for a password that holds them is still a password
+const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?:[^\s/?#@'":]*:[^\s/@'"]*|[^\s/?#@'":]+)@/y;
 /** A run of the characters a scheme is made of that is followed by `://`, found once from its first character (a start inside a run is never tried). */
 const SCHEME_RUN = /(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+(?=:\/\/)/g;
 
