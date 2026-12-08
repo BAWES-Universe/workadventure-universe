@@ -61,15 +61,19 @@ export function jwtRanges(text: string): Array<[number, number]> {
 const AUTH_HEADER = /\b(Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)?\s*(?:\\[\s\S]|[^\s'"\\])+/gi;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 
-/** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. */
-// The flag as the shell reads it: `-H`, `--header`, a short flag joined to others (`-sH`), a flag in quotes (`'-H'`) or joined to empty quotes (`""-H`); its value follows after blanks, after `=`, or
-// directly (`-H'X: a'`, a quote)
-const HEADER_FLAG = /(^|\s)((?:""|'')*(['"]?)(?:-[A-Za-z]*H|--header)\3)(?:\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
+// The flag as the shell reads it: `-H`, `--header`, `-H` joined to flags that take no value of curl's (`-sH`, `-sSLH`), written with a backslash or `$'…'` in front, in quotes (`'-H'`, `-"H"`,
+// `"-"H`), or joined to empty quotes (`""-H`). `first` is the number of the first group the flag holds (its quotes are matched by a back reference); the prefixes are bounded (a run of
+// empty quotes read from every position would take the square of its length).
+const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
+const headerFlag = (first: number): string =>
+    `(?:\\\\?\\$?(?:""|''){0,8}(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|''){0,8}`;
+/** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. Its value follows after blanks, after `=`, directly (`-H'X: a'`, `-HX:a`). */
+const HEADER_FLAG = new RegExp(`(^|\\s)(${headerFlag(3)})(?:\\s+|=|(?=['"])|(?=\\S*:))(?:'[^']*'|"(?:[^"\\\\]|\\\\[\\s\\S])*"|\\S+)`, 'g');
 /**
  * A quoted header with the start of what is glued to its closing quote (`-H 'X: a=b'PASSWORD=hunter2`): the shell reads the header and what follows its quote as one word.
  * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
-const HEADER_GLUED_START = /((?:""|'')*(['"]?)(?:-[A-Za-z]*H|--header)\2)(?:\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
+const HEADER_GLUED_START = new RegExp(`(${headerFlag(2)})(?:\\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\\\]|\\\\[\\s\\S])*")`, 'g');
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run

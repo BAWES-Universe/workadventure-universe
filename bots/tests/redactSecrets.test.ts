@@ -844,6 +844,35 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets(`curl -H "A: b" -H "C: d" url`)).toBe(`curl -H ${HIDDEN} -H ${HIDDEN} url`);
     });
 
+    it('a run of empty quotes is read in straight-line time (Opus M2 on #2210)', () => {
+        const started = Date.now();
+        for (const text of ['""'.repeat(32_000), "''".repeat(32_000), `""''`.repeat(16_000), `Done. ${'""'.repeat(10_000)}`, '\\'.repeat(60_000)]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(1500);
+        // a flag with a few empty quotes in front of it is still a flag
+        expect(redactSecrets(`curl ""''-H 'K: v'hunter2 next`)).not.toContain('hunter2');
+    }, 60_000);
+
+    it('a short flag that is not curl\'s is not a header flag, curl\'s flags joined to -H are (Opus L3 on #2210)', () => {
+        expect(redactSecrets('grep -rH pattern file')).toBe('grep -rH pattern file');
+        expect(redactSecrets('ls -dH dir')).toBe('ls -dH dir');
+        expect(redactSecrets(`curl -sSLH 'X: hunter2'`)).toBe(`curl -sSLH ${HIDDEN}`);
+        expect(redactSecrets(`curl -kvH 'X: hunter2' next`)).toBe(`curl -kvH ${HIDDEN} next`);
+    });
+
+    it('a header flag written with a backslash, $\'…\', quotes inside it, or empty quotes after it, and a value joined to it, is read (Opus L4 on #2210)', () => {
+        for (const text of [
+            `curl -"H" 'K: hunter2'`,
+            `curl "-"H 'K: hunter2'`,
+            `curl \\-H 'K: hunter2'`,
+            `curl $'-H' 'K: hunter2'`,
+            `curl -HX:hunter2 next`,
+            `curl -sHX:hunter2 next`,
+            `curl -H'' 'K: hunter2' next`,
+            `curl -H"" 'K: hunter2' next`,
+        ]) expect(redactSecrets(text)).not.toContain('hunter2');
+        expect(redactSecrets(`curl -HX:hunter2 next`)).toBe(`curl -H ${HIDDEN} next`);
+    });
+
     it('a comment inside nested substitutions is paid for by its length: the time stays in step with the size of the text (Opus M1 on #2210)', () => {
         const level = (depth: number, length: number): string => (depth === 0 ? `$(#${'a'.repeat(length)}\n)` : `$(( "${level(depth - 1, length)}" ) x)`);
         const started = Date.now();
