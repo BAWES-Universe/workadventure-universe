@@ -2354,6 +2354,19 @@ export class BotClient {
         this.readers.starts(spaceName, playerId, alone);
     }
 
+    /** Who a reply is bound to (#1993): one person's space user id, undefined for everyone, null when it is not bound (yet, or any more). */
+    replyReaderOf(responseId: string): string | undefined | null {
+        return this.readers.knownReaderOf(responseId);
+    }
+
+    /**
+     * A reply id of a turn that has decided who it is for (#1993): bound to that answer before its first piece goes out, so a newer
+     * turn for the same person (their chat message while the bot greets them), or the person leaving, never makes it go to everyone.
+     */
+    replyBelongsTo(spaceName: string, responseId: string, alone: boolean): void {
+        this.readers.belongsTo(spaceName, responseId, alone, { spaceUserIdOf: (playerId) => this.spaceUserIdOf(spaceName, playerId) });
+    }
+
     /**
      * A reply is written again from its start, as a repeat was blocked (#1993). The new try is built on its own turn's
      * answer of who is here, so the reply's reader is decided again from that answer, and never becomes wider than it was.

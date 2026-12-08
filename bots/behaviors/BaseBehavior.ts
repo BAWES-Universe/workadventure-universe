@@ -123,6 +123,17 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
 
+/**
+ * Passes a stream's chunks on, binding the reply id in use before each one is handed over (#1993): the caller writes a
+ * chunk into the id it holds when it gets it, so that id is bound before its first piece goes out.
+ */
+async function* bindEachReply(stream: AsyncIterable<AIStreamChunk>, bind: () => void): AsyncGenerator<AIStreamChunk> {
+    for await (const chunk of stream) {
+        bind();
+        yield chunk;
+    }
+}
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
@@ -1656,6 +1667,15 @@ export abstract class BaseBehavior {
     }
 
     /**
+     * Whether a reply written again may be told what the bot just said (#1993): in a direct message, or when the person is alone with
+     * the bot now, so the new try is for them alone and they were sent the first. With anyone else here (or nobody can tell) it is not.
+     */
+    private mayQuoteTo(spaceName: string, playerId: number, channel?: 'world' | 'dm'): boolean {
+        if (!this.bot || channel === 'dm') return true;
+        return this.bot.othersWith?.(spaceName, playerId)?.length === 0;
+    }
+
+    /**
      * A reply's stream with its steps line in nearby chat (#1545): one line the bot edits while it uses its tools,
      * shown only when the bot's "Show tool calls" switch is on.
      */
@@ -1664,15 +1684,30 @@ export abstract class BaseBehavior {
         spaceName: string,
         botId: string,
         playerId: number,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        /**
+         * The reply id the caller writes this stream's pieces into right now (it moves to a new one after a tool round). Each one is
+         * bound to who the stream's own turn said the reply is for before its first piece goes out (#1993), so a newer turn for the
+         * same person, or the person leaving, never changes who reads it.
+         */
+        currentReply?: () => string
     ): AsyncGenerator<AIStreamChunk> {
-        return withNearbySteps(stream, {
+        const turn = this.aiService?.replyTurnOf?.(stream);
+        const belongs = (responseId: string) => {
+            if (turn?.alone !== undefined) this.bot?.replyBelongsTo?.(spaceName, responseId, turn.alone);
+        };
+        const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
-            newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
+            newResponseId: () => {
+                const responseId = `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`;
+                belongs(responseId);
+                return responseId;
+            },
             aborted: () => abortSignal?.aborted === true,
         });
+        return turn && currentReply ? bindEachReply(steps, () => belongs(currentReply())) : steps;
     }
 
     /**
@@ -1870,7 +1905,10 @@ export abstract class BaseBehavior {
 
             // Instead, generate a new response with explicit anti-repetition instruction
             const urgency = regenerationAttempts > 1 ? `ATTEMPT ${regenerationAttempts} - ` : '';
-            const antiRepetitionPrompt = `${chatInstructions}\n\n${urgency}CRITICAL: You just said "${currentMessage.substring(0, 100)}". DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            // What it just said is quoted only when the new try cannot reach anyone it was not sent to (#1993): with someone else here the new
+            // try is made for them too, and the first may have been for the asker alone
+            const said = this.mayQuoteTo(spaceName, playerId, params.channel) ? `You just said "${currentMessage.substring(0, 100)}". ` : 'You just repeated yourself. ';
+            const antiRepetitionPrompt = `${chatInstructions}\n\n${urgency}CRITICAL: ${said}DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
 
             // Regenerate with anti-repetition prompt
             let regeneratedMessage = '';
@@ -1895,7 +1933,7 @@ export abstract class BaseBehavior {
                     params.homeRoomUrl,
                     params.peopleInRoom,
                     true
-                ), spaceName, botId, playerId, abortSignal)) {
+                ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                     if (chunk.reset) {
                         if (abortSignal?.aborted) break;
                         // Tool calls overrode the streamed ack — finalize the current
@@ -2021,9 +2059,11 @@ export abstract class BaseBehavior {
             // full config — getFullConfig() can return null, silently disabling
             // the fallback when the bot is mid-config-update.
             if (aiProviderRef && this.aiService) {
+                // The line goes out on the reply as it is bound: what was said is quoted only into a reply for the asker alone (#1993)
+                const quoted = !this.bot || params.channel === 'dm' || typeof this.bot.replyReaderOf?.(responseId) === 'string' ? ` (${currentMessage.substring(0, 150)}...)` : '';
                 const fallbackPrompt =
                     `You keep catching yourself about to repeat the same thing you just said to ` +
-                    `the person you're talking to (${currentMessage.substring(0, 150)}...). ` +
+                    `the person you're talking to${quoted}. ` +
                     `Say one short, natural line that genuinely moves the conversation forward — ` +
                     `a new thought, a question, or a fresh angle. Do NOT repeat anything you already said. ` +
                     `No emojis, no apologies for repeating.`;

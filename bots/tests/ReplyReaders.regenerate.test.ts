@@ -85,6 +85,9 @@ describe('regenerateOnRepetition: who reads the new try', () => {
             }),
             replyStarts: (spaceName: string, playerId: number, alone: boolean) => readers.starts(spaceName, playerId, alone),
             replyStartsOver: (responseId: string) => readers.startsOver(responseId),
+            replyBelongsTo: (spaceName: string, responseId: string, alone: boolean) => readers.belongsTo(spaceName, responseId, alone, now),
+            replyReaderOf: (responseId: string) => readers.knownReaderOf(responseId),
+            othersWith: vi.fn((): string[] | undefined => []),
             startTyping: vi.fn(),
             stopTyping: vi.fn(),
             getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
@@ -103,6 +106,7 @@ describe('regenerateOnRepetition: who reads the new try', () => {
         // before any tool round holds what only A and the bot share
         const ai = {
             isRestingLine: () => false,
+            replyTurnOf: () => undefined,
             generateBotResponseStream: vi.fn(async function* () {
                 bot.replyStarts(SPACE, PLAYER, true);
                 yield { content: 'Your private notes say ', done: false };
@@ -144,5 +148,216 @@ describe('regenerateOnRepetition: who reads the new try', () => {
         // And so does the reply's last piece, which the caller sends on the id it is handed back
         bot.sendStreamMessage(SPACE, result.responseId, '', true, result.processedMessage);
         expect(pieces[pieces.length - 1]).toMatchObject({ isFinal: true, reader: 'room-1_7' });
+    });
+});
+
+/** A stream as the AI service makes it: it says who its reply is for as it starts, before its first chunk (see AIService.replyTurnOf). */
+function turnStreams() {
+    const turns = new WeakMap<object, { alone?: boolean }>();
+    const make = (decide: () => boolean, body: () => AsyncGenerator<{ content: string; done: boolean; reset?: boolean }>, onStart?: (alone: boolean) => void) => {
+        const turn: { alone?: boolean } = {};
+        const stream = (async function* () {
+            turn.alone = decide();
+            onStart?.(turn.alone);
+            yield* body();
+        })();
+        turns.set(stream, turn);
+        return stream;
+    };
+    return { make, replyTurnOf: (stream: object) => turns.get(stream) };
+}
+
+class LoopBehavior extends TestableBehavior {
+    /** The loop every behaviour runs over its stream: a new reply id after a tool round, each piece into the id in use. */
+    async run(stream: AsyncIterable<{ content: string; done: boolean; reset?: boolean }>, firstId: string) {
+        let responseId = firstId;
+        let n = 0;
+        for await (const chunk of this.withToolSteps(stream as never, SPACE, 'bot-1', PLAYER, undefined, () => responseId)) {
+            if (chunk.reset) {
+                responseId = `bot-bot-1-player-${PLAYER}-rotated-${++n}`;
+                continue;
+            }
+            if (chunk.content) this.bot?.sendStreamMessage(SPACE, responseId, chunk.content, false);
+            if (chunk.done) {
+                this.bot?.sendStreamMessage(SPACE, responseId, '', true, 'final');
+                break;
+            }
+        }
+    }
+}
+
+describe('each reply id is bound to its own turn (#1993, Opus read of #2217: R1, R2)', () => {
+    function setup() {
+        const readers = new ReplyReaders();
+        let alone = true;
+        const pieces: Array<{ responseId: string; token: string; isFinal: boolean; reader: string | undefined | null }> = [];
+        const bot = {
+            sendStreamMessage: vi.fn((spaceName: string, responseId: string, token: string, isFinal: boolean) => {
+                pieces.push({ responseId, token, isFinal, reader: readers.readerOf(spaceName, responseId, { alone: () => alone, spaceUserIdOf: now.spaceUserIdOf }) });
+            }),
+            replyBelongsTo: (spaceName: string, responseId: string, isAlone: boolean) => readers.belongsTo(spaceName, responseId, isAlone, now),
+            getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+        };
+        const streams = turnStreams();
+        const behavior = new LoopBehavior();
+        behavior.setBot(bot as never);
+        behavior.setServices({ replyTurnOf: streams.replyTurnOf } as never, {} as never);
+        return { readers, pieces, streams, behavior, setAlone: (value: boolean) => (alone = value) };
+    }
+
+    it('R1: the asker leaves during a tool round and someone else is there: the rest of their private reply reaches nobody else', async () => {
+        const t = setup();
+        let leave!: () => void;
+        const left = new Promise<void>((resolve) => (leave = resolve));
+        const stream = t.streams.make(
+            () => true,
+            async function* () {
+                yield { content: 'Let me read your page.', done: false };
+                yield { content: '', done: false, reset: true };
+                // The tool round: A walks out and B walks in meanwhile
+                await left;
+                yield { content: 'Your Salary plan says 1,200.', done: false };
+                yield { content: '', done: true };
+            },
+            (alone) => t.readers.starts(SPACE, PLAYER, alone)
+        );
+        const run = t.behavior.run(stream, `bot-bot-1-player-${PLAYER}-first`);
+        await Promise.resolve();
+        t.readers.personLeft(SPACE, PLAYER);
+        t.setAlone(false);
+        leave();
+        await run;
+
+        const after = t.pieces.filter((p) => p.responseId.includes('rotated'));
+        expect(after.map((p) => p.token).join('')).toBe('Your Salary plan says 1,200.');
+        expect(after.every((p) => p.reader === 'room-1_7')).toBe(true);
+    });
+
+    it('R2: a greeting made with the person alone stays theirs when their own chat message starts a group turn before its first word', async () => {
+        const t = setup();
+        let speak!: () => void;
+        const firstWord = new Promise<void>((resolve) => (speak = resolve));
+        const greeting = t.streams.make(
+            () => true,
+            async function* () {
+                await firstWord;
+                yield { content: 'Welcome back! Did the salary talk go well?', done: false };
+                yield { content: '', done: true };
+            },
+            (alone) => t.readers.starts(SPACE, PLAYER, alone)
+        );
+        const run = t.behavior.run(greeting, `bot-bot-1-greeting-player-${PLAYER}-hello`);
+        await Promise.resolve();
+        // B steps in and A types "hi": A's chat turn starts for the group, overwriting the person's mark
+        t.setAlone(false);
+        t.readers.starts(SPACE, PLAYER, false);
+        speak();
+        await run;
+
+        expect(t.pieces.length).toBeGreaterThan(0);
+        expect(t.pieces.every((p) => p.reader === 'room-1_7')).toBe(true);
+    });
+
+    it('binds a group turn\'s replies to everyone there, whatever a newer turn for the same person says', async () => {
+        const t = setup();
+        t.setAlone(false);
+        let go!: () => void;
+        const later = new Promise<void>((resolve) => (go = resolve));
+        const stream = t.streams.make(
+            () => false,
+            async function* () {
+                await later;
+                yield { content: 'Hello both of you.', done: false };
+                yield { content: '', done: true };
+            },
+            (alone) => t.readers.starts(SPACE, PLAYER, alone)
+        );
+        const run = t.behavior.run(stream, `bot-bot-1-player-${PLAYER}-group`);
+        await Promise.resolve();
+        t.readers.starts(SPACE, PLAYER, true);
+        go();
+        await run;
+        expect(t.pieces.every((p) => p.reader === undefined)).toBe(true);
+    });
+});
+
+describe('regenerateOnRepetition: what the new try is told it just said (#1993, Opus read of #2217: R3)', () => {
+    function regenerateWith(others: string[] | undefined, firstReader: 'alone' | 'group') {
+        const readers = new ReplyReaders();
+        readers.starts(SPACE, PLAYER, firstReader === 'alone');
+        readers.readerOf(SPACE, REPLY, now);
+        const bot = {
+            sendStreamMessage: vi.fn((spaceName: string, responseId: string) => void readers.readerOf(spaceName, responseId, now)),
+            replyStartsOver: (responseId: string) => readers.startsOver(responseId),
+            replyReaderOf: (responseId: string) => readers.knownReaderOf(responseId),
+            othersWith: () => others,
+            startTyping: vi.fn(),
+            stopTyping: vi.fn(),
+            getState: () => ({ getPosition: () => ({ x: 0, y: 0 }) }),
+        };
+        const ai = {
+            isRestingLine: () => false,
+            replyTurnOf: () => undefined,
+            // Every try repeats itself again, so the fallback line is asked for too
+            generateBotResponseStream: vi.fn(async function* () {
+                yield { content: 'Your Salary plan says 1,200.', done: false };
+                yield { content: '', done: true };
+            }),
+            quickGenerate: vi.fn(async (..._args: unknown[]) => 'Something new.'),
+        };
+        const processor = {
+            processResponse: vi.fn(() => ({ cleaned: 'Your Salary plan says 1,200.', metrics: { repetitionScore: 0.95 } })),
+            clearRecentResponses: vi.fn(),
+        };
+        const behavior = new TestableBehavior();
+        behavior.setBot(bot as never);
+        behavior.setServices(ai as never, {} as never, undefined, processor as never);
+        return {
+            ai,
+            run: () =>
+                behavior.regenerate({
+                    botId: 'bot-1',
+                    playerId: PLAYER,
+                    playerMessage: 'what was the offer?',
+                    chatInstructions: 'You are a test bot.',
+                    aiProviderRef: 'provider-1',
+                    spaceName: SPACE,
+                    context: '',
+                    processed: { cleaned: 'Your Salary plan says 1,200.', metrics: { repetitionScore: 0.95 } } as never,
+                    processedMessage: 'Your Salary plan says 1,200.',
+                    fullMessage: 'Your Salary plan says 1,200.',
+                    responseId: REPLY,
+                    debugLabel: 'Test',
+                }),
+        };
+    }
+    const prompts = (ai: { generateBotResponseStream: ReturnType<typeof vi.fn> }) => ai.generateBotResponseStream.mock.calls.map((call) => String(call[3]));
+
+    it('never quotes a private first try to a new try made with someone else here', async () => {
+        const t = regenerateWith(['room-1_9'], 'alone');
+        await t.run();
+        expect(prompts(t.ai).length).toBeGreaterThan(0);
+        for (const prompt of prompts(t.ai)) expect(prompt).not.toContain('1,200');
+        expect(prompts(t.ai)[0]).toContain('DO NOT repeat');
+    });
+
+    it('does not quote it when nobody can tell who is here', async () => {
+        const t = regenerateWith(undefined, 'alone');
+        await t.run();
+        for (const prompt of prompts(t.ai)) expect(prompt).not.toContain('1,200');
+    });
+
+    it('still quotes it when the person is alone with the bot, and to the last line of a reply for them alone', async () => {
+        const t = regenerateWith([], 'alone');
+        await t.run();
+        expect(prompts(t.ai)[0]).toContain('Your Salary plan says 1,200.');
+        expect(String(t.ai.quickGenerate.mock.calls[0][2])).toContain('1,200');
+    });
+
+    it('never quotes it into the last line of a reply that goes to everyone', async () => {
+        const t = regenerateWith([], 'group');
+        await t.run();
+        expect(t.ai.quickGenerate).toHaveBeenCalled();
+        expect(String(t.ai.quickGenerate.mock.calls[0][2])).not.toContain('1,200');
     });
 });
