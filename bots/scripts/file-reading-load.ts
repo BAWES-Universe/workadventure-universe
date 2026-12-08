@@ -245,7 +245,10 @@ async function run(name: string): Promise<void> {
             readsMs: walls.sort((a, b) => a - b),
             loopDelayMs: { p50: ms(loop.percentile(50)), p95: ms(loop.percentile(95)), p99: ms(loop.percentile(99)), max: ms(loop.max) },
             chatProbeMs: { n: rtts.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) },
-            parentPeakRssMB: Math.round(peakRss / 1048576),
+            // The system's own high-water mark for this process (it sees a rise and fall between the timer's samples, and a synchronous read the timer could not sample
+            // through), the larger of that and the sampled values. It counts from the start of the process, so the files loaded before the run are in it
+            parentPeakRssMB: Math.round(Math.max(peakRss, process.resourceUsage().maxRSS * 1024) / 1048576),
+            parentSampledRssMB: Math.round(peakRss / 1048576),
             parserPeakRssMB: Math.round(childPeak / 1048576),
             parentCpuMs: Math.round((cpu.user + cpu.system) / 1000),
             outcomes,
