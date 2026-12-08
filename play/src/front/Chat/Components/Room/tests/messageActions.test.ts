@@ -6,7 +6,6 @@ import {
     getMediaCaption,
     getSaveableFiles,
     previewLine,
-    sendableFile,
     summarizeForReply,
 } from "../MessageActions/messageActions";
 
@@ -209,27 +208,38 @@ describe("the line a chat list row and a notification show", () => {
     });
 });
 
-describe("the file a card's Send to passes on", () => {
-    it("is the one file of a file card, under its name", () => {
-        const file = content({ body: "Calendar notes.md", url: "blob:notes", filename: "Calendar notes.md" });
-        expect(sendableFile("file", file)).toEqual({ url: "blob:notes", name: "Calendar notes.md" });
+describe("a forwarded message", () => {
+    const forwarded = (note: string, words: string, extra: Partial<ChatMessageContent> = {}) =>
+        content({ body: "", forwarded: { note, words }, ...extra });
+
+    it("copies the note, then the forwarded words", () => {
+        expect(getCopyableText("text", forwarded("Draft a booking email", "Cheapest: Pegasus, 96 KD"))).toBe(
+            "Draft a booking email\n\nCheapest: Pegasus, 96 KD"
+        );
+        expect(getCopyableText("text", forwarded("", "Only the words"))).toBe("Only the words");
     });
 
-    it("is the file of a card a Brick sent, whose name is its body", () => {
-        const file = content({ body: "Calendar notes.xlsx", url: "mxc://chat.test/abc" });
-        expect(sendableFile("file", file)).toEqual({ url: "mxc://chat.test/abc", name: "Calendar notes.xlsx" });
+    it("copies the words of a forwarded file, whose body holds only its name", () => {
+        const file = forwarded("See page 3", "Quarterly numbers", { filename: "q3.pdf", body: "q3.pdf" });
+        expect(getCopyableText("file", file)).toBe("See page 3\n\nQuarterly numbers");
     });
 
-    it("is nothing for words, pictures, songs, videos, galleries or a card with no file yet", () => {
-        const file = content({ body: "Notes.md", url: "blob:notes", filename: "Notes.md" });
-        for (const type of ["text", "proximity", "image", "audio", "video", "gallery"] as const) {
-            expect(sendableFile(type, file)).toBeUndefined();
-        }
-        expect(sendableFile("file", content({ body: "Notes.md" }))).toBeUndefined();
+    it("has nothing to copy when it was forwarded with no words and no note", () => {
+        expect(getCopyableText("file", forwarded("", "", { filename: "q3.pdf", body: "q3.pdf" }))).toBeUndefined();
     });
 
-    it("is nothing for a card that holds several files", () => {
-        const several = content({ url: "blob:a", urls: ["blob:b"], fileNames: ["a.md", "b.md"] });
-        expect(sendableFile("file", several)).toBeUndefined();
+    it("shows the note, else the forwarded words, as its line in a list of chats", () => {
+        const labels = {
+            photo: "Photo",
+            photos: (count: number) => `${count} photos`,
+            files: (count: number) => `${count} files`,
+            video: "Video",
+            voice: "Voice",
+            audio: "Audio",
+        };
+        expect(previewLine("text", forwarded("Look at this", "Words"), labels)).toBe("Look at this");
+        expect(previewLine("text", forwarded("", "Words"), labels)).toBe("Words");
+        expect(previewLine("image", forwarded("", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("Photo");
+        expect(previewLine("image", forwarded("My note", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("My note");
     });
 });

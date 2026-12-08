@@ -1,28 +1,10 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
-    import { derived, readable } from "svelte/store";
-    import type { Readable } from "svelte/store";
     import LL from "../../i18n/i18n-svelte";
-    import { gameManager } from "../Phaser/Game/GameManager";
     import { localUserStore } from "../Connection/LocalUserStore";
-    import type { PictureStore } from "../Stores/PictureStore";
-    import { areaChatRooms } from "../Chat/Stores/AreaPresenceStore";
-    import { currentChatPeople, requestChatPerson } from "../Chat/Stores/ChatPeopleLookup";
-    import {
-        createColourByChatIdStore,
-        createNameByChatIdStore,
-        createWokaByChatIdStore,
-        personColour,
-        personName,
-        personPicture,
-    } from "../Chat/Stores/ChatUserWokaStore";
-    import type { PersonColourOf } from "../Chat/Stores/ChatUserWokaStore";
+    import { requestChatPerson } from "../Chat/Stores/ChatPeopleLookup";
     import { showChatDoneToast } from "../Stores/ChatDoneToastStore";
-    import { directRoomsWithStore } from "../Chat/Components/OneList/OneListStore";
-    import { brickPicture, myBricksByChatId, myDeletedBrickChatIds, withMyBricks } from "../Chat/Bricks/MyBricksStore";
-    import { ownBrickInChat, type BrickCard } from "../Chat/Bricks/Brick";
-    import TopRowAvatar from "../Chat/Components/TopRow/TopRowAvatar.svelte";
-    import Avatar from "../Chat/Components/Avatar.svelte";
+    import { myBricksByChatId } from "../Chat/Bricks/MyBricksStore";
     import AppSheet from "../Chat/Bricks/Apps/AppSheet.svelte";
     import {
         groupSendTargets,
@@ -32,9 +14,9 @@
         sendParts,
         type ForwardingRoom,
         type SendPart,
-        type SendTarget,
     } from "./sendTo";
-    import { isBrickChat, sendEntriesStore, type SendEntry } from "./sendToTargets";
+    import { createSendRows, type SendRow } from "./sendToRows";
+    import SendTargetRow from "./SendTargetRow.svelte";
     import type { SendToRequest } from "./sendToStore";
     import { IconCheck, IconLoader } from "@wa-icons";
 
@@ -46,87 +28,8 @@
     export let request: SendToRequest;
     export let onClose: () => void;
 
-    const chat = gameManager.chatConnection;
     const myChatId = localUserStore.getChatId();
-
-    // The chat of an area and the chat of a Brick that waits deleted stay out of the list, as in the list of chats
-    const deletedBrickRoomIds = directRoomsWithStore(chat.directRooms, myDeletedBrickChatIds, chat.folders);
-    const hiddenRoomIds: Readable<ReadonlySet<string>> = derived(
-        [areaChatRooms.hiddenRoomIds, deletedBrickRoomIds],
-        ([$area, $deleted]) => ($deleted.length === 0 ? $area : new Set([...$area, ...$deleted]))
-    );
-    const entries = sendEntriesStore(
-        { directRooms: chat.directRooms, rooms: chat.rooms, folders: chat.folders },
-        hiddenRoomIds
-    );
-
-    // The same names, pictures and colours as the list of chats: a person is called what they go by in Universe
-    function sceneOrUndefined() {
-        try {
-            return gameManager.getCurrentGameScene();
-        } catch {
-            // No map yet: the chat's own names and pictures are all there is
-            return undefined;
-        }
-    }
-    const scene = sceneOrUndefined();
-    const chatPeople = withMyBricks(currentChatPeople()?.store);
-    const wokaByChatId: Readable<Map<string, PictureStore>> = scene
-        ? createWokaByChatIdStore(scene.userProviderMerger, chatPeople)
-        : readable(new Map<string, PictureStore>());
-    const nameByChatId: Readable<Map<string, string>> = scene
-        ? createNameByChatIdStore(scene.userProviderMerger, chatPeople)
-        : readable(new Map<string, string>());
-    const colourByChatId = scene
-        ? createColourByChatIdStore(scene.userProviderMerger)
-        : readable(new Map<string, string>());
-    const colourOf: Readable<PersonColourOf> = derived(
-        colourByChatId,
-        ($colours) => (chatId: string | undefined, name: string | undefined) => personColour($colours, chatId, name)
-    );
-    interface Row {
-        entry: SendEntry;
-        id: string;
-        title: string;
-        partnerId: string | undefined;
-        picture: PictureStore | undefined;
-        group: SendTarget["group"];
-        /** "12 people", for a group. */
-        sub: string;
-    }
-
-    function rowOf(
-        entry: SendEntry,
-        bricksByChatId: ReadonlyMap<string, BrickCard>,
-        names: Map<string, string>,
-        wokas: Map<string, PictureStore>
-    ): Row {
-        const brick = ownBrickInChat(entry.memberIds, myChatId, bricksByChatId);
-        const direct = entry.room.type === "direct" || brick !== undefined;
-        const partnerId = direct ? entry.memberIds.find((id) => id !== myChatId) : undefined;
-        const title = brick
-            ? brick.name
-            : entry.room.type === "direct"
-            ? personName(names, partnerId, entry.roomName)
-            : entry.roomName;
-        const picture = brick
-            ? brickPicture(brick.characterTextureId)
-            : partnerId
-            ? personPicture(wokas, partnerId, entry.room.pictureStore)
-            : undefined;
-        return {
-            entry,
-            id: entry.room.id,
-            title,
-            partnerId,
-            picture,
-            group: brick || isBrickChat(entry, myChatId) ? "brick" : "chat",
-            sub:
-                !direct && entry.memberIds.length > 0
-                    ? $LL.chat.peopleTab.countPeople({ count: entry.memberIds.length })
-                    : "",
-        };
-    }
+    const { rows: rowsStore, colourOf } = createSendRows();
 
     let search = "";
     let chosenId: string | undefined;
@@ -140,7 +43,7 @@
     let failedParts: SendPart[] = [];
     let failedLine = "";
 
-    $: rows = $entries.map((entry) => rowOf(entry, $myBricksByChatId, $nameByChatId, $wokaByChatId));
+    $: rows = $rowsStore;
     // Someone outside the world is asked of Orbit (once), for their picture and the name they go by
     $: rows.forEach((row) => requestChatPerson(row.partnerId));
     $: byId = new Map(rows.map((row) => [row.id, row]));
@@ -148,8 +51,8 @@
         rows.map((row) => ({ id: row.id, name: row.title, group: row.group, timestamp: row.entry.timestamp })),
         search
     );
-    $: bricks = grouped.bricks.map((target) => byId.get(target.id)).filter((row): row is Row => !!row);
-    $: chats = grouped.chats.map((target) => byId.get(target.id)).filter((row): row is Row => !!row);
+    $: bricks = grouped.bricks.map((target) => byId.get(target.id)).filter((row): row is SendRow => !!row);
+    $: chats = grouped.chats.map((target) => byId.get(target.id)).filter((row): row is SendRow => !!row);
     $: chosen = chosenId ? byId.get(chosenId) : undefined;
     // A chat that left the list while its sheet was open (the person left it) takes the sheet back to the list, unless a try
     // just failed: the failure stays on show, with nothing to try again to
@@ -197,7 +100,7 @@
         step = "pick";
     }
 
-    function pick(row: Row) {
+    function pick(row: SendRow) {
         chosenId = row.id;
         fileOn = true;
         linkOn = false;
@@ -260,23 +163,7 @@
                 {#if section.list.length > 0}
                     <p class="st-head">{section.label}</p>
                     {#each section.list as row (row.id)}
-                        <button type="button" class="st-row" data-testid="sendToRow" on:click={() => pick(row)}>
-                            {#if row.group === "chat" && row.entry.room.type !== "direct" && !row.picture}
-                                <Avatar pictureStore={row.entry.room.pictureStore} fallbackName={row.title} size="lg" />
-                            {:else}
-                                <TopRowAvatar
-                                    pictureStore={row.picture ?? row.entry.room.pictureStore}
-                                    name={row.title}
-                                    color={$colourOf(row.partnerId, row.title)}
-                                    size="lg"
-                                    ring={false}
-                                />
-                            {/if}
-                            <span class="st-name">
-                                <b>{row.title}</b>
-                                {#if row.sub}<small>{row.sub}</small>{/if}
-                            </span>
-                        </button>
+                        <SendTargetRow {row} colourOf={$colourOf} onClick={() => pick(row)} />
                     {/each}
                 {/if}
             {/each}
@@ -391,45 +278,6 @@
         letter-spacing: 0.1em;
         text-transform: uppercase;
         color: rgba(244, 242, 250, 0.5);
-    }
-    .st-row {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        width: 100%;
-        min-height: 56px;
-        padding: 8px;
-        border: 0;
-        border-radius: 12px;
-        background: transparent;
-        font: inherit;
-        color: #fff;
-        text-align: start;
-        cursor: pointer;
-    }
-    .st-row:focus-visible {
-        outline: 2px solid #a78bfa;
-        outline-offset: -2px;
-    }
-    @media (hover: hover) {
-        .st-row:hover {
-            background: rgba(255, 255, 255, 0.08);
-        }
-    }
-    .st-name {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-    }
-    .st-name b {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-size: 15px;
-    }
-    .st-name small {
-        font-size: 12.5px;
-        color: rgba(244, 242, 250, 0.6);
     }
     .st-note {
         margin: 8px;

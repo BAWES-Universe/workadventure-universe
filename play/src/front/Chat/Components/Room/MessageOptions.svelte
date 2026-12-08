@@ -6,13 +6,14 @@
     import { DESKTOP_QUICK_REACTIONS, areAllPhotos } from "./MessageActions/messageActions";
     import {
         availableActions,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
         saveMessageFiles,
     } from "./MessageActions/availableActions";
     import MessageMoreMenu from "./MessageActions/MessageMoreMenu.svelte";
-    import { IconArrowBackUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
+    import { IconArrowBackUp, IconArrowForwardUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
 
     /** The bar shown over a message on hover or keyboard focus: quick reactions, React, Reply and More. */
     export let message: ChatMessage;
@@ -29,7 +30,6 @@
     $: files = $actions.files;
     $: hasMore =
         $actions.copyText !== undefined ||
-        $actions.sendTo !== undefined ||
         $actions.pin !== undefined ||
         $actions.edit ||
         $actions.delete;
@@ -112,6 +112,17 @@
             data-testid="replyToMessageButton"
         >
             <IconArrowBackUp font-size={18} />
+        </button>
+    {/if}
+    {#if $actions.forward}
+        <button
+            class="bar-button"
+            title={$LL.chat.forward.action()}
+            aria-label={$LL.chat.forward.action()}
+            on:click={() => forwardMessage(message)}
+            data-testid="forwardMessageButton"
+        >
+            <IconArrowForwardUp font-size={18} />
         </button>
     {/if}
     {#if files.length > 0}

@@ -25,6 +25,7 @@
     import MessageAudioFile from "./Message/MessageAudioFile.svelte";
     import MessageVideoFile from "./Message/MessageVideoFile.svelte";
     import MessageGallery from "./Message/MessageGallery.svelte";
+    import MessageForwarded from "./Message/MessageForwarded.svelte";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./Message/messageSenderContext";
     import MessageEdition from "./MessageEdition.svelte";
     import MessageReactions from "./MessageReactions.svelte";
@@ -306,6 +307,9 @@
                 {#if isSteps}
                     <BotStepsLine {steps} />
                 {:else if !notSent}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="label" />
+                    {/if}
                     {#if artifactCard}
                         <ArtifactCardView card={artifactCard} makerName={sender?.username} />
                     {:else if !hasLinkCard}
@@ -323,6 +327,9 @@
                             />
                         {/if}
                         <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                    {/if}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />

@@ -18,6 +18,7 @@ import {
     type NoteLanguage,
 } from './BotStatusNotes';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
+import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
@@ -2458,7 +2459,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await refuseKey();
                 return;
             }
-            if (heard) text = text ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
+            if (heard) {
+                // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
+                const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
+                text = text ? `${text}\n${line}` : line;
+            }
         }
         if (!text && attachments.length === 0) {
             // A file with no caption that couldn't be fetched is a failed answer, not an empty message.
@@ -3117,6 +3122,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
+        // A forwarded message stays forwarded when it waits for a resting Brick: its words are still material, not the person's own
+        const forwarded = forwardedOf(content);
+        if (forwarded) kept[FORWARDED_KEY] = forwardedForKeeping(forwarded, WAITING_BODY_MAX);
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
@@ -3793,8 +3801,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         words?: string
     ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
+        // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
+        const forwarded = forwardedOf(content);
         if (msgtype === 'm.text' || msgtype === 'm.emote') {
-            return { text: String(content.body ?? '').trim(), attachments: [] };
+            return { text: forwarded ? forwardedText(forwarded) : String(content.body ?? '').trim(), attachments: [] };
         }
         const mediaType = ({ 'm.image': 'image', 'm.file': 'file', 'm.audio': 'audio', 'm.video': 'video' } as const)[
             msgtype as 'm.image' | 'm.file' | 'm.audio' | 'm.video'
@@ -3805,7 +3815,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // A caption is carried in body when filename is set separately (Matrix v1.10).
         const filename = String(content.filename ?? content.body ?? 'file');
         // A kept record of a send says its words itself (they may be the name of its last file)
-        const caption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
+        const plainCaption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
+        // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
+        const caption = forwarded ? forwardedText(forwarded, true) : plainCaption;
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
         if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
         try {

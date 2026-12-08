@@ -1,0 +1,84 @@
+import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
+import { artifactLink } from "../../Artifacts/ArtifactApi";
+import { getCopyableText, getSaveableFiles, isImageUrl } from "../Components/Room/MessageActions/messageActions";
+import { MAX_FORWARD_CHATS, MAX_FORWARD_FILES, type ForwardMaterial } from "./forwardWire";
+
+export * from "./forwardWire";
+
+/**
+ * Forward (game, 8 Dec): what a message forwards, and sending it to several chats. Nothing in here reads a store or talks to a
+ * server, so every rule can be unit tested. The event itself (its field and its plain form) is in `forwardWire`, which the chat
+ * connection reads without loading anything of the game.
+ */
+
+/** The words of a message that are its own: a forwarded message's words, else its text or its caption. */
+export function ownWordsOf(type: ChatMessage["type"], content: ChatMessageContent): string {
+    if (content.forwarded) return content.forwarded.words;
+    return getCopyableText(type, content) ?? "";
+}
+
+/**
+ * What a message forwards, or undefined when there is nothing to forward from it yet (a picture that has not loaded, a message
+ * with no words). Whether the message may be forwarded at all is `message.forwardable`, which the chat sets.
+ */
+export function forwardMaterialOf(message: ChatMessage, content: ChatMessageContent): ForwardMaterial | undefined {
+    if (message.artifact) {
+        const link = artifactLink(message.artifact.id);
+        if (!link) return undefined;
+        const { id, version, title } = message.artifact;
+        return { kind: "document", words: link, files: [], document: { id, version, title, link } };
+    }
+    const words = ownWordsOf(message.type, content);
+    const files = getSaveableFiles(message.type, content);
+    if (files.length > MAX_FORWARD_FILES) return undefined;
+    if (message.type === "text" || message.type === "proximity") {
+        return words === "" ? undefined : { kind: "text", words, files: [] };
+    }
+    if (files.length === 0) return undefined;
+    if (message.type === "audio" && content.isVoice === true) {
+        return { kind: "voice", words, files, voice: { duration: content.voiceDuration ?? 0, waveform: content.voiceWaveform } };
+    }
+    if (message.type === "video") return { kind: "video", words, files };
+    if (message.type === "audio") return { kind: "audio", words, files };
+    const allPhotos = files.every((file) => isImageUrl(file.url));
+    return { kind: message.type === "image" || allPhotos ? "photos" : "files", words, files };
+}
+
+/** One chat that took the forward, or did not. */
+export interface ForwardOutcome {
+    sent: string[];
+    failed: string[];
+}
+
+/**
+ * Sends to each chat, one at a time and in the order given, and says which took it and which did not. A chat that fails does not
+ * hold back the next. Never more than five: the rest are left alone and counted as not sent.
+ */
+export async function forwardEach(
+    targetIds: readonly string[],
+    send: (targetId: string) => Promise<void>
+): Promise<ForwardOutcome> {
+    const outcome: ForwardOutcome = { sent: [], failed: [] };
+    const ids = Array.from(new Set(targetIds));
+    /* eslint-disable no-await-in-loop -- one chat after the other, so each lands in the order picked */
+    for (const [index, id] of ids.entries()) {
+        if (index >= MAX_FORWARD_CHATS) {
+            outcome.failed.push(id);
+            continue;
+        }
+        try {
+            await send(id);
+            outcome.sent.push(id);
+        } catch (error) {
+            console.warn("Could not forward to a chat", error);
+            outcome.failed.push(id);
+        }
+    }
+    /* eslint-enable no-await-in-loop */
+    return outcome;
+}
+
+/** A chat that can take a forward, and say when it did not. Only a chat on the chat server can. */
+export interface ForwardingTarget {
+    sendForwardOrThrow?: (material: ForwardMaterial, note: string) => Promise<void>;
+}

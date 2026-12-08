@@ -25,6 +25,7 @@ import {
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
+import { readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type { ChatMessage, ChatMessageContent, ChatMessageType, ChatUser, SharedFileInfo } from "../ChatConnection";
@@ -314,6 +315,38 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private getMessageContent(): ChatMessageContent {
+        const content = this.readMessageContent();
+        // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
+        if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
+        const forwarded = readForwarded(this.event.getOriginalContent());
+        if (!forwarded) return content;
+        // The forwarded words and the sender's note are drawn from `forwarded`: the body holds none (a file keeps its name,
+        // so no caption shows under it as well)
+        return { ...content, body: this.type === "text" ? "" : content.filename ?? "", forwarded };
+    }
+
+    /**
+     * Whether Forward is offered: on what a person can read or play, not on a bot's steps line, a card that waits for an answer
+     * or a button, a status note or a notice, which are controls. Not on a message that has not been decrypted, or was deleted.
+     */
+    get forwardable(): boolean {
+        if (this.event.isDecryptionFailure() || this.event.isRedacted()) return false;
+        if (this.event.getOriginalContent().msgtype === "m.notice") return false;
+        return !(
+            this.botStatus ||
+            this.replyLimit ||
+            this.toolSignIn ||
+            this.brickOffer ||
+            this.appOffer ||
+            this.newJobOffer ||
+            this.guestChat.length > 0 ||
+            this.transcriptNotice ||
+            get(this.steps) ||
+            get(this.ask)
+        );
+    }
+
+    private readMessageContent(): ChatMessageContent {
         const unsigned = this.event.getUnsigned();
         const relation = unsigned["m.relations"];
         if (this.event.isDecryptionFailure()) {

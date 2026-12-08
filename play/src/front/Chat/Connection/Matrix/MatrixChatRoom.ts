@@ -61,6 +61,15 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import {
+    FORWARDED_KEY,
+    cleanNote,
+    forwardTextContent,
+    forwardedField,
+    wordsTooLong,
+    type ForwardMaterial,
+} from "../../Forward/forwardWire";
+import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
@@ -1102,6 +1111,47 @@ export class MatrixChatRoom
     async sendFileOrThrow(file: File): Promise<void> {
         // Plain: a reply picked in another chat (the composer's reply target is global) is not this file's
         await this.postFile(file, undefined, true);
+    }
+
+    /**
+     * Forward: what a message said goes into this chat as the person's own message, marked as forwarded, with their note inside the
+     * same event (so a Brick answers once). Words are one event. Files are read and uploaded again as fresh files first (a copy, never
+     * a link back to the original), so a file that cannot be read sends nothing at all; several files go as one send, the note on the
+     * first. It is never a reply and never an edit. Rejects when something did not go.
+     */
+    async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
+        if (wordsTooLong(material)) throw new Error("These words are too long to forward");
+        const note = cleanNote(noteText);
+        const { client, roomId } = this.matrixRoom;
+        if (material.files.length === 0) {
+            await client.sendMessage(roomId, forwardTextContent(material, note) as unknown as RoomMessageEventContent);
+            return;
+        }
+        const field = forwardedField(note, material.words);
+        const contents = [];
+        for (const [index, copy] of material.files.entries()) {
+            // Read and uploaded one after the other, before anything is sent
+            // eslint-disable-next-line no-await-in-loop
+            const file = await fileFromAddress(copy.url, copy.name);
+            const voice =
+                index === 0 && material.voice
+                    ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
+                    : undefined;
+            // eslint-disable-next-line no-await-in-loop
+            const content = await this.fileContent(file, voice, index === 0 && note !== "" ? note : undefined, true);
+            Object.assign(content, { [FORWARDED_KEY]: field });
+            contents.push(content);
+        }
+        if (contents.length > 1) {
+            const group = sendGroupId();
+            for (const content of contents)
+                Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
+        }
+        for (const content of contents) {
+            // The messages must go one after the other, in the order they were in
+            // eslint-disable-next-line no-await-in-loop
+            await client.sendMessage(roomId, content);
+        }
     }
 
     /**
