@@ -392,6 +392,20 @@ export const ARTIFACT_CUT_OFF_MESSAGE =
     'version that leaves out the largest sections, then add each section with its own change_artifact edits. Do not make it smaller ' +
     'or simpler than they asked for.';
 
+/**
+ * What a make or change that was cut off returns. `cutOff` marks it for the turn (a hard fact, not the reply's wording) and
+ * for the steps line, which says it in the person's words instead of the model's instruction.
+ */
+export function artifactCutOffResult(): { error: string; cutOff: true } {
+    return { error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true };
+}
+
+/** The steps line for a make or change that was cut off: what the person reads, never the model's instruction. */
+export const CUT_OFF_STEP_NOTE = 'Too long for one reply. Nothing was saved';
+export function cutOffStepDone(name: string): string {
+    return name === CHANGE_ARTIFACT_TOOL ? "Couldn't finish the change" : "Couldn't finish the artifact";
+}
+
 /** What the chat says when a bot said it made or changed an artifact and nothing was saved (Orbit #666). */
 export const NOTHING_SAVED_LINE = 'No new version was saved.';
 
@@ -429,6 +443,8 @@ const DONE_SAID_SOMETIMES = new RegExp(`${DONE_SAID_START}${SOMETIMES_ARTIFACT_N
 const VERSION_DONE = new RegExp(`\\b${DONE_VERB}\\b`);
 /** "couldn't save", "nothing was saved": a bot that says it did not. */
 const NOT_DONE_SAID = /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|was not|didn(?:'|’)?t|did not|failed|unable|not saved|nothing was saved|won(?:'|’)?t)\b/;
+/** "The page is in this chat": something said to be here, counted only next to a sentence pointing at its card. */
+const IN_CHAT_SAID = /\b(?:is|are|it(?:'s|’s)) (?:now )?(?:in|up in) (?:this|the|our) chat\b/;
 /** "the dashboard I built earlier", "v2 from yesterday": a sentence about one saved in an earlier turn. */
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
 
@@ -436,22 +452,26 @@ const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last 
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
  * leans on the wording, one sentence at a time: "I've built / here's the updated" followed closely by something an
  * artifact is (an app, game, board or tracker only next to a sentence pointing at its card or opening it), or a
- * version named ("v2", "version 3") next to a word saying it was done. Ordinary answers that mention a
+ * version named ("v2", "version 3") next to a word saying it was done, or one said to be "in this chat" next to its card. Ordinary answers that mention a
  * table, a list or a page without saying one was made don't count, nor a sentence about one from before ("the dashboard I
  * built earlier"): that one was saved in an earlier turn.
  */
 export function claimsArtifactSaved(reply: string): boolean {
     const text = reply.toLowerCase();
-    if (!text.trim() || NOT_DONE_SAID.test(text)) return false;
+    if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
     const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
     // An app, game, board or tracker counts with a cue in the same sentence or the one after ("... the game. Tap the card")
     const cued = (index: number) => ARTIFACT_CUE.test(sentences[index]) || ARTIFACT_CUE.test(sentences[index + 1] ?? '');
+    // A sentence saying it did not ("couldn't save", "nothing was saved") is not a claim. Read one sentence at a time: a "won't" anywhere else in the
+    // reply ("a browser that won't do WebGL") says nothing about whether this sentence claims a saved one
     return sentences.some(
         (sentence, index) =>
             !EARLIER_SAID.test(sentence) &&
+            !NOT_DONE_SAID.test(sentence) &&
             (DONE_SAID.test(sentence) ||
                 (DONE_SAID_SOMETIMES.test(sentence) && cued(index)) ||
+                (IN_CHAT_SAID.test(sentence) && cued(index)) ||
                 (VERSION_SAID.test(sentence) && VERSION_DONE.test(sentence)))
     );
 }
@@ -463,6 +483,19 @@ export function nothingSavedRetryMessage(original: string, reply: string): strin
         `call was saved in that turn, so nothing was made or changed, and the chat now says "${NOTHING_SAVED_LINE}". Do it now with ` +
         `${MAKE_ARTIFACT_TOOL} or ${CHANGE_ARTIFACT_TOOL}. If it is large, build it in parts. If you cannot, say so in one short line. ` +
         `If they did not ask for an artifact, answer again without saying one was made. Never say a version was saved unless the tool said so.]`
+    );
+}
+
+/**
+ * The retry for a turn whose make or change was cut off at the reply's length limit: nothing was saved and nothing was said to the person
+ * yet (the reply that would have ended the turn was held back), so it builds in parts now, or says plainly that it cannot.
+ */
+export function cutOffRetryMessage(original: string): string {
+    return (
+        `${original}\n\n[Your last try at this was cut off at the length limit while you were writing it, so nothing was saved and nothing has been said to them yet. ` +
+        `Do it now in parts: ${MAKE_ARTIFACT_TOOL} with a working first version that leaves out the largest sections, then ${CHANGE_ARTIFACT_TOOL} edits, one section each. ` +
+        `Keep every call well under the length limit and keep your thinking short. If you cannot, say so in one short line. ` +
+        `Never say it was made or changed unless the tool said it was saved.]`
     );
 }
 

@@ -114,7 +114,7 @@ import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
-import { replyProblem } from './replyProblem';
+import { cutOffWriteProblem, replyProblem } from './replyProblem';
 import { providerErrorText } from './providers/ownKeyHttp';
 /** Ends a direct-message reply that answers where the bot is or invites the person over because they asked. */
 export { ROOM_CARD_MARK } from './systemPrompt';
@@ -128,7 +128,8 @@ import {
     READ_ARTIFACT_TOOL,
     LIST_ARTIFACTS_TOOL,
     writesArtifact,
-    ARTIFACT_CUT_OFF_MESSAGE,
+    artifactCutOffResult,
+    cutOffRetryMessage,
     NOTHING_SAVED_LINE,
     claimsArtifactSaved,
     nothingSavedRetryMessage,
@@ -191,6 +192,8 @@ interface TurnFacts {
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
     artifactSaved: boolean;
+    /** A make or a change was cut off at the reply's length limit in this turn (a hard fact from the provider, not the reply's wording). */
+    artifactCutOff?: boolean;
     /** The switch is on for this bot. */
     guard: boolean;
     /**
@@ -1363,7 +1366,10 @@ export class AIService {
         let said = '';
         let done: AIStreamChunk | null = null;
         const first = watch && usage ? { ...shared, rules: [...(shared?.rules ?? []), privateAnswerRule(name)], usage } : shared;
-        for await (const chunk of this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal)) {
+        // A make or change cut off at the reply's length limit, with nothing saved: the words that end the turn are held back (see `heldWhenCutOff`)
+        const cutOff = { dropped: false };
+        const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
+        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
             if (chunk.done) {
                 done = chunk;
@@ -1417,6 +1423,26 @@ export class AIService {
         }
         // An ordinary reply: the next answer that goes to this person alone is said so again
         if (hearing && personSaid && !isRetry) this.privateAnswers.answered(botId, hearing.spaceName, playerId, false);
+        // The reply that ended the turn was held back and dropped: it could only have been a success story for a file that was never saved
+        // (the provider said it was cut off), so the person never reads it. One try in parts, and a plain line if that is not saved either.
+        if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error) {
+            console.warn(`[AIService] Bot ${botId} wrote an artifact that was cut off and nothing was saved; building it in parts once, whatever the reply said`);
+            hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
+            const retried: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
+            for await (const chunk of this.heldForGroup(attempt(cutOffRetryMessage(message), true, retried), retried, abortSignal)) {
+                if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
+                if (chunk.done) {
+                    // Whatever the second try said, the person is told in one fixed line when it saved nothing either
+                    if (!retried.artifactSaved && !chunk.metadata?.error && !abortSignal?.aborted) yield { content: `\n\n${NOTHING_SAVED_LINE}`, done: false };
+                    hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+                }
+                yield chunk;
+                if (chunk.done) return;
+            }
+            // The second try ended without a done: nothing more is held
+            hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+            return;
+        }
         if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || !claimsArtifactSaved(said)) {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield done;
@@ -1434,6 +1460,42 @@ export class AIService {
             yield chunk;
             if (chunk.done) return;
         }
+    }
+
+    /**
+     * With "Say when nothing was saved" on, a turn in which a make or change was cut off at the reply's length limit and none was saved
+     * afterwards (the provider said so: a hard fact, not the reply's wording) must not end in the model's words: they would be a success
+     * story for a card that never came. The words that arrive from then on are held. A later tool round (`reset`) makes them narration, so
+     * they go out as they were; a save in the same turn (the model built it in parts itself) lets them out too. At the end of the turn with
+     * nothing saved they are dropped and `dropped` is set, for the caller to try once more. Words said before the cut-off call are already out.
+     */
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: { dropped: boolean }, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
+        const held: AIStreamChunk[] = [];
+        const holding = () => turn.guard && turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved;
+        const release = function* (): Generator<AIStreamChunk> {
+            while (held.length) yield held.shift() as AIStreamChunk;
+        };
+        for await (const chunk of chunks) {
+            if (chunk.done) {
+                if (holding() && !chunk.metadata?.error && !abortSignal?.aborted) {
+                    // What the reply said is dropped: the caller makes the second try
+                    held.length = 0;
+                    outcome.dropped = true;
+                } else yield* release();
+                yield chunk;
+                continue;
+            }
+            if (chunk.reset || !holding()) yield* release();
+            if (chunk.content && !chunk.reset && holding()) {
+                held.push(chunk);
+                // Whatever else the chunk carries (usage, steps) goes on at once without its words
+                const { content: _words, ...rest } = chunk;
+                if (Object.entries(rest).some(([key, value]) => key !== 'done' && value !== undefined)) yield { ...rest, content: '' } as AIStreamChunk;
+                continue;
+            }
+            yield chunk;
+        }
+        yield* release();
     }
 
     /**
@@ -2607,6 +2669,17 @@ export class AIService {
                             // Tool calls from a reply that hit its length cap may hold half a file (the repair of broken JSON would still
                             // pass it): the first round reads the cap from this chunk, later rounds from the previous round's last chunk
                             const replyCutOff = !!(followUpIterations === 1 ? chunk.metadata?.truncated : lastFollowUpDoneChunk?.metadata?.truncated);
+                            // A file cut off at the length limit is saved nowhere: one line in the log and on the span says how much of the limit went on
+                            // thinking and how much on the file, so a cut-off is never invisible again. Never the file's text or the conversation.
+                            if (replyCutOff) {
+                                const cutOffMeta = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
+                                const cutOffWrites = pendingToolCalls.map((tc) => tc.name).filter((name) => writesArtifact(name) || name === MAKE_FILE_TOOL);
+                                if (cutOffWrites.length) {
+                                    const problem = cutOffWriteProblem({ outputTokens: cutOffMeta?.completionTokens ?? 0, reasoningTokens: cutOffMeta?.reasoningTokens ?? 0, maxTokens: config.maxTokens });
+                                    console.warn(`[AIService] Bot ${botId} ran out of room while writing ${cutOffWrites.join(', ')} on ${config.model} (${usageProviderId}): ${problem}`);
+                                    parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
+                                }
+                            }
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -2625,7 +2698,7 @@ export class AIService {
                             const toolStepResults = toolResults
                                 .filter((tr) => showsAsStep(tr.name, toolServerMap.has(tr.name)))
                                 .map((tr) => {
-                                    const ended = { ...resultOf(tr.id, tr.result), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
+                                    const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
                                     if (channel !== 'dm' || forOthers || !toolServerMap.has(tr.name)) return ended;
                                     const shows = stepDetails(pendingToolCalls.find((call) => call.id === tr.id)?.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
@@ -2633,6 +2706,7 @@ export class AIService {
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) turn.artifactSaved = true;
+                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) turn.artifactCutOff = true;
 
                             // Collect URLs that were already sent by explicit send_* tool calls
                             // so autoSendMedia doesn't re-send them via parent tool results.
@@ -5782,7 +5856,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case 'read_artifact':
                     case 'list_artifacts':
                         if (replyCutOff && writesArtifact(toolCall.name)) {
-                            result = { error: ARTIFACT_CUT_OFF_MESSAGE };
+                            result = artifactCutOffResult();
                             break;
                         }
                         result = await this.runArtifactToolCall(

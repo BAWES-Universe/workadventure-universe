@@ -1,0 +1,261 @@
+/**
+ * A make_artifact cut off at the reply's length limit (8 Dec, the Autonode page): the provider's own word that it was cut off, not the reply's
+ * wording, decides. The words that end such a turn are held back; with nothing saved they are dropped, the Brick builds in parts once, and
+ * a fixed line says so if that saves nothing either.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+vi.mock("@sentry/node", () => ({
+    startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
+        callback({ end: vi.fn(), setAttribute: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
+    ),
+    startInactiveSpan: vi.fn(),
+    getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
+    getActiveSpan: vi.fn(() => null),
+    setConversationId: vi.fn(),
+}));
+vi.mock("@sentry/core", () => ({ _INTERNAL_setSpanForScope: vi.fn() }));
+vi.mock("../ai/PostHogClient", () => ({
+    captureAiGeneration: vi.fn(),
+    captureAiTrace: vi.fn(),
+    flushPostHog: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../ai/encryption", () => ({ decryptApiKey: vi.fn(() => "decrypted-key") }));
+const mockGenerateStream = vi.fn();
+const mockGetOrCreateProvider = vi.fn();
+const mockSupportsVision = vi.fn(() => false);
+vi.mock("../ai/AIProviderRegistry", () => ({
+    AIProviderRegistry: vi.fn().mockImplementation(() => ({
+        generateStream: mockGenerateStream,
+        getOrCreateProvider: mockGetOrCreateProvider,
+        supportsVision: mockSupportsVision,
+    })),
+}));
+vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
+vi.mock("../mcp/MCPConnector", () => ({
+    MCPConnector: {
+        discoverToolsWithMapping: vi.fn().mockResolvedValue({ tools: [], toolServerMap: new Map() }),
+        executeToolCall: vi.fn().mockResolvedValue({ content: [] }),
+        clearCache: vi.fn(),
+    },
+}));
+
+
+const LIMITS = {
+    replyTokens: 16000,
+    steps: 2,
+    continuations: 1,
+    messages: 8,
+    readChars: 10000,
+    waitSeconds: 120,
+    artifactBytes: 1048576,
+    artifactVersions: 0,
+    artifactSaveSeconds: 60,
+    guard: true,
+};
+
+const provider = (over: Record<string, unknown> = {}) => ({
+    providerId: "deepseek-flash",
+    name: "DeepSeek V4 Flash",
+    type: "openai",
+    enabled: true,
+    endpoint: "https://api.deepseek.com",
+    apiKeyEncrypted: "iv:tag:data",
+    model: "deepseek-v4-flash",
+    temperature: 0.7,
+    maxTokens: 16000,
+    supportsStreaming: true,
+    supportsVision: null,
+    visionModel: null,
+    defaultVision: false,
+    settings: {},
+    source: "universe-ai",
+    limits: LIMITS,
+    ...over,
+});
+
+function buildMocks(limits: Record<string, unknown> = LIMITS) {
+    const admin: any = {
+        isConfigured: () => true,
+        getAIProviderCredentials: vi.fn(),
+        getBotAiCredentials: vi.fn().mockResolvedValue(provider({ limits })),
+        reportAiHealth: vi.fn().mockResolvedValue(undefined),
+        trackAIUsage: vi.fn().mockResolvedValue(undefined),
+        getRoomMetadata: vi.fn().mockResolvedValue(null),
+        getAvailableAIProviders: vi.fn().mockResolvedValue([]),
+        makeArtifact: vi.fn(async () => ({ artifact: { id: "art-1", title: "Board", kind: "app", makerName: "Scout" }, version: { number: 1, summary: null }, hidden: false })),
+    };
+    const memory: any = {
+        getMemory: vi.fn(() => ({ userUuid: "test-uuid", dmRoomId: "!dm:matrix.test" })),
+        appendVisionDescription: vi.fn(),
+        getPendingMediaNotice: vi.fn(() => ""),
+        setHistoryWindow: vi.fn(),
+    };
+    return { admin, memory };
+}
+
+const PAGE = JSON.stringify({ title: "Autonode", kind: "app", content: "<h1>half a page" });
+const SMALL = JSON.stringify({ title: "Autonode", kind: "app", content: "<h1>first version</h1>" });
+
+/** A round that ends in a make_artifact call, cut off at the longest reply (the file's text is half there). */
+async function* makesCutOff() {
+    yield { content: "", done: false, toolCalls: [{ id: "call_cut", name: "make_artifact", arguments: PAGE }] };
+    yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 9000, latency: 10, error: false, truncated: true, finishReason: "length" } };
+}
+async function* makesSmall() {
+    yield { content: "", done: false, toolCalls: [{ id: "call_small", name: "make_artifact", arguments: SMALL }] };
+    yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+}
+function says(text: string) {
+    return async function* () {
+        yield { content: text, done: false };
+        yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+    };
+}
+async function drain(generator: AsyncGenerator<any>): Promise<any[]> {
+    const chunks: any[] = [];
+    for await (const chunk of generator) chunks.push(chunk);
+    return chunks;
+}
+
+const LIE = "The Autonode page is in this chat. Open the card and it runs full-screen.";
+
+describe("AIService – a make cut off at the length limit is never reported as made (8 Dec)", () => {
+    let AIService: any;
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
+        mockGenerateStream.mockReset();
+        const mod = await import("../ai/AIService");
+        AIService = mod.AIService;
+    });
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+    });
+
+    const reply = (service: any, message = "make an Autonode page") =>
+        drain(service.generateBotResponseStream("bot-1", 42, message, "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm"));
+    const said = (chunks: any[]) => chunks.map((chunk) => chunk.content).join("");
+
+    it("drops the words that would end the turn, tries once more in parts, and says nothing more when that saves", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(makesCutOff)
+            .mockImplementationOnce(says(LIE))
+            .mockImplementationOnce(makesSmall)
+            .mockImplementationOnce(says("Here it is, built in two parts."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).not.toContain("is in this chat");
+        expect(said(chunks)).toContain("Here it is, built in two parts.");
+        expect(said(chunks)).not.toContain("No new version was saved.");
+        expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        // The cut-off call is never saved: only the second try's small first version is
+        expect(admin.makeArtifact.mock.calls[0][1]?.content ?? JSON.stringify(admin.makeArtifact.mock.calls[0])).toContain("first version");
+        expect(mockGenerateStream).toHaveBeenCalledTimes(4);
+        // The second try is asked in parts, and told nothing was said to them yet
+        const asked = mockGenerateStream.mock.calls[2][2];
+        expect(asked).toContain("make an Autonode page");
+        expect(asked).toContain("cut off at the length limit");
+        expect(asked).toContain("nothing has been said to them yet");
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+        expect(chunks[chunks.length - 1].done).toBe(true);
+    });
+
+    it("ends with the fixed line when the second try saves nothing either, and never shows the success story", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(makesCutOff)
+            .mockImplementationOnce(says(LIE))
+            .mockImplementationOnce(says("I couldn't make the Autonode page: it was too long to finish."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).not.toContain("is in this chat");
+        expect(said(chunks)).toBe("I couldn't make the Autonode page: it was too long to finish.\n\nNo new version was saved.");
+        expect(admin.makeArtifact).not.toHaveBeenCalled();
+        expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
+
+    it("lets the words out when the Brick builds it in parts itself in the same turn", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(makesSmall).mockImplementationOnce(says("Made the page in two parts, open the card."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).toBe("Made the page in two parts, open the card.");
+        expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+    });
+
+    it("does nothing different when the switch is off for the bot", async () => {
+        const { admin, memory } = buildMocks({ ...LIMITS, guard: false });
+        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).toBe(LIE);
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("never holds a turn where nothing was cut off", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(makesSmall).mockImplementationOnce(says("Made it, open the card."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).toBe("Made it, open the card.");
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("marks the failed step in plain words, not with the instruction meant for the Brick", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(says("Sorry, I could not."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        const ended = chunks.flatMap((chunk) => chunk.toolStepResults ?? []);
+        expect(ended).toContainEqual(expect.objectContaining({ id: "call_cut", ok: false, done: "Couldn't finish the artifact", note: "Too long for one reply. Nothing was saved" }));
+        expect(JSON.stringify(ended)).not.toMatch(/build it in parts/i);
+    });
+
+    it("logs the cut-off with the tokens, the limit and the thinking, never the file", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(says("Sorry."));
+        await reply(new AIService(memory, admin, "http://admin.local"));
+        const line = warn.mock.calls.map((call) => String(call[0])).find((text) => text.includes("ran out of room"));
+        expect(line).toBe("[AIService] Bot bot-1 ran out of room while writing make_artifact on deepseek-v4-flash (deepseek-flash): 16000 tokens used of 16000 allowed, 9000 on thinking");
+        expect(line).not.toContain("half a page");
+        warn.mockRestore();
+    });
+
+    describe("what a voice bot may say", () => {
+        const heardBot = () => {
+            const log: string[] = [];
+            return {
+                log,
+                botClient: {
+                    isInSpace: vi.fn(() => true),
+                    getRoomUrl: vi.fn(() => "http://play.test/_/global/maps.test/m.tmj"),
+                    getFullConfig: vi.fn(() => undefined),
+                    getPersonForArtifacts: vi.fn(() => ({ signedIn: true, identifier: "uuid-1", name: "Khalid" })),
+                    sendChatMessage: vi.fn(),
+                    holdSpeech: vi.fn(() => log.push("hold")),
+                    releaseSpeech: vi.fn(() => log.push("release")),
+                    othersWith: vi.fn(() => []),
+                },
+            };
+        };
+
+        it("holds speech from the second try on, and says only what the second try says", async () => {
+            const { admin, memory } = buildMocks();
+            const { botClient, log } = heardBot();
+            mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(says("I could not finish it."));
+            const service = new AIService(memory, admin, "http://admin.local");
+            const chunks: any[] = [];
+            for await (const chunk of service.generateBotResponseStream("bot-1", 42, "make a page", "You are a bot.", "universe-ai", "space-1", "", botClient, admin)) {
+                chunks.push(chunk);
+                if (chunk.done) log.push("done");
+            }
+            expect(said(chunks)).not.toContain("is in this chat");
+            const lastHold = log.lastIndexOf("hold");
+            // Released once at the end, just before the done, and not before the second try began
+            expect(log.slice(lastHold).filter((entry) => entry === "release")).toHaveLength(1);
+            expect(log.indexOf("done")).toBe(log.lastIndexOf("release") + 1);
+        });
+    });
+});

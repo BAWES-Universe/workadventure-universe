@@ -2,6 +2,7 @@
  * The steps line of a reply (#1545): plain words for each call, what it was about, how it ended, and the one-line summary.
  */
 import { describe, expect, it } from 'vitest';
+import { artifactCutOffResult, ARTIFACT_CUT_OFF_MESSAGE } from '../ai/ArtifactTools';
 import { ReplySteps, describeStep, resultOf, showsAsStep, stepDetails, summaryOf, tidyName } from '../ai/ToolSteps';
 
 describe('a forget that removed nothing, as the line shows it (CodeRabbit)', () => {
@@ -431,5 +432,21 @@ describe('looking for an artifact from earlier in the chat (game #2173)', () => 
         steps.finish([resultOf('l1', { artifacts: [] })]);
         steps.end(1000);
         expect(steps.field().line).toBe('Looked for an artifact');
+    });
+});
+
+describe('a make or change cut off at the length limit, as the line shows it (8 Dec)', () => {
+    it('says it in plain words and never shows the instruction meant for the model', () => {
+        const made = resultOf('a', artifactCutOffResult(), 'make_artifact');
+        expect(made).toEqual({ id: 'a', ok: false, done: "Couldn't finish the artifact", note: 'Too long for one reply. Nothing was saved' });
+        const changed = resultOf('b', artifactCutOffResult(), 'change_artifact');
+        expect(changed).toEqual({ id: 'b', ok: false, done: "Couldn't finish the change", note: 'Too long for one reply. Nothing was saved' });
+        expect(JSON.stringify([made, changed])).not.toContain(ARTIFACT_CUT_OFF_MESSAGE.slice(0, 20));
+        expect(JSON.stringify(made)).not.toMatch(/build it in parts/i);
+    });
+
+    it('leaves other tools and other errors as they were', () => {
+        expect(resultOf('c', artifactCutOffResult(), 'make_file')).not.toMatchObject({ done: "Couldn't finish the artifact" });
+        expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
     });
 });

@@ -39,3 +39,12 @@ export function replyProblem(facts: ReplyFacts): string | undefined {
     const why = reason === 'length' ? 'it reached the longest reply' : `it stopped (${facts.finishReason === undefined ? 'no reason given' : known ?? 'an unrecognised reason'})`;
     return `no words and no tool call: ${why}, ${facts.outputTokens} tokens used${limit}, ${facts.reasoningTokens} on thinking`;
 }
+
+/**
+ * The numbers of a make or change that was cut off at the reply's length limit: how much of the limit was used, and how much of that went on
+ * thinking. Never the file's text or the conversation.
+ */
+export function cutOffWriteProblem(facts: { outputTokens: number; reasoningTokens: number; maxTokens?: number }): string {
+    const limit = facts.maxTokens ? ` of ${facts.maxTokens} allowed` : '';
+    return `${facts.outputTokens} tokens used${limit}, ${facts.reasoningTokens} on thinking`;
+}

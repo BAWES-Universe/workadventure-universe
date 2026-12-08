@@ -7,7 +7,9 @@ import {
     artifactToolDefinitions,
     artifactsEnabled,
     ARTIFACT_CUT_OFF_MESSAGE,
+    artifactCutOffResult,
     claimsArtifactSaved,
+    cutOffRetryMessage,
     describeArtifactError,
     NOTHING_SAVED_LINE,
     nothingSavedRetryMessage,
@@ -304,6 +306,17 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('')).toBe(false);
     });
 
+    it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {
+        const real =
+            'The Autonode page is in this chat — open the card and it runs full-screen. What\'s in it: a real three.js landscape, day and night that moves the sun. ' +
+            'A browser that won\'t do WebGL shows a plain fallback. I can\'t open the page myself, so tell me if anything looks off.';
+        expect(claimsArtifactSaved(real)).toBe(true);
+        expect(claimsArtifactSaved('The Autonode page is in this chat — open the card and it runs full-screen.')).toBe(true);
+        // A sentence that says it did not still is no claim, and "in this chat" alone, with no card pointed at, is no claim
+        expect(claimsArtifactSaved("The page couldn't be saved. Tap the card to open it.")).toBe(false);
+        expect(claimsArtifactSaved('Your question is in this chat, a few messages up.')).toBe(false);
+    });
+
     it('does not hear it in a sentence about one saved in an earlier turn (Sentry on #1486)', () => {
         expect(claimsArtifactSaved("Here's the dashboard I built earlier: tap the card to open it.")).toBe(false);
         expect(claimsArtifactSaved('I already made the quests board, it has 3 sections.')).toBe(false);
@@ -446,5 +459,22 @@ describe('in a reply other people read (game #1993)', () => {
         const older = new ArtifactCallError('Invalid request data', 400, 'Invalid request data');
         expect(describeArtifactError(older, true)).toBe("Artifacts can't be opened while other people are here yet. Say so in one short line.");
         expect(describeArtifactError(older)).not.toContain('other people');
+    });
+});
+
+describe('a make or change cut off at the length limit (8 Dec)', () => {
+    it('carries a hard cutOff mark and the same instruction the model always read', () => {
+        expect(artifactCutOffResult()).toEqual({ error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true });
+    });
+
+    it('tells the second try to build in parts, that nothing was saved and nothing was said, and never to claim a save', () => {
+        const message = cutOffRetryMessage('make me an Autonode page');
+        expect(message).toContain('make me an Autonode page');
+        expect(message).toContain('cut off at the length limit');
+        expect(message).toContain('nothing was saved and nothing has been said');
+        expect(message).toContain('make_artifact');
+        expect(message).toContain('change_artifact');
+        expect(message).toContain('in parts');
+        expect(message).toContain('Never say it was made or changed unless the tool said it was saved');
     });
 });
