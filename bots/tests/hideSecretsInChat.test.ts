@@ -976,6 +976,28 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         expect(live).not.toContain('abc def');
     });
 
+    it("an apostrophe in a word near a password's name does not hold a stream: `passport's`, `password isn't` (Sentry on #2209)", () => {
+        for (const sentence of ["The passport's photo page lists the holder, and it expires in ten years. ", "The password isn't what you typed, so try again. ", 'A pass: it is how the guard let us in. ']) {
+            const text = sentence.repeat(6);
+            const hider = new StreamHider();
+            let live = '';
+            for (let i = 0; i < text.length; i += 20) live += hider.push(text.slice(i, i + 20));
+            // (all of it but the last few words is out before the end: nothing waits for a quote that never comes)
+            expect(live.length, sentence).toBeGreaterThan(text.length - 140);
+        }
+    });
+
+    it('a quoted password in JSON is held while it streams too, and its words never show (Sentry on #2209)', () => {
+        const text = `{"note":"ok","password":"${'x7'.repeat(1500)} mango lemon river","name":"Main"} and more after it.`;
+        for (const size of [3, 40]) {
+            const hider = new StreamHider();
+            let live = '';
+            for (let i = 0; i < text.length; i += size) live += hider.push(text.slice(i, i + size));
+            expect(live, `pieces of ${size}`).not.toMatch(/lemon|river|mango|x7x7/);
+            expect(live + hider.finish(), `pieces of ${size}`).toContain(`"password":"${HIDDEN}","name":"Main"}`);
+        }
+    });
+
     it('watching for an open quoted password reads a stream in straight-line time', () => {
         for (const text of ['password: "'.repeat(5000), `password: "1${'a'.repeat(60_000)}`, 'pw: "5a" '.repeat(6000)]) {
             const hider = new StreamHider();

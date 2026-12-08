@@ -258,8 +258,12 @@ function readable(text: string): string {
     });
     return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
 }
-/** A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. */
-const QUOTED_LABEL = /(?<![\p{L}\p{N}])(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|pass|pw)[^\n"'“‘`]{0,40}["'“‘`]/giu;
+/**
+ * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens
+ * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
+ */
+const QUOTED_LABEL =
+    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?[^\n"'“‘`]{0,40}(?<![\p{L}\p{N}])["'“‘`]/giu;
 const QUOTE_CHARS = '"\'”’`';
 /** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
