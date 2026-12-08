@@ -101,6 +101,22 @@ describe("the note to the Universe team in a Brick's replies", () => {
         const owner = await run(false);
         expect(owner.appsOfferableFor).toHaveBeenCalledWith("b1", "uuid-alice");
         expect(owner.sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ operation: "app:linear", failure: "not_allowed", area: "apps" }));
+        // Someone who is not the owner of a Brick that stands in a room is never asked for the owner's Apps either
+        const strangerService = openToolGate(new AIService(null!, null!, ""));
+        (strangerService as unknown as { conversationMemory: unknown }).conversationMemory = {
+            getMemory: () => ({ userUuid: "uuid-bob", isGuest: false, playerName: "Bob", conversationHistory: [], pendingBricks: [] }),
+        };
+        strangerService.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        strangerService.noteRoomBrick("b1", { ownerUuid: "uuid-alice", ownerName: "Alice", roomUrl: "https://play.example/_/a/b.json" });
+        const strangerApps = vi.fn(async () => []);
+        const strangerSend = vi.fn(async () => ({ sent: false, reason: "refused" }));
+        await strangerService["executeToolCalls"](
+            [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
+            undefined, { isConfigured: () => true, sendBrickReport: strangerSend, appsOfferableFor: strangerApps } as never,
+            new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+        );
+        expect(strangerApps).not.toHaveBeenCalled();
+        expect(strangerSend).toHaveBeenCalled();
         const guest = await run(true);
         expect(guest.appsOfferableFor).not.toHaveBeenCalled();
         expect(guest.sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ operation: "none", failure: "failed" }));

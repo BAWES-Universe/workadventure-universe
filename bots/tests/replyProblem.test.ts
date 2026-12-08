@@ -139,7 +139,7 @@ describe('refusalReason (8 Dec)', () => {
         }
         // Cut off before the JSON ends, the same
         expect(refusalReason('OpenAI API error: 400 {"error":{"message":"Unsupported parameter","param":"kuwait_salary_5000","code":"ahmad"')).toBe('a request field is refused');
-        expect(refusalReason(openai('Unsupported parameter', { param: 'tools[3].function.name' }))).toBe('a request field is refused; param tools[3].function.name');
+        expect(refusalReason(openai('Unsupported parameter', { param: 'tools[3].function.name' }))).toBe('a request field is refused; param tools[n].function.name');
         expect(refusalReason(openai('Bad request', { param: 'user', code: 'invalid_value' }))).toBe('kind not recognised; fields: user; param user; code invalid_value');
     });
 

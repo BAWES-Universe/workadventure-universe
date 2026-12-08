@@ -109,7 +109,8 @@ export function refusalReason(errorText: string | undefined): string | undefined
     const parts = [
         kinds.length ? kinds.join(' + ') : 'kind not recognised',
         ...(fields.length ? [`fields: ${fields.join(', ')}`] : []),
-        ...(param && paramRoot && (REQUEST_FIELDS.includes(paramRoot) || COMMON_FIELDS.includes(paramRoot)) ? [`param ${param}`] : []),
+        // Array positions are the provider's digits: shown as [n]
+        ...(param && paramRoot && (REQUEST_FIELDS.includes(paramRoot) || COMMON_FIELDS.includes(paramRoot)) ? [`param ${param.replace(/\[\d+\]/g, '[n]')}`] : []),
         ...(code ? [`code ${code}`] : []),
     ];
     const reason = parts.join('; ');

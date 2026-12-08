@@ -268,10 +268,11 @@ describe('The send_to_universe_team tool', () => {
             expect(aboutAnApp(' LINEAR ', [app()])).toMatchObject({ operation: 'app:linear', failure: 'not_allowed' });
             expect(aboutAnApp(undefined, [app()])).toBeUndefined();
             expect(aboutAnApp('linear', [app({ key: 'Odd Key!' })])).toBeUndefined();
-            // GitHub and ready-made Apps are no catalog entries: a plain `app` with the connection, so Orbit names them from it
+            // GitHub and ready-made Apps go by their key too, with the connection: Orbit names them from its own lists
+            expect(aboutAnApp('github', [app({ key: 'github', name: 'GitHub' })])).toMatchObject({ operation: 'app:github', appConnectionId: LINEAR_CONNECTION, failure: 'not_allowed' });
+            expect(aboutAnApp('notion', [app({ key: 'notion', kind: 'readyMade' })])).toMatchObject({ operation: 'app:notion', appConnectionId: LINEAR_CONNECTION });
+            // A key that is not shaped like an App key is just "an App", with the connection
             expect(aboutAnApp('Odd Key!', [app({ key: 'Odd Key!' })])).toMatchObject({ operation: 'app', appConnectionId: LINEAR_CONNECTION });
-            expect(aboutAnApp('github', [app({ key: 'github', name: 'GitHub' })])).toMatchObject({ operation: 'app', appConnectionId: LINEAR_CONNECTION, failure: 'not_allowed' });
-            expect(aboutAnApp('notion', [app({ key: 'notion', kind: 'readyMade' })])).toMatchObject({ operation: 'app', appConnectionId: LINEAR_CONNECTION });
         });
     });
 

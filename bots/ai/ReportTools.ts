@@ -210,7 +210,7 @@ function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): Repor
 
 /** What a note says about an App the Brick could not use, from Orbit's list for this Brick: never from the model's words. */
 export interface AppAboutNote {
-    /** `app:<catalog key>` when the key is one a catalog entry can have, else `app`. Orbit keeps the App's name only when its catalog has the key. */
+    /** `app:<key>` when the key is shaped like an App key, else `app`. Orbit keeps the App's name only when it knows the key (its catalog, GitHub, or the ready-made list). */
     operation: string;
     appConnectionId?: string;
     failure: ReportFailure;
@@ -232,9 +232,8 @@ export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAbou
     if (!app || app.usable) return undefined;
     const failure: ReportFailure = app.connected ? 'not_allowed' : app.connectionId ? 'signed_out' : 'missing_ability';
     const catalogKey = app.key.toLowerCase();
-    // GitHub (through Universe's own App) and the ready-made Apps are not catalog entries: Orbit names them from the connection, which it only reads
-    // for a plain `app`
-    const named = app.kind === 'listed' && catalogKey !== 'github' && CATALOG_KEY.test(catalogKey);
+    // Orbit names the App from this key: a catalog App, GitHub through Universe's own App, or a ready-made App its provider lists; any other is just "an App"
+    const named = CATALOG_KEY.test(catalogKey);
     return {
         operation: named ? `app:${catalogKey}` : 'app',
         ...(app.connectionId && UUID.test(app.connectionId) ? { appConnectionId: app.connectionId } : {}),
