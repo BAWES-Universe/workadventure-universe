@@ -62,18 +62,24 @@ const AUTH_HEADER = /\b(Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Ba
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 
 // The flag as the shell reads it: `-H`, `--header`, `-H` joined to flags that take no value of curl's (`-sH`, `-sSLH`), written with a backslash or `$'…'` in front, in quotes (`'-H'`, `-"H"`,
-// `"-"H`), or joined to empty quotes (`""-H`). `first` is the number of the first group the flag holds (its quotes are matched by a back reference); the prefixes are bounded (a run of
-// empty quotes read from every position would take the square of its length).
+// `"-"H`), or joined to empty quotes (`""-H`). `first` is the number of the first group the flag holds (its quotes are matched by a back reference). `before` is how many empty quote pairs may
+// stand in front: unbounded where the pattern is anchored to a blank (it is read once from there), bounded where it is tried from every position (a run of empty quotes read from every position
+// would take the square of its length; `headerGluedSpans` looks at what stands in front of the whole run). The pairs after the flag are read only where a flag was found, so they need no bound.
 const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
-const headerFlag = (first: number): string =>
-    `(?:\\\\?\\$?(?:""|''){0,8}(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|''){0,8}`;
-/** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. Its value follows after blanks, after `=`, directly (`-H'X: a'`, `-HX:a`). */
-const HEADER_FLAG = new RegExp(`(^|\\s)(${headerFlag(3)})(?:\\s+|=|(?=['"])|(?=\\S*:))(?:'[^']*'|"(?:[^"\\\\]|\\\\[\\s\\S])*"|\\S+)`, 'g');
+const headerFlag = (first: number, before: string): string =>
+    `(?:\\\\?\\$?(?:""|'')${before}(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|'')*`;
+// A header's value as the shell reads it: `'…'`, `"…"`, `$'…'` (a backslash escapes a quote in it), `$"…"`, or a word (`K:\ v`)
+const SINGLE_VALUE = `'[^']*'`;
+const ANSI_VALUE = `\\$'(?:[^'\\\\]|\\\\[\\s\\S])*'`;
+const DOUBLE_VALUE = `\\$?"(?:[^"\\\\]|\\\\[\\s\\S])*"`;
+const QUOTED_VALUE = `(?:${ANSI_VALUE}|${SINGLE_VALUE}|${DOUBLE_VALUE})`;
+/** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. Its value follows after blanks, after `=`, directly (`-H'X: a'`, `-HX:a`: a header name and a colon). */
+const HEADER_FLAG = new RegExp(`(^|\\s)(${headerFlag(3, '*')})(?:\\s+|=|(?=\\$?['"])|(?=[A-Za-z0-9_.-]+:))(?:${QUOTED_VALUE}|(?:\\\\[\\s\\S]|[^\\s\\\\])+)`, 'g');
 /**
  * A quoted header with the start of what is glued to its closing quote (`-H 'X: a=b'PASSWORD=hunter2`): the shell reads the header and what follows its quote as one word.
  * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
-const HEADER_GLUED_START = new RegExp(`(${headerFlag(2)})(?:\\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\\\]|\\\\[\\s\\S])*")`, 'g');
+const HEADER_GLUED_START = new RegExp(`(${headerFlag(2, '{0,8}')})(?:\\s+|=|(?=\\$?['"]))${QUOTED_VALUE}`, 'g');
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -469,6 +475,16 @@ function urlCredentialSpans(text: string): Span[] {
     return spans;
 }
 
+/** For each position, where the run of whole empty quote pairs (`""`, `''`) that ends right in front of it begins (the position itself when none does), found in one pass. */
+function emptyPairRuns(text: string): Int32Array {
+    const starts = new Int32Array(text.length + 1);
+    for (let i = 0; i <= text.length; i++) {
+        const a = i >= 2 ? text[i - 2] : '';
+        starts[i] = i >= 2 && (a === '"' || a === "'") && text[i - 1] === a ? starts[i - 2] : i;
+    }
+    return starts;
+}
+
 /**
  * What is glued to a quoted header's closing quote is part of the header's value, said the same way and beginning where the header does (found apart from the header, which still
  * ends in its quote, where the assignments inside it end). The glued word is read as the shell reads it, once, in straight-line time: a word that runs to the end of the text
@@ -478,10 +494,14 @@ function headerGluedSpans(text: string): Span[] {
     const { logical, at } = joinContinuations(text);
     const spans: Span[] = [];
     const shared = { left: Math.max(2000, 12 * logical.length) };
+    let pairsFrom: Int32Array | undefined;
     HEADER_GLUED_START.lastIndex = 0;
     for (let found = HEADER_GLUED_START.exec(logical); found !== null; found = HEADER_GLUED_START.exec(logical)) {
         // The flag begins a word: at the start of the text, after a blank, or where a line continuation was taken out in front of it (`x\\` and a line break, then `-H`)
-        if (found.index > 0 && !/\s/.test(logical[found.index - 1]) && at[found.index] <= at[found.index - 1] + 1) {
+        // Whole empty quote pairs in front of it (`""-H`) belong to the flag's word: the word begins where that run does (read once for the text, so a long run costs no more than its length)
+        pairsFrom ??= emptyPairRuns(logical);
+        const wordStart = pairsFrom[found.index];
+        if (wordStart > 0 && !/\s/.test(logical[wordStart - 1]) && at[wordStart] <= at[wordStart - 1] + 1) {
             // Not a flag: the search goes on from the next character (a real header may begin inside what this match took, `echo "x-H '" -H 'K: v'hunter2`)
             HEADER_GLUED_START.lastIndex = found.index + 1;
             continue;

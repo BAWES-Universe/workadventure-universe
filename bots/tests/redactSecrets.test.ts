@@ -873,6 +873,39 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets(`curl -HX:hunter2 next`)).toBe(`curl -H ${HIDDEN} next`);
     });
 
+    it('any number of empty quote pairs next to the header flag still leaves a header (Opus L5 on #2210)', () => {
+        for (const pairs of [9, 12, 50, 1000]) {
+            for (const pair of ['""', "''"]) {
+                const run = pair.repeat(pairs);
+                expect(redactSecrets(`curl ${run}-H 'K: hunter2' n`)).not.toContain('hunter2');
+                expect(redactSecrets(`curl ${run}-H 'K: v'hunter2 n`)).not.toContain('hunter2');
+                expect(redactSecrets(`curl -H${run} 'K: v'hunter2 n`)).not.toContain('hunter2');
+                expect(redactSecrets(`curl -H${run} 'K: hunter2' n`)).not.toContain('hunter2');
+            }
+        }
+        // a flag inside a word is still not a flag, however many empty pairs stand between
+        expect(redactSecrets(`echo x${'""'.repeat(20)}-H 'a'b c`)).toBe(`echo x${'""'.repeat(20)}-H 'a'b c`);
+        // read once: a long run of empty pairs, in front of, after or around a flag, takes time in step with its length
+        const started = Date.now();
+        for (const text of ['""'.repeat(100_000), `${"''".repeat(100_000)}-H 'K: v'hunter2 n`, `-H${'""'.repeat(100_000)}`, `${'""-H'.repeat(40_000)}`, `${"-H''".repeat(40_000)}`, `x${'""'.repeat(100_000)}-H 'a'b`]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
+    it('a flag joined to a value is a header only when a header name and a colon follow it, so prose with -H: stays (Opus L6 on #2210; `-Hello:` cannot be told from a header name and stays hidden)', () => {
+        for (const text of ['Use -H: it sets a header', 'Options: -s, -H: header, -v: verbose', 'see -Hx y: z']) expect(redactSecrets(text)).toBe(text);
+        expect(redactSecrets('curl -HX-Api-Key:hunter2 next')).toBe(`curl -H ${HIDDEN} next`);
+        expect(redactSecrets('curl -HAuthorization:hunter2 next')).toBe(`curl -H ${HIDDEN} next`);
+    });
+
+    it("a header value written as $'…', $\"…\" or with an escaped blank is hidden whole (Opus L7 on #2210)", () => {
+        for (const text of ["curl -H $'K: hunter2' n", "curl --header=$'K: hunter2' n", "curl -H$'K: hunter2' n", "curl -H $'K: hun\\'ter2' n", 'curl -H $"K: hunter2" n', 'curl -H K:\\ hunter2 n']) {
+            const out = redactSecrets(text);
+            expect(out, text).not.toContain('hunter2');
+            expect(out, text).not.toContain('ter2');
+            expect(out.endsWith(' n'), text).toBe(true);
+        }
+    });
+
     it('a comment inside nested substitutions is paid for by its length: the time stays in step with the size of the text (Opus M1 on #2210)', () => {
         const level = (depth: number, length: number): string => (depth === 0 ? `$(#${'a'.repeat(length)}\n)` : `$(( "${level(depth - 1, length)}" ) x)`);
         const started = Date.now();
