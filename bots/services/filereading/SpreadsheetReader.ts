@@ -212,7 +212,11 @@ function tabIndexLine(tab: Tab): string {
             const cut = tab.fate === 'cut' ? ' · cut at the text limit' : tab.fate === 'notReached' ? ' · not shown: text limit reached' : '';
             const rows = tab.more
                 ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
-                : `all ${tab.shownRows} rows with data shown`;
+                : tab.fate === 'cut'
+                  ? `all ${tab.shownRows} rows with data read, only the first part of them shown`
+                  : tab.fate === 'notReached'
+                    ? `all ${tab.shownRows} rows with data read, none of them shown`
+                    : `all ${tab.shownRows} rows with data shown`;
             const cols = tab.columnsCut ? ` · only the first ${READ_LIMITS.sheet.maxColumns} columns` : '';
             const links = tab.links ? ` · ${tab.links} ${tab.links === 1 ? 'link' : 'links'}` : '';
             return `${head} — ${tab.range} · ${rows}${cols}${links}${merged}${cut}`;
@@ -283,7 +287,13 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, budget ?? new ByteBudget(limits.maxTotalBytes));
         }
 
+        // The time may be spent by now: nothing is parsed then, and a parse or preview that ends after it is not a normal result
+        const spent = () => {
+            if (Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
+        };
+        spent();
         const XLSX = await import('xlsx');
+        spent();
         const workbook = XLSX.read(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
             type: 'array',
             cellDates: true,
@@ -307,6 +317,8 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             if (hidden === 2) return { n, name, state: 'veryHidden' as const };
             // What the tabs before it already gave is more than could ever be shown: this one is listed, not read
             if (collected > collectCap) return { n, name, state: 'beyondLimit' as const };
+            // (the preview of each tab stops when the time is spent)
+            spent();
             try {
                 const tab = readTab(workbook.Sheets[rawName], XLSX, n, name, collectCap);
                 collected += (tab.lines ?? []).reduce((sum, line) => sum + line.length + 1, 0);
@@ -316,14 +328,18 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             }
         });
 
+        spent();
         // The text limit decides what is shown: fix each section's fate until the index and the text agree
         let text = layout(tabs, maxChars).text;
+        // How many tab names the last layout lists (a list that leaves names out is a cut of its own)
+        let listed = tabs.length;
         const rank = { shown: 0, cut: 1, notReached: 2 } as const;
         // A fate only ever gets worse (shown, then cut, then not reached), so this ends; each round lays the text out again until the
         // index and the text agree
         for (let round = 0; round < tabs.length * 2 + 4; round++) {
-            const { text: laid, starts } = layout(tabs, maxChars);
+            const { text: laid, starts, listed: namesListed } = layout(tabs, maxChars);
             text = laid;
+            listed = namesListed;
             let changed = false;
             let cutAt = Number.POSITIVE_INFINITY;
             for (const tab of tabs) {
@@ -352,6 +368,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         const { counts } = summaryLine(tabs);
         const truncated =
             text.length > maxChars ||
+            listed < tabs.length ||
             tabs.some((tab) => tab.state === 'noCellsInPreview' || tab.state === 'beyondLimit' || (tab.state === 'read' && (tab.more || tab.columnsCut || tab.linksCut || tab.fate !== 'shown')));
         if (dataTabs === 0 && counts.hidden === 0 && counts.other === 0) {
             // The tabs are still named, so the Brick can tell a workbook of empty tabs from a file with nothing in it
@@ -367,6 +384,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                 truncated: emptyText.length > maxChars || emptyLayout.listed < tabs.length || tabs.some((tab) => tab.fate !== undefined && tab.fate !== 'shown'),
                 summary: `Spreadsheet (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, no data)`,
                 metadata: { sheetCount: tabs.length, rowCount: 0 },
+                noText: true,
             };
         }
         const rowCount = tabs.reduce((sum, tab) => sum + (tab.lastRow ?? 0), 0);
