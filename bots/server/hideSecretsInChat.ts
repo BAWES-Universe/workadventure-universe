@@ -132,10 +132,10 @@ function isCredentialRun(run: string): boolean {
 }
 
 /**
- * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it), so the
+ * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it; a quote followed by `.`, `!` or `?` and then a blank ends it, as the end of a sentence does), so the
  * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark in its first hundred characters, so `"is required"` is not one, and then it has no top size (a token of a few thousand characters, then words, is hidden to its closing quote). Unquoted it is the whole word.
  */
-const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;])){5,}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
+const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;.!?]|[.!?][^\\s"\'”’`])){5,}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
     `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
@@ -258,6 +258,62 @@ function readable(text: string): string {
     });
     return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
 }
+/** A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. */
+const QUOTED_LABEL = /(?<![\p{L}\p{N}])(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|pass|pw)[^\n"'“‘`]{0,40}["'“‘`]/giu;
+const QUOTE_CHARS = '"\'”’`';
+/** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
+const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
+
+/** Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it). */
+function closingOfQuotedValue(text: string, from: number): number {
+    for (let at = from; at < text.length; at++) {
+        const one = text[at];
+        if (one === '\n') return at;
+        if (QUOTE_CHARS.includes(one) && at + 1 < text.length && AFTER_CLOSING_QUOTE.test(text[at + 1])) return at;
+    }
+    return -1;
+}
+
+/**
+ * Finds a password's quoted value that has been opened and not closed yet, in a text that grows: where its label begins (-1 when there is none). A cut or a live
+ * show must not fall inside such a value, or its end would be shown with no label in sight. Each part of the text is read once however it comes.
+ */
+class QuotedPasswordWatch {
+    /** Where the search for a label goes on from. */
+    private searchFrom = 0;
+    /** The open value: where its label begins, and how far its end was looked for. */
+    private openAt = -1;
+    private lookedTo = 0;
+
+    update(text: string): number {
+        if (this.openAt >= 0) {
+            const closing = closingOfQuotedValue(text, this.lookedTo);
+            if (closing < 0) {
+                this.lookedTo = Math.max(this.lookedTo, text.length - 1);
+                return this.openAt;
+            }
+            this.openAt = -1;
+            this.searchFrom = closing + 1;
+        }
+        const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags);
+        label.lastIndex = this.searchFrom;
+        for (let found = label.exec(text); found !== null; found = label.exec(text)) {
+            const opened = found.index + found[0].length;
+            const closing = closingOfQuotedValue(text, opened);
+            if (closing < 0) {
+                this.openAt = found.index;
+                this.lookedTo = Math.max(opened, text.length - 1);
+                return this.openAt;
+            }
+            label.lastIndex = closing + 1;
+            this.searchFrom = closing + 1;
+        }
+        // (a label or its quote may still be arriving at the end of the text)
+        this.searchFrom = Math.max(this.searchFrom, text.length - 60);
+        return -1;
+    }
+}
+
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
@@ -399,6 +455,9 @@ export function hideSecrets(text: string): string {
                     if (forward < cap) to = forward;
                 }
             }
+            // Never cut inside a password's quoted value: the cut moves back to where its label begins (a value longer than a piece is read from its label in the next one)
+            const open = new QuotedPasswordWatch().update(whole.slice(from, to));
+            if (open > 0) to = from + open;
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
@@ -537,6 +596,8 @@ export class StreamHider {
     private begins: number[] = [];
     /** Where the last word of the raw text begins (after the last blank). */
     private wordStart = 0;
+    /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
+    private quoted = new QuotedPasswordWatch();
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
@@ -553,7 +614,9 @@ export class StreamHider {
         }
         if (this.lost) return '';
         // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
-        const cut = holdFrom(this.raw, this.wordStart);
+        let cut = holdFrom(this.raw, this.wordStart);
+        const open = this.quoted.update(this.raw);
+        if (open >= 0 && open < cut) cut = open;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
     }
 
@@ -579,6 +642,7 @@ export class StreamHider {
         this.shownRaw = 0;
         this.begins = [];
         this.wordStart = 0;
+        this.quoted = new QuotedPasswordWatch();
     }
 
     private show(text: string): string {

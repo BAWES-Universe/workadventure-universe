@@ -916,6 +916,51 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         }
     });
 
+    it.each([
+        ['The wifi password is "Cafe2024". Ask the barista if it stops working, and sit near the window.', 'The wifi password is "HID". Ask the barista if it stops working, and sit near the window.'],
+        ['Temporary password: "Tmp#4821"! Change it after your first login, please.', 'Temporary password: "HID"! Change it after your first login, please.'],
+        ['Is the password "Cafe2024"? Yes it is.', 'Is the password "HID"? Yes it is.'],
+        ['{"password":"x7 mango"}. Next', '{"password":"HID"}. Next'],
+        ['password: "a1b2c3.txt is the file" ok', 'password: "HID" ok'],
+    ])('a quote followed by a mark that ends a sentence ends a quoted password; the sentences after it stay (Opus on #2209): %#', (text, expected) => {
+        expect(hideSecrets(text)).toBe(expected.replace('HID', HIDDEN));
+    });
+
+    it('a quoted password that crosses the cut between two pieces of a long text is hidden to its closing quote (Opus on #2209)', () => {
+        const text = `${'a '.repeat(15_700)}password: "x7 ${'tiger '.repeat(100)}SECRETTAIL" ok`;
+        const out = hideSecrets(text);
+        expect(out).not.toContain('SECRETTAIL');
+        expect(out).not.toContain('tiger');
+        expect(out.endsWith(`password: "${HIDDEN}" ok`)).toBe(true);
+    });
+
+    it('a long quoted password never shows any of its words while it streams, in pieces of any size, and the end of the line closes an unclosed one (Opus on #2209)', () => {
+        const text = `Here: password: "${'x7'.repeat(1500)} mango lemon river" ok done`;
+        for (const size of [1, 7, 50, 400]) {
+            const hider = new StreamHider();
+            let live = '';
+            for (let i = 0; i < text.length; i += size) live += hider.push(text.slice(i, i + size));
+            expect(live, `pieces of ${size}`).not.toMatch(/lemon|river|mango|x7x7/);
+            expect(live + hider.finish(), `pieces of ${size}`).toBe(`Here: password: "${HIDDEN}" ok done`);
+        }
+        // an opened quote with no closing one ends with its line: the next line is shown again
+        const open = new StreamHider();
+        let live = '';
+        for (const piece of ['Note password: "x7 abc def ', 'and more\n', `Next line is fine. ${'More plain words follow here. '.repeat(8)}`]) live += open.push(piece);
+        expect(live).toContain('Next line is fine');
+        expect(live).not.toContain('abc def');
+    });
+
+    it('watching for an open quoted password reads a stream in straight-line time', () => {
+        for (const text of ['password: "'.repeat(5000), `password: "1${'a'.repeat(60_000)}`, 'pw: "5a" '.repeat(6000)]) {
+            const hider = new StreamHider();
+            const began = Date.now();
+            for (let i = 0; i < text.length; i += 5) hider.push(text.slice(i, i + 5));
+            hider.finish();
+            expect(Date.now() - began, text.slice(0, 14)).toBeLessThan(6000);
+        }
+    });
+
     it('a provider key on its own, and one beside a password, are still hidden each in its place', () => {
         expect(hideSecrets(`Use ${KEY} for maps, and password: "mango 42 lemon"`)).toBe(`Use ${HIDDEN} for maps, and password: "${HIDDEN}"`);
         expect(hideSecrets(`password: ${KEY}`)).toBe(`password: ${HIDDEN}`);
