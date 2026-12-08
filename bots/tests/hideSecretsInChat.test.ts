@@ -1066,4 +1066,15 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         expect(hider.push('then walk in. A')).toBe('then walk in. ');
         expect(stream('Hello (there) a friend', 3).all).toBe('Hello (there) a friend');
     });
+    it('a quote and a sentence mark end a quoted password only when a blank, a quote or the end follows (Opus on #2209, very low)', () => {
+        // the password pattern keeps reading at `".b`, so the cut and the live show must not close the value there either
+        const text = `${'a '.repeat(15900)}password: "x7 a".b ${'tiger '.repeat(100)}SECRETTAIL" ok`;
+        const out = hideSecrets(text);
+        expect(out).not.toContain('SECRETTAIL');
+        expect(out).not.toContain('tiger');
+        expect(hideSecrets('The password: "Cafe2024". Ask me later.')).toBe(`The password: "${HIDDEN}". Ask me later.`);
+        const hider = new StreamHider();
+        const shown = ['password: "x7 a".', 'b ', 'tiger tiger SECRETTAIL" ok'].map((piece) => hider.push(piece));
+        expect(shown.join('') + hider.finish()).not.toMatch(/tiger|SECRETTAIL/);
+    });
 });

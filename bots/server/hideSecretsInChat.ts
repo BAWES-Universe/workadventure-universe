@@ -267,13 +267,18 @@ const QUOTED_LABEL =
 const QUOTE_CHARS = '"\'”’`';
 /** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
+const SENTENCE_MARKS = '.!?';
 
 /** Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it). */
 function closingOfQuotedValue(text: string, from: number): number {
     for (let at = from; at < text.length; at++) {
         const one = text[at];
         if (one === '\n') return at;
-        if (QUOTE_CHARS.includes(one) && at + 1 < text.length && AFTER_CLOSING_QUOTE.test(text[at + 1])) return at;
+        if (!QUOTE_CHARS.includes(one) || at + 1 >= text.length || !AFTER_CLOSING_QUOTE.test(text[at + 1])) continue;
+        if (!SENTENCE_MARKS.includes(text[at + 1])) return at;
+        // a quote and a sentence mark end the value only when a blank, a quote or the end of the text comes next (`"x7 a".b` goes on, as the password pattern reads it); a mark last in the text waits
+        if (at + 2 >= text.length) return -1;
+        if (/[\s"'”’`]/.test(text[at + 2])) return at;
     }
     return -1;
 }
@@ -293,7 +298,7 @@ class QuotedPasswordWatch {
         if (this.openAt >= 0) {
             const closing = closingOfQuotedValue(text, this.lookedTo);
             if (closing < 0) {
-                this.lookedTo = Math.max(this.lookedTo, text.length - 1);
+                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
                 return this.openAt;
             }
             this.openAt = -1;
@@ -306,7 +311,7 @@ class QuotedPasswordWatch {
             const closing = closingOfQuotedValue(text, opened);
             if (closing < 0) {
                 this.openAt = found.index;
-                this.lookedTo = Math.max(opened, text.length - 1);
+                this.lookedTo = Math.max(opened, text.length - 2);
                 return this.openAt;
             }
             label.lastIndex = closing + 1;
