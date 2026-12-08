@@ -226,6 +226,22 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(mockGenerateStream).toHaveBeenCalledTimes(3);
     });
 
+    it("holds the words when a later change is cut off even though an earlier make was saved in the same turn", async () => {
+        const { admin, memory } = buildMocks();
+        async function* changesCutOff() {
+            yield { content: "", done: false, toolCalls: [{ id: "change_cut", name: "change_artifact", arguments: JSON.stringify({ id: "art-1", content: "<h1>half" }) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+        }
+        mockGenerateStream
+            .mockImplementationOnce(makesSmall)
+            .mockImplementationOnce(changesCutOff)
+            .mockImplementationOnce(says("Added the night sky too, open the card."))
+            .mockImplementationOnce(says("I could not add the night sky."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).not.toContain("Added the night sky");
+        expect(said(chunks)).toBe("I could not add the night sky.\n\nNo new version was saved.");
+    });
+
     it("does nothing different when the switch is off for the bot", async () => {
         const { admin, memory } = buildMocks({ ...LIMITS, guard: false });
         mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE));

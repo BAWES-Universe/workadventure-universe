@@ -195,8 +195,8 @@ const PERSON_BACK_WAIT_MS = 1500;
 function cutOffs(turn: TurnFacts): { artifact: boolean; file: boolean } {
     if (!turn.guard) return { artifact: false, file: false };
     return {
-        artifact: !!turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved,
-        file: !!turn.fileTools && turn.fileCutOff === true && !turn.fileMade,
+        artifact: !!turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSavedSinceCutOff,
+        file: !!turn.fileTools && turn.fileCutOff === true && !turn.fileMadeSinceCutOff,
     };
 }
 
@@ -215,10 +215,14 @@ interface TurnFacts {
     artifactSaved: boolean;
     /** A make or a change was cut off at the reply's length limit in this turn (a hard fact from the provider, not the reply's wording). */
     artifactCutOff?: boolean;
+    /** A make or a change was saved after the last cut-off one: an earlier save in the turn does not make a later cut-off one right. */
+    artifactSavedSinceCutOff?: boolean;
     /** The bot could make files (make_file) in this turn, and a file was made and sent, or one was cut off at the reply's length limit. */
     fileTools?: boolean;
     fileMade?: boolean;
     fileCutOff?: boolean;
+    /** A file was made after the last cut-off one. */
+    fileMadeSinceCutOff?: boolean;
     /** The switch is on for this bot. */
     guard: boolean;
     /**
@@ -1463,7 +1467,8 @@ export class AIService {
                 if (chunk.done) {
                     // Whatever the second try said, the person is told in one fixed line when it saved nothing either
                     // Each write that was cut off and is still missing gets its fixed line
-                    const missing = { artifact: wrote.artifact && !retried.artifactSaved, file: wrote.file && !retried.fileMade };
+                    const stillCut = cutOffs(retried);
+                    const missing = { artifact: wrote.artifact && (stillCut.artifact || !retried.artifactSaved), file: wrote.file && (stillCut.file || !retried.fileMade) };
                     if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
                         const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
                         const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
@@ -2746,11 +2751,24 @@ export class AIService {
                                     return shows ? { ...ended, shows } : ended;
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
-                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) turn.artifactSaved = true;
-                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) turn.artifactCutOff = true;
+                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) {
+                                turn.artifactSaved = true;
+                                turn.artifactSavedSinceCutOff = true;
+                            }
+                            // A write cut off after an earlier save in the same turn still left that write undone: only a save after it makes up for it
+                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) {
+                                turn.artifactCutOff = true;
+                                turn.artifactSavedSinceCutOff = false;
+                            }
                             // A file is made when the tool answers without an error; one cut off at the length limit was never sent
-                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string')) turn.fileMade = true;
-                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && tr.result?.cutOff === true)) turn.fileCutOff = true;
+                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string')) {
+                                turn.fileMade = true;
+                                turn.fileMadeSinceCutOff = true;
+                            }
+                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && tr.result?.cutOff === true)) {
+                                turn.fileCutOff = true;
+                                turn.fileMadeSinceCutOff = false;
+                            }
 
                             // Collect URLs that were already sent by explicit send_* tool calls
                             // so autoSendMedia doesn't re-send them via parent tool results.
