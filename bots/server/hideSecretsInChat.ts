@@ -225,6 +225,8 @@ const CODE_LIST = new RegExp(
     `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
     'giu'
 );
+/** The label of a list of codes, or the start of it, at the very end of a text: `Backup codes:`, `your recovery codes are`, `Backup` (the cut came at a blank inside it). */
+const CODE_LABEL_END = /(?<![\p{L}\p{N}])(?:backup|recovery)(?:\s+codes?(?:[\s:=\-–—()"'“]|is|are|was){0,8}|\s*)$/iu;
 const CODE_LETTERS = new RegExp(
     `(?<![\\p{L}\\p{N}])(${CODE_WORD.replace('(?:verification|', '(?:recovery|backup|verification|')}${DECOR}${CODE_LINK}${DECOR})((?=[A-Za-z0-9-]{0,24}\\d)(?=[A-Za-z0-9-]{0,24}[A-Za-z])[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3})(?![A-Za-z0-9])`,
     'giu'
@@ -341,8 +343,8 @@ function openQuoteCarry(read: string): string {
     const undecided = /^[^"'”’`\n]{0,99}$/.test(value);
     if (!qualifies && !undecided) return '';
     const carry = `${found[0]}0000000`;
-    // Only a label the password rule itself reads (`password: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
-    return new RegExp(PASSWORD_VALUE.source, PASSWORD_VALUE.flags).test(carry) ? carry : '';
+    // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
+    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? carry : '';
 }
 
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
@@ -493,6 +495,13 @@ export function hideSecrets(text: string): string {
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
+            // Never cut inside a backup code of a list that goes on (a list with no blanks has no better place): the cut moves back to the separator before it
+            if (whole[to] && /[A-Za-z0-9]/.test(whole[to - 1]) && /[A-Za-z0-9]/.test(whole[to])) {
+                const head = carry + whole.slice(from, to);
+                const listEnd = codeListEnd(head);
+                const inCode = listEnd >= 0 ? /[-,;*•][A-Za-z0-9-]{0,10}$/.exec(head) : null;
+                if (inCode && inCode.index + 1 > carry.length && listEnd >= head.length - 12) to = from + inCode.index + 1 - carry.length;
+            }
         }
         const piece = whole.slice(from, to);
         // What the piece before ended in (a credential word, or a list of codes that goes on) is put in front of this one while it is read, and taken off again
@@ -507,6 +516,12 @@ export function hideSecrets(text: string): string {
     return hidden === plain ? text : hidden;
 }
 
+/** Where the last list of backup codes in a text ends (-1 when there is none). */
+function codeListEnd(text: string): number {
+    let end = -1;
+    for (const found of text.matchAll(CODE_LIST)) end = (found.index ?? 0) + found[0].length;
+    return end;
+}
 /** How many characters of a credential word's own words are carried into the next piece of a long text. */
 const CARRY_REACH = 140;
 /**
@@ -515,9 +530,12 @@ const CARRY_REACH = 140;
  */
 function contextAtEnd(read: string, goesOn: boolean): string {
     // A list of backup codes that reaches the end of the piece goes on in the next one, which begins with more codes and no label
-    let listEnd = -1;
-    for (const found of read.matchAll(CODE_LIST)) listEnd = (found.index ?? 0) + found[0].length;
-    if (listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*$/i.test(read.slice(listEnd))) return 'backup codes:';
+    const listEnd = codeListEnd(read);
+    // (a cut inside a code leaves a piece of one at the end, which is no code yet: what is left after the list may be such a piece when the text goes on)
+    if (listEnd >= 0 && (goesOn ? /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i : /^(?:[\s,;]|and|or|[-*•])*$/i).test(read.slice(listEnd))) return 'backup codes:';
+    // A piece that ends in the label of such a list, or in its first word (the codes run on with no blank, so the cuts came at the blanks of the label): the list is still to come
+    const labelEnd = CODE_LABEL_END.exec(read);
+    if (labelEnd) return labelEnd[0];
     // A piece that is only a credential word and its marks (a label at the start of a text whose value is one long run with no blank)
     if (read.length <= TRIGGER_REACH && holdFrom(read) === 0) return read;
     if (!goesOn) return '';

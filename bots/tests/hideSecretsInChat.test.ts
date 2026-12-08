@@ -1094,4 +1094,17 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         const real = `${'a '.repeat(15900)}password: "x7 ${'tiger '.repeat(300)}SECRETTAIL" ok`;
         expect(hideSecrets(real)).not.toMatch(/tiger|SECRETTAIL/);
     });
+    it.each(['pw: "', 'pass: "', '{"pw":"', "pw: '", 'pw="', 'pw: `'])('a real password after %s that is longer than a piece is hidden to its end (Opus on #2209, major)', (lead) => {
+        const out = hideSecrets(`${lead}x7 ${'tiger '.repeat(9000)}SECRETTAIL${lead.endsWith('`') ? '`' : lead.includes("'") ? "'" : '"'} ok`);
+        expect(out).not.toMatch(/tiger|SECRETTAIL/);
+    });
+
+    it.each([['-'], ['*'], ['•'], [','], [';'], [' '], [', ']])('a list of 8,000 backup codes joined by %j is hidden whole and the words after it stay (Opus on #2209, low)', (sep) => {
+        const codes = Array.from({ length: 8000 }, (_, n) => String(10_000_000 + n * 7)).join(sep);
+        for (const lead of ['Backup codes: ', 'Your recovery codes are ']) {
+            const out = hideSecrets(`${lead}${codes} thanks`);
+            expect(out).not.toMatch(/\d{8}/);
+            expect(out.endsWith(' thanks')).toBe(true);
+        }
+    });
 });
