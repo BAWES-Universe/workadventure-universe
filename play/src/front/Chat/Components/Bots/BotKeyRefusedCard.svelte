@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { keyRefusedButtonsFresh, type BotKeyRefused } from "../../Bots/BotKeyRefused";
+    import { onDestroy } from "svelte";
+    import { KEY_REFUSED_BUTTONS_FOR_MS, keyRefusedButtonsFresh, type BotKeyRefused } from "../../Bots/BotKeyRefused";
     import LL from "../../../../i18n/i18n-svelte";
     import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
     import { IconAlertTriangle, IconBell, IconEye } from "@wa-icons";
@@ -12,7 +13,31 @@
     export let keyRefused: BotKeyRefused;
     /** When the card was sent. Its buttons are for the moment it happens: a day later the key may well be fixed, so only the reason stays. */
     export let sentAt: Date | undefined = undefined;
-    $: fresh = keyRefusedButtonsFresh(sentAt);
+    /** What the card counts the time from: moved on when the day is over, so a card left open past it loses its buttons without a reload. */
+    let now = Date.now();
+    $: fresh = keyRefusedButtonsFresh(sentAt, now);
+
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    function watchExpiry(at: Date | undefined): void {
+        clearTimeout(expiry);
+        expiry = undefined;
+        if (!at) return;
+        const left = at.getTime() + KEY_REFUSED_BUTTONS_FOR_MS - Date.now();
+        if (left <= 0) {
+            now = Date.now();
+            return;
+        }
+        expiry = setTimeout(() => (now = Date.now()), left + 50);
+    }
+    $: watchExpiry(sentAt);
+    onDestroy(() => clearTimeout(expiry));
+
+    /** A press is checked against the clock too: the buttons are for the moment it happened, whatever the card on the screen still shows. */
+    function press(want: "pick-model" | "universe-ai"): void {
+        now = Date.now();
+        if (!keyRefusedButtonsFresh(sentAt, now)) return;
+        openBrickMind(keyRefused.botId, want);
+    }
 
     $: provider = keyRefused.provider || $LL.chat.keyRefused.unknownProvider();
     $: providerFirst = keyRefused.provider || $LL.chat.keyRefused.unknownProviderFirst();
@@ -64,16 +89,12 @@
         </div>
     </div>
     {#if keyRefused.wayOut && fresh}
-        <button
-            class="key-refused-cta"
-            on:click={() => openBrickMind(keyRefused.botId, "pick-model")}
-            data-testid="botKeyRefusedPick"
-        >
+        <button class="key-refused-cta" on:click={() => press("pick-model")} data-testid="botKeyRefusedPick">
             {$LL.chat.keyRefused.pickModel()}
         </button>
         <button
             class="key-refused-cta key-refused-cta-outline"
-            on:click={() => openBrickMind(keyRefused.botId, "universe-ai")}
+            on:click={() => press("universe-ai")}
             data-testid="botKeyRefusedUniverseAi"
         >
             {$LL.chat.keyRefused.useUniverseAi()}

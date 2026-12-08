@@ -42,7 +42,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
-import { appendStreamedChunk } from './EmotionParser';
+import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
@@ -3388,7 +3388,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                               error: !!lastCall?.failed,
                               errorStatus: lastCall?.status,
                               finishReason,
-                              answered: !!accumulatedContent.trim() || hadToolCalls,
+                              // What the person is shown is the words without the emotion block the chat strips: a reply of only that block has nothing to say
+                              answered: !!parseEmotionsFromResponse(accumulatedContent).cleanedResponse.trim() || hadToolCalls,
                               outputTokens: completionTokens,
                               reasoningTokens: ledger.summary()?.usage.reasoningTokens ?? 0,
                               maxTokens: config.maxTokens,
@@ -4397,6 +4398,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // id for its owner, and by the uuid Orbit sends with it: either one is the owner
             askerIsOwner: !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId)),
             noticeNow,
+            noticeSent: () => this.refusalRuns.told(keyId),
         };
         // Moved to the end so the oldest is the one forgotten
         this.keyFailures.delete(asked);

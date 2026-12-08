@@ -81,9 +81,21 @@ describe('the words', () => {
 });
 
 describe('RefusalRuns', () => {
-    it('tells exactly at the third refusal in a row, once', () => {
+    it('tells at the third refusal in a row, and once it is known to have reached the owner, never again', () => {
         const runs = new RefusalRuns();
-        expect([1, 2, 3, 4, 5].map(() => runs.note('k', 'refused'))).toEqual([false, false, true, false, false]);
+        expect([1, 2, 3].map(() => runs.note('k', 'refused'))).toEqual([false, false, true]);
+        runs.told('k');
+        expect([1, 2].map(() => runs.note('k', 'refused'))).toEqual([false, false]);
+    });
+
+    it('keeps the notice owed while it did not reach the owner: the next refusal asks for it again', () => {
+        const runs = new RefusalRuns();
+        expect([1, 2, 3, 4, 5].map(() => runs.note('k', 'refused'))).toEqual([false, false, true, true, true]);
+        runs.told('k');
+        expect(runs.note('k', 'refused')).toBe(false);
+        // A reply that worked starts it over, told or not
+        runs.note('k', 'worked');
+        expect([1, 2, 3].map(() => runs.note('k', 'refused'))).toEqual([false, false, true]);
     });
 
     it('starts again after a reply that worked', () => {

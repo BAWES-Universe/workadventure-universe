@@ -8,7 +8,7 @@ vi.mock("../../../Bricks/Templates/OpenBrick", () => ({
 
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
-import type { BotKeyRefused } from "../../../Bots/BotKeyRefused";
+import { readBotKeyRefused, type BotKeyRefused } from "../../../Bots/BotKeyRefused";
 import BotKeyRefusedCard from "../BotKeyRefusedCard.svelte";
 
 const card = (over: Partial<BotKeyRefused> = {}): BotKeyRefused => ({
@@ -113,5 +113,62 @@ describe("the key-refused card (8 Dec mock)", () => {
         shown?.$destroy();
         await show(card(), new Date(Date.now() - 60_000));
         expect(byId("botKeyRefusedPick")).not.toBeNull();
+    });
+
+    it("takes the buttons off a card that stays open past its day, and a press after it does nothing", async () => {
+        vi.useFakeTimers();
+        try {
+            const sentAt = new Date(Date.now() - (24 * 60 * 60 * 1000 - 60_000));
+            await show(card(), sentAt);
+            expect(byId("botKeyRefusedPick")).not.toBeNull();
+            // The day ends while the card is on the screen
+            await vi.advanceTimersByTimeAsync(2 * 60_000);
+            await tick();
+            expect(byId("botKeyRefusedPick")).toBeNull();
+            expect(byId("botKeyRefusedUniverseAi")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("checks the clock at the press too: a card whose day ended without the screen noticing opens nothing", async () => {
+        vi.useFakeTimers();
+        try {
+            await show(card(), new Date(Date.now() - 60_000));
+            const pick = byId("botKeyRefusedPick");
+            expect(pick).not.toBeNull();
+            // The clock jumps past the day (a sleeping laptop) and the timer has not run yet
+            vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+            pick?.click();
+            await tick();
+            expect(openBrickMind).not.toHaveBeenCalled();
+            expect(byId("botKeyRefusedPick")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('words a provider the bot server could not name its own way, never "Your Your AI provider"', async () => {
+        const read = readBotKeyRefused(
+            "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.bawes.net",
+            {
+                msgtype: "m.notice",
+                "universe.key_refused": {
+                    kind: "notice",
+                    reason: "model_refused",
+                    provider: "Your AI provider",
+                    model: "",
+                    wayOut: true,
+                },
+            },
+            "Nora"
+        );
+        expect(read).toBeDefined();
+        await show(read as BotKeyRefused);
+        expect(text()).toContain("AI key's model refused 3 replies");
+        expect(text()).not.toContain("Your Your");
+        shown?.$destroy();
+        await show({ ...(read as BotKeyRefused), kind: "reply", reason: "out_of_credit" });
+        expect(text()).not.toContain("Your Your");
     });
 });

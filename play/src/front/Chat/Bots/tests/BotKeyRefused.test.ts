@@ -15,6 +15,15 @@ describe("readBotKeyRefused", () => {
         });
     });
 
+    it('takes the bot server\'s word for a provider it has no name for ("Your AI provider") as no name, so the card words it its own way', () => {
+        expect(
+            readBotKeyRefused(BOT_CHAT_ID, notice({ ...FIELD, provider: "Your AI provider" }), "Nora")?.provider
+        ).toBe("");
+        expect(readBotKeyRefused(BOT_CHAT_ID, notice({ ...FIELD, provider: "OpenAI" }), "Nora")?.provider).toBe(
+            "OpenAI"
+        );
+    });
+
     it("reads the notice kind too", () => {
         expect(readBotKeyRefused(BOT_CHAT_ID, notice({ ...FIELD, kind: "notice" }), "Nora")?.kind).toBe("notice");
     });

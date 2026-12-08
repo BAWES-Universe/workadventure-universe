@@ -84,8 +84,10 @@ export interface KeyFailure {
     model: string;
     /** The person who asked is the Brick's owner: only they see the card with the buttons. */
     askerIsOwner: boolean;
-    /** The third refusal in a row on this key: the owner is also told once, in the chat they are in. */
+    /** Three or more refusals in a row on this key and the owner was not told yet: the owner is also told once, in the chat they are in. */
     noticeNow: boolean;
+    /** The chat calls this once the notice really reached the owner: only then is the run counted as told (a send that failed stays eligible). */
+    noticeSent?: () => void;
 }
 
 /** One plain line for a reason, in the mock's words. `provider` is the key's own provider. */
@@ -108,12 +110,13 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
 
 /**
  * Replies in a row each key's model refused, in memory (a restart starts again: worst case the owner is told once more after three more).
- * Anything that is not a refusal and not a success leaves the run as it is; a reply that works clears it.
+ * Anything that is not a refusal and not a success leaves the run as it is; a reply that works clears it. Whether the owner was told is
+ * kept apart from the count: a notice that did not reach the chat stays owed, and the next refusal asks for it again.
  */
 export class RefusalRuns {
-    private readonly runs = new Map<string, number>();
+    private readonly runs = new Map<string, { count: number; told: boolean }>();
 
-    /** Notes how one reply on a key ended. True exactly when this one is the third refusal in a row, the moment to tell the owner. */
+    /** Notes how one reply on a key ended. True when the run is at its third refusal or beyond and the owner is not known to have been told: the moment to tell them. */
     note(keyId: string, outcome: 'refused' | 'worked' | 'other'): boolean {
         if (!keyId) return false;
         if (outcome === 'worked') {
@@ -121,11 +124,18 @@ export class RefusalRuns {
             return false;
         }
         if (outcome === 'other') return false;
-        const count = (this.runs.get(keyId) ?? 0) + 1;
+        const run = this.runs.get(keyId) ?? { count: 0, told: false };
+        run.count += 1;
         // Moved to the end so the oldest key is the one forgotten
         this.runs.delete(keyId);
-        this.runs.set(keyId, count);
+        this.runs.set(keyId, run);
         if (this.runs.size > 500) this.runs.delete(this.runs.keys().next().value as string);
-        return count === REFUSALS_BEFORE_NOTICE;
+        return run.count >= REFUSALS_BEFORE_NOTICE && !run.told;
+    }
+
+    /** The notice reached the owner: no more are owed until a reply works and three more are refused. */
+    told(keyId: string): void {
+        const run = this.runs.get(keyId);
+        if (run) run.told = true;
     }
 }

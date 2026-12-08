@@ -941,6 +941,7 @@ describe('MatrixDmBridge', () => {
             const delivery = vi.fn();
             deps.reply.mockImplementationOnce(async () => {
                 // Someone else joins while the reply is being made
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
                 await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
                 return { text: 'Not right now.', media: [], toolSignIn, toolSignInDelivery: delivery };
             });
@@ -3323,12 +3324,50 @@ describe('MatrixDmBridge', () => {
             await bridge.onEvent(invite());
             deps.reply.mockImplementationOnce(async () => {
                 // Someone else joins while the reply is being made
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
                 await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
                 return { text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) };
             });
             await bridge.onEvent(message('hello?'));
             expect(refusedCards()).toHaveLength(0);
             expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('sends the plain note when the homeserver already has a third person in the room, even though their join is still waiting in line behind this message', async () => {
+            await bridge.onEvent(invite());
+            // The bot's own list still says two: the join event is queued behind the message being handled. The homeserver knows better.
+            deps.reply.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return { text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('sends the plain note when the members cannot be looked at just now', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockRejectedValueOnce(new Error('synapse busy'));
+                return { text: '', media: [], failed: true, keyFailure: failure() };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('marks the notice as told only when it reached the chat, so a failed one stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            // The card goes, the notice right under it does not
+            client.sendMessage.mockResolvedValueOnce('$card').mockRejectedValueOnce(new Error('Synapse is busy'));
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeSent).not.toHaveBeenCalled();
+            client.sendMessage.mockReset();
+            client.sendMessage.mockResolvedValue('$ok');
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(noticeSent).toHaveBeenCalledTimes(1);
         });
 
         it('tells the owner once more, right under it, when this was the third refusal in a row', async () => {

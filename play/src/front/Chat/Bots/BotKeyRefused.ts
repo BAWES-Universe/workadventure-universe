@@ -43,6 +43,9 @@ const NAME_MAX = 120;
 /** What a provider's or a model's name may be made of: a name, never a link or markup. */
 const PLAIN_NAME = /^[\w.\-:/@+ ()]+$/;
 
+/** What the bot server writes for a provider it has no name for: the same as no name at all, so the card words it its own way ("AI", "Your AI provider"). */
+const UNNAMED_PROVIDER = "Your AI provider";
+
 function plain(value: unknown, max: number): string {
     if (typeof value !== "string") return "";
     const clean = value.replace(/\s+/g, " ").trim();
@@ -64,7 +67,7 @@ export function readBotKeyRefused(
     return {
         kind: field.kind,
         reason: field.reason as KeyRefusedReason,
-        provider: plain(field.provider, PROVIDER_MAX),
+        provider: plain(field.provider, PROVIDER_MAX) === UNNAMED_PROVIDER ? "" : plain(field.provider, PROVIDER_MAX),
         model: plain(field.model, MODEL_MAX),
         wayOut: field.wayOut === true,
         botId,

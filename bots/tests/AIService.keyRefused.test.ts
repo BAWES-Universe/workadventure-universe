@@ -158,6 +158,7 @@ describe("AIService – why a reply on a person's own key failed", () => {
             model: "gpt-6.2-sol",
             askerIsOwner: true,
             noticeNow: false,
+            noticeSent: expect.any(Function),
         });
     });
 
@@ -248,7 +249,10 @@ describe("AIService – why a reply on a person's own key failed", () => {
         const told: boolean[] = [];
         for (let i = 0; i < 4; i++) {
             await ask(service);
-            told.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+            const failure = service.takeKeyFailure("bot-1", 42);
+            told.push(failure.noticeNow);
+            // The chat says so once the notice reached the owner
+            if (failure.noticeNow) failure.noticeSent();
         }
         expect(told).toEqual([false, false, true, false]);
         mockGenerateStream.mockImplementation(async function* () {
@@ -261,9 +265,29 @@ describe("AIService – why a reply on a person's own key failed", () => {
         const again: boolean[] = [];
         for (let i = 0; i < 3; i++) {
             await ask(service);
-            again.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+            const failure = service.takeKeyFailure("bot-1", 42);
+            again.push(failure.noticeNow);
+            if (failure.noticeNow) failure.noticeSent();
         }
         expect(again).toEqual([false, false, true]);
+    });
+
+    it("keeps owing the notice while it was not delivered, and an emotion-only reply is a cut-off one, not a reply that worked", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        const owed: boolean[] = [];
+        for (let i = 0; i < 5; i++) {
+            await ask(service);
+            owed.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+        }
+        // Never delivered (noticeSent not called): asked for again each time from the third
+        expect(owed).toEqual([false, false, true, true, true]);
+        mockGenerateStream.mockImplementation(async function* () {
+            yield { content: "[EMOTION_UPDATE]{}[/EMOTION_UPDATE]", done: false };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        });
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toMatchObject({ reason: "cut_off" });
     });
 
     it("a busy provider in between neither counts nor breaks the run", async () => {
