@@ -85,6 +85,8 @@ const LINK =
  * Bounded, so it is read in linear time.
  */
 const DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}';
+/** The same marks plus Markdown underscores (`__Backup codes__:`, `_Backup codes_:`), for the label of a list of backup codes only: an underscore after another credential word is part of a name (`api_key`). */
+const CODE_DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|_{1,2}|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}';
 /** "password for admin: …", "token for the API: …" (a few words between the credential word and its value). */
 const FOR_WHOM = '(?:\\s+for\\s+[\\p{L}\\p{N}_.@-]{1,30}){0,1}';
 const OPEN = '[\'"`“‘]?';
@@ -222,11 +224,11 @@ const CODE_ENTER = new RegExp(
 const CODE_ITEM = '(?=[A-Za-z0-9-]{0,24}\\d)[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3}(?![A-Za-z0-9])';
 /** "Backup codes: 12345678, 23456789", "your recovery codes are 4k8d-9fh2 7m2q-5zx1", a bulleted list: the whole list goes, not only the first. */
 const CODE_LIST = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
+    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${CODE_DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${CODE_DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
     'giu'
 );
 /** The label of a list of codes, or the start of it, at the very end of a text: `Backup codes:`, `your recovery codes are`, `Backup` (the cut came at a blank inside it). */
-const CODE_LABEL_END = new RegExp(`(?<![\\p{L}\\p{N}])(?:backup|recovery)(?:\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){0,8}${DECOR}|\\s*)$`, 'iu');
+const CODE_LABEL_END = new RegExp(`(?<![\\p{L}\\p{N}])(?:backup|recovery)(?:\\s+codes?${CODE_DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){0,8}${CODE_DECOR}|\\s*)$`, 'iu');
 const CODE_LETTERS = new RegExp(
     `(?<![\\p{L}\\p{N}])(${CODE_WORD.replace('(?:verification|', '(?:recovery|backup|verification|')}${DECOR}${CODE_LINK}${DECOR})((?=[A-Za-z0-9-]{0,24}\\d)(?=[A-Za-z0-9-]{0,24}[A-Za-z])[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3})(?![A-Za-z0-9])`,
     'giu'

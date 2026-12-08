@@ -1178,4 +1178,22 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         expect(out).not.toMatch(/\d{8}/);
         expect(out.endsWith(' thanks')).toBe(true);
     });
+    it.each([['__Backup codes__: '], ['_Backup codes_: '], ['**__Backup codes__**: ']])('a label with Markdown underscores %j hides its codes, short or across every cut (Opus/Khalid, no deferral)', (lead) => {
+        expect(hideSecrets(`${lead}12345678, 23456789 ok`)).toBe(`${lead}${HIDDEN} ok`);
+        const codes = Array.from({ length: 8000 }, (_, n) => String(10_000_000 + n * 7)).join(',');
+        const out = hideSecrets(`${lead}${codes} thanks`);
+        expect(out).not.toMatch(/\d{8}/);
+        expect(out.endsWith(' thanks')).toBe(true);
+    });
+
+    it('underscores in ordinary words are left alone: snake_case, file names, dunder names, a backup_codes setting', () => {
+        for (const text of [
+            'the backup_codes_2024 setting and __init__ and file_name_2.txt, my_recovery codes are fine',
+            'Backup codes_list: none',
+            'api_key and __backup_codes__ stay',
+            'backup codes_ are stored in my_backup_codes_v2 12345678',
+        ]) {
+            expect(hideSecrets(text)).toBe(text);
+        }
+    });
 });
