@@ -7,6 +7,7 @@ import { MapStore } from "@workadventure/store-utils";
 import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
@@ -79,6 +80,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
+    keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     artifact: ArtifactCard | undefined;
     answeredNearby: boolean;
@@ -118,6 +120,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
         this.replyLimit = cards.replyLimit;
+        this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
@@ -226,6 +229,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
@@ -263,6 +267,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
             replyLimit: this.replyLimit,
+            keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,

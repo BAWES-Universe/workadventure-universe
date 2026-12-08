@@ -940,6 +940,28 @@ const chat: BaseTranslation = {
         useMyKey: "Use my AI key",
         onlyYou: "Only you see this",
     },
+    keyRefused: {
+        titleCouldnt: "Couldn't answer",
+        titleModelRefused: "Couldn't answer: this model can't run a Brick yet",
+        titleNotice: "Your {provider} key's model refused {count} replies",
+        /** Stands in for the provider's name when the bot server could not name it ("Your {provider} key's…"). */
+        unknownProvider: "AI",
+        /** The same, where the name starts a sentence ("{provider} turned each one down"). */
+        unknownProviderFirst: "Your AI provider",
+        keyTurnedDown: "Your key was turned down. Add it again, or use Universe AI.",
+        outOfCredit: "Your {provider} account is out of credit.",
+        modelNotFound: "{providerFirst} doesn't have this model for your key. Pick another.",
+        modelRefused: "{providerFirst} turned this request down for {model} on your key. Sending it again won't help.",
+        modelRefusedNoModel: "{providerFirst} turned this request down on your key. Sending it again won't help.",
+        busy: "{providerFirst} is busy. Try again in a minute.",
+        cutOff: "The reply was cut off. Send it again, or ask for a shorter answer.",
+        notice: "Your Brick tried to answer on {model} and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
+        noticeNoModel: "Your Brick tried to answer and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
+        pickModel: "Pick another model",
+        useUniverseAi: "Use Universe AI for this Brick",
+        onlyYou: "Only you see this",
+        onlyYouOnce: "Only you see this · sent once",
+    },
     toolSignIn: {
         titleOne: "{name} needs signing in again",
         titleMany: "{count} Apps need signing in again",

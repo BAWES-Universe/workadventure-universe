@@ -920,6 +920,14 @@ const mapEditor: BaseTranslation = {
                     moveBackUnknown: "Its owner is told. Only its owner can move it back to their key.",
                     moveKeep: "Keep",
                     moveGo: "Move",
+                    // Key refused (8 Dec 2026): the key's model refused the last replies, so the key is not "fine"
+                    refusingNow: "Refusing requests",
+                    refusingNote: ", the model refused the last {count:number} replies. Nothing moves unless you press.",
+                    refusedBrief: "last {count:number} replies refused by the model",
+                    universeAiAsk: "Let {bot:string} use Universe AI?",
+                    universeAiAskPay: "Its replies then count against Universe AI’s limits and budget, not your key.",
+                    universeAiAskKeep: "Keep my key",
+                    universeAiAskGo: "Use Universe AI",
                     model: {
                         title: "Model",
                         change: "Change",

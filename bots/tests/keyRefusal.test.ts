@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import {
+    RefusalRuns,
+    failReasonOf,
+    hasWayOut,
+    isRefusal,
+    modelNameOf,
+    providerLabelOf,
+    reasonLine,
+    UNKNOWN_PROVIDER,
+    type KeyFailReason,
+} from '../ai/keyRefusal';
+import { keyRefusedContent, KEY_REFUSED_KEY, BOT_STATUS_KEY } from '../matrix/BotStatusNotes';
+
+describe('failReasonOf: the status of a failed reply on a person\'s own key, as one of six reasons (key-refused message)', () => {
+    it.each([
+        [401, 'key_turned_down'],
+        [403, 'key_turned_down'],
+        [402, 'out_of_credit'],
+        [404, 'model_not_found'],
+        [400, 'model_refused'],
+        [409, 'model_refused'],
+        [422, 'model_refused'],
+        [408, 'busy'],
+        [429, 'busy'],
+        [500, 'busy'],
+        [503, 'busy'],
+    ])('%s is %s', (status, reason) => {
+        expect(failReasonOf(status)).toBe(reason);
+    });
+
+    it('no status at all means nothing came back from the provider: busy', () => {
+        expect(failReasonOf(undefined)).toBe('busy');
+    });
+
+    it('413 has none: the plain note stays', () => {
+        expect(failReasonOf(413)).toBeUndefined();
+    });
+
+    it('says the same thing as Orbit about what counts as the key being turned down or the model refusing', () => {
+        // Orbit's judgeFailedReply: 401/403 rejected, 402 credit, 404 model: each takes the key down. Other 4xx but 408/413/429 count nothing: the model refused.
+        for (const status of [401, 402, 403, 404]) expect(isRefusal(failReasonOf(status) as KeyFailReason)).toBe(false);
+        expect(isRefusal(failReasonOf(400) as KeyFailReason)).toBe(true);
+    });
+});
+
+describe('the way out', () => {
+    it('is offered for the first four reasons only', () => {
+        expect(['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused'].every((r) => hasWayOut(r as KeyFailReason))).toBe(true);
+        expect(hasWayOut('busy')).toBe(false);
+        expect(hasWayOut('cut_off')).toBe(false);
+    });
+});
+
+describe('the words', () => {
+    it('are the mock\'s', () => {
+        expect(reasonLine('key_turned_down', 'OpenAI')).toBe('Your key was turned down. Add it again, or use Universe AI.');
+        expect(reasonLine('out_of_credit', 'OpenAI')).toBe('Your OpenAI account is out of credit.');
+        expect(reasonLine('model_not_found', 'OpenAI')).toBe("OpenAI doesn't have this model for your key. Pick another.");
+        expect(reasonLine('model_refused', 'OpenAI')).toBe("This model can't run a Brick yet. Pick another, or use Universe AI.");
+        expect(reasonLine('busy', 'OpenAI')).toBe('OpenAI is busy. Try again in a minute.');
+        expect(reasonLine('cut_off', 'OpenAI')).toBe('The reply was cut off. Send it again, or ask for a shorter answer.');
+    });
+
+    it('name no provider that is not in the list', () => {
+        expect(providerLabelOf('openai')).toBe('OpenAI');
+        expect(providerLabelOf('my-gateway')).toBe(UNKNOWN_PROVIDER);
+        expect(providerLabelOf(undefined)).toBe(UNKNOWN_PROVIDER);
+        expect(providerLabelOf('constructor')).toBe(UNKNOWN_PROVIDER);
+        expect(reasonLine('busy', UNKNOWN_PROVIDER)).toBe('Your AI provider is busy. Try again in a minute.');
+    });
+
+    it('show a model name only when it is a plain name', () => {
+        expect(modelNameOf('gpt-6.2-sol')).toBe('gpt-6.2-sol');
+        expect(modelNameOf('openai/gpt-5')).toBe('openai/gpt-5');
+        expect(modelNameOf('https://x.example/model')).toBe('');
+        expect(modelNameOf('a<script>')).toBe('');
+        expect(modelNameOf('x'.repeat(200))).toBe('');
+        expect(modelNameOf(undefined)).toBe('');
+    });
+});
+
+describe('RefusalRuns', () => {
+    it('tells exactly at the third refusal in a row, once', () => {
+        const runs = new RefusalRuns();
+        expect([1, 2, 3, 4, 5].map(() => runs.note('k', 'refused'))).toEqual([false, false, true, false, false]);
+    });
+
+    it('starts again after a reply that worked', () => {
+        const runs = new RefusalRuns();
+        runs.note('k', 'refused');
+        runs.note('k', 'refused');
+        runs.note('k', 'worked');
+        expect([1, 2, 3].map(() => runs.note('k', 'refused'))).toEqual([false, false, true]);
+    });
+
+    it('is not moved by a failure that is not the model refusing, and keeps keys apart', () => {
+        const runs = new RefusalRuns();
+        runs.note('k', 'refused');
+        runs.note('k', 'other');
+        runs.note('other-key', 'refused');
+        runs.note('k', 'refused');
+        expect(runs.note('k', 'refused')).toBe(true);
+        expect(runs.note('', 'refused')).toBe(false);
+    });
+});
+
+describe('keyRefusedContent', () => {
+    const card = { reason: 'model_refused' as const, provider: 'OpenAI', model: 'gpt-6.2-sol' };
+
+    it('carries the reason, the provider, the model and whether there are buttons, and plain words for a game that does not draw it', () => {
+        const content = keyRefusedContent({ kind: 'reply', ...card }) as any;
+        expect(content.msgtype).toBe('m.notice');
+        expect(content[KEY_REFUSED_KEY]).toEqual({ kind: 'reply', ...card, wayOut: true });
+        expect(content.body).toContain("Couldn't answer: this model can't run a Brick yet");
+        expect(content.body).toContain('OpenAI turned this request down for gpt-6.2-sol on your key. Sending it again won\'t help.');
+        // Also a status note, so the chat knows the Brick had trouble
+        expect(content[BOT_STATUS_KEY]).toMatchObject({ state: 'trouble' });
+        expect(content.body).not.toContain('Send it again in a minute');
+    });
+
+    it('the notice says it once and is not a status note', () => {
+        const content = keyRefusedContent({ kind: 'notice', ...card }) as any;
+        expect(content[KEY_REFUSED_KEY].kind).toBe('notice');
+        expect(content.body).toContain("Your OpenAI key's model refused 3 replies");
+        expect(content[BOT_STATUS_KEY]).toBeUndefined();
+    });
+
+    it('carries nothing from the chat or the provider', () => {
+        const content = keyRefusedContent({ kind: 'reply', reason: 'busy', provider: 'OpenAI', model: '' }) as any;
+        expect(Object.keys(content[KEY_REFUSED_KEY]).sort()).toEqual(['kind', 'model', 'provider', 'reason', 'wayOut']);
+        expect(content[KEY_REFUSED_KEY].wayOut).toBe(false);
+    });
+});

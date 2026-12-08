@@ -7,6 +7,7 @@ import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
+import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
@@ -219,6 +220,8 @@ export interface ChatMessage {
     roomLink?: BotRoomLink;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
+    keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
     toolSignIn?: BotToolSignIn;
     /** Set on a nearby line made from what its sender said out loud to a voice bot (#1664): a small mic mark beside its time. */

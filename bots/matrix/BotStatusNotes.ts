@@ -1,5 +1,6 @@
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { ReplyLimitReached } from '../ai/types';
+import { REFUSALS_BEFORE_NOTICE, UNKNOWN_PROVIDER, hasWayOut, reasonLine, type KeyFailReason } from '../ai/keyRefusal';
 
 /**
  * Plain notes a bot leaves in a direct chat when it can't answer, so nobody mistakes a resting or deleted bot for a
@@ -235,5 +236,51 @@ export function replyLimitContent(limit: ReplyLimitReached, botName: string): Re
         msgtype: 'm.notice',
         body: `${title} ${botName} answers you again at ${time}.`,
         [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who },
+    };
+}
+
+/** The field a "your key's model refused" card travels in: the game draws the card from it, with the buttons for the owner. */
+export const KEY_REFUSED_KEY = 'universe.key_refused';
+
+export interface KeyRefusedCard {
+    /** `reply`: the failed reply itself. `notice`: told once after the third refusal in a row. */
+    kind: 'reply' | 'notice';
+    reason: KeyFailReason;
+    provider: string;
+    model: string;
+}
+
+/** The words of the card in plain English, for apps that do not draw it (the game draws its own from the fields, in the person's language). */
+function keyRefusedWords(card: KeyRefusedCard): { title: string; text: string } {
+    const provider = card.provider === UNKNOWN_PROVIDER ? 'Your AI provider' : card.provider;
+    if (card.kind === 'notice') {
+        const on = card.model ? ` on ${card.model}` : '';
+        return {
+            title: `Your ${card.provider === UNKNOWN_PROVIDER ? 'AI' : card.provider} key's model refused ${REFUSALS_BEFORE_NOTICE} replies`,
+            text: `Your Brick tried to answer${on} and ${provider} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.`,
+        };
+    }
+    if (card.reason === 'model_refused') {
+        return {
+            title: "Couldn't answer: this model can't run a Brick yet",
+            text: `${provider} turned this request down${card.model ? ` for ${card.model}` : ''} on your key. Sending it again won't help.`,
+        };
+    }
+    return { title: "Couldn't answer", text: reasonLine(card.reason, card.provider) };
+}
+
+/**
+ * The Matrix content of the owner's "Couldn't answer" card with its reason (and, after the third refusal in a row, the notice). The card only
+ * ever holds what the code decided: a reason from the fixed list, the provider's name from a fixed list, the model's name. No chat text, no
+ * words from the provider. A game that does not know the field shows the same words as an ordinary "Couldn't answer" note, never the old
+ * advice to send it again.
+ */
+export function keyRefusedContent(card: KeyRefusedCard): Record<string, unknown> {
+    const words = keyRefusedWords(card);
+    return {
+        msgtype: 'm.notice',
+        body: `${words.title}. ${words.text}`,
+        [KEY_REFUSED_KEY]: { kind: card.kind, reason: card.reason, provider: card.provider, model: card.model, wayOut: hasWayOut(card.reason) },
+        ...(card.kind === 'reply' ? { [BOT_STATUS_KEY]: { state: 'trouble', title: words.title, text: words.text, lang: 'en' } } : {}),
     };
 }

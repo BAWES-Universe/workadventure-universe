@@ -6,11 +6,13 @@ import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { BotConfiguration } from '../server/AdminApiService';
+import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
     detectLanguage,
+    keyRefusedContent,
     replyLimitContent,
     statusNoteContent,
     type BotAvailability,
@@ -1862,6 +1864,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
         );
     }
 
+    /**
+     * The card that says why a Brick on its owner's own AI key could not answer, with the two buttons the owner presses (Pick another model, Use
+     * Universe AI for this Brick): nothing moves by itself. After the third refusal in a row the owner is also told once, right under it. Only the
+     * owner is sent this; anyone else in the chat gets the plain "Couldn't answer". Returns whether the card reached the chat.
+     */
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure): Promise<boolean> {
+        const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
+        const sent = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'reply', ...card }))).then(
+            () => true,
+            (error) => {
+                console.warn(`[MatrixDmBridge] Could not send the key-refused card in ${roomId}:`, error?.message ?? error);
+                return false;
+            }
+        );
+        if (sent && failure.noticeNow) {
+            await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'notice', ...card }))).catch((error) =>
+                console.warn(`[MatrixDmBridge] Could not send the key-refused notice in ${roomId}:`, error?.message ?? error)
+            );
+        }
+        return sent;
+    }
+
     /** A note that repeats at most every few minutes per chat. Only a note that reached the chat starts the wait. */
     private async sendNoteNowAndThen(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config: BotConfiguration): Promise<void> {
         const key = `${roomId}|${state}`;
@@ -2238,7 +2262,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             completedHeld = false;
             return !!taken;
         };
-        const couldNotAnswer = async (config?: BotConfiguration) => {
+        const couldNotAnswer = async (config?: BotConfiguration, failure?: KeyFailure) => {
             const attempts = attemptsOf(event) + 1;
             // A live send of several files that was put together here (its last file came) goes back in line like a message that waited, as long as nothing was paid for
             if ((catchUp || (!paidBegun && keptRecords.has(event))) && attempts < WAITING_MAX_ATTEMPTS) {
@@ -2249,7 +2273,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             if (batch?.troubleSent) return;
             if (batch) batch.troubleSent = true;
-            const sent = await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            // The owner of a Brick on their own key is told why it could not answer, with the way out (key-refused message); anyone else gets the plain note
+            const sent = failure?.askerIsOwner ? await this.sendKeyRefused(botId, event.room_id, failure) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };
@@ -2610,7 +2635,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // A failed call is logged where it failed; these two were not logged anywhere (#1498)
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
-                await couldNotAnswer(config);
+                await couldNotAnswer(config, reply?.keyFailure);
                 // An empty answer does not take the manager's Reconnect card with it
                 if (reply && !reply.failed) await sendSignIn();
                 return;

@@ -1,0 +1,105 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+
+const openBrickMind = vi.fn();
+vi.mock("../../../Bricks/Templates/OpenBrick", () => ({
+    openBrickMind: (...args: unknown[]) => openBrickMind(...args),
+}));
+
+import { loadLocale } from "../../../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../../../i18n/i18n-svelte";
+import type { BotKeyRefused } from "../../../Bots/BotKeyRefused";
+import BotKeyRefusedCard from "../BotKeyRefusedCard.svelte";
+
+const card = (over: Partial<BotKeyRefused> = {}): BotKeyRefused => ({
+    kind: "reply",
+    reason: "model_refused",
+    provider: "OpenAI",
+    model: "gpt-6.2-sol",
+    wayOut: true,
+    botId: "b-1",
+    botName: "Nora",
+    ...over,
+});
+
+describe("the key-refused card (8 Dec mock)", () => {
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        vi.clearAllMocks();
+    });
+    afterEach(() => {
+        shown?.$destroy();
+        shown = undefined;
+        target.remove();
+    });
+
+    async function show(value: BotKeyRefused) {
+        shown = new BotKeyRefusedCard({ target, props: { keyRefused: value } });
+        await tick();
+    }
+    const text = () => (target.textContent ?? "").replace(/\s+/g, " ").trim();
+    const byId = (id: string) => target.querySelector<HTMLButtonElement>(`[data-testid=${id}]`);
+
+    it("says the model can't run a Brick, names the model, and offers both ways out", async () => {
+        await show(card());
+        expect(text()).toContain("Couldn't answer: this model can't run a Brick yet");
+        expect(text()).toContain("OpenAI turned this request down for gpt-6.2-sol on your key. Sending it again won't help.");
+        expect(byId("botKeyRefusedPick")?.textContent?.trim()).toBe("Pick another model");
+        expect(byId("botKeyRefusedUniverseAi")?.textContent?.trim()).toBe("Use Universe AI for this Brick");
+        expect(text()).toContain("Only you see this");
+        expect(text()).not.toContain("sent once");
+    });
+
+    it("opens the Brick's Mind on the press, never changes anything itself", async () => {
+        await show(card());
+        byId("botKeyRefusedPick")?.click();
+        expect(openBrickMind).toHaveBeenLastCalledWith("b-1", "pick-model");
+        byId("botKeyRefusedUniverseAi")?.click();
+        expect(openBrickMind).toHaveBeenLastCalledWith("b-1", "universe-ai");
+    });
+
+    it.each([
+        ["key_turned_down", "Your key was turned down. Add it again, or use Universe AI.", true],
+        ["out_of_credit", "Your OpenAI account is out of credit.", true],
+        ["model_not_found", "OpenAI doesn't have this model for your key. Pick another.", true],
+        ["busy", "OpenAI is busy. Try again in a minute.", false],
+        ["cut_off", "The reply was cut off. Send it again, or ask for a shorter answer.", false],
+    ] as const)("%s: the fixed line, and buttons only when there is a way out", async (reason, line, wayOut) => {
+        await show(card({ reason, wayOut }));
+        expect(text()).toContain("Couldn't answer");
+        expect(text()).toContain(line);
+        expect(!!byId("botKeyRefusedPick")).toBe(wayOut);
+        expect(!!byId("botKeyRefusedUniverseAi")).toBe(wayOut);
+    });
+
+    it("the notice: titled with the key's provider, tells once, same two buttons", async () => {
+        await show(card({ kind: "notice" }));
+        expect(text()).toContain("Your OpenAI key's model refused 3 replies");
+        expect(text()).toContain(
+            "Your Brick tried to answer on gpt-6.2-sol and OpenAI turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press."
+        );
+        expect(text()).toContain("Only you see this · sent once");
+        expect(byId("botKeyRefusedPick")).not.toBeNull();
+    });
+
+    it("names no one when the provider is unknown", async () => {
+        await show(card({ provider: "", model: "", reason: "model_not_found" }));
+        expect(text()).toContain("Your AI provider doesn't have this model for your key. Pick another.");
+    });
+
+    it("leaves the model out of the sentence when none is shown", async () => {
+        await show(card({ model: "" }));
+        expect(text()).toContain("OpenAI turned this request down on your key. Sending it again won't help.");
+        shown?.$destroy();
+        await show(card({ kind: "notice", model: "" }));
+        expect(text()).toContain("Your Brick tried to answer and OpenAI turned each one down.");
+    });
+});

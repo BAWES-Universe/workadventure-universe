@@ -148,6 +148,8 @@ export interface BotAiOptions {
         addressTyped?: boolean;
         universeName: string;
         status: "working" | "down";
+        /** Replies in a row its provider turned down as a request it will not take; 3 or more is "refusing" (still working). Missing on an older Orbit. */
+        refusedReplies?: number;
         ifDown: "universe-ai" | "stop";
         /** The key's check model: what a bot on it replies with until it picks its own. */
         model?: string | null;
@@ -169,6 +171,7 @@ export interface BotAiOptions {
         ownerName: string | null;
         mine: boolean;
         status: "working" | "down";
+        refusedReplies?: number;
         ifDown: "universe-ai" | "stop";
         group?: "own-computer" | "hosted" | null;
         addressTyped?: boolean;

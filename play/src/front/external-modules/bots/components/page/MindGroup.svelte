@@ -11,12 +11,14 @@
         canPick,
         cardIcon,
         mindBriefName,
+        refusedRunOf,
         runsOnCards,
         unlentKeyNames,
         UNIVERSE_AI_REF,
         type RunsOnCard,
     } from "../../mindModel";
     import { allowedModelsOf, botModelOf, keyChoice, keyOfRef, modelRow, shortName } from "../../modelPickerModel";
+    import { brickMindWish, takeBrickMindWish } from "../../brickMindWish";
     import PageGroup from "./PageGroup.svelte";
     import PageButton from "./PageButton.svelte";
     import ModelList from "./ModelList.svelte";
@@ -72,6 +74,11 @@
      * Only that person can put the bot back on their key, so the move is asked before it is made.
      */
     let pendingId: string | null = null;
+    /**
+     * "Use Universe AI for this Brick" was pressed on a key-refused card: the page asks first, and moves the Brick only when the person
+     * presses "Use Universe AI" here. Closed again when the panel moves to another bot.
+     */
+    let askUniverseAi = false;
 
     let loadedFor: string | undefined | null = null;
     let loadCount = 0;
@@ -141,6 +148,7 @@
         myKeys = null;
         choosing = null;
         pendingId = null;
+        askUniverseAi = false;
         lendPending = false;
         void load(botId);
     }
@@ -172,11 +180,18 @@
     $: rowModelId = rowModel ? rowModel.id : row?.kind === "unlisted" ? row.model : null;
     $: choosingKey = options && choosing ? keyOfRef(options, choosing.keyId) : undefined;
     $: chooseModels = choosingKey ? allowedModelsOf(choosingKey) : null;
+    $: refusedRun = options ? refusedRunOf(options, ref || options.current || null) : 0;
     $: brief = options
         ? runsOnBrief?.kind === "universe-ai"
             ? page.mind.universeAi()
             : runsOnBrief?.kind === "key"
-            ? [runsOnBrief.name, rowModelId ? shortName(rowModelId) : ""].filter(Boolean).join(" · ")
+            ? [
+                  runsOnBrief.name,
+                  rowModelId ? shortName(rowModelId) : "",
+                  refusedRun > 0 ? page.mind.refusedBrief({ count: refusedRun }) : "",
+              ]
+                  .filter(Boolean)
+                  .join(" · ")
             : runsOnBrief?.kind === "gone"
             ? page.mind.keyGoneTitle()
             : runsOnBrief?.kind === "provider" && current
@@ -214,6 +229,28 @@
 
     // The bot is on another person's key (not the viewer's own key that is no longer lent here)
     $: leavingFrom = options?.currentKey?.mine ? undefined : cards.find((c) => c.kind === "theirs" && c.picked);
+
+    // A key-refused card's button opened this page for the Mind part: open it, and show what was asked. Nothing is saved here: a model
+    // is saved from its list, and Universe AI only after the person presses its own button below. Written inline (not in a function) so the
+    // model list's own values are worked out again after it, in the same pass.
+    $: if (!loading && options && $brickMindWish?.brickId === bot.id) {
+        const wish = takeBrickMindWish(bot.id);
+        if (wish) {
+            if (!open) onToggle("mind");
+            if (wish === "pick-model") {
+                if (row?.kind === "choose") choosing = { keyId: ref || options.current || "", pending: false };
+            } else {
+                const universeAiCard = cards.find((c) => c.kind === "universe-ai");
+                askUniverseAi = !!universeAiCard && canPick(options, universeAiCard);
+            }
+        }
+    }
+
+    function useUniverseAi() {
+        const universeAiCard = cards.find((c) => c.kind === "universe-ai");
+        askUniverseAi = false;
+        if (universeAiCard) chooseCard(universeAiCard, true);
+    }
 
     function chooseCard(card: RunsOnCard, sure = false) {
         if (!options || !canPick(options, card)) return;
@@ -288,6 +325,18 @@
             onBack={() => (choosing = null)}
         />
     {:else if options}
+        {#if askUniverseAi}
+            <div class="bp-ask" role="alert" data-testid="bot-universe-ai-ask">
+                <p class="bp-ask-t">{page.mind.universeAiAsk({ bot: bot.name ?? "" })}</p>
+                <p>{page.mind.universeAiAskPay()}</p>
+                <div class="bp-ask-actions">
+                    <PageButton tall on:click={() => (askUniverseAi = false)}>{page.mind.universeAiAskKeep()}</PageButton>
+                    <PageButton go tall testId="bot-universe-ai-confirm" on:click={useUniverseAi}
+                        >{page.mind.universeAiAskGo()}</PageButton
+                    >
+                </div>
+            </div>
+        {/if}
         <div class="bp-cap" id="bot-runs-on-label">{page.mind.runsOn()}</div>
         <div class="bp-cards" role="radiogroup" aria-labelledby="bot-runs-on-label" data-testid="bot-runs-on">
             {#each cards as card (card.kind + card.id)}
@@ -327,6 +376,9 @@
                             {noteOf(card)}
                             {#if downNoteOf(card)}
                                 <span class="bp-down">{page.mind.downNow()}</span>{downNoteOf(card)}
+                            {:else if card.picked && refusedRun > 0 && (card.kind === "mine" || card.kind === "theirs")}
+                                <span class="bp-down" data-testid="bot-runs-on-refusing">{page.mind.refusingNow()}</span
+                                >{page.mind.refusingNote({ count: refusedRun })}
                             {/if}
                         </span>
                     </span>

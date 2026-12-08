@@ -3278,6 +3278,63 @@ describe('MatrixDmBridge', () => {
         expect(noteStates()).toEqual(['trouble']);
     });
 
+    describe('a Brick on its owner\'s own key that could not answer (key-refused message)', () => {
+        const refusedCards = () =>
+            client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((content: any) => content?.['universe.key_refused']);
+        const failure = (over: Record<string, unknown> = {}) => ({
+            reason: 'model_refused',
+            provider: 'OpenAI',
+            model: 'gpt-6.2-sol',
+            askerIsOwner: true,
+            noticeNow: false,
+            ...over,
+        });
+
+        it("sends the owner one card with the reason and the way out, in place of the plain note", async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            await bridge.onEvent(message('hello?'));
+            const cards = refusedCards();
+            expect(cards).toHaveLength(1);
+            expect(cards[0]['universe.key_refused']).toEqual({ kind: 'reply', reason: 'model_refused', provider: 'OpenAI', model: 'gpt-6.2-sol', wayOut: true });
+            expect(cards[0].msgtype).toBe('m.notice');
+            // The old advice to send it again is not said
+            expect(JSON.stringify(cards[0])).not.toContain('Send it again in a minute');
+            // Only the one card went: no second plain note beside it
+            expect(client.sendMessage.mock.calls).toHaveLength(1);
+        });
+
+        it('a busy provider or a cut-off reply has the reason but no buttons', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ reason: 'busy' }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()[0]['universe.key_refused']).toMatchObject({ reason: 'busy', wayOut: false });
+        });
+
+        it('gives anyone but the owner the plain note, with no reason and no buttons', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ askerIsOwner: false }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('tells the owner once more, right under it, when this was the third refusal in a row', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply', 'notice']);
+        });
+
+        it('does not send the notice when the card itself did not reach the chat', async () => {
+            await bridge.onEvent(invite());
+            client.sendMessage.mockRejectedValueOnce(new Error('Synapse is busy'));
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().filter((content: any) => content['universe.key_refused'].kind === 'notice')).toHaveLength(0);
+        });
+    });
+
     it('says it could not answer a picture it has nowhere to put, instead of going silent', async () => {
         const picture: MatrixEvent = {
             ...message('pic.png'),

@@ -18,6 +18,7 @@ import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
+import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
@@ -160,6 +161,11 @@ export interface DmReply {
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
     failed?: boolean;
+    /**
+     * Why it failed on the person's own AI key, from a short fixed list, and whether to tell the owner (key-refused message). Only on a failed
+     * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
+     */
+    keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -741,13 +747,13 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true };
+            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true };
+            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
@@ -871,11 +877,14 @@ export class DmReplyService extends BaseBehavior {
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
         };
+        // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
+        const silent = this.keyFailureField(botId, playerId);
         return {
             text: replyText,
             media,
             keep,
             mediaSent,
+            ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
@@ -887,6 +896,12 @@ export class DmReplyService extends BaseBehavior {
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
         };
+    }
+
+    /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */
+    private keyFailureField(botId: string, playerId: number): { keyFailure?: KeyFailure } {
+        const keyFailure = this.aiService?.takeKeyFailure?.(botId, playerId);
+        return keyFailure ? { keyFailure } : {};
     }
 
     /**

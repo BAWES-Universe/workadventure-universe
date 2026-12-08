@@ -116,6 +116,7 @@ import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from '.
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
+import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
 /** Ends a direct-message reply that answers where the bot is or invites the person over because they asked. */
 export { ROOM_CARD_MARK } from './systemPrompt';
@@ -350,6 +351,10 @@ export class AIService {
     private conversationMemory: ConversationMemory;
     /** Own keys whose replies keep failing: told to Sentry once the third in a row fails (8 Dec). */
     private readonly keyFailureRuns = new KeyFailureRuns();
+    /** Replies in a row each own key's model refused: the third tells the owner once (key-refused message). */
+    private readonly refusalRuns = new RefusalRuns();
+    /** Why the last reply of a bot to a person failed on their own key, kept until the chat reads it (see takeKeyFailure). */
+    private readonly keyFailures = new Map<string, KeyFailure>();
     private adminApiUrl: string;
     private credentialCache: Map<string, CachedCredentials> = new Map();
     private readonly CREDENTIAL_TTL = 60 * 60 * 1000; // 1 hour
@@ -3392,8 +3397,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     // Why the provider refused, in fixed words only (#1498 left the status alone, so a refusal that repeated never said why). The
                     // provider's own sentence is never copied: it can quote what was sent (#1841). In the log line only: the span and PostHog keep the status.
                     const said = lastCall?.failed ? refusalReason(lastCall.errorText) : undefined;
+                    // On a person's own key the failure gets a reason from a short fixed list (key-refused message): the chat shows it to the owner,
+                    // and the same word goes to the log line and the Sentry alert, so we read what they read
+                    const keyFailure = reportHealth && streamCompleted && !abortSignal?.aborted && lastCall ? this.noteKeyFailure(botId, playerId, channel, usageProviderId, config, lastCall, !!problem && !lastCall.failed) : undefined;
                     if (problem) {
-                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}`);
+                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}${keyFailure ? ` [${keyFailure.reason}]` : ''}`);
                         parentSpan?.setStatus({ code: 2, message: problem });
                     }
                     // A person's own key that fails reply after reply is told to us once, whatever the provider answered
@@ -3406,7 +3414,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     level: 'error',
                                     // One issue per key: the count grows, nothing else does
                                     fingerprint: ['bot-key-failing', usageProviderId],
-                                    tags: { area: 'bot-key-failing', key: usageProviderId, model: config.model, ...(run.status ? { status: String(run.status) } : {}) },
+                                    tags: { area: 'bot-key-failing', key: usageProviderId, model: config.model, ...(run.status ? { status: String(run.status) } : {}), ...(keyFailure ? { reason: keyFailure.reason } : {}) },
                                     ...(said ? { extra: { said } } : {}),
                                 });
                             } catch (alertError) {
@@ -4344,6 +4352,56 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private knownBricks = new Set<string>();
     /** Whose each known Brick is, by their Orbit id (from the Brick's own settings): who its own small calls are asked as. */
     private brickOwners = new Map<string, string>();
+
+    /**
+     * Notes how the reply that just ended went on a person's own key, and keeps why it failed for the chat (`takeKeyFailure`). A reply that worked
+     * clears the key's run of refusals and any reason kept. `emptyAnswer`: the call did not fail but came back with nothing to say.
+     */
+    private noteKeyFailure(
+        botId: string,
+        playerId: number,
+        channel: 'world' | 'dm',
+        keyId: string,
+        config: AIProviderConfig,
+        lastCall: { failed: boolean; status?: number },
+        emptyAnswer: boolean
+    ): KeyFailure | undefined {
+        const asked = `${botId}:${playerId}`;
+        const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
+        if (!lastCall.failed && !emptyAnswer) {
+            this.refusalRuns.note(keyId, 'worked');
+            this.keyFailures.delete(asked);
+            return undefined;
+        }
+        // Only the model refusing the request counts toward "told once"; anything else leaves the run as it is
+        const noticeNow = reason ? this.refusalRuns.note(keyId, isRefusal(reason) ? 'refused' : 'other') : false;
+        if (!reason) {
+            this.keyFailures.delete(asked);
+            return undefined;
+        }
+        const talker = this.whoTalked(botId, playerId, channel);
+        const owner = this.ownerRefOf(botId);
+        const failure: KeyFailure = {
+            reason,
+            provider: providerLabelOf(config.settings?.kind),
+            model: modelNameOf(config.model),
+            askerIsOwner: !!owner && talker.userId === owner,
+            noticeNow,
+        };
+        // Moved to the end so the oldest is the one forgotten
+        this.keyFailures.delete(asked);
+        this.keyFailures.set(asked, failure);
+        if (this.keyFailures.size > 500) this.keyFailures.delete(this.keyFailures.keys().next().value as string);
+        return failure;
+    }
+
+    /** Why the last reply of this bot to this person failed on their own key, once; undefined when it did not, or the reply was not on an own key. */
+    takeKeyFailure(botId: string, playerId: number): KeyFailure | undefined {
+        const asked = `${botId}:${playerId}`;
+        const failure = this.keyFailures.get(asked);
+        this.keyFailures.delete(asked);
+        return failure;
+    }
 
     /** Who a Brick's own business is asked as: its owner, by the WorkAdventure id a map told us, else the Orbit id its settings carry. */
     private ownerRefOf(botId: string | undefined): string | undefined {

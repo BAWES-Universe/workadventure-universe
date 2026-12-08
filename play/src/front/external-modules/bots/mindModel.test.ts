@@ -7,6 +7,7 @@ import {
     isOwnKeyRef,
     mindBriefName,
     newBotRef,
+    refusedRunOf,
     runsOnCards,
     unlentKeyNames,
 } from "./mindModel";
@@ -79,6 +80,7 @@ describe("runsOnCards", () => {
                 selectable: false,
                 status: "working",
                 ifDown: "universe-ai",
+                refused: 0,
                 logo: null,
                 plainIcon: null,
             },
@@ -339,5 +341,28 @@ describe("unlentKeyNames", () => {
 
     it("says nothing when the keys couldn't be loaded", () => {
         expect(unlentKeyNames(options(), null)).toEqual([]);
+    });
+});
+
+describe("replies in a row a key's model refused (key-refused message)", () => {
+    it("is said only from the third refusal, and only while the key still works", () => {
+        const on = (over: Partial<BotAiOptions["keys"][number]>) => options({ keys: [key("key-1", over)], current: "key-1" });
+        expect(refusedRunOf(on({ refusedReplies: 2 }), "key-1")).toBe(0);
+        expect(refusedRunOf(on({ refusedReplies: 3 }), "key-1")).toBe(3);
+        expect(refusedRunOf(on({ refusedReplies: 120 }), "key-1")).toBe(99);
+        // A key that is down says "Down", not "Refusing"
+        expect(refusedRunOf(on({ refusedReplies: 4, status: "down" }), "key-1")).toBe(0);
+        expect(refusedRunOf(on({}), "key-1")).toBe(0);
+    });
+
+    it("is nothing on Universe AI or without a key", () => {
+        expect(refusedRunOf(options(), "universe-ai")).toBe(0);
+        expect(refusedRunOf(null, "key-1")).toBe(0);
+        expect(refusedRunOf(options(), null)).toBe(0);
+    });
+
+    it("puts the count on the card of the key the Brick is on", () => {
+        const cards = runsOnCards(options({ keys: [key("key-1", { refusedReplies: 3 }), key("key-2")] }), "key-1");
+        expect(cards.map((card) => (card.kind === "mine" ? card.refused : -1))).toEqual([-1, 3, 0]);
     });
 });

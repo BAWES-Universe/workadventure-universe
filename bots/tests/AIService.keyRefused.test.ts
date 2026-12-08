@@ -1,0 +1,259 @@
+/**
+ * Tests for the reason a Brick on its owner's own key could not answer (key-refused message, 8 Dec 2026).
+ *
+ * Set up like AIService.ownKeys.test.ts. (Old header follows.)
+ * Tests for how AIService finds a bot's AI (#374).
+ *
+ * What must not change: a bot on a server provider (DeepSeek on the openai type, LM Studio on local) is served by
+ * provider id exactly as before and Orbit's by-bot route is never asked. What is new: a bot on Universe AI or a
+ * person's own key is resolved by Orbit for that bot, briefly cached, flagged as an own key, reported on, and rests
+ * with one fixed line when its key is down and its owner chose Stop replying.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const mockCaptureMessage = vi.fn();
+vi.mock("@sentry/node", () => ({
+    captureMessage: (...args: unknown[]) => mockCaptureMessage(...args),
+    startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
+        callback({ end: vi.fn(), setAttribute: vi.fn(), setStatus: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
+    ),
+    startInactiveSpan: vi.fn(),
+    getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
+    getActiveSpan: vi.fn(() => null),
+    setConversationId: vi.fn(),
+}));
+vi.mock("@sentry/core", () => ({ _INTERNAL_setSpanForScope: vi.fn() }));
+vi.mock("../ai/PostHogClient", () => ({
+    captureAiGeneration: vi.fn(),
+    captureAiTrace: vi.fn(),
+    flushPostHog: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../ai/encryption", () => ({ decryptApiKey: vi.fn(() => "decrypted-key") }));
+const mockGenerateStream = vi.fn();
+const mockGetOrCreateProvider = vi.fn();
+const mockSupportsVision = vi.fn(() => false);
+vi.mock("../ai/AIProviderRegistry", () => ({
+    AIProviderRegistry: vi.fn().mockImplementation(() => ({
+        generateStream: mockGenerateStream,
+        getOrCreateProvider: mockGetOrCreateProvider,
+        supportsVision: mockSupportsVision,
+    })),
+}));
+vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
+vi.mock("../mcp/MCPConnector", () => ({
+    MCPConnector: {
+        discoverToolsWithMapping: vi.fn().mockResolvedValue({ tools: [], toolServerMap: new Map() }),
+        executeToolCall: vi.fn().mockResolvedValue({ content: [] }),
+        clearCache: vi.fn(),
+    },
+}));
+
+const provider = (over: Record<string, unknown> = {}) => ({
+    providerId: "deepseek-flash",
+    name: "DeepSeek V4 Flash",
+    type: "openai",
+    enabled: true,
+    endpoint: "https://api.deepseek.com",
+    apiKeyEncrypted: "iv:tag:data",
+    model: "deepseek-v4-flash",
+    temperature: 0.7,
+    maxTokens: 512,
+    supportsStreaming: true,
+    supportsVision: null,
+    visionModel: null,
+    defaultVision: false,
+    settings: {},
+    ...over,
+});
+
+function buildMocks() {
+    const admin: any = {
+        getAIProviderCredentials: vi.fn().mockResolvedValue(provider()),
+        getBotAiCredentials: vi.fn(),
+        reportAiHealth: vi.fn().mockResolvedValue(undefined),
+        trackAIUsage: vi.fn().mockResolvedValue(undefined),
+        getRoomMetadata: vi.fn().mockResolvedValue(null),
+        getAvailableAIProviders: vi.fn().mockResolvedValue([]),
+    };
+    const memory: any = { getMemory: vi.fn(() => ({ userUuid: "test-uuid" })), appendVisionDescription: vi.fn(), getPendingMediaNotice: vi.fn(() => "") };
+    return { admin, memory };
+}
+
+async function* answer() {
+    yield { content: "Hi!", done: false };
+    yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+}
+async function* failed(errorStatus?: number) {
+    yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus } };
+}
+
+async function* toolCall() {
+    yield { content: "", done: false, toolCalls: [{ id: "call_1", name: "get_bot_position", arguments: "{}" }] };
+    yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+}
+
+async function drain(generator: AsyncGenerator<any>): Promise<any[]> {
+    const chunks: any[] = [];
+    for await (const chunk of generator) chunks.push(chunk);
+    return chunks;
+}
+
+describe("AIService – why a reply on a person's own key failed", () => {
+    let AIService: any;
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mockGenerateStream.mockReset();
+        const mod = await import("../ai/AIService");
+        AIService = mod.AIService;
+    });
+    afterEach(() => vi.resetModules());
+
+    const ownKey = (over: Record<string, unknown> = {}) => ({
+        ...provider({ providerId: "key-abc", type: "openai", endpoint: "https://api.openai.com", model: "gpt-6.2-sol", settings: { kind: "openai" } }),
+        source: "own-key",
+        keyOwnerId: "maker",
+        keyAddressTyped: false,
+        ...over,
+    });
+    const status = (errorStatus?: number) => async function* () {
+        yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus, errorText: "OpenAI API error: words that never leave the bot server" } };
+    };
+    const emptyAnswer = async function* () {
+        yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
+    };
+    const ask = (service: any, ref = "key-abc", botId = "bot-1") =>
+        drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", ref, "space-1", ""));
+
+    async function setup(owner: string | null = "test-uuid", over: Record<string, unknown> = {}) {
+        const { admin, memory } = buildMocks();
+        admin.getBotAiCredentials.mockResolvedValue(ownKey(over));
+        const service = new AIService(memory, admin, "http://admin.local");
+        if (owner) service.noteBrick("bot-1", { isDefault: false, ownerId: owner });
+        return { service, admin };
+    }
+
+    beforeEach(() => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    it.each([
+        [401, "key_turned_down"],
+        [403, "key_turned_down"],
+        [402, "out_of_credit"],
+        [404, "model_not_found"],
+        [400, "model_refused"],
+        [422, "model_refused"],
+        [429, "busy"],
+        [503, "busy"],
+        [408, "busy"],
+    ])("a %s on the owner's key is given the reason %s, with the provider's name and the model", async (code, reason) => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(code));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toEqual({
+            reason,
+            provider: "OpenAI",
+            model: "gpt-6.2-sol",
+            askerIsOwner: true,
+            noticeNow: false,
+        });
+    });
+
+    it("a reply that came back with nothing says it was cut off", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(emptyAnswer);
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toMatchObject({ reason: "cut_off", askerIsOwner: true });
+    });
+
+    it("is read once", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toBeDefined();
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+    });
+
+    it("a 413 has no reason: today's plain note stays", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(413));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+    });
+
+    it("is not the owner's card when someone else is talking, or when no owner is known", async () => {
+        const stranger = await setup("someone-else");
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(stranger.service);
+        expect(stranger.service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(false);
+        const unknown = await setup(null);
+        await ask(unknown.service);
+        expect(unknown.service.takeKeyFailure("bot-1", 42)?.askerIsOwner).toBe(false);
+    });
+
+    it("names the provider only from the fixed list", async () => {
+        const { service } = await setup("test-uuid", { settings: { kind: "my-private-gateway" } });
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.provider).toBe("Your AI provider");
+    });
+
+    it("tells the owner once, on the third refusal in a row, and again only after a reply worked and three more were refused", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        const told: boolean[] = [];
+        for (let i = 0; i < 4; i++) {
+            await ask(service);
+            told.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+        }
+        expect(told).toEqual([false, false, true, false]);
+        mockGenerateStream.mockImplementation(async function* () {
+            yield { content: "Hi!", done: false };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        });
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+        mockGenerateStream.mockImplementation(status(400));
+        const again: boolean[] = [];
+        for (let i = 0; i < 3; i++) {
+            await ask(service);
+            again.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+        }
+        expect(again).toEqual([false, false, true]);
+    });
+
+    it("a busy provider in between neither counts nor breaks the run", async () => {
+        const { service } = await setup();
+        const told: boolean[] = [];
+        for (const code of [400, 400, 503, 400]) {
+            mockGenerateStream.mockImplementation(status(code));
+            await ask(service);
+            told.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+        }
+        expect(told).toEqual([false, false, false, true]);
+    });
+
+    it("says nothing for a bot on a server provider", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementation(status(400));
+        const service = new AIService(memory, admin, "http://admin.local");
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "test-uuid" });
+        await ask(service, "deepseek-flash");
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+    });
+
+    it("puts only the reason word on the log line and the Sentry alert, never the provider's words", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        for (let i = 0; i < 3; i++) await ask(service);
+        const lines = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("did not answer in full"));
+        expect(lines).toHaveLength(3);
+        expect(lines[0]).toMatch(/\[model_refused\]$/);
+        expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+        const options = mockCaptureMessage.mock.calls[0][1];
+        expect(options.tags).toMatchObject({ reason: "model_refused" });
+    });
+});
