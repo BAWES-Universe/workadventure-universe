@@ -415,7 +415,7 @@ export const STILL_CUT_OFF_FILE_SAID = "I couldn't finish the file: it was too l
 export function fileCutOffRetryMessage(original: string): string {
     return (
         `${original}\n\n[Your last try at this was cut off at the length limit while you were writing the file, so nothing was sent and nothing has been said to them yet. ` +
-        `Make it again now in a shorter form, or as several smaller files with make_file (for example one per section), each well under the length limit, and keep your thinking short. ` +
+        `Make it again now as several smaller files with make_file (one per section or tab), each well under the length limit, keeping everything they asked for, with nothing left out or made simpler. Keep your thinking short. ` +
         `If you cannot, say so in one short line. Never say a file was made or sent unless the tool said it was.]`
     );
 }

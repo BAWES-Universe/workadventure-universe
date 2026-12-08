@@ -275,16 +275,16 @@ describe("AIService – a make cut off at the length limit is never reported as 
         }
         const FILE_LIE = "Your notes file is ready, tap the card to open it.";
 
-        it("drops the claim, tries once more with a smaller file, and says nothing more when that is sent", async () => {
+        it("drops the claim, tries once more in smaller files, and says nothing more when that is sent", async () => {
             const { admin, memory } = buildMocks();
             mockGenerateStream
                 .mockImplementationOnce(makesFileCutOff)
                 .mockImplementationOnce(says(FILE_LIE))
                 .mockImplementationOnce(makesFileSmall)
-                .mockImplementationOnce(says("Made it as a shorter file."));
+                .mockImplementationOnce(says("Made it as smaller files."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "make me a notes file");
             expect(said(chunks)).not.toContain("is ready");
-            expect(said(chunks)).toContain("Made it as a shorter file.");
+            expect(said(chunks)).toContain("Made it as smaller files.");
             expect(said(chunks)).not.toContain("No file was sent.");
             expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
             expect(mockGenerateStream).toHaveBeenCalledTimes(4);
@@ -316,9 +316,9 @@ describe("AIService – a make cut off at the length limit is never reported as 
 
         it("lets the words out when the Brick makes a smaller file itself in the same turn", async () => {
             const { admin, memory } = buildMocks();
-            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(makesFileSmall).mockImplementationOnce(says("Made a shorter notes file."));
+            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(makesFileSmall).mockImplementationOnce(says("Made the notes file in parts."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
-            expect(said(chunks)).toBe("Made a shorter notes file.");
+            expect(said(chunks)).toBe("Made the notes file in parts.");
             expect(mockGenerateStream).toHaveBeenCalledTimes(3);
         });
 

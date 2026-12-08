@@ -488,6 +488,9 @@ describe('a file cut off at the length limit: the second try (8 Dec)', () => {
         expect(message).toContain('nothing was sent and nothing has been said');
         expect(message).toContain('make_file');
         expect(message).toContain('smaller files');
+        // An automatic remake is never smaller or simpler than asked (the #666 rule)
+        expect(message).not.toMatch(/shorter/i);
+        expect(message).toContain('nothing left out or made simpler');
         expect(message).toContain('Never say a file was made or sent unless the tool said it was');
         expect(message).not.toContain('make_artifact');
         expect(NO_FILE_SENT_LINE).toBe('No file was sent.');
