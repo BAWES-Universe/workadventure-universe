@@ -86,35 +86,39 @@ describe("what a link to the document does for the receiver", () => {
         expect(choice({ openScope: "chat", receiver: "myBrick" })).toEqual({ usable: true, line: { kind: "myBrick" } });
     });
 
-    it("opens the latest version for anyone with the link when nothing is published", () => {
-        expect(choice({ openScope: "link", published: null })).toEqual({ usable: true, line: { kind: "latest" } });
+    it("shows every change right away on an older page that follows the latest, and says so", () => {
+        expect(choice({ openScope: "link", published: null, followsLatest: true })).toEqual({
+            usable: true,
+            line: { kind: "latest" },
+        });
     });
 
-    it("opens the published version, not the latest, for a link and for Public", () => {
+    it("shows what was published, and whether there are changes that are not, for a link and for Public", () => {
         for (const openScope of ["link", "public"]) {
             expect(choice({ openScope, published })).toEqual({
                 usable: true,
-                line: { kind: "published", version: 2, behind: true },
+                line: { kind: "published", behind: true },
             });
         }
         expect(choice({ openScope: "link", published, latest: 2 }).line).toEqual({
             kind: "published",
-            version: 2,
             behind: false,
         });
     });
 
-    it("cannot be chosen for Public with nothing published, or with the published version gone", () => {
-        expect(choice({ openScope: "public", published: null })).toEqual({
-            usable: false,
-            line: { kind: "nothingPublished" },
-        });
-        expect(choice({ openScope: "public", published: { ...published, available: false } })).toEqual({
-            usable: false,
-            line: { kind: "nothingPublished" },
-        });
+    it("cannot be chosen while nothing is published (a new link, one taken back, or its published version gone)", () => {
+        for (const openScope of ["link", "public"]) {
+            expect(choice({ openScope, published: null })).toEqual({
+                usable: false,
+                line: { kind: "nothingPublished" },
+            });
+            expect(choice({ openScope, published: { ...published, available: false } })).toEqual({
+                usable: false,
+                line: { kind: "nothingPublished" },
+            });
+        }
         // Only its owner's own Brick still reads it
-        expect(choice({ openScope: "public", published: null, receiver: "myBrick" })).toEqual({
+        expect(choice({ openScope: "link", published: null, receiver: "myBrick" })).toEqual({
             usable: true,
             line: { kind: "myBrick" },
         });

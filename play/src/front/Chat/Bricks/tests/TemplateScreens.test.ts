@@ -578,12 +578,42 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("templateShared")).toBeNull();
         });
 
-        it("offers Share your latest changes only when there are some", async () => {
+        it("offers Publish changes only when there are some, and says what is published", async () => {
             game.getMakerTemplate.mockResolvedValue({
                 template: maker({ shared: true, version: 2, madeFrom: 3, hasChanges: true, latest: look() }),
             });
             await open();
-            expect(byId("templateShareLatest")).not.toBeNull();
+            expect(byId("templateShareLatest")?.textContent).toContain("Publish changes");
+            expect(byId("templateReviewGoes")).not.toBeNull();
+            expect(byId("templateUnpublished")?.textContent).toContain("Unpublished changes");
+            // Nothing in it talks of a version number
+            expect(byId("templateShared")?.textContent).not.toMatch(/version/i);
+        });
+
+        it("says Published, with nothing to publish, when the template is up to date", async () => {
+            game.getMakerTemplate.mockResolvedValue({
+                template: maker({ shared: true, version: 2, madeFrom: 3, hasChanges: false, latest: look() }),
+            });
+            await open();
+            expect(byId("templateShared")?.textContent).toContain("Published");
+            expect(byId("templateShareLatest")).toBeNull();
+            expect(byId("templateUnpublished")).toBeNull();
+            expect(byId("templateUpToDate")).not.toBeNull();
+        });
+
+        it("publishes the changes straight from the group with the look that was read", async () => {
+            game.getMakerTemplate.mockResolvedValue({
+                template: maker({ shared: true, version: 2, madeFrom: 3, hasChanges: true, latest: look() }),
+            });
+            game.lookAtTemplate.mockResolvedValue({ look: look() });
+            game.shareTemplate.mockResolvedValue({
+                template: maker({ shared: true, version: 3, madeFrom: 3, hasChanges: false, latest: look() }),
+            });
+            await open();
+            await click("templateShareLatest");
+            expect(game.shareTemplate).toHaveBeenCalledTimes(1);
+            expect(byId("templateShareLatest")).toBeNull();
+            expect(byId("templateUnpublished")).toBeNull();
         });
 
         it("does not say it needs nothing when what it needs could not be read, and reads it again on Try again", async () => {
@@ -598,7 +628,7 @@ describe("Brick templates, the game half (#2008)", () => {
             expect(byId("templateNoNeeds")).not.toBeNull();
         });
 
-        it("reads the template again when the group opens, so Share your latest changes shows after an edit", async () => {
+        it("reads the template again when the group opens, so Publish changes shows after an edit", async () => {
             game.getMakerTemplate.mockResolvedValueOnce({
                 template: maker({ shared: true, version: 2, madeFrom: 3, hasChanges: false, latest: look() }),
             });

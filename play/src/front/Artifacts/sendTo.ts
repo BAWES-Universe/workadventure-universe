@@ -53,11 +53,11 @@ export type SendLinkLine =
     | { kind: "justYou" }
     /** Only people in the chat it was made in can open it. */
     | { kind: "chat" }
-    /** Anyone with the link opens the latest version. */
+    /** An older page that shows every change right away: anyone with the link sees each change as it is made. */
     | { kind: "latest" }
-    /** Anyone with the link opens the version the owner published, which `behind` says is not the latest. */
-    | { kind: "published"; version: number; behind: boolean }
-    /** Public, with nothing published: nobody else can open it. */
+    /** Anyone with the link sees what the owner published; `behind` says there are changes that are not published. */
+    | { kind: "published"; behind: boolean }
+    /** Shared by link and nothing is published (a new link, or one taken back): nobody else can open it. */
     | { kind: "nothingPublished" }
     /** Not the owner, who alone knows whether something was published: the owner's own choice is followed. */
     | { kind: "byOwner" };
@@ -77,6 +77,8 @@ export function sendLinkChoice(input: {
     owner: boolean;
     receiver: Receiver;
     published: ArtifactPublished | null | undefined;
+    /** An older page whose link shows every change right away (Publish round 2). */
+    followsLatest?: boolean;
     latest: number;
 }): SendLinkChoice {
     const { openScope, owner, receiver, latest } = input;
@@ -84,23 +86,15 @@ export function sendLinkChoice(input: {
     const ownBrick: SendLinkChoice = { usable: true, line: { kind: "myBrick" } };
     switch (openScope) {
         case "link":
-            if (!owner) return { usable: true, line: { kind: "byOwner" } };
-            return {
-                usable: true,
-                line: published
-                    ? { kind: "published", version: published.version, behind: published.version < latest }
-                    : { kind: "latest" },
-            };
-        case "public":
+        case "public": {
             if (!owner) return { usable: true, line: { kind: "byOwner" } };
             if (published) {
-                return {
-                    usable: true,
-                    line: { kind: "published", version: published.version, behind: published.version < latest },
-                };
+                return { usable: true, line: { kind: "published", behind: published.version < latest } };
             }
-            // Nothing published: it opens for nobody but its owner, whose own Brick still reads it
+            if (input.followsLatest === true && openScope === "link") return { usable: true, line: { kind: "latest" } };
+            // Nothing is published: it opens for nobody but its owner, whose own Brick still reads it
             return receiver === "myBrick" ? ownBrick : { usable: false, line: { kind: "nothingPublished" } };
+        }
         case "chat":
             return receiver === "myBrick" ? ownBrick : { usable: true, line: { kind: "chat" } };
         default:
@@ -135,9 +129,7 @@ export function sendLinkWords(
         case "latest":
             return texts.linkLatest();
         case "published":
-            return line.behind
-                ? texts.linkPublishedBehind({ version: line.version })
-                : texts.linkPublished({ version: line.version });
+            return line.behind ? texts.linkPublishedBehind() : texts.linkPublished();
         case "nothingPublished":
             return texts.linkNothing();
         default:

@@ -7,7 +7,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { NO_CHOICES, type MakerChoices, type MakerTemplate, type TemplateLook } from "./Template";
     import TemplateLookSheet from "./TemplateLookSheet.svelte";
-    import { readMakerTemplate, readTemplateLook, stopSharingTemplate } from "./Templates";
+    import { readMakerTemplate, readTemplateLook, shareTemplateLook, stopSharingTemplate } from "./Templates";
     import { IconCheck, IconChevronRight, IconLock, IconPlugConnected, IconSparkles, IconTemplate } from "@wa-icons";
     import "../BrickGroups.css";
 
@@ -45,7 +45,9 @@
         phase !== "ready" || !template
             ? ""
             : shared
-            ? template.madeFrom > 0
+            ? template.hasChanges
+                ? t.briefChanges()
+                : template.madeFrom > 0
                 ? t.briefShared({ count: template.madeFrom })
                 : t.briefSharedNone()
             : t.briefNotShared();
@@ -149,6 +151,29 @@
         });
     }
 
+    // "Publish changes": the look that was read is what goes out, as in the sheet. When it cannot go as it is (the Brick changed
+    // meanwhile, something that looks like a secret, nothing read yet) the sheet opens and says why.
+    let publishing = false;
+    async function publishNow() {
+        if (publishing) return;
+        if (!look || look.blocked || lookState !== "read") {
+            openLook();
+            return;
+        }
+        publishing = true;
+        const done = await shareTemplateLook(brickId, look, choices, template?.audience);
+        // eslint-disable-next-line require-atomic-updates
+        publishing = false;
+        if (gone) return;
+        if (done.done) {
+            installed(done.template);
+            readLook().catch((error) => console.error(error));
+            return;
+        }
+        if (done.why === "changed" || done.why === "secret") openLook();
+        else warningMessageStore.addWarningMessage(t.shareFailed());
+    }
+
     async function stop() {
         if (stopping) return;
         stopping = true;
@@ -174,16 +199,24 @@
             </div>
         {:else if phase === "ready" && template && shared}
             <div class="tp-model" data-testid="templateShared">
-                <span class="bkg-cap tp-flush">{t.sharedAs()}</span>
+                <span class="bkg-cap tp-flush">{t.sharedAs()} <span class="tp-tag">{t.publishedTag()}</span></span>
                 <span class="tp-mid">{t.madeFromCount({ count: template.madeFrom })}</span>
-                <span class="bkg-cn">{t.sharedVersion({ version: template.version ?? 1, name })}</span>
+                <span class="bkg-cn">{t.publishedOn({ name })}</span>
+                {#if template.hasChanges}
+                    <span class="tp-draft" data-testid="templateUnpublished"
+                        ><span class="tp-dot" />{t.unpublishedChanges()}</span
+                    >
+                {/if}
             </div>
             {#if template.hasChanges}
                 <div class="bkg-acts">
-                    <PageButton tall testId="templateShareLatest" on:click={openLook}>{t.shareLatest()}</PageButton>
+                    <PageButton tall testId="templateReviewGoes" on:click={openLook}>{t.reviewWhatGoes()}</PageButton>
+                    <PageButton tall go disabled={publishing} testId="templateShareLatest" on:click={publishNow}
+                        >{t.shareLatest()}</PageButton
+                    >
                 </div>
             {:else}
-                <p class="bkg-note" data-testid="templateUpToDate">{t.upToDate({ version: template.version ?? 1 })}</p>
+                <p class="bkg-note" data-testid="templateUpToDate">{t.upToDate()}</p>
             {/if}
             <p class="bkg-note">
                 <IconSparkles font-size="14" /><span>{t.updatesNote()}</span>
@@ -335,6 +368,34 @@
     }
     .tp-flush {
         padding: 0;
+    }
+    .tp-tag {
+        display: inline-flex;
+        align-items: center;
+        margin-inline-start: 8px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: rgba(74, 222, 128, 0.16);
+        color: #86efac;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: none;
+        letter-spacing: 0;
+    }
+    .tp-draft {
+        display: flex;
+        align-items: center;
+        margin-top: 6px;
+        color: #fcd34d;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .tp-dot {
+        width: 8px;
+        height: 8px;
+        margin-inline-end: 8px;
+        border-radius: 50%;
+        background: #fbbf24;
     }
     .tp-mid {
         font-size: 17px;
