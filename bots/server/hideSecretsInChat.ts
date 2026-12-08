@@ -314,6 +314,19 @@ class QuotedPasswordWatch {
     }
 }
 
+/**
+ * What the next piece of a long text needs in front of it when this one ends inside a password's quoted value: the label up to its opening quote, and a run of digits
+ * so the value counts as a password whatever its own words are. Empty when no quoted value is open at the end (`read` ends with the first character of the next piece).
+ */
+function openQuoteCarry(read: string): string {
+    const open = new QuotedPasswordWatch().update(read);
+    if (open < 0) return '';
+    const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags.replace('g', 'y'));
+    label.lastIndex = open;
+    const found = label.exec(read);
+    return found ? `${found[0]}0000000` : '';
+}
+
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
@@ -456,7 +469,8 @@ export function hideSecrets(text: string): string {
                 }
             }
             // Never cut inside a password's quoted value: the cut moves back to where its label begins (a value longer than a piece is read from its label in the next one)
-            const open = new QuotedPasswordWatch().update(whole.slice(from, to));
+            // (the character after the cut is read with the piece: a quote that ends the piece is closed or not by what follows it)
+            const open = new QuotedPasswordWatch().update(whole.slice(from, to + 1));
             if (open > 0) to = from + open;
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
@@ -468,7 +482,8 @@ export function hideSecrets(text: string): string {
         const shown = carry ? hidePiece(carry) : '';
         const both = carry ? hidePiece(read) : hidePiece(piece);
         hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
-        carry = to < whole.length ? contextAtEnd(read, !/\s/.test(whole[to])) : '';
+        // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
+        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
     return hidden === plain ? text : hidden;
@@ -484,7 +499,7 @@ function contextAtEnd(read: string, goesOn: boolean): string {
     // A list of backup codes that reaches the end of the piece goes on in the next one, which begins with more codes and no label
     let listEnd = -1;
     for (const found of read.matchAll(CODE_LIST)) listEnd = (found.index ?? 0) + found[0].length;
-    if (listEnd >= 0 && /^[\s,;]*$/.test(read.slice(listEnd))) return 'backup codes:';
+    if (listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*$/i.test(read.slice(listEnd))) return 'backup codes:';
     // A piece that is only a credential word and its marks (a label at the start of a text whose value is one long run with no blank)
     if (read.length <= TRIGGER_REACH && holdFrom(read) === 0) return read;
     if (!goesOn) return '';

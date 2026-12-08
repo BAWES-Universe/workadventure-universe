@@ -934,6 +934,31 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         expect(out.endsWith(`password: "${HIDDEN}" ok`)).toBe(true);
     });
 
+    it('a quoted password longer than a whole piece of a long text is hidden to its closing quote, and the text after it stays (CodeRabbit on #2209, pass 3)', () => {
+        const text = `${'a '.repeat(15_000)}password: "x7 ${'mango '.repeat(9000)}TAILWORD" ok done`;
+        const out = hideSecrets(text);
+        expect(out).not.toMatch(/mango|TAILWORD/);
+        expect(out.endsWith(`password: "${HIDDEN}" ok done`)).toBe(true);
+    });
+
+    it.each([' and ', ' or ', ', ', ' - '])('a list of backup codes with %j between them keeps its label across the cut between two pieces (CodeRabbit on #2209, pass 3)', (separator) => {
+        const text = `backup codes: ${`12345678${separator}`.repeat(4000)}23456789. Thanks for reading.`;
+        const out = hideSecrets(text);
+        expect(out).not.toMatch(/\d{8}/);
+        expect(out.endsWith('. Thanks for reading.')).toBe(true);
+    });
+
+    it('a quoted password that opens in a reply already longer than the stream window shows none of its words while it streams (CodeRabbit on #2209, pass 3)', () => {
+        const hider = new StreamHider();
+        let live = '';
+        for (const piece of ['Ordinary prose. '.repeat(240), `password: "x7 ${'mango '.repeat(80)}`, 'lemon river ']) live += hider.push(piece);
+        expect(live).not.toMatch(/lemon|river|mango/);
+        live += hider.push('" done.');
+        live += hider.finish();
+        expect(live).not.toMatch(/lemon|river|mango/);
+        expect(hider.all().endsWith(`password: "${HIDDEN}" done.`)).toBe(true);
+    });
+
     it('a long quoted password never shows any of its words while it streams, in pieces of any size, and the end of the line closes an unclosed one (Opus on #2209)', () => {
         const text = `Here: password: "${'x7'.repeat(1500)} mango lemon river" ok done`;
         for (const size of [1, 7, 50, 400]) {
