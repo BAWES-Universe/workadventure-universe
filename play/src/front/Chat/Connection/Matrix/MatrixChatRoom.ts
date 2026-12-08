@@ -1163,7 +1163,12 @@ export class MatrixChatRoom
                         ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
                         : undefined;
                 // eslint-disable-next-line no-await-in-loop
-                const content = await this.fileContent(file, voice, index === 0 && note !== "" ? note : undefined, true);
+                const content = await this.fileContent(
+                    file,
+                    voice,
+                    index === 0 && note !== "" ? note : undefined,
+                    true
+                );
                 Object.assign(content, { [FORWARDED_KEY]: field });
                 contents.push(content);
             }

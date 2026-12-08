@@ -305,7 +305,17 @@ describe("the Forward sheet", () => {
         view?.$destroy();
         document.body.innerHTML = "";
         closeForward();
-        await show({ kind: "photos", words: "", files: [{ url: "blob:a", name: "a.jpg" }, { url: "blob:b", name: "b.jpg" }] }, [r.sara]);
+        await show(
+            {
+                kind: "photos",
+                words: "",
+                files: [
+                    { url: "blob:a", name: "a.jpg" },
+                    { url: "blob:b", name: "b.jpg" },
+                ],
+            },
+            [r.sara]
+        );
         expect(q("forwardPreview")?.textContent?.trim()).toBe("2 photos");
         expect(q("forwardPreview")?.querySelector("img")?.getAttribute("src")).toBe("blob:a");
     });
@@ -318,7 +328,18 @@ describe("the Forward sheet", () => {
             document: { id: "d1", version: 2, title: "Trip plan", link: "https://orbit.test/a/d1" },
         };
         const opened = (openScope: string, owner = true, published: unknown = null) => ({
-            artifact: { id: "d1", title: "Trip plan", kind: "markdown", makerName: "Brick", version: 2, openScope, changeScope: "owner", chatKind: null, expiresAt: null, published },
+            artifact: {
+                id: "d1",
+                title: "Trip plan",
+                kind: "markdown",
+                makerName: "Brick",
+                version: 2,
+                openScope,
+                changeScope: "owner",
+                chatKind: null,
+                expiresAt: null,
+                published,
+            },
             version: { number: 2 },
             you: { owner, change: owner, manage: owner, copy: owner },
         });
@@ -335,7 +356,9 @@ describe("the Forward sheet", () => {
             const r = rooms();
             artifacts.opened = opened("me");
             await show(document1, [r.email, r.sara]);
-            expect(rowFor("Sara")?.textContent).toContain("Only you can open this document, so it would not open for Sara.");
+            expect(rowFor("Sara")?.textContent).toContain(
+                "Only you can open this document, so it would not open for Sara."
+            );
             expect(rowFor("Sara")?.getAttribute("aria-disabled")).toBe("true");
             rowFor("Sara")?.click();
             await settle();
@@ -354,7 +377,9 @@ describe("the Forward sheet", () => {
             const r = rooms();
             artifacts.opened = opened("public");
             await show(document1, [r.sara]);
-            expect(rowFor("Sara")?.textContent).toContain("Nothing is published yet, so it would open for nobody else.");
+            expect(rowFor("Sara")?.textContent).toContain(
+                "Nothing is published yet, so it would open for nobody else."
+            );
         });
 
         it("is not forwarded when who can open it cannot be checked", async () => {

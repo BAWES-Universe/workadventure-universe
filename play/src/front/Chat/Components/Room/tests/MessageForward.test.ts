@@ -121,8 +121,8 @@ describe("Forward on a message's menus", () => {
             props: { message: message("text", { body: "hello" }), messageRef: document.createElement("div") },
         });
         await tick();
-        const buttons = Array.from(document.querySelectorAll<HTMLElement>('[role="toolbar"] button')).map(
-            (button) => button.getAttribute("data-testid")
+        const buttons = Array.from(document.querySelectorAll<HTMLElement>('[role="toolbar"] button')).map((button) =>
+            button.getAttribute("data-testid")
         );
         expect(buttons.indexOf("forwardMessageButton")).toBe(buttons.indexOf("replyToMessageButton") + 1);
         const arrow = q("forwardMessageButton");
@@ -161,9 +161,9 @@ describe("Forward on a message's menus", () => {
 
     it("is not offered on a step line, an App card, a notice or a message the chat marks as a control", () => {
         const offered = (chatMessage: ChatMessage) => get(availableActions(chatMessage)).forward;
-        expect(offered(message("text", { body: "Looking things up…" }, { forwardable: false } as Partial<ChatMessage>))).toBe(
-            false
-        );
+        expect(
+            offered(message("text", { body: "Looking things up…" }, { forwardable: false } as Partial<ChatMessage>))
+        ).toBe(false);
         // A message the chat did not mark at all (a local card, a hello the game drew itself)
         expect(
             offered({ ...message("text", { body: "Say hi" }), forwardable: undefined } as unknown as ChatMessage)
@@ -255,7 +255,13 @@ describe("what marks a forwarded message", () => {
     it("does not run script that was forwarded inside the words", async () => {
         shown = new MessageForwarded({
             target: document.body,
-            props: { forwarded: { note: "", words: '<img src=x onerror="window.__forwardedXss = 1"><script>window.__forwardedXss = 2</script>hi' }, part: "body" },
+            props: {
+                forwarded: {
+                    note: "",
+                    words: '<img src=x onerror="window.__forwardedXss = 1"><script>window.__forwardedXss = 2</script>hi',
+                },
+                part: "body",
+            },
         });
         await tick();
         expect(q("forwardedWords")?.querySelector("script")).toBeNull();

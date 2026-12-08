@@ -74,7 +74,9 @@ export function getCopyableText(type: ChatMessageType, content: ChatMessageConte
     if (!TEXT_TYPES.has(type) && !MEDIA_TYPES.has(type)) return undefined;
     // A forwarded message copies the note and the forwarded words, as they read in the chat
     if (content.forwarded) {
-        const parts = [content.forwarded.note, content.forwarded.words].map(bodyToPlainText).filter((part) => part !== "");
+        const parts = [content.forwarded.note, content.forwarded.words]
+            .map(bodyToPlainText)
+            .filter((part) => part !== "");
         return parts.length > 0 ? parts.join("\n\n") : undefined;
     }
     const text = bodyToPlainText(content.body ?? "");
@@ -135,7 +137,8 @@ export function previewLine(
     }
 ): string {
     // A forwarded message has no words in its body: its note, else what was forwarded, is the line
-    if (!MEDIA_TYPES.has(type)) return content.forwarded ? content.forwarded.note.trim() || content.forwarded.words : content.body ?? "";
+    if (!MEDIA_TYPES.has(type))
+        return content.forwarded ? content.forwarded.note.trim() || content.forwarded.words : content.body ?? "";
     const body = (getMediaCaption(content) ?? content.forwarded?.note ?? "").trim();
     // A gallery's body can be the name of any of its files.
     const caption = content.fileNames?.some((name) => name.trim() === body) ? "" : body;

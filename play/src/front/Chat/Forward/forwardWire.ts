@@ -84,7 +84,13 @@ export function forwardedField(note: string, words: string): ForwardedField {
  * note. Our own client and the Bricks read the field, never this.
  */
 export function forwardFallbackBody(note: string, words: string, fallbackName: string): string {
-    const quoted = words === "" ? "" : words.split("\n").map((line) => `> ${line}`).join("\n");
+    const quoted =
+        words === ""
+            ? ""
+            : words
+                  .split("\n")
+                  .map((line) => `> ${line}`)
+                  .join("\n");
     const lines = ["Forwarded:", ...(quoted ? [quoted] : []), ...(note ? ["", note] : [])];
     // A file with no words and no note keeps its own name, as any file does
     return words === "" && note === "" ? fallbackName : lines.join("\n");
@@ -112,4 +118,3 @@ export function readForwarded(content: Record<string, unknown> | undefined): For
     const wordsText = typeof words === "string" ? words.slice(0, MAX_FIELD_WORDS) : "";
     return { note: noteText, words: wordsText };
 }
-

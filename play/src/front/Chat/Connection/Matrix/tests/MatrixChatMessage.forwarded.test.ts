@@ -12,7 +12,10 @@ vi.mock("../MatrixChatUser", () => ({
 import { MatrixChatMessage } from "../MatrixChatMessage";
 import { getCopyableText, getMediaCaption } from "../../../Components/Room/MessageActions/messageActions";
 
-function fakeEvent(content: Record<string, unknown>, options: { decryptionFailure?: boolean; redacted?: boolean } = {}): MatrixEvent {
+function fakeEvent(
+    content: Record<string, unknown>,
+    options: { decryptionFailure?: boolean; redacted?: boolean } = {}
+): MatrixEvent {
     return {
         getId: () => "$event",
         getDate: () => new Date(0),
@@ -36,13 +39,18 @@ const fakeRoom = {
     findEventById: () => undefined,
 } as unknown as Room;
 
-const make = (content: Record<string, unknown>, options = {}) => new MatrixChatMessage(fakeEvent(content, options), fakeRoom);
+const make = (content: Record<string, unknown>, options = {}) =>
+    new MatrixChatMessage(fakeEvent(content, options), fakeRoom);
 
 const FIELD = { v: 1, note: "Draft a booking email", words: "Cheapest: Pegasus, 96 KD" };
 
 describe("a forwarded Matrix message", () => {
     it("is drawn from its field: the body holds no words, so the note and the words show once", () => {
-        const message = make({ msgtype: "m.text", body: "Forwarded:\n> Cheapest: Pegasus, 96 KD\n\nDraft a booking email", "universe.forwarded": FIELD });
+        const message = make({
+            msgtype: "m.text",
+            body: "Forwarded:\n> Cheapest: Pegasus, 96 KD\n\nDraft a booking email",
+            "universe.forwarded": FIELD,
+        });
         const shown = get(message.content);
         expect(shown.body).toBe("");
         expect(shown.forwarded).toEqual({ note: "Draft a booking email", words: "Cheapest: Pegasus, 96 KD" });

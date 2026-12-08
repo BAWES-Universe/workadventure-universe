@@ -25,7 +25,9 @@ import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 import type { ForwardMaterial } from "../../../Forward/forward";
 
-function roomSending(overrides: { sendMessage?: ReturnType<typeof vi.fn>; uploadContent?: ReturnType<typeof vi.fn> } = {}) {
+function roomSending(
+    overrides: { sendMessage?: ReturnType<typeof vi.fn>; uploadContent?: ReturnType<typeof vi.fn> } = {}
+) {
     const sendMessage = overrides.sendMessage ?? vi.fn(() => Promise.resolve({ event_id: "$sent" }));
     let uploads = 0;
     const uploadContent =
@@ -39,7 +41,10 @@ function roomSending(overrides: { sendMessage?: ReturnType<typeof vi.fn>; upload
 
 function stubFiles(types: Record<string, string> = {}) {
     const fetched = vi.fn((url: string) =>
-        Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(["data"], { type: types[url] ?? "image/png" })) })
+        Promise.resolve({
+            ok: true,
+            blob: () => Promise.resolve(new Blob(["data"], { type: types[url] ?? "image/png" })),
+        })
     );
     vi.stubGlobal("fetch", fetched);
     return fetched;
@@ -187,7 +192,9 @@ describe("Forward into a Matrix chat", () => {
             },
             "Listen"
         );
-        const content = sendMessage.mock.calls[0][1] as Record<string, unknown> & { "org.matrix.msc1767.audio": { duration: number } };
+        const content = sendMessage.mock.calls[0][1] as Record<string, unknown> & {
+            "org.matrix.msc1767.audio": { duration: number };
+        };
         expect(content.msgtype).toBe("m.audio");
         expect(content["org.matrix.msc3245.voice"]).toEqual({});
         expect(content["org.matrix.msc1767.audio"].duration).toBe(4200);
@@ -218,7 +225,10 @@ describe("Forward into a Matrix chat", () => {
     });
 
     it("sends nothing at all when a file cannot be read, and says so", async () => {
-        vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 404 })));
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.resolve({ ok: false, status: 404 }))
+        );
         const { room, sendMessage } = roomSending();
         await expect(
             room.sendForwardOrThrow({ kind: "photos", words: "", files: [{ url: "blob:gone", name: "a.png" }] }, "")

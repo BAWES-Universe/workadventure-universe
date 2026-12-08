@@ -240,6 +240,8 @@ describe("a forwarded message", () => {
         expect(previewLine("text", forwarded("Look at this", "Words"), labels)).toBe("Look at this");
         expect(previewLine("text", forwarded("", "Words"), labels)).toBe("Words");
         expect(previewLine("image", forwarded("", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("Photo");
-        expect(previewLine("image", forwarded("My note", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("My note");
+        expect(previewLine("image", forwarded("My note", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe(
+            "My note"
+        );
     });
 });

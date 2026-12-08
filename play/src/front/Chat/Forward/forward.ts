@@ -43,7 +43,12 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     }
     if (files.length === 0) return undefined;
     if (message.type === "audio" && content.isVoice === true) {
-        return { kind: "voice", words, files, voice: { duration: content.voiceDuration ?? 0, waveform: content.voiceWaveform } };
+        return {
+            kind: "voice",
+            words,
+            files,
+            voice: { duration: content.voiceDuration ?? 0, waveform: content.voiceWaveform },
+        };
     }
     if (message.type === "video") return { kind: "video", words, files };
     if (message.type === "audio") return { kind: "audio", words, files };

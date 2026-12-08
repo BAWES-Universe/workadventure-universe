@@ -7,7 +7,13 @@
     import { myBricksByChatId } from "../Bricks/MyBricksStore";
     import AppSheet from "../Bricks/Apps/AppSheet.svelte";
     import { fetchArtifact, type OpenedArtifact } from "../../Artifacts/ArtifactApi";
-    import { groupSendTargets, mayOfferSendTo, receiverOf, sendLinkChoice, sendLinkWords } from "../../Artifacts/sendTo";
+    import {
+        groupSendTargets,
+        mayOfferSendTo,
+        receiverOf,
+        sendLinkChoice,
+        sendLinkWords,
+    } from "../../Artifacts/sendTo";
     import { createSendRows, type SendRow } from "../../Artifacts/sendToRows";
     import SendTargetRow from "../../Artifacts/SendTargetRow.svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
@@ -123,7 +129,8 @@
     }
 
     function subWithoutDocument(row: SendRow, words: TranslationFunctions): string {
-        if (row.group === "brick") return row.ownBrick ? words.chat.forward.yourBrick() : words.chat.forward.otherBrick();
+        if (row.group === "brick")
+            return row.ownBrick ? words.chat.forward.yourBrick() : words.chat.forward.otherBrick();
         return row.sub;
     }
 
@@ -162,9 +169,7 @@
         const count = material.files.length;
         switch (material.kind) {
             case "photos":
-                return count > 1
-                    ? words.chat.messageActions.photos({ count })
-                    : words.chat.messageActions.photo();
+                return count > 1 ? words.chat.messageActions.photos({ count }) : words.chat.messageActions.photo();
             case "video":
                 return words.chat.messageActions.video();
             case "voice":
@@ -181,7 +186,9 @@
         sending = true;
         // The names are taken now: a chat can leave the list while it is being sent to
         const names = new Map(ids.map((id) => [id, byId.get(id)?.title ?? ""]));
-        const rooms = new Map(ids.map((id) => [id, byId.get(id)?.entry.room as unknown as ForwardingTarget | undefined]));
+        const rooms = new Map(
+            ids.map((id) => [id, byId.get(id)?.entry.room as unknown as ForwardingTarget | undefined])
+        );
         try {
             const outcome = await forwardEach(ids, async (id) => {
                 const room = rooms.get(id);
@@ -220,13 +227,7 @@
     }
 </script>
 
-<AppSheet
-    title={$LL.chat.forward.title()}
-    {onClose}
-    testId="forwardSheet"
-    closeLabel={$LL.chat.forward.close()}
-    fill
->
+<AppSheet title={$LL.chat.forward.title()} {onClose} testId="forwardSheet" closeLabel={$LL.chat.forward.close()} fill>
     {#if step === "pick"}
         <input
             class="fw-search"

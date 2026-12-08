@@ -61,7 +61,12 @@ describe("what a message forwards", () => {
     it("is plain words when a link has words around it, or is not Universe's own address", () => {
         const link = "https://orbit.test/a/0b7c1d2e-1111-4222-8333-944455556666";
         expect(forwardMaterialOf(message("text"), content({ body: `Look at ${link}` }))?.kind).toBe("text");
-        expect(forwardMaterialOf(message("text"), content({ body: "https://elsewhere.test/a/0b7c1d2e-1111-4222-8333-944455556666" }))?.kind).toBe("text");
+        expect(
+            forwardMaterialOf(
+                message("text"),
+                content({ body: "https://elsewhere.test/a/0b7c1d2e-1111-4222-8333-944455556666" })
+            )?.kind
+        ).toBe("text");
     });
 
     it("is nothing for a text with no words", () => {
@@ -84,20 +89,34 @@ describe("what a message forwards", () => {
             words: "",
             files: [{ url: "blob:n", name: "notes.pdf" }],
         });
-        const gallery = content({ url: "https://x.test/a.jpg", urls: ["https://x.test/b.jpg"], fileNames: ["a.jpg", "b.jpg"] });
+        const gallery = content({
+            url: "https://x.test/a.jpg",
+            urls: ["https://x.test/b.jpg"],
+            fileNames: ["a.jpg", "b.jpg"],
+        });
         const found = forwardMaterialOf(message("gallery"), gallery);
         expect(found?.kind).toBe("photos");
         expect(found?.files).toHaveLength(2);
     });
 
     it("keeps a voice message's length and shape", () => {
-        const voice = content({ body: "Voice message", url: "blob:v", isVoice: true, voiceDuration: 3, voiceWaveform: [0.5] });
+        const voice = content({
+            body: "Voice message",
+            url: "blob:v",
+            isVoice: true,
+            voiceDuration: 3,
+            voiceWaveform: [0.5],
+        });
         expect(forwardMaterialOf(message("audio"), voice)).toMatchObject({
             kind: "voice",
             voice: { duration: 3, waveform: [0.5] },
         });
-        expect(forwardMaterialOf(message("audio"), content({ url: "blob:s", filename: "song.mp3" }))?.kind).toBe("audio");
-        expect(forwardMaterialOf(message("video"), content({ url: "blob:c", filename: "clip.mp4" }))?.kind).toBe("video");
+        expect(forwardMaterialOf(message("audio"), content({ url: "blob:s", filename: "song.mp3" }))?.kind).toBe(
+            "audio"
+        );
+        expect(forwardMaterialOf(message("video"), content({ url: "blob:c", filename: "clip.mp4" }))?.kind).toBe(
+            "video"
+        );
     });
 
     it("is nothing for a picture or file that has not loaded yet", () => {
@@ -110,28 +129,39 @@ describe("what a message forwards", () => {
     });
 
     it("is a document card's link, with what the sheet needs to check who can open it", () => {
-        const card = message("text", { artifact: { id: "d1", version: 3, title: "Trip plan", kind: "markdown", maker: undefined } });
+        const card = message("text", {
+            artifact: { id: "d1", version: 3, title: "Trip plan", kind: "markdown", maker: undefined },
+        });
         expect(forwardMaterialOf(card, content({ body: "Here you go" }))).toEqual({
             kind: "document",
             words: "https://orbit.test/a/d1",
             files: [],
             document: { id: "d1", version: 3, title: "Trip plan", link: "https://orbit.test/a/d1" },
         });
-        const nowhere = message("text", { artifact: { id: "no-orbit", version: 1, title: "x", kind: "markdown", maker: undefined } });
+        const nowhere = message("text", {
+            artifact: { id: "no-orbit", version: 1, title: "x", kind: "markdown", maker: undefined },
+        });
         expect(forwardMaterialOf(nowhere, content({ body: "x" }))).toBeUndefined();
     });
 
     it("forwards a forwarded message's words again, not the first forwarder's note", () => {
         const again = content({ body: "", forwarded: { note: "Mine", words: "The original words" } });
         expect(forwardMaterialOf(message("text"), again)?.words).toBe("The original words");
-        const file = content({ body: "q3.pdf", filename: "q3.pdf", url: "blob:q", forwarded: { note: "See", words: "Numbers" } });
+        const file = content({
+            body: "q3.pdf",
+            filename: "q3.pdf",
+            url: "blob:q",
+            forwarded: { note: "See", words: "Numbers" },
+        });
         expect(forwardMaterialOf(message("file"), file)).toMatchObject({ kind: "files", words: "Numbers" });
     });
 });
 
 describe("the forwarded event", () => {
     it("writes the plain form older apps show: that it was forwarded, the words quoted, then the note", () => {
-        expect(forwardFallbackBody("My note", "line one\nline two", "")).toBe("Forwarded:\n> line one\n> line two\n\nMy note");
+        expect(forwardFallbackBody("My note", "line one\nline two", "")).toBe(
+            "Forwarded:\n> line one\n> line two\n\nMy note"
+        );
         expect(forwardFallbackBody("", "only words", "")).toBe("Forwarded:\n> only words");
         expect(forwardFallbackBody("", "", "a.png")).toBe("a.png");
     });
@@ -160,7 +190,10 @@ describe("the forwarded event", () => {
 describe("what is read from an event", () => {
     it("reads the field and checks every part", () => {
         expect(readForwarded({ [FORWARDED_KEY]: { v: 1, note: "n", words: "w" } })).toEqual({ note: "n", words: "w" });
-        expect(readForwarded({ [FORWARDED_KEY]: { v: 1, note: 3, words: undefined } })).toEqual({ note: "", words: "" });
+        expect(readForwarded({ [FORWARDED_KEY]: { v: 1, note: 3, words: undefined } })).toEqual({
+            note: "",
+            words: "",
+        });
         expect(readForwarded({ [FORWARDED_KEY]: { v: 2, note: "n", words: "w" } })).toBeUndefined();
         expect(readForwarded({ [FORWARDED_KEY]: "x" })).toBeUndefined();
         expect(readForwarded(undefined)).toBeUndefined();
