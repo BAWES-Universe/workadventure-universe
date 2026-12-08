@@ -24,7 +24,7 @@ interface Telling {
     told: boolean;
 }
 
-const OPT_IN_KINDS = ['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder'];
+const OPT_IN_KINDS = ['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder', 'screen_yours'];
 const TELLING_KINDS: TellingKind[] = ['paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder'];
 const ALL_KINDS = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', ...TELLING_KINDS];
 const JOBS: Record<string, { botId: string; title: string; person: string }> = {
@@ -181,7 +181,7 @@ describe('what Brick says about a job Orbit paused by itself, end to end against
         const { said, reports } = chat();
         expect(await reports.tick()).toBe(3);
         expect(asked).toHaveLength(1);
-        expect(asked[0].split(',')).toEqual(expect.arrayContaining(['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder']));
+        expect(asked[0].split(',')).toEqual(expect.arrayContaining(['late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder', 'screen_yours']));
         expect(said.map((one) => one.key)).toEqual(['computer-told:job-1:paused:1', 'computer-told:job-1:carried_on:2', 'computer-told:job-2:can_carry_on:1']);
         expect(tellings.every((one) => one.told)).toBe(true);
     });
