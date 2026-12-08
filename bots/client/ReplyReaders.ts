@@ -109,6 +109,15 @@ export class ReplyReaders {
         return reader ?? undefined;
     }
 
+    /**
+     * The reply is written again from its start (a repeat that was blocked): what goes into it now was decided by the newest turn,
+     * which may have started with the person alone after the first try was made for a group. Its reader is decided again at its next
+     * piece, from that turn. A reply already for one person stays for that person: written again, it never reaches more people.
+     */
+    startsOver(responseId: string): void {
+        if (this.bound.get(responseId)?.reader === null) this.bound.delete(responseId);
+    }
+
     /** Notes that this reply is for one person alone, so it stays so whatever a newer turn says. Let go of only when abandoned (or past the safety limit). */
     private keepPrivate(responseId: string, spaceName: string): void {
         const now = Date.now();

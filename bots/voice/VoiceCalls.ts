@@ -212,11 +212,6 @@ export class VoiceCalls {
      * out on reaches other people too (#1993). It comes before `onUnplayed` for the same segment.
      */
     onKeptQuiet?: (spaceName: string, segmentId: string, heard: boolean) => void;
-    /**
-     * Whether this person is alone with the bot in this space right now (#1993). Asked only for a worker that cannot send
-     * a reply to one person: it then speaks such a reply only while nobody else is there. Not set: never alone.
-     */
-    aloneWith?: (spaceName: string, personId: string) => boolean;
     /** Called when a reply's segment ended without any of it being heard (see `handlePlayback`). */
     onUnplayed?: (spaceName: string, segmentId: string) => void;
     /** Called when some of a reply's segment has been heard (the worker reports what it played). */
@@ -1459,15 +1454,16 @@ export class VoiceCalls {
      * Says committed text in the bot's voice, for at most `maxMs`. False when there is no audio session to say it in.
      *
      * `onlyFor`: the reply is for this person alone (#1993). The worker then sends its audio to them and nobody else, also
-     * when someone walks up while it plays. A worker that cannot do that speaks to the whole bubble, so it is given the
-     * reply only while that person is alone with the bot; otherwise the reply is not said (false), and stays in their chat.
+     * when someone walks up while it plays. A worker that cannot do that speaks to the whole bubble, so it is never given
+     * such a reply (false), even while the bot thinks that person is alone: the bot hears of someone walking up only after
+     * they can hear the worker. The reply stays in their chat.
      */
     say(spaceName: string, segmentId: string, text: string, maxMs?: number, onlyFor?: string): boolean {
         // Never out loud while another voice bot is here
         if (this.crowded(spaceName)) return false;
         const bubble = this.bubbles.get(spaceName);
         if (!bubble) return false;
-        if (onlyFor !== undefined && !this.keepsToOne(spaceName) && !this.mayShare(spaceName, onlyFor)) return false;
+        if (onlyFor !== undefined && !this.keepsToOne(spaceName)) return false;
         const to = onlyFor !== undefined && bubble.keepsToOne ? { onlyFor } : {};
         const sent = this.post({ type: 'bot.say', sessionId: bubble.sessionId, segmentId, text, committed: true, ...(maxMs ? { maxMs } : {}), ...to });
         if (sent) this.stats.spoken++;
@@ -1479,17 +1475,13 @@ export class VoiceCalls {
         return this.bubbles.get(spaceName)?.keepsToOne;
     }
 
-    /** With a worker that speaks to the whole bubble: whether a reply for this person alone may be said now, because nobody else is there. */
-    private mayShare(spaceName: string, onlyFor: string): boolean {
-        return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) === true;
-    }
-
     /**
-     * Whether a reply for this person alone would be heard by others if it were said now (#1993): the bubble's worker
-     * speaks to everyone in it, and someone else is there. Such a reply is not said.
+     * Whether a reply for this person alone could be heard by others if it were said now (#1993): the bubble's worker
+     * speaks to everyone in it. Someone may be walking up whom the bot has not heard of yet, so such a reply is not said,
+     * whoever the bot thinks is there.
      */
-    sharedWith(spaceName: string, onlyFor: string): boolean {
-        return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) !== true;
+    sharedWith(spaceName: string, _onlyFor: string): boolean {
+        return this.bubbles.get(spaceName)?.keepsToOne === false;
     }
 
     /**

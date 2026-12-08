@@ -2354,6 +2354,14 @@ export class BotClient {
         this.readers.starts(spaceName, playerId, alone);
     }
 
+    /**
+     * A reply is written again from its start, as a repeat was blocked (#1993). The new try is built on its own turn's
+     * answer of who is here, so the reply's reader is decided again from that answer, and never becomes wider than it was.
+     */
+    replyStartsOver(responseId: string): void {
+        this.readers.startsOver(responseId);
+    }
+
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
     private aloneWith(spaceName: string, playerId: number | undefined): boolean {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
@@ -3168,7 +3176,6 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
-        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, BotClient.playerIdOf(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
             const responseId = this.speech?.stopped(spaceName, segmentId);
             if (responseId) this.sendKeptQuiet(spaceName, responseId, heard ? 'stopped' : 'unsaid');

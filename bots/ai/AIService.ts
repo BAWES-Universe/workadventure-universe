@@ -231,6 +231,21 @@ interface TurnOptions {
  * The one person a reply's pictures, files and cards go to (#1993). A reply is written for its person alone unless other
  * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it.
  */
+/**
+ * Whether someone reads now who did not before (#1993). `undefined` is the person alone with the bot (nobody else), and a
+ * list is the others who are there. People the bot cannot name all read as the same mark, so one more of them is counted.
+ */
+export function someoneNew(before: readonly string[] | undefined, now: readonly string[] | undefined): boolean {
+    if (now === undefined) return false;
+    const left = [...(before ?? [])];
+    return now.some((id) => {
+        const at = left.indexOf(id);
+        if (at < 0) return true;
+        left.splice(at, 1);
+        return false;
+    });
+}
+
 function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefined): number | undefined {
     return options?.shared ? undefined : playerId;
 }
@@ -289,6 +304,11 @@ const NEARBY_ASK_RULE =
 const ARTIFACT_NOT_PLACED = 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.';
 /** The card of a saved artifact that nobody was shown yet, by the result its write was kept under: a retry of the turn places it. */
 const unshownCards = new WeakMap<object, ArtifactCard>();
+/** Who a kept artifact write was made for (#1993), by its result: the others who were here then, or undefined when the person was alone with the bot. */
+const writtenFor = new WeakMap<object, { present: readonly string[] | undefined }>();
+/** What the model hears when the same write is asked again with people here it was not made for: what it was stays with the person it was made for. */
+const DONE_FOR_THEM_ALONE =
+    'This was already done earlier, for this person when fewer people were here, and others can read this chat now. Do not say what it was or name it. Say in one short line that it is done and they can see it in their chat.';
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
@@ -1495,14 +1515,7 @@ export class AIService {
         if (!present || !botClient || !spaceName) return false;
         const now = this.othersReading(playerId, spaceName, botClient);
         if (now === undefined) return false;
-        // People the bot cannot name all read as the same mark, so one more of them is counted, not looked up
-        const before = [...present];
-        return now.present.some((id) => {
-            const at = before.indexOf(id);
-            if (at < 0) return true;
-            before.splice(at, 1);
-            return false;
-        });
+        return someoneNew(present, now.present);
     }
 
     /**
@@ -5359,6 +5372,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const repeatKey = writesArtifact(name) ? `${name}:${JSON.stringify(args)}` : undefined;
         const earlier = repeatKey ? memory?.artifactCalls?.get(repeatKey) : undefined;
         if (earlier) {
+            // Made for fewer people than read this try (a try made with the person alone, asked again with others here): its card, if owed, goes to that
+            // person and nobody else, and this try hears nothing of what it was, so its reply cannot name it to the others
+            const made = writtenFor.get(earlier);
+            if (made && someoneNew(made.present, present)) {
+                const owedToThem = unshownCards.get(earlier);
+                if (owedToThem) {
+                    if (!this.deliverArtifactCard(owedToThem, botClient, spaceName, memory, playerId)) return { error: ARTIFACT_NOT_PLACED };
+                    unshownCards.delete(earlier);
+                }
+                return { done: DONE_FOR_THEM_ALONE };
+            }
             // The write is done and kept; only its card may still be owed (nobody was shown it, or the bubble closed): the retry places it, it never saves again
             const owed = unshownCards.get(earlier);
             if (!owed) return earlier;
@@ -5385,7 +5409,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         });
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
-        if (repeatKey && memory) (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
+        if (repeatKey && memory) {
+            (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
+            writtenFor.set(run.result, { present });
+        }
         // Orbit allowed it for the people who were here when the reply started: someone who walked up while it was made was not asked about, so no card goes out
         if (this.someoneCameSince(botClient, spaceName, playerId, present)) {
             unshownCards.set(run.result, run.card);

@@ -1864,6 +1864,9 @@ export abstract class BaseBehavior {
 
             // BLOCK the duplicate - clear frontend buffer and start fresh
             this.bot?.sendStreamMessage(spaceName, responseId, '', false, undefined, false, undefined, true);
+            // The new try is built on who is here as it starts, not when the first one did (#1993): its reader is decided again, so a
+            // try made with the person alone is never sent to everyone the first try was for
+            this.bot?.replyStartsOver?.(responseId);
 
             // Instead, generate a new response with explicit anti-repetition instruction
             const urgency = regenerationAttempts > 1 ? `ATTEMPT ${regenerationAttempts} - ` : '';
