@@ -317,6 +317,10 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         // A sentence that says it did not still is no claim, and "in this chat" alone, with no card pointed at, is no claim
         expect(claimsArtifactSaved("The page couldn't be saved. Tap the card to open it.")).toBe(false);
         expect(claimsArtifactSaved('Your question is in this chat, a few messages up.')).toBe(false);
+        // A card sent once more (send again) is in the chat, but nothing was made (Sentry on #2211)
+        expect(claimsArtifactSaved("It's in this chat again. Open the card to see it.")).toBe(false);
+        expect(claimsArtifactSaved('Sent it again. The page is in this chat, open the card.')).toBe(false);
+        expect(claimsArtifactSaved('The dashboard is still in this chat above, open the card.')).toBe(false);
     });
 
     it('does not hear it in a sentence about one saved in an earlier turn (Sentry on #1486)', () => {

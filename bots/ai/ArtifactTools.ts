@@ -460,6 +460,8 @@ const VERSION_DONE = new RegExp(`\\b${DONE_VERB}\\b`);
 const NOT_DONE_SAID = /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|was not|didn(?:'|’)?t|did not|failed|unable|not saved|nothing was saved|won(?:'|’)?t)\b/;
 /** "The page is in this chat": something said to be here, counted only next to a sentence pointing at its card. */
 const IN_CHAT_SAID = /\b(?:is|are|it(?:'s|’s)) (?:now )?(?:in|up in) (?:this|the|our) chat\b/;
+/** A card sent once more, not made: "it's in this chat again", "still above". Such a sentence (or the one before it) is no claim that something was made. */
+const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) back)\b/;
 /** "the dashboard I built earlier", "v2 from yesterday": a sentence about one saved in an earlier turn. */
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
 
@@ -486,7 +488,7 @@ export function claimsArtifactSaved(reply: string): boolean {
             !NOT_DONE_SAID.test(sentence) &&
             (DONE_SAID.test(sentence) ||
                 (DONE_SAID_SOMETIMES.test(sentence) && cued(index)) ||
-                (IN_CHAT_SAID.test(sentence) && cued(index)) ||
+                (IN_CHAT_SAID.test(sentence) && cued(index) && !RESENT_SAID.test(sentence) && !RESENT_SAID.test(sentences[index - 1] ?? '')) ||
                 (VERSION_SAID.test(sentence) && VERSION_DONE.test(sentence)))
     );
 }
