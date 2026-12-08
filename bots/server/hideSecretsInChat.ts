@@ -85,6 +85,8 @@ const LINK =
  * Bounded, so it is read in linear time.
  */
 const DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}';
+/** The same marks plus Markdown underscores (`__Backup codes__:`, `_Backup codes_:`), for the label of a list of backup codes only: an underscore after another credential word is part of a name (`api_key`). */
+const CODE_DECOR = '(?:\\s{0,2}(?:\\*{1,3}|~~|\\||`|_{1,2}|<\\/?[a-z]{1,10}>)){0,4}\\s{0,2}';
 /** "password for admin: …", "token for the API: …" (a few words between the credential word and its value). */
 const FOR_WHOM = '(?:\\s+for\\s+[\\p{L}\\p{N}_.@-]{1,30}){0,1}';
 const OPEN = '[\'"`“‘]?';
@@ -132,10 +134,10 @@ function isCredentialRun(run: string): boolean {
 }
 
 /**
- * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it), so the
- * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark, so `"is required"` is not one. Unquoted it is the whole word.
+ * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it; a quote followed by `.`, `!` or `?` and then a blank ends it, as the end of a sentence does), so the
+ * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark in its first hundred characters, so `"is required"` is not one, and then it has no top size (a token of a few thousand characters, then words, is hidden to its closing quote). Unquoted it is the whole word.
  */
-const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;])){5,100}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
+const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;.!?]|[.!?][^\\s"\'”’`])){5,}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
     `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
@@ -222,9 +224,11 @@ const CODE_ENTER = new RegExp(
 const CODE_ITEM = '(?=[A-Za-z0-9-]{0,24}\\d)[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3}(?![A-Za-z0-9])';
 /** "Backup codes: 12345678, 23456789", "your recovery codes are 4k8d-9fh2 7m2q-5zx1", a bulleted list: the whole list goes, not only the first. */
 const CODE_LIST = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
+    `(?<![\\p{L}\\p{N}])((?:backup|recovery)\\s+codes?${CODE_DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){1,8}${CODE_DECOR})(${CODE_ITEM}(?:(?:[\\s,;]|and|or|[-*•]){1,6}${CODE_ITEM})*)`,
     'giu'
 );
+/** The label of a list of codes, or the start of it, at the very end of a text: `Backup codes:`, `your recovery codes are`, `Backup` (the cut came at a blank inside it). */
+const CODE_LABEL_END = new RegExp(`(?<![\\p{L}\\p{N}])(?:backup|recovery)(?:\\s+codes?${CODE_DECOR}(?:[\\s:=\\-–—()"'“]|is|are|was){0,8}${CODE_DECOR}|\\s*)$`, 'iu');
 const CODE_LETTERS = new RegExp(
     `(?<![\\p{L}\\p{N}])(${CODE_WORD.replace('(?:verification|', '(?:recovery|backup|verification|')}${DECOR}${CODE_LINK}${DECOR})((?=[A-Za-z0-9-]{0,24}\\d)(?=[A-Za-z0-9-]{0,24}[A-Za-z])[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10}){0,3})(?![A-Za-z0-9])`,
     'giu'
@@ -258,6 +262,93 @@ function readable(text: string): string {
     });
     return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
 }
+/**
+ * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens
+ * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
+ */
+const QUOTED_LABEL =
+    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?[^\n"'“‘`]{0,40}(?<![\p{L}\p{N}])["'“‘`]/giu;
+const QUOTE_CHARS = '"\'”’`';
+/** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
+const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
+const SENTENCE_MARKS = '.!?';
+
+/** Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it). */
+function closingOfQuotedValue(text: string, from: number): number {
+    for (let at = from; at < text.length; at++) {
+        const one = text[at];
+        if (one === '\n') return at;
+        if (!QUOTE_CHARS.includes(one) || at + 1 >= text.length || !AFTER_CLOSING_QUOTE.test(text[at + 1])) continue;
+        if (!SENTENCE_MARKS.includes(text[at + 1])) return at;
+        // a quote and a sentence mark end the value only when a blank, a quote or the end of the text comes next (`"x7 a".b` goes on, as the password pattern reads it); a mark last in the text waits
+        if (at + 2 >= text.length) return -1;
+        if (/[\s"'”’`]/.test(text[at + 2])) return at;
+    }
+    return -1;
+}
+
+/**
+ * Finds a password's quoted value that has been opened and not closed yet, in a text that grows: where its label begins (-1 when there is none). A cut or a live
+ * show must not fall inside such a value, or its end would be shown with no label in sight. Each part of the text is read once however it comes.
+ */
+class QuotedPasswordWatch {
+    /** Where the search for a label goes on from. */
+    private searchFrom = 0;
+    /** The open value: where its label begins, and how far its end was looked for. */
+    private openAt = -1;
+    private lookedTo = 0;
+
+    update(text: string): number {
+        if (this.openAt >= 0) {
+            const closing = closingOfQuotedValue(text, this.lookedTo);
+            if (closing < 0) {
+                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
+                return this.openAt;
+            }
+            this.openAt = -1;
+            this.searchFrom = closing + 1;
+        }
+        const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags);
+        label.lastIndex = this.searchFrom;
+        for (let found = label.exec(text); found !== null; found = label.exec(text)) {
+            const opened = found.index + found[0].length;
+            const closing = closingOfQuotedValue(text, opened);
+            if (closing < 0) {
+                this.openAt = found.index;
+                this.lookedTo = Math.max(opened, text.length - 2);
+                return this.openAt;
+            }
+            label.lastIndex = closing + 1;
+            this.searchFrom = closing + 1;
+        }
+        // (a label or its quote may still be arriving at the end of the text)
+        this.searchFrom = Math.max(this.searchFrom, text.length - 60);
+        return -1;
+    }
+}
+
+/**
+ * What the next piece of a long text needs in front of it when this one ends inside a password's quoted value: the label up to its opening quote, and a run of digits
+ * so the value counts as a password whatever its own words are. Empty when no quoted value is open at the end (`read` ends with the first character of the next piece).
+ */
+function openQuoteCarry(read: string): string {
+    const open = new QuotedPasswordWatch().update(read);
+    if (open < 0) return '';
+    const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags.replace('g', 'y'));
+    label.lastIndex = open;
+    const found = label.exec(read);
+    if (!found) return '';
+    // The value counts as a password by its own first hundred characters (a digit or a mark): a value that has shown none is ordinary words, and carrying a run of digits would
+    // make them one in the next piece; a value whose first hundred characters are not all here yet is carried as a password
+    const value = read.slice(open + found[0].length);
+    const qualifies = /^[^"'”’`\n]{0,100}[\d@#$%^&*!]/.test(value);
+    const undecided = /^[^"'”’`\n]{0,99}$/.test(value);
+    if (!qualifies && !undecided) return '';
+    const carry = `${found[0]}0000000`;
+    // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
+    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? carry : '';
+}
+
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
 const PIECE = 32_000;
 
@@ -300,6 +391,10 @@ function codeRangesOf(text: string): Array<[number, number]> {
     return ranges;
 }
 
+/** The key rules, each as a test that keeps no place in the text (their own patterns carry one). A sign-in token is no pattern: `jwtRanges` is asked beside them. */
+const KEY_PROBES: RegExp[] = [KNOWN_TOKENS, STRICT_KEYS, LOOSE_KEYS].map((pattern) => new RegExp(pattern.source, pattern.flags.replace('g', '')));
+/** A password label that ends in an opening quote: its value is the quoted words. */
+const QUOTE_BEFORE = /["'“‘`]$/;
 /** The sign-in tokens (JWTs) of a text, found by one read of it (a pattern would read it again from every `eyJ`), each replaced by the hidden mark. */
 function hideJwts(text: string): string {
     const ranges = jwtRanges(text);
@@ -325,6 +420,12 @@ function hidePiece(text: string): string {
     out = replaceAll(out, PATH_TOKEN, (g) => g[1], (g) => tokenLike(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, SECRET_QUERY, (g) => g[1]);
     out = replaceAll(out, LONG_CODE_QUERY, (g) => g[1]);
+    // A quoted password is read whole, on the text as it came, before any key inside it is replaced: if the rules below took its first word as a key, the words after it
+    // would no longer show the digit or mark that makes it a password (`password: "AIza… mango lemon river"`)
+    // (only a quoted password that holds a key and no quote of its own: everything else is read by the rules below, as before)
+    const quotedWithKey = (g: string[]) => QUOTE_BEFORE.test(g[1]) && !/["'”’`]/.test(g[2]) && !isFilePath(g[2]) && (KEY_PROBES.some((probe) => probe.test(g[2])) || jwtRanges(g[2]).length > 0);
+    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], quotedWithKey);
+    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], quotedWithKey);
     out = hideJwts(out);
     out = replaceAll(out, KNOWN_TOKENS);
     // A web address is not a SendGrid key (`SG.gov.sg`): after `SG.` a key's run is long
@@ -367,6 +468,8 @@ export function hideSecrets(text: string): string {
     // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
     const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
+    // What the last piece ended in, for the next one (see contextAtEnd)
+    let carry = '';
     for (let from = 0; from < whole.length; ) {
         let to = Math.min(whole.length, from + PIECE);
         // Cut at the last blank of the piece, so a key (which holds none) is never cut in two; one long run with no blank is cut where it is
@@ -387,14 +490,71 @@ export function hideSecrets(text: string): string {
                     if (forward < cap) to = forward;
                 }
             }
+            // Never cut inside a password's quoted value: the cut moves back to where its label begins (a value longer than a piece is read from its label in the next one)
+            // (the character after the cut is read with the piece: a quote that ends the piece is closed or not by what follows it)
+            const open = new QuotedPasswordWatch().update(whole.slice(from, to + 1));
+            if (open > 0) to = from + open;
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
+            // Never cut inside a backup code of a list that goes on (a list with no blanks has no better place): the cut moves back to the separator before it
+            if (whole[to] && /[A-Za-z0-9]/.test(whole[to - 1]) && /[A-Za-z0-9]/.test(whole[to])) {
+                const head = carry + whole.slice(from, to);
+                const listEnd = codeListEnd(head);
+                const inCode = listEnd >= 0 ? /[-,;*•][A-Za-z0-9-]{0,10}$/.exec(head) : null;
+                if (inCode && inCode.index + 1 > carry.length && listEnd >= head.length - 12) to = from + inCode.index + 1 - carry.length;
+            } else if (whole[to] && /[,;*•]/.test(whole[to]) && /[A-Za-z0-9]/.test(whole[to - 1])) {
+                // The cut falls right before a separator, which would begin the next piece (`backup codes:,10001…` is no list): the separator stays with the code before it
+                const head = carry + whole.slice(from, to);
+                if (codeListEnd(head) === head.length) to += 1;
+            }
         }
-        hidden += hidePiece(whole.slice(from, to));
+        const piece = whole.slice(from, to);
+        // What the piece before ended in (a credential word, or a list of codes that goes on) is put in front of this one while it is read, and taken off again
+        const read = carry + piece;
+        const shown = carry ? hidePiece(carry) : '';
+        const both = carry ? hidePiece(read) : hidePiece(piece);
+        hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
+        // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
+        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
     return hidden === plain ? text : hidden;
+}
+
+/** Where the last list of backup codes in a text ends (-1 when there is none). */
+function codeListEnd(text: string): number {
+    let end = -1;
+    for (const found of text.matchAll(CODE_LIST)) end = (found.index ?? 0) + found[0].length;
+    return end;
+}
+/** How many characters of a credential word's own words are carried into the next piece of a long text. */
+const CARRY_REACH = 140;
+/**
+ * What the next piece of a long text needs in front of it so a secret that goes on across the cut is still read with its label: the credential word and the marks
+ * after it when the piece ends in them (or in the run that follows them, which goes on), or the label of a list of codes that goes on. Empty when the cut is clean.
+ */
+function contextAtEnd(read: string, goesOn: boolean): string {
+    // A list of backup codes that reaches the end of the piece goes on in the next one, which begins with more codes and no label
+    const listEnd = codeListEnd(read);
+    // (a cut inside a code leaves a piece of one at the end, which is no code yet: what is left after the list may be such a piece when the text goes on)
+    if (listEnd >= 0 && (goesOn ? /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i : /^(?:[\s,;]|and|or|[-*•])*$/i).test(read.slice(listEnd))) return 'backup codes:';
+    // A piece that ends in the label of such a list, or in its first word (the codes run on with no blank, so the cuts came at the blanks of the label): the list is still to come
+    const labelEnd = CODE_LABEL_END.exec(read);
+    if (labelEnd) return labelEnd[0];
+    // A piece that is only a credential word and its marks (a label at the start of a text whose value is one long run with no blank)
+    if (read.length <= TRIGGER_REACH && holdFrom(read) === 0) return read;
+    if (!goesOn) return '';
+    // A run that goes on across the cut: its credential word (when it is just before it, or at its start) is carried with it
+    const runAt = Math.max(read.lastIndexOf(' '), read.lastIndexOf('\n'), read.lastIndexOf('\t')) + 1;
+    const scanFrom = Math.max(0, runAt - CARRY_REACH);
+    const window = read.slice(scanFrom, Math.min(read.length, runAt + 40));
+    let label = '';
+    for (const found of window.matchAll(TRIGGER)) {
+        const at = scanFrom + (found.index ?? 0);
+        label = read.slice(at, Math.max(runAt, at + found[0].length + 1));
+    }
+    return label;
 }
 
 /**
@@ -412,11 +572,13 @@ function couldBeginSecret(word: string): boolean {
     const bare = tail.slice(0, end);
     if (!bare) return false;
     if (/[\d_\-@=\\٠-٩]/u.test(bare) || bare.includes('…') || bare.includes('...')) return true;
-    // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`): it waits for the next piece
+    // A short lowercase word may be the first part of a made-up key prefix (`pl` of `pl_7Hq2Xk9`, and its first letter `p`): it waits for the next piece
     // (one that ends in a sentence mark is finished: `pl.` is not the start of `pl_7Hq2Xk9`)
-    if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{2,6}$/.test(tail)) return true;
+    if (/(?:^|[^A-Za-z0-9_@./\-])[a-z]{1,6}$/.test(tail)) return true;
     // A word that begins like a provider's key (`AKIA…`, `AIza…`, `SG.…`) waits for its end: its first characters are already a leak
-    return KEY_STARTS.some((start) => start.startsWith(bare) || bare.startsWith(start));
+    // (also after the marks that open a word: `(AIza`, `"AIza`, a Markdown `*AIza`, where the key's first character is the one after them)
+    const start = bare.replace(/^[("'“‘`\[{<*]+/u, '');
+    return start !== '' && KEY_STARTS.some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
 }
 /** (`eyJ` begins every sign-in token: its first part is public but it is held with the rest, as a token is read whole) */
 const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'eyJ'];
@@ -491,6 +653,10 @@ export class StreamHider {
     private begins: number[] = [];
     /** Where the last word of the raw text begins (after the last blank). */
     private wordStart = 0;
+    /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
+    private quoted = new QuotedPasswordWatch();
+    /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
+    private listLabel = '';
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
@@ -507,7 +673,9 @@ export class StreamHider {
         }
         if (this.lost) return '';
         // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
-        const cut = holdFrom(this.raw, this.wordStart);
+        let cut = holdFrom(this.raw, this.wordStart);
+        const open = this.quoted.update(this.raw);
+        if (open >= 0 && open < cut) cut = open;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
     }
 
@@ -533,6 +701,23 @@ export class StreamHider {
         this.shownRaw = 0;
         this.begins = [];
         this.wordStart = 0;
+        this.quoted = new QuotedPasswordWatch();
+        this.listLabel = '';
+        this.listCodesAt = 0;
+    }
+
+    /** Where the first code of that list is in the raw text (the window of a long reply begins there, so it never begins inside the label). */
+    private listCodesAt = 0;
+
+    /** Where the codes of a list of backup codes that reaches the end of this text begin in it (its codes go on in what comes next, with no label of their own); -1 when no list does. */
+    private static listGoesOn(read: string): number {
+        let end = -1;
+        let codesAt = -1;
+        for (const found of read.matchAll(CODE_LIST)) {
+            end = (found.index ?? 0) + found[0].length;
+            codesAt = (found.index ?? 0) + found[1].length;
+        }
+        return end >= 0 && /^(?:[\s,;]|and|or|[-*•])*[A-Za-z0-9-]{0,10}$/i.test(read.slice(end)) ? codesAt : -1;
     }
 
     private show(text: string): string {
@@ -552,6 +737,20 @@ export class StreamHider {
                 const blankIn = Math.max(back.lastIndexOf(' '), back.lastIndexOf('\n'));
                 if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
             }
+            // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
+            const lead = this.listLabel;
+            // (the window of such a list begins at its first code, not inside its label, which would be no label)
+            if (lead && this.listCodesAt > start && this.listCodesAt <= this.shownRaw) start = this.listCodesAt;
+            else if (lead && start > this.listCodesAt) {
+                // The window falls inside the list: it begins at a whole code, not inside one or at the word between two (`and`, `or`), so the label in front of it is read as one of a list
+                if (start < this.shownRaw && /[A-Za-z0-9]/.test(text[start - 1]) && /[A-Za-z0-9]/.test(text[start])) {
+                    const next = /[\s,;*•-]/.exec(text.slice(start, Math.min(this.shownRaw, start + 14)));
+                    if (next) start += next.index + 1;
+                }
+                const gap = /^(?:[\s,;]|and(?![A-Za-z0-9])|or(?![A-Za-z0-9])|[-*•])+/i.exec(text.slice(start, this.shownRaw));
+                if (gap) start += gap[0].length;
+            }
+            // (a key block that began further back still wins: it is read from its first line, below)
             // A key block that began before the window and is not closed yet, or that closes in text not shown yet, is read from its first line, whatever its length
             let begin = -1;
             for (let i = this.begins.length - 1; i >= 0; i--) {
@@ -564,12 +763,15 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            const shownBefore = hideSecrets(text.slice(start, this.shownRaw));
-            const hidden = hideSecrets(text.slice(start));
+            const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
+            const hidden = hideSecrets(lead + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
                 this.lost = true;
                 return '';
             }
+            const codesAt = StreamHider.listGoesOn(lead + text.slice(start));
+            this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
+            if (codesAt >= lead.length) this.listCodesAt = start + codesAt - lead.length;
             this.shownRaw = text.length;
             const more = hidden.slice(shownBefore.length);
             this.out += more;
@@ -583,6 +785,9 @@ export class StreamHider {
         const more = hidden.slice(this.out.length);
         this.out = hidden;
         this.shownRaw = text.length;
+        const codesAt = StreamHider.listGoesOn(text);
+        this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
+        if (codesAt >= 0) this.listCodesAt = codesAt;
         return more;
     }
 }

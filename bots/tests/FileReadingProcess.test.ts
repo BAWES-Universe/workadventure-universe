@@ -163,7 +163,8 @@ describe('files read in a parser process', () => {
             ParserPool.useForTests(new ParserPool({ ...base(), maxTickets: 1, executor: processExecutor({ script: fixture('slow.cjs') }) }));
             serve(makeDocx(para('first')));
             const first = FileParser.parseFile('https://cdn.example.com/a.docx', DOCX, 1000);
-            await new Promise((resolve) => setTimeout(resolve, 20));
+            // The first read holds the only ticket once its download has started: wait for that, not for a guessed time
+            await vi.waitFor(() => expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1), { timeout: 5000 });
             const second = await FileParser.parseFile('https://cdn.example.com/b.docx', DOCX, 1000);
             expect(second.outcome).toBe('busy');
             expect(second.text).toMatch(/busy just now.*try again in a moment/);

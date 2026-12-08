@@ -53,6 +53,8 @@ export interface ReadOutput {
     totalChars?: number;
     metadata?: ReadMetadata;
     outcome?: ReadOutcome;
+    /** Set by a reader that read the file and found no text in it: a caller reads this, never the words of `text` (a file's own words can look like a diagnostic). */
+    noText?: boolean;
 }
 
 /** A refusal with a reason a person can be told; the reader's caller turns it into a plain line. */
