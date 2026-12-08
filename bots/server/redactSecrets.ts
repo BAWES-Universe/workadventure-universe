@@ -63,6 +63,11 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 
 /** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. */
 const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
+/**
+ * What is glued to a quoted header's closing quote (`-H 'X: a=b'PASSWORD=hunter2`, or after a backslash and a line break): the shell reads it as one word with the header, so it is part of the header's value.
+ * Found apart from the header (which still ends in its quote, where the assignments inside it end); it begins where the header does and is said the same way, so the two are one part.
+ */
+const HEADER_GLUED = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")((?:[^\s'"\\;&|()<>]|\\\n)+)/g;
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -73,7 +78,7 @@ const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@'"]+@/y;
 const SCHEME_RUN = /(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+(?=:\/\/)/g;
 
 /** Where a shell assignment `NAME=` begins (an environment variable given to a command, or a query parameter); its value is read by `endOfShellWord`. */
-const ASSIGNMENT_START = /(^|[\s;&|?(])([A-Za-z_][A-Za-z0-9_]*)=/g;
+const ASSIGNMENT_START = /(^|[\s;&|?(])(['"]?)([A-Za-z_][A-Za-z0-9_]*)=/g;
 
 /**
  * Where the value that starts at `from` ends in `text` (which has its line continuations taken out, as Bash does before it reads a word), read as the shell
@@ -359,18 +364,30 @@ class QuotedParts {
     }
 }
 
+/** Where a quoted string that is read from `from` ends: at its closing quote (not itself part of the value), or the end of the text when it never closes. A double-quoted string skips escaped characters. */
+function endOfQuotedString(text: string, from: number, quote: string): number {
+    for (let i = from; i < text.length; i++) {
+        if (quote === '"' && text[i] === '\\') i++;
+        else if (text[i] === quote) return i;
+    }
+    return text.length;
+}
+
 /** Every shell assignment in the text (and every query parameter): its value goes, the name stays. Read from the text as it was written. */
 function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
     const { logical, at } = joinContinuations(text);
     const spans: Span[] = [];
     ASSIGNMENT_START.lastIndex = 0;
     for (let found = ASSIGNMENT_START.exec(logical); found !== null; found = ASSIGNMENT_START.exec(logical)) {
-        const nameStart = found.index + found[1].length;
+        // A name that opens a quoted string (`'P=secret'`, `\"pw=abc\"`): its value ends at the quote that closes the string, which stays
+        const quote = found[2];
+        const nameStart = found.index + found[1].length + quote.length;
         const valueStart = found.index + found[0].length;
         // Inside a quoted part its value ends where the part does: the text is read only that far, and what follows the part is read for assignments of its own
         const holder = quoted.endHolding(at[nameStart]);
         let end: number;
-        if (holder === null) end = endOfShellWord(logical, valueStart, at);
+        if (quote !== '') end = endOfQuotedString(logical, valueStart, quote);
+        else if (holder === null) end = endOfShellWord(logical, valueStart, at);
         else {
             let low = valueStart;
             let high = at.length - 1;
@@ -383,8 +400,8 @@ function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
         }
         // The name is read from the joined text (a name can run across a continuation): joined, it can be a known key or a long opaque run that the original text
         // does not show whole to any pass, so it is looked at as it will be said, and a name that is one is not said
-        const joinedIsSecret = nameIsSecret(found[2]);
-        spans.push({ start: at[nameStart], end: holder === null ? at[end] : Math.min(at[end], holder), text: joinedIsSecret ? HIDDEN : `${found[2]}=${HIDDEN}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
+        const joinedIsSecret = nameIsSecret(found[3]);
+        spans.push({ start: at[nameStart], end: holder === null ? at[end] : Math.min(at[end], holder), text: joinedIsSecret ? HIDDEN : `${found[3]}=${HIDDEN}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
         ASSIGNMENT_START.lastIndex = Math.max(end, valueStart);
     }
     return spans;
@@ -451,6 +468,7 @@ export function redactSecrets(text: string): string {
     const found: Span[] = [
         ...spansOf(text, AUTH_HEADER, (found) => ({ start: 0, text: `${found[1]}: ${HIDDEN}`, keep: found[1].length })),
         ...spansOf(text, HEADER_FLAG, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
+        ...spansOf(text, HEADER_GLUED, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
         ...urlCredentialSpans(text),
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),

@@ -735,3 +735,32 @@ describe('redactSecrets reads long texts in straight-line time (the same parts h
         expect(redactSecrets(`${'a.'.repeat(30_000)}https://u:p@h.test`)).toBe(`${'a.'.repeat(30_000)}https://${HIDDEN}@h.test`);
     });
 });
+describe('redactSecrets: what is glued to a header, and quoted assignments (Opus on #2210, L2 and L3)', () => {
+    it('an assignment glued to the closing quote of a header is part of the header and goes with it', () => {
+        expect(redactSecrets("curl -H 'X: a=b'PASSWORD=hunter2 --url x")).toBe(`curl -H ${HIDDEN} --url x`);
+        expect(redactSecrets("curl -H 'X: a=b'\\\nPASSWORD=hunter2 --url x")).toBe(`curl -H ${HIDDEN} --url x`);
+        expect(redactSecrets('curl --header="A: b"tail=zzz ok')).toBe(`curl --header ${HIDDEN} ok`);
+        expect(redactSecrets("curl -H 'A: b' -H 'C: d'e=f g")).toBe(`curl -H ${HIDDEN} -H ${HIDDEN} g`);
+        // a word that ends at a shell mark is not glued to it
+        expect(redactSecrets("curl -H 'A: b';echo hi")).toBe(`curl -H ${HIDDEN};echo hi`);
+        expect(redactSecrets("curl -H 'A: b' | jq .")).toBe(`curl -H ${HIDDEN} | jq .`);
+    });
+
+    it('an assignment inside a quoted string is hidden to the closing quote, which stays', () => {
+        expect(redactSecrets("-H 'X: a=b' 'P=secret' ok")).toBe(`-H ${HIDDEN} 'P=${HIDDEN}' ok`);
+        expect(redactSecrets("-d 'pw=abc' -v")).toBe(`-d 'pw=${HIDDEN}' -v`);
+        expect(redactSecrets('set -e; export "TOKEN=zzz two words" done')).toBe(`set -e; export "TOKEN=${HIDDEN}" done`);
+        expect(redactSecrets('run "FOO=a \\" b" now')).toBe(`run "FOO=${HIDDEN}" now`);
+    });
+
+    it('words that only look like these stay, and a long text is read in time', () => {
+        for (const text of ["it's a'b=c", 'say "hello" now', "echo 'plain words only'", "the 'a b' and 'c d'"]) {
+            expect(redactSecrets(text)).toBe(text);
+        }
+        const started = Date.now();
+        expect(redactSecrets(`${"-H 'a".repeat(8000)} end`).length).toBeGreaterThan(0);
+        expect(redactSecrets(`${"'a=b ".repeat(8000)}`).length).toBeGreaterThan(0);
+        expect(Date.now() - started).toBeLessThan(3000);
+    });
+});
+
