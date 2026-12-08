@@ -93,14 +93,16 @@ const ASSIGNMENT_START = /(^|[\s;&|?(])(['"]?)([A-Za-z_][A-Za-z0-9_]*)=/g;
  * closes nothing. A `#` that begins a word inside `$(…)` starts a comment to the end of its line, and nothing in it (a `)`, a quote) closes or opens anything;
  * a `#` anywhere else (inside quotes, `$#`, `${#x}`, in the middle of a word) is an ordinary character.
  */
-function endOfShellWord(text: string, from: number, origin: number[]): number {
+function endOfShellWord(text: string, from: number, origin: number[], shared?: { left: number }): number {
     const end = text.length;
     // One work budget for the whole value, across every scan inside it: a value of a few hundred characters that holds expansions inside expansions inside
     // double quotes could otherwise be scanned over and over (a scan that has to try two readings reads what is inside each of them once for each reading,
     // so every level doubles the work) and hold the bot server's event loop. When it runs out, the end cannot be told: the rest of the value is hidden
-    let budget = Math.max(2000, 12 * (end - from));
+    // `shared` is one budget for every read in a text (every assignment, every glued header): without it a text of many short values, each of them a deep nest, would
+    // get a fresh budget for each, and the work would be the budget times the number of values
+    const meter = shared ?? { left: Math.max(2000, 12 * (end - from)) };
     const spend = (): void => {
-        if (--budget < 0) throw OUT_OF_WORK;
+        if (--meter.left < 0) throw OUT_OF_WORK;
     };
     // Where a line continuation was taken out, a physical line ended: a comment does not go on past it, and what follows it begins a line
     const cut = (index: number): boolean => index > 0 && origin[index] > origin[index - 1] + 1;
@@ -383,6 +385,7 @@ function endOfQuotedString(text: string, from: number, quote: string): number {
 function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
     const { logical, at } = joinContinuations(text);
     const spans: Span[] = [];
+    const shared = { left: Math.max(2000, 12 * logical.length) };
     ASSIGNMENT_START.lastIndex = 0;
     for (let found = ASSIGNMENT_START.exec(logical); found !== null; found = ASSIGNMENT_START.exec(logical)) {
         // A name that opens a quoted string (`'P=secret'`, `\"pw=abc\"`): its value ends at the quote that closes the string, which stays
@@ -411,13 +414,13 @@ function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
         let closing = '';
         if (quote !== '') {
             const opening = nameStart - 1;
-            end = endOfShellWord(readable, opening, at);
+            end = endOfShellWord(readable, opening, at, shared);
             if (end > valueStart && (readable[end - 1] === quote || readable.slice(valueStart, end).includes(quote))) {
                 // The closing quote ends the word: it stays as it is written. Glued text after it goes with the value, and the quote is said in its place
                 if (readable[end - 1] === quote) end--;
                 else closing = quote;
             }
-        } else end = endOfShellWord(readable, valueStart, at);
+        } else end = endOfShellWord(readable, valueStart, at, shared);
         // The name is read from the joined text (a name can run across a continuation): joined, it can be a known key or a long opaque run that the original text
         // does not show whole to any pass, so it is looked at as it will be said, and a name that is one is not said
         const joinedIsSecret = nameIsSecret(found[3]);
@@ -465,13 +468,14 @@ function urlCredentialSpans(text: string): Span[] {
 function headerGluedSpans(text: string): Span[] {
     const { logical, at } = joinContinuations(text);
     const spans: Span[] = [];
+    const shared = { left: Math.max(2000, 12 * logical.length) };
     HEADER_GLUED_START.lastIndex = 0;
     for (let found = HEADER_GLUED_START.exec(logical); found !== null; found = HEADER_GLUED_START.exec(logical)) {
         // The flag begins a word: at the start of the text, after a blank, or where a line continuation was taken out in front of it (`x\\` and a line break, then `-H`)
         if (found.index > 0 && !/\s/.test(logical[found.index - 1]) && at[found.index] <= at[found.index - 1] + 1) continue;
         const gluedFrom = found.index + found[0].length;
         if (gluedFrom >= logical.length || /[\s;&|()<>]/.test(logical[gluedFrom])) continue;
-        const wordEnd = endOfShellWord(logical, gluedFrom, at);
+        const wordEnd = endOfShellWord(logical, gluedFrom, at, shared);
         if (wordEnd <= gluedFrom) continue;
         const start = at[found.index];
         spans.push({ start, end: at[wordEnd], text: `${found[1]} ${HIDDEN}`, keepEnd: start + found[1].length });

@@ -809,6 +809,17 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets("echo x-H 'a'b c")).toBe("echo x-H 'a'b c");
     });
 
+    it('many deeply nested words share one work budget: the time stays in step with the size of the text (CodeRabbit on #2210)', () => {
+        const level = (depth: number): string => (depth === 0 ? "'z'" : `$(( "${level(depth - 1)}" ) x)`);
+        const started = Date.now();
+        const header = redactSecrets(`-H 'X'${level(14)} `.repeat(1200));
+        const assignment = redactSecrets(`P=${level(14)} `.repeat(1200));
+        const quoted = redactSecrets(`"P=${level(14)}" `.repeat(1200));
+        expect(Date.now() - started).toBeLessThan(2500);
+        // when the budget runs out the rest is hidden, never shown
+        for (const out of [header, assignment, quoted]) expect(out).not.toContain('x)');
+    }, 60_000);
+
     it('runs of comments and many glued headers are read in straight-line time (Opus on #2210)', () => {
         const started = Date.now();
         for (const text of ['#\n'.repeat(100_000), '$( #\n'.repeat(40_000), "-H 'a'\"".repeat(30_000), "-H 'a'$'b\\'".repeat(20_000)]) redactSecrets(text);
