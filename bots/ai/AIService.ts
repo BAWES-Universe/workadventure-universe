@@ -130,6 +130,9 @@ import {
     writesArtifact,
     artifactCutOffResult,
     cutOffRetryMessage,
+    fileCutOffRetryMessage,
+    NO_FILE_SENT_LINE,
+    STILL_CUT_OFF_FILE_SAID,
     STILL_CUT_OFF_SAID,
     NOTHING_SAVED_LINE,
     claimsArtifactSaved,
@@ -187,6 +190,20 @@ export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
 const PERSON_BACK_WAIT_MS = 1500;
 
+/** Whether a turn ended in a cut-off write that saved nothing: the artifact kind wins when both happened. */
+function cutOffKind(turn: TurnFacts): 'artifact' | 'file' | undefined {
+    if (!turn.guard) return undefined;
+    if (turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved) return 'artifact';
+    if (turn.fileTools && turn.fileCutOff === true && !turn.fileMade) return 'file';
+    return undefined;
+}
+
+/** What `heldWhenCutOff` found: the words that ended the turn were dropped, and whether the cut-off write was an artifact or a file. */
+interface CutOffOutcome {
+    dropped: boolean;
+    kind?: 'artifact' | 'file';
+}
+
 /** What one turn did, for the "Say when nothing was saved" check (Orbit #666). */
 interface TurnFacts {
     /** The bot could make or change artifacts in this turn. */
@@ -195,6 +212,10 @@ interface TurnFacts {
     artifactSaved: boolean;
     /** A make or a change was cut off at the reply's length limit in this turn (a hard fact from the provider, not the reply's wording). */
     artifactCutOff?: boolean;
+    /** The bot could make files (make_file) in this turn, and a file was made and sent, or one was cut off at the reply's length limit. */
+    fileTools?: boolean;
+    fileMade?: boolean;
+    fileCutOff?: boolean;
     /** The switch is on for this bot. */
     guard: boolean;
     /**
@@ -1368,7 +1389,7 @@ export class AIService {
         let done: AIStreamChunk | null = null;
         const first = watch && usage ? { ...shared, rules: [...(shared?.rules ?? []), privateAnswerRule(name)], usage } : shared;
         // A make or change cut off at the reply's length limit, with nothing saved: the words that end the turn are held back (see `heldWhenCutOff`)
-        const cutOff = { dropped: false };
+        const cutOff: CutOffOutcome = { dropped: false };
         const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
         for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
@@ -1427,18 +1448,22 @@ export class AIService {
         // The reply that ended the turn was held back and dropped: it could only have been a success story for a file that was never saved
         // (the provider said it was cut off), so the person never reads it. One try in parts, and a plain line if that is not saved either.
         if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error) {
-            console.warn(`[AIService] Bot ${botId} wrote an artifact that was cut off and nothing was saved; building it in parts once, whatever the reply said`);
+            const kind = cutOff.kind ?? 'artifact';
+            console.warn(`[AIService] Bot ${botId} wrote ${kind === 'file' ? 'a file' : 'an artifact'} that was cut off and nothing was ${kind === 'file' ? 'sent' : 'saved'}; making it again in parts once, whatever the reply said`);
             hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             const retried: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
-            const again = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
+            const again: CutOffOutcome = { dropped: false };
+            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(kind === 'file' ? fileCutOffRetryMessage(message) : cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
                     // Whatever the second try said, the person is told in one fixed line when it saved nothing either
-                    if (!retried.artifactSaved && !chunk.metadata?.error && !abortSignal?.aborted) {
-                        yield { content: again.dropped ? `${STILL_CUT_OFF_SAID}\n\n${NOTHING_SAVED_LINE}` : `\n\n${NOTHING_SAVED_LINE}`, done: false };
+                    const madeNow = kind === 'file' ? retried.fileMade : retried.artifactSaved;
+                    if (!madeNow && !chunk.metadata?.error && !abortSignal?.aborted) {
+                        const line = kind === 'file' ? NO_FILE_SENT_LINE : NOTHING_SAVED_LINE;
+                        const sentence = kind === 'file' ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
+                        yield { content: again.dropped ? `${sentence}\n\n${line}` : `\n\n${line}`, done: false };
                     }
                     hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
                 }
@@ -1475,9 +1500,9 @@ export class AIService {
      * they go out as they were; a save in the same turn (the model built it in parts itself) lets them out too. At the end of the turn with
      * nothing saved they are dropped and `dropped` is set, for the caller to try once more. Words said before the cut-off call are already out.
      */
-    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: { dropped: boolean }, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
         const held: AIStreamChunk[] = [];
-        const holding = () => turn.guard && turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved;
+        const holding = () => cutOffKind(turn) !== undefined;
         const release = function* (): Generator<AIStreamChunk> {
             while (held.length) yield held.shift() as AIStreamChunk;
         };
@@ -1487,6 +1512,7 @@ export class AIService {
                     // What the reply said is dropped: the caller makes the second try
                     held.length = 0;
                     outcome.dropped = true;
+                    outcome.kind = cutOffKind(turn);
                 } else yield* release();
                 yield chunk;
                 continue;
@@ -2153,6 +2179,7 @@ export class AIService {
                 : '';
             const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
+            if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
             // Generate stream with tools
             let tokensUsed = 0;
@@ -2714,6 +2741,9 @@ export class AIService {
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) turn.artifactSaved = true;
                             if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) turn.artifactCutOff = true;
+                            // A file is made when the tool answers without an error; one cut off at the length limit was never sent
+                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string')) turn.fileMade = true;
+                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && tr.result?.cutOff === true)) turn.fileCutOff = true;
 
                             // Collect URLs that were already sent by explicit send_* tool calls
                             // so autoSendMedia doesn't re-send them via parent tool results.

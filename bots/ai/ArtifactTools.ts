@@ -409,6 +409,17 @@ export function cutOffStepDone(name: string): string {
 /** What the chat says when the second try, built in parts, was cut off too: the fixed words that stand in for whatever the model wrote. */
 export const STILL_CUT_OFF_SAID = "I couldn't finish it: it was too long for one reply, even in parts.";
 
+/** The same for a file (make_file) cut off at the length limit: what the chat says, and the retry. Nothing was sent, so nothing is claimed. */
+export const NO_FILE_SENT_LINE = 'No file was sent.';
+export const STILL_CUT_OFF_FILE_SAID = "I couldn't finish the file: it was too long for one reply, even in smaller files.";
+export function fileCutOffRetryMessage(original: string): string {
+    return (
+        `${original}\n\n[Your last try at this was cut off at the length limit while you were writing the file, so nothing was sent and nothing has been said to them yet. ` +
+        `Make it again now in a shorter form, or as several smaller files with make_file (for example one per section), each well under the length limit, and keep your thinking short. ` +
+        `If you cannot, say so in one short line. Never say a file was made or sent unless the tool said it was.]`
+    );
+}
+
 /** What the chat says when a bot said it made or changed an artifact and nothing was saved (Orbit #666). */
 export const NOTHING_SAVED_LINE = 'No new version was saved.';
 

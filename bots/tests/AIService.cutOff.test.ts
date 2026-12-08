@@ -33,6 +33,8 @@ vi.mock("../ai/AIProviderRegistry", () => ({
     })),
 }));
 vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
+const uploadAttachmentWithLink = vi.hoisted(() => vi.fn());
+vi.mock("../matrix/uploadAttachment", () => ({ uploadAttachmentWithLink, uploadAttachment: vi.fn() }));
 vi.mock("../mcp/MCPConnector", () => ({
     MCPConnector: {
         discoverToolsWithMapping: vi.fn().mockResolvedValue({ tools: [], toolServerMap: new Map() }),
@@ -127,6 +129,9 @@ describe("AIService – a make cut off at the length limit is never reported as 
     beforeEach(async () => {
         vi.clearAllMocks();
         vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
+        vi.stubEnv("UPLOADER_URL", "http://uploader.test");
+        vi.stubEnv("BOT_SERVICE_TOKEN", "token");
+        uploadAttachmentWithLink.mockReset().mockResolvedValue({ location: "https://files.example/chat-file/x.md?sig=1" });
         mockGenerateStream.mockReset();
         const mod = await import("../ai/AIService");
         AIService = mod.AIService;
@@ -255,6 +260,75 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(line).toBe("[AIService] Bot bot-1 ran out of room while writing make_artifact on deepseek-v4-flash (deepseek-flash): 16000 tokens used of 16000 allowed, 9000 on thinking");
         expect(line).not.toContain("half a page");
         warn.mockRestore();
+    });
+
+    describe("a file (make_file) cut off the same way", () => {
+        const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+        const SMALL_FILE = JSON.stringify({ name: "Notes", format: "md", content: "# Notes\n\nShort." });
+        async function* makesFileCutOff() {
+            yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+        }
+        async function* makesFileSmall() {
+            yield { content: "", done: false, toolCalls: [{ id: "file_small", name: "make_file", arguments: SMALL_FILE }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        }
+        const FILE_LIE = "Your notes file is ready, tap the card to open it.";
+
+        it("drops the claim, tries once more with a smaller file, and says nothing more when that is sent", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream
+                .mockImplementationOnce(makesFileCutOff)
+                .mockImplementationOnce(says(FILE_LIE))
+                .mockImplementationOnce(makesFileSmall)
+                .mockImplementationOnce(says("Made it as a shorter file."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "make me a notes file");
+            expect(said(chunks)).not.toContain("is ready");
+            expect(said(chunks)).toContain("Made it as a shorter file.");
+            expect(said(chunks)).not.toContain("No file was sent.");
+            expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
+            expect(mockGenerateStream).toHaveBeenCalledTimes(4);
+            const asked = mockGenerateStream.mock.calls[2][2];
+            expect(asked).toContain("make me a notes file");
+            expect(asked).toContain("nothing was sent and nothing has been said");
+            expect(asked).not.toContain("make_artifact");
+        });
+
+        it("ends with one fixed sentence and \"No file was sent.\" when the second try is cut off too, never its words", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream
+                .mockImplementationOnce(makesFileCutOff)
+                .mockImplementationOnce(says(FILE_LIE))
+                .mockImplementationOnce(makesFileCutOff)
+                .mockImplementationOnce(says("Here is the file, tap the card."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toBe("I couldn't finish the file: it was too long for one reply, even in smaller files.\n\nNo file was sent.");
+            expect(uploadAttachmentWithLink).not.toHaveBeenCalled();
+            expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+        });
+
+        it("ends with the fixed line alone when the second try says it plainly and sends nothing", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE)).mockImplementationOnce(says("I couldn't make that file."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toBe("I couldn't make that file.\n\nNo file was sent.");
+        });
+
+        it("lets the words out when the Brick makes a smaller file itself in the same turn", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(makesFileSmall).mockImplementationOnce(says("Made a shorter notes file."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toBe("Made a shorter notes file.");
+            expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        });
+
+        it("does nothing different when the switch is off for the bot", async () => {
+            const { admin, memory } = buildMocks({ ...LIMITS, guard: false });
+            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toBe(FILE_LIE);
+            expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+        });
     });
 
     describe("what a voice bot may say", () => {

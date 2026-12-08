@@ -10,6 +10,8 @@ import {
     artifactCutOffResult,
     claimsArtifactSaved,
     cutOffRetryMessage,
+    fileCutOffRetryMessage,
+    NO_FILE_SENT_LINE,
     describeArtifactError,
     NOTHING_SAVED_LINE,
     nothingSavedRetryMessage,
@@ -476,5 +478,18 @@ describe('a make or change cut off at the length limit (8 Dec)', () => {
         expect(message).toContain('change_artifact');
         expect(message).toContain('in parts');
         expect(message).toContain('Never say it was made or changed unless the tool said it was saved');
+    });
+});
+
+describe('a file cut off at the length limit: the second try (8 Dec)', () => {
+    it('asks for a shorter or smaller file, says nothing was sent or said yet, and never to claim one was sent', () => {
+        const message = fileCutOffRetryMessage('make me a notes file');
+        expect(message).toContain('make me a notes file');
+        expect(message).toContain('nothing was sent and nothing has been said');
+        expect(message).toContain('make_file');
+        expect(message).toContain('smaller files');
+        expect(message).toContain('Never say a file was made or sent unless the tool said it was');
+        expect(message).not.toContain('make_artifact');
+        expect(NO_FILE_SENT_LINE).toBe('No file was sent.');
     });
 });
