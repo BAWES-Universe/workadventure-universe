@@ -210,6 +210,26 @@ describe('keeping the files people send (#1508)', () => {
         expect(admin.keepBotFileText).not.toHaveBeenCalled();
     });
 
+    it('drops a read that waits out its busy retry when Orbit says to forget the person, and leaves other people\'s retries waiting (CodeRabbit on #2207)', async () => {
+        const busy = (): ParsedFile => ({ type: 'document', text: "[Couldn't read]", summary: 'busy', mimeType: 'application/pdf', outcome: 'busy' });
+        parse = vi.fn(async () => busy());
+        keeper = new ChatFileKeeper(parse as never, 1, [60_000]);
+        const bob = { ...call, person: { signedIn: true, identifier: 'uuid-bob', name: 'Bob' } };
+        await keeper.keepAll(admin as never, [job({ readAgain: { mimeType: 'application/pdf' } }), job({ call: bob, personRef: 'uuid-bob', readAgain: { mimeType: 'application/pdf' } })]);
+        await vi.waitFor(() => expect(parse).toHaveBeenCalledTimes(2));
+        // both are waiting out their retry
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(2);
+        keeper.forget('bot1', { everyone: false, userUuids: ['uuid-alice'] });
+        // Alice's wait is gone (counted down once), Bob's is still waiting
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(1);
+        keeper.forget('bot1', { everyone: false, userUuids: ['uuid-bob'] });
+        expect((keeper as unknown as { retrying: number }).retrying).toBe(0);
+        // nothing is left for idle() to wait on
+        await keeper.idle();
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(admin.keepBotFileText).not.toHaveBeenCalled();
+    });
+
     it("ends a read still going for a person Orbit says to forget (its reader is stopped), and keeps nothing of it", async () => {
         let signal: AbortSignal | undefined;
         let finish: (parsed: ParsedFile) => void = () => undefined;
