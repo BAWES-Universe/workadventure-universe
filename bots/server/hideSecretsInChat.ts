@@ -333,7 +333,16 @@ function openQuoteCarry(read: string): string {
     const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags.replace('g', 'y'));
     label.lastIndex = open;
     const found = label.exec(read);
-    return found ? `${found[0]}0000000` : '';
+    if (!found) return '';
+    // The value counts as a password by its own first hundred characters (a digit or a mark): a value that has shown none is ordinary words, and carrying a run of digits would
+    // make them one in the next piece; a value whose first hundred characters are not all here yet is carried as a password
+    const value = read.slice(open + found[0].length);
+    const qualifies = /^[^"'”’`\n]{0,100}[\d@#$%^&*!]/.test(value);
+    const undecided = /^[^"'”’`\n]{0,99}$/.test(value);
+    if (!qualifies && !undecided) return '';
+    const carry = `${found[0]}0000000`;
+    // Only a label the password rule itself reads (`password: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
+    return new RegExp(PASSWORD_VALUE.source, PASSWORD_VALUE.flags).test(carry) ? carry : '';
 }
 
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */

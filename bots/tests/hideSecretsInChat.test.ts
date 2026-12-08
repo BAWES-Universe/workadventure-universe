@@ -1077,4 +1077,21 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         const shown = ['password: "x7 a".', 'b ', 'tiger tiger SECRETTAIL" ok'].map((piece) => hider.push(piece));
         expect(shown.join('') + hider.finish()).not.toMatch(/tiger|SECRETTAIL/);
     });
+    it('a quoted value with no digit or mark stays words across a cut (CodeRabbit on #2209, pass 4)', () => {
+        const words = `${'a '.repeat(15900)}password: "${'lemon river '.repeat(3000)}" ok`;
+        expect(hideSecrets(words)).toBe(words);
+    });
+
+    it('a backup-code list after an unread label keeps its own label across a cut (CodeRabbit on #2209, pass 4)', () => {
+        const codes = Array.from({ length: 8000 }, (_, n) => String(10_000_000 + n * 7)).join(' ');
+        const list = `password reset page says: "Backup codes: ${codes}" thanks`;
+        const out = hideSecrets(list);
+        expect(out).not.toMatch(/\d{8}/);
+    });
+
+    it('a real password longer than a piece is still carried across the cut', () => {
+        // a real password that is longer than a piece is still carried across the cut
+        const real = `${'a '.repeat(15900)}password: "x7 ${'tiger '.repeat(300)}SECRETTAIL" ok`;
+        expect(hideSecrets(real)).not.toMatch(/tiger|SECRETTAIL/);
+    });
 });
