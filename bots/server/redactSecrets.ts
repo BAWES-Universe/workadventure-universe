@@ -67,7 +67,7 @@ const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])
  * A quoted header with the start of what is glued to its closing quote (`-H 'X: a=b'PASSWORD=hunter2`): the shell reads the header and what follows its quote as one word.
  * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
-const HEADER_GLUED_START = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
+const HEADER_GLUED_START = /(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -467,12 +467,14 @@ function headerGluedSpans(text: string): Span[] {
     const spans: Span[] = [];
     HEADER_GLUED_START.lastIndex = 0;
     for (let found = HEADER_GLUED_START.exec(logical); found !== null; found = HEADER_GLUED_START.exec(logical)) {
+        // The flag begins a word: at the start of the text, after a blank, or where a line continuation was taken out in front of it (`x\\` and a line break, then `-H`)
+        if (found.index > 0 && !/\s/.test(logical[found.index - 1]) && at[found.index] <= at[found.index - 1] + 1) continue;
         const gluedFrom = found.index + found[0].length;
         if (gluedFrom >= logical.length || /[\s;&|()<>]/.test(logical[gluedFrom])) continue;
         const wordEnd = endOfShellWord(logical, gluedFrom, at);
         if (wordEnd <= gluedFrom) continue;
-        const start = at[found.index + found[1].length];
-        spans.push({ start, end: at[wordEnd], text: `${found[2]} ${HIDDEN}`, keepEnd: start + found[2].length });
+        const start = at[found.index];
+        spans.push({ start, end: at[wordEnd], text: `${found[1]} ${HIDDEN}`, keepEnd: start + found[1].length });
         if (wordEnd >= logical.length) break;
         HEADER_GLUED_START.lastIndex = wordEnd;
     }

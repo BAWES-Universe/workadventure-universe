@@ -802,6 +802,13 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets(`curl -H 'X: a'$'x\\'' 'not secret here' TOKEN=hunter2`)).toBe(`curl -H ${HIDDEN} 'not secret here' TOKEN=${HIDDEN}`);
     });
 
+    it('a header right after a line continuation with no blank before it still takes what is glued to it (Opus N1 on #2210)', () => {
+        expect(redactSecrets("curl https://api/x\\\n-H 'X-Api-Key: k'hunter2 next")).not.toContain('hunter2');
+        expect(redactSecrets("curl https://api/x \\\n-H 'X-Api-Key: k'hunter2 next")).not.toContain('hunter2');
+        // a flag inside a word is no flag
+        expect(redactSecrets("echo x-H 'a'b c")).toBe("echo x-H 'a'b c");
+    });
+
     it('runs of comments and many glued headers are read in straight-line time (Opus on #2210)', () => {
         const started = Date.now();
         for (const text of ['#\n'.repeat(100_000), '$( #\n'.repeat(40_000), "-H 'a'\"".repeat(30_000), "-H 'a'$'b\\'".repeat(20_000)]) redactSecrets(text);
