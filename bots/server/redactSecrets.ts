@@ -67,7 +67,7 @@ const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])
  * What is glued to a quoted header's closing quote (`-H 'X: a=b'PASSWORD=hunter2`, or after a backslash and a line break): the shell reads it as one word with the header, so it is part of the header's value.
  * Found apart from the header (which still ends in its quote, where the assignments inside it end); it begins where the header does and is said the same way, so the two are one part.
  */
-const HEADER_GLUED = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")((?:[^\s'"\\;&|()<>]|\\\n)+)/g;
+const HEADER_GLUED = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")((?:[^\s'"\\;&|()<>$]|\$(?!\()|\\\n)+)/g;
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -386,10 +386,10 @@ function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
         const valueStart = found.index + found[0].length;
         // Inside a quoted part its value ends where the part does: the text is read only that far, and what follows the part is read for assignments of its own
         const holder = quoted.endHolding(at[nameStart]);
-        let end: number;
-        if (quote !== '') end = endOfQuotedString(logical, valueStart, quote);
-        else if (holder === null) end = endOfShellWord(logical, valueStart, at);
-        else {
+        // The text is read only as far as the part that holds the name ends (where it is inside one): a quote in front of the name is a character of the part, so the
+        // string it opens ends before the part does, whatever follows, and what follows is read for assignments of its own
+        let limit = logical.length;
+        if (holder !== null) {
             let low = valueStart;
             let high = at.length - 1;
             while (low < high) {
@@ -397,12 +397,26 @@ function assignmentSpans(text: string, quoted: QuotedParts): Span[] {
                 if (at[middle] >= holder) high = middle;
                 else low = middle + 1;
             }
-            end = endOfShellWord(logical.slice(0, low), valueStart, at);
+            limit = low;
         }
+        const readable = holder === null ? logical : logical.slice(0, limit);
+        let end: number;
+        // What is glued to the closing quote of a quoted string (`'PASSWORD=hun'ter2`) is part of the word and goes with the value; the quote itself stays
+        let glued = false;
+        if (quote !== '') {
+            end = endOfQuotedString(readable, valueStart, quote);
+            if (end < readable.length && end + 1 < readable.length && !/[\s;&|()<>]/.test(readable[end + 1])) {
+                const wordEnd = endOfShellWord(readable, end + 1, at);
+                if (wordEnd > end + 1) {
+                    glued = true;
+                    end = wordEnd;
+                }
+            }
+        } else end = endOfShellWord(readable, valueStart, at);
         // The name is read from the joined text (a name can run across a continuation): joined, it can be a known key or a long opaque run that the original text
         // does not show whole to any pass, so it is looked at as it will be said, and a name that is one is not said
         const joinedIsSecret = nameIsSecret(found[3]);
-        spans.push({ start: at[nameStart], end: holder === null ? at[end] : Math.min(at[end], holder), text: joinedIsSecret ? HIDDEN : `${found[3]}=${HIDDEN}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
+        spans.push({ start: at[nameStart], end: holder === null ? at[end] : Math.min(at[end], holder), text: joinedIsSecret ? HIDDEN : `${found[3]}=${HIDDEN}${glued ? quote : ''}`, weak: true, ...(joinedIsSecret ? {} : { keepEnd: at[valueStart] }) });
         ASSIGNMENT_START.lastIndex = Math.max(end, valueStart);
     }
     return spans;

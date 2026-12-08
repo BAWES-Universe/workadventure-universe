@@ -752,6 +752,33 @@ describe('redactSecrets reads long texts in straight-line time (the same parts h
     });
 });
 describe('redactSecrets: what is glued to a header, and quoted assignments (Opus on #2210, L2 and L3)', () => {
+    it('a quoted name inside a quoted header ends with the header: the assignments after it are still hidden (Opus M1 on #2210)', () => {
+        expect(redactSecrets(`curl -H "X-Filter: 'q=1" -d x && DB_PASS=hunter2 psql 'host=h'`)).not.toContain('hunter2');
+        expect(redactSecrets(`-H "X: 'a=b" PASSWORD=hunter2`)).toBe(`-H ${HIDDEN} PASSWORD=${HIDDEN}`);
+        expect(redactSecrets(`curl --header='X: "a=b' && TOKEN=hunter2 run`)).not.toContain('hunter2');
+        expect(redactSecrets(`-H "X: 'a=b" PASSWORD=hunter2 echo 'z'`)).not.toContain('hunter2');
+        expect(redactSecrets(`curl -H 'X: "a=b' PASSWORD=hunter2`)).not.toContain('hunter2');
+        // read in time, many of them in one text
+        const started = Date.now();
+        redactSecrets(`-H "X: ${"'a=b ".repeat(12_000)}" PASSWORD=x`);
+        redactSecrets("export 'P=x'a".repeat(8000));
+        redactSecrets("-H 'X: 'P=a ".repeat(5000));
+        expect(Date.now() - started).toBeLessThan(3000);
+    });
+
+    it('text glued to the closing quote of a quoted assignment is part of the value and goes with it, the quote stays (Opus L1 on #2210)', () => {
+        expect(redactSecrets("export 'PASSWORD=hun'ter2 next")).toBe(`export 'PASSWORD=${HIDDEN}' next`);
+        expect(redactSecrets(`export "PASSWORD=hun"'ter2' next`)).not.toContain('ter2');
+        expect(redactSecrets('export \'P=x\'"$(cat /tmp/pw)" next').includes('/tmp/pw')).toBe(false);
+        // a quote that ends its word leaves what follows alone
+        expect(redactSecrets("x 'P=secret' ok")).toBe(`x 'P=${HIDDEN}' ok`);
+        expect(redactSecrets("x 'P=secret';echo hi")).toBe(`x 'P=${HIDDEN}';echo hi`);
+    });
+
+    it('a command substitution glued to a header keeps its dollar sign', () => {
+        expect(redactSecrets('curl -H \'X: a=b\'$(cat pw)')).toBe(`curl -H ${HIDDEN}$(cat pw)`);
+    });
+
     it('an assignment glued to the closing quote of a header is part of the header and goes with it', () => {
         expect(redactSecrets("curl -H 'X: a=b'PASSWORD=hunter2 --url x")).toBe(`curl -H ${HIDDEN} --url x`);
         expect(redactSecrets("curl -H 'X: a=b'\\\nPASSWORD=hunter2 --url x")).toBe(`curl -H ${HIDDEN} --url x`);
