@@ -43,6 +43,7 @@ vi.mock("@sentry/node", () => {
         getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
         getActiveSpan: vi.fn(() => null),
         setConversationId: vi.fn(),
+        captureMessage: (...args: unknown[]) => hoisted.sentryCalls.push(["captureMessage", ...args]),
         captureException: (...args: unknown[]) => hoisted.sentryCalls.push(["captureException", ...args.map((a) => (a instanceof Error ? { message: a.message, stack: a.stack } : a))]),
     };
 });
@@ -236,6 +237,27 @@ describe("AIService: no words reach PostHog or Sentry", () => {
             expect(properties).toMatchObject({ $ai_is_error: true, $ai_error: "provider_failed", error_status: 400 });
         }
         expect(everythingSent()).not.toContain(CANARY.provider);
+    });
+
+    it("says why a refusal happened in fixed words, and never copies what the provider wrote into its sentence, its param or its code (8 Dec)", async () => {
+        const { admin, memory } = buildMocks();
+        const echoes = [
+            `OpenAI API error: 400 {"error":{"message":"Unsupported parameter: 'max_tokens'. ${CANARY.provider} ${CANARY.typed}","param":"${CANARY.provider}","code":"${CANARY.provider}"}}`,
+            `OpenAI API error: 400 plain text refusal "param": "${CANARY.provider}", "code": "${CANARY.typed}" unsupported parameter`,
+            `OpenAI API error: 400 {"error":{"message":"Unsupported parameter","param":"tools.${CANARY.provider}","code":"${CANARY.typed}`,
+        ];
+        for (const errorText of echoes) {
+            hoisted.consoleLines.length = 0;
+            hoisted.sentryCalls.length = 0;
+            mockGenerateStream.mockImplementationOnce(async function* () {
+                yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText } };
+            });
+            await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+            const sent = everythingSent();
+            expect(sent).toContain("a request field is refused");
+            expect(sent).not.toContain(CANARY.provider);
+            expect(sent).not.toContain(CANARY.typed);
+        }
     });
 
     it("keeps the words of a tool's error out of Sentry and the logs", async () => {

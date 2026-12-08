@@ -122,16 +122,29 @@ describe('refusalReason (8 Dec)', () => {
 
     it('copies none of the provider\'s sentence: a quote, an echoed word, a number or an address never rides in (#1841)', () => {
         const echo = refusalReason(openai("Invalid 'messages[2].content': 'my secret plan is to move to Lisbon, call +965 5551234 or mail me@example.com'. Unsupported parameter."));
-        expect(echo).toBe('a request field is refused; fields: messages');
+        expect(echo).toBe('a request field is refused');
         expect(echo).not.toMatch(/secret|Lisbon|965|example/);
         expect(refusalReason('This request was refused: CANARY-PROVIDER-quince-5507')).toBe('blocked by the provider\'s policy');
         expect(refusalReason('Something went wrong with CANARY-PROVIDER-quince-5507')).toBe('kind not recognised');
     });
 
-    it('takes a param or code only when it is shaped like one', () => {
-        const odd = refusalReason(openai('Unsupported parameter', { param: 'my secret plan', code: 'Call me on 555' }));
-        expect(odd).toBe('a request field is refused');
-        expect(refusalReason(openai('Unsupported parameter', { param: 'tools[3].function.name' }))).toBe('tools not supported + a request field is refused; fields: tools; param tools[3].function.name');
+    it('takes a param only when it starts with a field we send, and a code only from a fixed list: a custom endpoint can write anything there', () => {
+        for (const extra of [
+            { param: 'kuwait_salary_5000', code: 'john.smith-secret' },
+            { param: 'my.home.address.street', code: 'ahmad' },
+            { param: 'tools.my_secret_plan', code: 'Call me on 555' },
+        ]) {
+            const odd = refusalReason(openai('Unsupported parameter', extra));
+            expect(odd).toBe('a request field is refused');
+        }
+        // Cut off before the JSON ends, the same
+        expect(refusalReason('OpenAI API error: 400 {"error":{"message":"Unsupported parameter","param":"kuwait_salary_5000","code":"ahmad"')).toBe('a request field is refused');
+        expect(refusalReason(openai('Unsupported parameter', { param: 'tools[3].function.name' }))).toBe('a request field is refused; param tools[3].function.name');
+        expect(refusalReason(openai('Bad request', { param: 'user', code: 'invalid_value' }))).toBe('kind not recognised; fields: user; param user; code invalid_value');
+    });
+
+    it('reads kinds and fields from the provider\'s message, not from words a message quotes: ordinary words that are fields are never named from a sentence', () => {
+        expect(refusalReason(openai('billing policy: stop store seed thinking user metadata messages'))).toBe("out of credit + blocked by the provider's policy");
     });
 
     it('is at most 160 characters, and nothing when there is nothing', () => {

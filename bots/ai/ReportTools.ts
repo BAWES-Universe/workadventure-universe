@@ -232,8 +232,11 @@ export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAbou
     if (!app || app.usable) return undefined;
     const failure: ReportFailure = app.connected ? 'not_allowed' : app.connectionId ? 'signed_out' : 'missing_ability';
     const catalogKey = app.key.toLowerCase();
+    // GitHub (through Universe's own App) and the ready-made Apps are not catalog entries: Orbit names them from the connection, which it only reads
+    // for a plain `app`
+    const named = app.kind === 'listed' && catalogKey !== 'github' && CATALOG_KEY.test(catalogKey);
     return {
-        operation: CATALOG_KEY.test(catalogKey) ? `app:${catalogKey}` : 'app',
+        operation: named ? `app:${catalogKey}` : 'app',
         ...(app.connectionId && UUID.test(app.connectionId) ? { appConnectionId: app.connectionId } : {}),
         failure,
         which: `app-key:${catalogKey}`,

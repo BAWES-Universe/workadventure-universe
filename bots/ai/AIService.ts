@@ -3397,7 +3397,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         parentSpan?.setStatus({ code: 2, message: problem });
                     }
                     // A person's own key that fails reply after reply is told to us once, whatever the provider answered
-                    if (reportHealth && streamCompleted && !abortSignal?.aborted && lastCall) {
+                    // (not a 429 our own length guard caused by asking again: that is not the key's, as reportAiHealth below says too)
+                    if (reportHealth && streamCompleted && !abortSignal?.aborted && lastCall && !(askedAgainForLength && lastCall.status === 429)) {
                         const run = this.keyFailureRuns.note(usageProviderId, { failed: lastCall.failed, status: lastCall.status });
                         if (run) {
                             try {
@@ -4982,8 +4983,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             admin,
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
-            // Only the Brick's owner's list answers; for anyone else Orbit refuses and the note goes without an App
-            ...(uuid && !uuid.startsWith('temp-') ? { userId: uuid } : {}),
+            // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
+            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
