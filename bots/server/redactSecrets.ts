@@ -64,10 +64,10 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 /** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. */
 const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
 /**
- * What is glued to a quoted header's closing quote (`-H 'X: a=b'PASSWORD=hunter2`, or after a backslash and a line break): the shell reads it as one word with the header, so it is part of the header's value.
- * Found apart from the header (which still ends in its quote, where the assignments inside it end); it begins where the header does and is said the same way, so the two are one part.
+ * A quoted header with the start of what is glued to its closing quote (`-H 'X: a=b'PASSWORD=hunter2`): the shell reads the header and what follows its quote as one word.
+ * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
-const HEADER_GLUED = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")((?:[^\s'"\\;&|()<>$]|\$(?!\()|\\[\s\S]|'[^']*(?:'|$)|"(?:[^"\\]|\\[\s\S])*(?:"|$))+)/g;
+const HEADER_GLUED_START = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -286,6 +286,8 @@ interface Span {
  */
 function joinContinuations(text: string): { logical: string; at: number[] } {
     let logical = '';
+    // The last character taken, kept apart: read out of `logical` (a string built by adding to it) it makes the engine flatten the string each time, a time with the square of the text's size on a run of comments
+    let last = '';
     const at: number[] = [];
     let run = 0;
     let comment = false;
@@ -298,6 +300,7 @@ function joinContinuations(text: string): { logical: string; at: number[] } {
             if (c === '\n') comment = false;
             run = 0;
             logical += c;
+            last = c;
             at.push(i);
             continue;
         }
@@ -311,13 +314,14 @@ function joinContinuations(text: string): { logical: string; at: number[] } {
             }
         } else {
             run = 0;
-            if (quote === null && c === '#' && !escaped && (logical === '' || /[\s;&|()<>]/.test(logical[logical.length - 1]))) comment = true;
+            if (quote === null && c === '#' && !escaped && (last === '' || /[\s;&|()<>]/.test(last))) comment = true;
             else if (!escaped && (c === '"' || c === "'")) {
                 if (quote === null) quote = c;
                 else if (quote === c) quote = null;
             }
         }
         logical += c;
+        last = c;
         at.push(i);
     }
     at.push(text.length);
@@ -453,6 +457,28 @@ function urlCredentialSpans(text: string): Span[] {
     return spans;
 }
 
+/**
+ * What is glued to a quoted header's closing quote is part of the header's value, said the same way and beginning where the header does (found apart from the header, which still
+ * ends in its quote, where the assignments inside it end). The glued word is read as the shell reads it, once, in straight-line time: a word that runs to the end of the text
+ * ends the search (everything after it is inside it).
+ */
+function headerGluedSpans(text: string): Span[] {
+    const { logical, at } = joinContinuations(text);
+    const spans: Span[] = [];
+    HEADER_GLUED_START.lastIndex = 0;
+    for (let found = HEADER_GLUED_START.exec(logical); found !== null; found = HEADER_GLUED_START.exec(logical)) {
+        const gluedFrom = found.index + found[0].length;
+        if (gluedFrom >= logical.length || /[\s;&|()<>]/.test(logical[gluedFrom])) continue;
+        const wordEnd = endOfShellWord(logical, gluedFrom, at);
+        if (wordEnd <= gluedFrom) continue;
+        const start = at[found.index + found[1].length];
+        spans.push({ start, end: at[wordEnd], text: `${found[2]} ${HIDDEN}`, keepEnd: start + found[2].length });
+        if (wordEnd >= logical.length) break;
+        HEADER_GLUED_START.lastIndex = wordEnd;
+    }
+    return spans;
+}
+
 /** The parts of the text a pattern finds, each said as `say` makes it. `keep` is how much of the front of the match `say` copies as it was written. */
 function spansOf(text: string, pattern: RegExp, say: (found: RegExpExecArray) => { start: number; text: string; keep?: number }): Span[] {
     const spans: Span[] = [];
@@ -484,7 +510,7 @@ export function redactSecrets(text: string): string {
     const found: Span[] = [
         ...spansOf(text, AUTH_HEADER, (found) => ({ start: 0, text: `${found[1]}: ${HIDDEN}`, keep: found[1].length })),
         ...spansOf(text, HEADER_FLAG, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
-        ...spansOf(text, HEADER_GLUED, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
+        ...headerGluedSpans(text),
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
         ...urlCredentialSpans(text),
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),

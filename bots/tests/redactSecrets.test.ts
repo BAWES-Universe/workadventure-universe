@@ -791,8 +791,21 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         }
     });
 
-    it('a command substitution glued to a header keeps its dollar sign', () => {
-        expect(redactSecrets('curl -H \'X: a=b\'$(cat pw)')).toBe(`curl -H ${HIDDEN}$(cat pw)`);
+    it('a $\'…\' string, a substitution or a backtick glued to a header is part of its word, and what follows it goes too (Opus L1, L2 on #2210)', () => {
+        expect(redactSecrets(`curl -H 'X: a=b'$(cat pw)`)).toBe(`curl -H ${HIDDEN}`);
+        expect(redactSecrets(`curl -H 'X: a'$(cat pw)hunter2 next`)).toBe(`curl -H ${HIDDEN} next`);
+        expect(redactSecrets(`curl -H 'X: a'$(echo x)'hunter2 b' next`)).toBe(`curl -H ${HIDDEN} next`);
+        expect(redactSecrets(`curl -H 'X: a'$(echo hunter2)`)).toBe(`curl -H ${HIDDEN}`);
+        expect(redactSecrets('curl -H \'X: a\'`echo hunter2` next')).toBe(`curl -H ${HIDDEN} next`);
+        expect(redactSecrets(`curl -H "Cookie: s=1"$'it\\'s' -d 'q' && curl -H 'X: y'"$PW"'hunter2 tail' next`)).toBe(`curl -H ${HIDDEN} -d 'q' && curl -H ${HIDDEN} next`);
+        expect(redactSecrets(`curl -H 'X: a=b'$'pw\\'' | grep 'token text' && echo done`)).toBe(`curl -H ${HIDDEN} | grep 'token text' && echo done`);
+        expect(redactSecrets(`curl -H 'X: a'$'x\\'' 'not secret here' TOKEN=hunter2`)).toBe(`curl -H ${HIDDEN} 'not secret here' TOKEN=${HIDDEN}`);
+    });
+
+    it('runs of comments and many glued headers are read in straight-line time (Opus on #2210)', () => {
+        const started = Date.now();
+        for (const text of ['#\n'.repeat(100_000), '$( #\n'.repeat(40_000), "-H 'a'\"".repeat(30_000), "-H 'a'$'b\\'".repeat(20_000)]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(3000);
     });
 
     it('an assignment glued to the closing quote of a header is part of the header and goes with it', () => {
