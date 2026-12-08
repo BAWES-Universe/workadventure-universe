@@ -820,6 +820,38 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         for (const out of [header, assignment, quoted]) expect(out).not.toContain('x)');
     }, 60_000);
 
+    it('a flag stuck to the end of a word is no flag, and the real header after it still takes what is glued to it (Opus L1 on #2210)', () => {
+        for (const text of [
+            `echo "x-H '" -H 'K: v'hunter2 next`,
+            `echo 'x-H "' -H "K: v"hunter2 next`,
+            `echo "a--header='" --header='K: v'hunter2 next`,
+            `grep "foo-H '" log.txt; curl -H 'X-Api-Key: k'$(cat key)hunter2 https://api`,
+            `echo "x-H '"; curl -H 'X-Api-Key: k'"hunter2 x" next`,
+        ]) expect(redactSecrets(text)).not.toContain('hunter2');
+        expect(redactSecrets('echo x-H \'a\'b c')).toBe('echo x-H \'a\'b c');
+    });
+
+    it('a header flag joined to other flags, quoted, joined to empty quotes, or followed directly by its value is still a header (Opus L2 on #2210)', () => {
+        for (const text of [
+            `curl -sH 'X-Api-Key: hunter2' next`,
+            `curl -s -H'X-Api-Key: hunter2' next`,
+            `curl -H'X: a'hunter2 next`,
+            `curl '-H' 'K: v'hunter2 next`,
+            `curl ""-H 'K: v'hunter2 next`,
+            `curl "-H" "K: v"hunter2 next`,
+        ]) expect(redactSecrets(text)).not.toContain('hunter2');
+        expect(redactSecrets(`curl -sH 'X-Api-Key: hunter2' next`)).toBe(`curl -sH ${HIDDEN} next`);
+        expect(redactSecrets(`curl -H "A: b" -H "C: d" url`)).toBe(`curl -H ${HIDDEN} -H ${HIDDEN} url`);
+    });
+
+    it('a comment inside nested substitutions is paid for by its length: the time stays in step with the size of the text (Opus M1 on #2210)', () => {
+        const level = (depth: number, length: number): string => (depth === 0 ? `$(#${'a'.repeat(length)}\n)` : `$(( "${level(depth - 1, length)}" ) x)`);
+        const started = Date.now();
+        const out = redactSecrets(`P=${level(14, 100_000)} PASSWORD=hunter2`);
+        expect(Date.now() - started).toBeLessThan(2500);
+        expect(out).not.toContain('hunter2');
+    }, 60_000);
+
     it('runs of comments and many glued headers are read in straight-line time (Opus on #2210)', () => {
         const started = Date.now();
         for (const text of ['#\n'.repeat(100_000), '$( #\n'.repeat(40_000), "-H 'a'\"".repeat(30_000), "-H 'a'$'b\\'".repeat(20_000)]) redactSecrets(text);

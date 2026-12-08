@@ -62,12 +62,14 @@ const AUTH_HEADER = /\b(Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Ba
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 
 /** A header given to a command: `-H 'X-Api-Key: …'`, `--header "…"`. The whole header goes, whatever it holds. */
-const HEADER_FLAG = /(^|\s)(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
+// The flag as the shell reads it: `-H`, `--header`, a short flag joined to others (`-sH`), a flag in quotes (`'-H'`) or joined to empty quotes (`""-H`); its value follows after blanks, after `=`, or
+// directly (`-H'X: a'`, a quote)
+const HEADER_FLAG = /(^|\s)((?:""|'')*(['"]?)(?:-[A-Za-z]*H|--header)\3)(?:\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\S+)/g;
 /**
  * A quoted header with the start of what is glued to its closing quote (`-H 'X: a=b'PASSWORD=hunter2`): the shell reads the header and what follows its quote as one word.
  * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
-const HEADER_GLUED_START = /(-H|--header)(?:\s+|=)(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
+const HEADER_GLUED_START = /((?:""|'')*(['"]?)(?:-[A-Za-z]*H|--header)\2)(?:\s+|=|(?=['"]))(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")/g;
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -221,6 +223,9 @@ function endOfShellWord(text: string, from: number, origin: number[], shared?: {
                 // own). No line end after it: it runs to the end, and so does the value
                 let lineEnd = i + 1;
                 while (lineEnd < end && text[lineEnd] !== '\n' && !cut(lineEnd)) lineEnd++;
+                // What is read is paid for, however long the line: a substitution read twice (as arithmetic, then as a command) reads the comment twice
+                meter.left -= lineEnd - i;
+                if (meter.left < 0) throw OUT_OF_WORK;
                 if (lineEnd >= end) return end;
                 if (text[lineEnd] !== '\n') lineStarts.add(lineEnd);
                 i = lineEnd;
@@ -472,7 +477,11 @@ function headerGluedSpans(text: string): Span[] {
     HEADER_GLUED_START.lastIndex = 0;
     for (let found = HEADER_GLUED_START.exec(logical); found !== null; found = HEADER_GLUED_START.exec(logical)) {
         // The flag begins a word: at the start of the text, after a blank, or where a line continuation was taken out in front of it (`x\\` and a line break, then `-H`)
-        if (found.index > 0 && !/\s/.test(logical[found.index - 1]) && at[found.index] <= at[found.index - 1] + 1) continue;
+        if (found.index > 0 && !/\s/.test(logical[found.index - 1]) && at[found.index] <= at[found.index - 1] + 1) {
+            // Not a flag: the search goes on from the next character (a real header may begin inside what this match took, `echo "x-H '" -H 'K: v'hunter2`)
+            HEADER_GLUED_START.lastIndex = found.index + 1;
+            continue;
+        }
         const gluedFrom = found.index + found[0].length;
         if (gluedFrom >= logical.length || /[\s;&|()<>]/.test(logical[gluedFrom])) continue;
         const wordEnd = endOfShellWord(logical, gluedFrom, at, shared);
