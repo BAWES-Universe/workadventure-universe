@@ -132,6 +132,7 @@ import {
     cutOffRetryMessage,
     fileCutOffRetryMessage,
     NO_FILE_SENT_LINE,
+    STILL_CUT_OFF_BOTH_SAID,
     STILL_CUT_OFF_FILE_SAID,
     STILL_CUT_OFF_SAID,
     NOTHING_SAVED_LINE,
@@ -190,18 +191,20 @@ export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
 const PERSON_BACK_WAIT_MS = 1500;
 
-/** Whether a turn ended in a cut-off write that saved nothing: the artifact kind wins when both happened. */
-function cutOffKind(turn: TurnFacts): 'artifact' | 'file' | undefined {
-    if (!turn.guard) return undefined;
-    if (turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved) return 'artifact';
-    if (turn.fileTools && turn.fileCutOff === true && !turn.fileMade) return 'file';
-    return undefined;
+/** Which cut-off writes a turn ended with nothing to show for: an artifact, a file, or both. */
+function cutOffs(turn: TurnFacts): { artifact: boolean; file: boolean } {
+    if (!turn.guard) return { artifact: false, file: false };
+    return {
+        artifact: !!turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSaved,
+        file: !!turn.fileTools && turn.fileCutOff === true && !turn.fileMade,
+    };
 }
 
-/** What `heldWhenCutOff` found: the words that ended the turn were dropped, and whether the cut-off write was an artifact or a file. */
+/** What `heldWhenCutOff` found: the words that ended the turn were dropped, and which cut-off writes (an artifact, a file, or both) left nothing. */
 interface CutOffOutcome {
     dropped: boolean;
-    kind?: 'artifact' | 'file';
+    artifact?: boolean;
+    file?: boolean;
 }
 
 /** What one turn did, for the "Say when nothing was saved" check (Orbit #666). */
@@ -1448,22 +1451,23 @@ export class AIService {
         // The reply that ended the turn was held back and dropped: it could only have been a success story for a file that was never saved
         // (the provider said it was cut off), so the person never reads it. One try in parts, and a plain line if that is not saved either.
         if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error) {
-            const kind = cutOff.kind ?? 'artifact';
-            console.warn(`[AIService] Bot ${botId} wrote ${kind === 'file' ? 'a file' : 'an artifact'} that was cut off and nothing was ${kind === 'file' ? 'sent' : 'saved'}; making it again in parts once, whatever the reply said`);
+            const wrote = { artifact: cutOff.artifact ?? false, file: cutOff.file ?? false };
+            console.warn(`[AIService] Bot ${botId} wrote ${wrote.artifact && wrote.file ? 'an artifact and a file' : wrote.file ? 'a file' : 'an artifact'} that was cut off and nothing came of it; making it again in parts once, whatever the reply said`);
             hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             const retried: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(kind === 'file' ? fileCutOffRetryMessage(message) : cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
+            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
                     // Whatever the second try said, the person is told in one fixed line when it saved nothing either
-                    const madeNow = kind === 'file' ? retried.fileMade : retried.artifactSaved;
-                    if (!madeNow && !chunk.metadata?.error && !abortSignal?.aborted) {
-                        const line = kind === 'file' ? NO_FILE_SENT_LINE : NOTHING_SAVED_LINE;
-                        const sentence = kind === 'file' ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
-                        yield { content: again.dropped ? `${sentence}\n\n${line}` : `\n\n${line}`, done: false };
+                    // Each write that was cut off and is still missing gets its fixed line
+                    const missing = { artifact: wrote.artifact && !retried.artifactSaved, file: wrote.file && !retried.fileMade };
+                    if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
+                        const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
+                        const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
+                        yield { content: again.dropped ? `${sentence}\n\n${lines}` : `\n\n${lines}`, done: false };
                     }
                     hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
                 }
@@ -1502,7 +1506,10 @@ export class AIService {
      */
     private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
         const held: AIStreamChunk[] = [];
-        const holding = () => cutOffKind(turn) !== undefined;
+        const holding = () => {
+            const now = cutOffs(turn);
+            return now.artifact || now.file;
+        };
         const release = function* (): Generator<AIStreamChunk> {
             while (held.length) yield held.shift() as AIStreamChunk;
         };
@@ -1512,7 +1519,7 @@ export class AIService {
                     // What the reply said is dropped: the caller makes the second try
                     held.length = 0;
                     outcome.dropped = true;
-                    outcome.kind = cutOffKind(turn);
+                    Object.assign(outcome, cutOffs(turn));
                 } else yield* release();
                 yield chunk;
                 continue;
