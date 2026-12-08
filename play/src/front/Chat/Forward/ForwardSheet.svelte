@@ -14,6 +14,7 @@
     import {
         MAX_FORWARD_CHATS,
         MAX_FORWARD_NOTE,
+        canForwardInto,
         forwardEach,
         wordsTooLong,
         type ForwardingTarget,
@@ -44,7 +45,8 @@
     let failedIds: string[] = [];
     let failedLine = "";
 
-    $: rows = $rowsStore;
+    // A chat the person may not post in is not offered
+    $: rows = $rowsStore.filter((row) => canForwardInto(row.entry.room));
     // Someone outside the world is asked of Orbit (once), for their picture and the name they go by
     $: rows.forEach((row) => requestChatPerson(row.partnerId));
     $: byId = new Map(rows.map((row) => [row.id, row]));
@@ -192,12 +194,17 @@
                 if (!destroyed) onClose();
                 return;
             }
-            if (destroyed) return;
-            failedIds = outcome.failed;
-            failedLine =
+            const line =
                 outcome.sent.length === 0
                     ? $LL.chat.forward.failed()
                     : $LL.chat.forward.failedPartly({ sent: nameList(outcome.sent), failed: nameList(outcome.failed) });
+            // The sheet was closed while it sent: the person still hears that it did not all go
+            if (destroyed) {
+                showChatDoneToast(line);
+                return;
+            }
+            failedIds = outcome.failed;
+            failedLine = line;
             step = "failed";
         } finally {
             // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second send waits for it

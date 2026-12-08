@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { readable } from "svelte/store";
 
+vi.hoisted(() => {
+    (window as unknown as { env: Record<string, unknown> }).env = { ADMIN_URL: "https://orbit.test" };
+});
 vi.mock("../../../Artifacts/ArtifactApi", () => ({
     artifactLink: (id: string) => (id === "no-orbit" ? undefined : `https://orbit.test/a/${id}`),
 }));
@@ -36,6 +39,29 @@ describe("what a message forwards", () => {
             files: [],
         });
         expect(forwardMaterialOf(message("proximity"), content({ body: "Hi all" }))?.kind).toBe("text");
+    });
+
+    it("is a document when the words are only the link to one (pasted, or forwarded on), so the same check of who can open it runs", () => {
+        const link = "https://orbit.test/a/0b7c1d2e-1111-4222-8333-944455556666";
+        const material = forwardMaterialOf(message("text"), content({ body: ` ${link}\n` }));
+        expect(material).toEqual({
+            kind: "document",
+            words: link,
+            files: [],
+            document: { id: "0b7c1d2e-1111-4222-8333-944455556666", version: 0, title: link, link },
+        });
+        // A forwarded document arrives as plain words with the link in its field: forwarded on again, it is a document again
+        const again = forwardMaterialOf(
+            message("text"),
+            content({ body: `Forwarded:\n> ${link}`, forwarded: { note: "", words: link } })
+        );
+        expect(again?.kind).toBe("document");
+    });
+
+    it("is plain words when a link has words around it, or is not Universe's own address", () => {
+        const link = "https://orbit.test/a/0b7c1d2e-1111-4222-8333-944455556666";
+        expect(forwardMaterialOf(message("text"), content({ body: `Look at ${link}` }))?.kind).toBe("text");
+        expect(forwardMaterialOf(message("text"), content({ body: "https://elsewhere.test/a/0b7c1d2e-1111-4222-8333-944455556666" }))?.kind).toBe("text");
     });
 
     it("is nothing for a text with no words", () => {

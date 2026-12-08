@@ -100,6 +100,72 @@ describe("Forward into a Matrix chat", () => {
         expect(content).not.toHaveProperty("m.relates_to");
     });
 
+    it("carries on from where a several-file forward stopped when tried again: nothing is sent twice, the send group is the same", async () => {
+        stubFiles();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const sendMessage = vi
+            .fn()
+            .mockResolvedValueOnce({ event_id: "$1" })
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue({ event_id: "$later" });
+        const { room, uploadContent } = roomSending({ sendMessage });
+        const material: ForwardMaterial = {
+            kind: "photos",
+            words: "",
+            files: [
+                { url: "blob:1", name: "a.png" },
+                { url: "blob:2", name: "b.png" },
+                { url: "blob:3", name: "c.png" },
+            ],
+        };
+        await expect(room.sendForwardOrThrow(material, "For Sara")).rejects.toThrow("offline");
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+
+        await room.sendForwardOrThrow(material, "For Sara");
+        // The second and the third file, never the first again; and none was uploaded again
+        expect(sendMessage).toHaveBeenCalledTimes(4);
+        expect(uploadContent).toHaveBeenCalledTimes(3);
+        const sent = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
+        // The file whose send failed is sent once more (it did not arrive); the one before it is not, and nothing is uploaded again
+        expect(sent.map((content) => content.url)).toEqual([
+            "mxc://chat.test/up1",
+            "mxc://chat.test/up2",
+            "mxc://chat.test/up2",
+            "mxc://chat.test/up3",
+        ]);
+        const groups = new Set(sent.map((content) => content["universe.send_group"]));
+        expect(groups.size).toBe(1);
+        expect([...groups][0]).toBeTruthy();
+    });
+
+    it("starts again from the first file for another forward, or the same one with another note", async () => {
+        stubFiles();
+        const { room, sendMessage } = roomSending();
+        const material: ForwardMaterial = {
+            kind: "photos",
+            words: "",
+            files: [
+                { url: "blob:1", name: "a.png" },
+                { url: "blob:2", name: "b.png" },
+            ],
+        };
+        await room.sendForwardOrThrow(material, "");
+        await room.sendForwardOrThrow(material, "");
+        expect(sendMessage).toHaveBeenCalledTimes(4);
+    });
+
+    it("says whether the person may post in the chat", () => {
+        const { room } = roomSending();
+        (room as unknown as { matrixRoom: Record<string, unknown> }).matrixRoom.maySendMessage = () => false;
+        expect(room.canForwardInto()).toBe(false);
+        (room as unknown as { matrixRoom: Record<string, unknown> }).matrixRoom.maySendMessage = () => true;
+        expect(room.canForwardInto()).toBe(true);
+        (room as unknown as { matrixRoom: Record<string, unknown> }).matrixRoom.maySendMessage = () => {
+            throw new Error("not known yet");
+        };
+        expect(room.canForwardInto()).toBe(true);
+    });
+
     it("keeps the file's own name when there is no note", async () => {
         stubFiles();
         const { room, sendMessage } = roomSending();

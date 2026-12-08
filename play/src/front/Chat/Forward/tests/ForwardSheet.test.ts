@@ -247,6 +247,48 @@ describe("the Forward sheet", () => {
         expect(q("forwardFailed")?.textContent).toBe("Could not forward. Nothing was sent. Try again.");
     });
 
+    it("does not list a chat the person may not post in", async () => {
+        const r = rooms();
+        (r.sara as Room & { canForwardInto: () => boolean }).canForwardInto = () => false;
+        await show(words, [r.email, r.sara, r.trip]);
+        expect(rowFor("Sara")).toBeUndefined();
+        expect(rowFor("Email Brick")).toBeDefined();
+        expect(rowFor("Family trip")).toBeDefined();
+    });
+
+    it("does not list a chat that cannot take a forward", async () => {
+        const r = rooms();
+        (r.sara as { sendForwardOrThrow?: unknown }).sendForwardOrThrow = undefined;
+        await show(words, [r.sara, r.email]);
+        expect(rowFor("Sara")).toBeUndefined();
+        expect(rowFor("Email Brick")).toBeDefined();
+    });
+
+    it("still tells the person when a send failed after they closed the sheet", async () => {
+        const r = rooms();
+        let fail: (error: Error) => void = () => undefined;
+        r.sara.sendForwardOrThrow.mockImplementationOnce(
+            () =>
+                new Promise<void>((_resolve, reject) => {
+                    fail = reject;
+                })
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await show(words, [r.email, r.sara]);
+        rowFor("Email Brick")?.click();
+        rowFor("Sara")?.click();
+        await settle();
+        sendButton().click();
+        await settle();
+        // The sheet is closed while Sara's chat is still being sent to
+        closeForward();
+        await settle();
+        expect(q("forwardSheet")).toBeNull();
+        fail(new Error("offline"));
+        await settle();
+        expect(get(chatDoneToastStore)?.text).toBe("Forwarded to Email Brick, but not to Sara. Try again.");
+    });
+
     it("does not send words that are too long to travel, and says so", async () => {
         const r = rooms();
         await show({ kind: "text", words: "é".repeat(13_000), files: [] }, [r.sara]);

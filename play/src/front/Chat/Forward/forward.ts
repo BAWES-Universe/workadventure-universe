@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
 import { artifactLink } from "../../Artifacts/ArtifactApi";
+import { artifactIdOfLink } from "../../Artifacts/artifactLinkCard";
 import { getCopyableText, getSaveableFiles, isImageUrl } from "../Components/Room/MessageActions/messageActions";
 import { MAX_FORWARD_CHATS, MAX_FORWARD_FILES, type ForwardMaterial } from "./forwardWire";
 
@@ -29,6 +30,12 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
         return { kind: "document", words: link, files: [], document: { id, version, title, link } };
     }
     const words = ownWordsOf(message.type, content);
+    // Words that are only the link to a document (one forwarded on, or pasted) are a document too: the same check of who can open it
+    if (message.type === "text" && getSaveableFiles(message.type, content).length === 0) {
+        const link = words.trim();
+        const id = /\s/.test(link) ? undefined : artifactIdOfLink(link);
+        if (id) return { kind: "document", words: link, files: [], document: { id, version: 0, title: link, link } };
+    }
     const files = getSaveableFiles(message.type, content);
     if (files.length > MAX_FORWARD_FILES) return undefined;
     if (message.type === "text" || message.type === "proximity") {
@@ -81,4 +88,12 @@ export async function forwardEach(
 /** A chat that can take a forward, and say when it did not. Only a chat on the chat server can. */
 export interface ForwardingTarget {
     sendForwardOrThrow?: (material: ForwardMaterial, note: string) => Promise<void>;
+    /** Whether the person may post in this chat now (a chat that only some may write in says no): such a chat is not offered. */
+    canForwardInto?: () => boolean;
+}
+
+/** Whether a chat is offered in the list: it can take a forward, and the person may post in it. */
+export function canForwardInto(room: unknown): boolean {
+    const target = room as ForwardingTarget;
+    return typeof target.sendForwardOrThrow === "function" && target.canForwardInto?.() !== false;
 }

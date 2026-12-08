@@ -110,6 +110,15 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
 /** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
 const SEND_GROUP_KEY = "universe.send_group";
+
+/** A forward of several files that stopped part way: what was built to send, and how many have gone. */
+interface ForwardProgress {
+    note: string;
+    contents: Record<string, unknown>[];
+    sent: number;
+}
+/** Forwards that stopped part way, by what was forwarded and the chat: tried again, they carry on from there and send nothing twice. */
+const forwardsInProgress = new WeakMap<ForwardMaterial, Map<string, ForwardProgress>>();
 /** How many files the send has (the ones that uploaded): written on each file beside the send mark, so a Brick answers once, when the last has come. */
 const SEND_TOTAL_KEY = "universe.send_total";
 
@@ -1113,6 +1122,16 @@ export class MatrixChatRoom
         await this.postFile(file, undefined, true);
     }
 
+    /** Whether the person may post in this chat now (a chat only some may write in says no): Forward does not offer such a chat. */
+    canForwardInto(): boolean {
+        try {
+            return this.matrixRoom.maySendMessage();
+        } catch {
+            // Its power levels are not known yet: the chat is offered, and a refusal is reported when it comes
+            return true;
+        }
+    }
+
     /**
      * Forward: what a message said goes into this chat as the person's own message, marked as forwarded, with their note inside the
      * same event (so a Brick answers once). Words are one event. Files are read and uploaded again as fresh files first (a copy, never
@@ -1127,31 +1146,42 @@ export class MatrixChatRoom
             await client.sendMessage(roomId, forwardTextContent(material, note) as unknown as RoomMessageEventContent);
             return;
         }
-        const field = forwardedField(note, material.words);
-        const contents = [];
-        for (const [index, copy] of material.files.entries()) {
-            // Read and uploaded one after the other, before anything is sent
-            // eslint-disable-next-line no-await-in-loop
-            const file = await fileFromAddress(copy.url, copy.name);
-            const voice =
-                index === 0 && material.voice
-                    ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
-                    : undefined;
-            // eslint-disable-next-line no-await-in-loop
-            const content = await this.fileContent(file, voice, index === 0 && note !== "" ? note : undefined, true);
-            Object.assign(content, { [FORWARDED_KEY]: field });
-            contents.push(content);
+        // A forward that stopped part way is carried on from where it stopped when it is tried again: the files already in the chat are not sent a second time,
+        // and the rest go with the same send group, so a Brick still hears of one send
+        const inRooms = forwardsInProgress.get(material) ?? new Map<string, ForwardProgress>();
+        forwardsInProgress.set(material, inRooms);
+        let progress = inRooms.get(roomId);
+        if (!progress || progress.note !== note) {
+            const field = forwardedField(note, material.words);
+            const contents: Record<string, unknown>[] = [];
+            for (const [index, copy] of material.files.entries()) {
+                // Read and uploaded one after the other, before anything is sent
+                // eslint-disable-next-line no-await-in-loop
+                const file = await fileFromAddress(copy.url, copy.name);
+                const voice =
+                    index === 0 && material.voice
+                        ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
+                        : undefined;
+                // eslint-disable-next-line no-await-in-loop
+                const content = await this.fileContent(file, voice, index === 0 && note !== "" ? note : undefined, true);
+                Object.assign(content, { [FORWARDED_KEY]: field });
+                contents.push(content);
+            }
+            if (contents.length > 1) {
+                const group = sendGroupId();
+                for (const content of contents)
+                    Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
+            }
+            progress = { note, contents, sent: 0 };
+            inRooms.set(roomId, progress);
         }
-        if (contents.length > 1) {
-            const group = sendGroupId();
-            for (const content of contents)
-                Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
-        }
-        for (const content of contents) {
+        while (progress.sent < progress.contents.length) {
             // The messages must go one after the other, in the order they were in
             // eslint-disable-next-line no-await-in-loop
-            await client.sendMessage(roomId, content);
+            await client.sendMessage(roomId, progress.contents[progress.sent] as unknown as RoomMessageEventContent);
+            progress.sent += 1;
         }
+        inRooms.delete(roomId);
     }
 
     /**

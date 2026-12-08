@@ -18,7 +18,7 @@ import {
     type NoteLanguage,
 } from './BotStatusNotes';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
-import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText } from './Forwarded';
+import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
@@ -2415,7 +2415,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const earlierRead: Awaited<ReturnType<typeof this.readMessage>>[] = [];
         let unopened = 0;
         for (const file of sentTogether) {
-            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) });
+            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }, undefined, !!forwardedOf(content));
             earlierRead.push(one);
             if (one.failed) {
                 unopened += 1;
@@ -2425,7 +2425,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
         }
-        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined);
+        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined, !!forwardedOf(content));
         if (sentTogether.length > 0 && read.failed) {
             unopened += 1;
             if (!lastTry) {
@@ -3798,7 +3798,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async readMessage(
         botUserId: string,
         content: Record<string, any>,
-        words?: string
+        words?: string,
+        tidyName = false
     ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
         // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
@@ -3813,7 +3814,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return { text: '', attachments: [] };
         }
         // A caption is carried in body when filename is set separately (Matrix v1.10).
-        const filename = String(content.filename ?? content.body ?? 'file');
+        const rawName = String(content.filename ?? content.body ?? 'file');
+        // A forwarded file's name is somebody else's text: one line, a sensible length
+        const filename = tidyName ? tidyForwardedName(rawName) : rawName;
         // A kept record of a send says its words itself (they may be the name of its last file)
         const plainCaption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
         // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
