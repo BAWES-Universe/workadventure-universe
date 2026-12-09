@@ -70,6 +70,8 @@ export interface GateCall {
     args?: unknown;
     /** The App's name, for the words of an App action's refusal ("Delete for good is off for Sam in Gmail."). */
     appName?: string;
+    /** The requester key the call itself runs with (a guest's `guest:` key included), when the caller knows it: Orbit's checks use the same. */
+    runsAs?: string;
 }
 
 /** One action of a ready-made App's batch call, and what the gate says about it on its own. */

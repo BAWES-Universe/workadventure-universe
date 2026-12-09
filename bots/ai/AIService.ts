@@ -708,8 +708,8 @@ export class AIService {
                 checkGitHubWorkflows(this.adminApiUrl && process.env.BOT_SERVICE_TOKEN ? { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN } : null, {
                     botId: call.botId,
                     serverId: call.serverId,
-                    // The person the call would run for (as the reply's own call names them): a guest is never checked as the owner
-                    requesterKey: call.person.signedIn && call.person.identifier ? call.person.identifier : null,
+                    // The person the call would run for, with the key the reply's own call uses (runsAs): a guest is never checked as the owner
+                    requesterKey: call.runsAs ?? (call.person.signedIn && call.person.identifier ? call.person.identifier : null),
                     toolName: call.toolName,
                     args: call.args,
                 }),
@@ -847,6 +847,25 @@ export class AIService {
         if (!waiting) return joined;
         // The card is the reply; what the other Apps answered comes with it
         return { ...(card !== null && typeof card === 'object' && !Array.isArray(card) ? (card as Record<string, unknown>) : { result: card }), alsoAnswered: joined };
+    }
+
+    /**
+     * The requester key a reply's call runs with. Someone signed in is counted by who they are. A guest talking to someone else's Brick is
+     * counted by the id their browser keeps, under one name whether or not the game knows them, so each has a day of their own and a reload
+     * gives no new one; the session only when there is no such id. Anyone else: none.
+     */
+    private requesterKeyOf(
+        asker: BotAccessPerson,
+        forOthers: boolean,
+        botId: string,
+        playerId: number | undefined,
+        playerUuid: string | undefined,
+        botClient?: BotClient,
+        spaceName?: string
+    ): string | undefined {
+        if (asker.signedIn && asker.identifier) return asker.identifier;
+        if (!forOthers || playerId === undefined) return undefined;
+        return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
     private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown): GateCall {
@@ -6003,10 +6022,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 }
                             }
                             // One check right before the call starts (#1656): the model's list is only a convenience
+                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
+                            // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
+                            const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
                             const verdict = botId
-                                ? await this.toolGate.decide(
-                                      this.gateCallFor(botId, toolCall.name, mcpServerConfig, this.gatePerson(botId, playerId, botClient, spaceName), botClient, parsedArgs)
-                                  )
+                                ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
@@ -6036,7 +6056,6 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 }
                                 release = counted.release;
                             }
-                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // A job that may have run for someone else is not sent again in this reply, whatever the model asks (#2006): the same job with the
                             // same inputs gets the answer of the first try. Orbit never runs the same call twice either, but each ask here is a new call
                             const memory = forOthers && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
@@ -6063,13 +6082,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 callId: toolCall.id,
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
-                                // Someone else is counted by who they are. A guest is counted by the id their browser keeps, under one name whether or not the
-                                // game knows them, so each has a day of their own and a reload gives no new one; the session only when there is no such id
-                                ...(asker.signedIn && asker.identifier
-                                    ? { requesterKey: asker.identifier }
-                                    : forOthers && playerId !== undefined
-                                      ? { requesterKey: `guest:${this.chatCallFor(botId!, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}` }
-                                      : {}),
+                                ...(runsAs ? { requesterKey: runsAs } : {}),
                             });
                             if (memory) (memory.sharedInFlight ??= new Map()).set(repeatKey, running);
                             try {

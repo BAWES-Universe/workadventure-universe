@@ -57,6 +57,11 @@ describe("Orbit's check of a GitHub change", () => {
         const [, body] = post.mock.calls[0];
         expect(body).not.toHaveProperty('forOwner');
         expect(body).not.toHaveProperty('requesterKey');
+        // A guest talking to someone else's Brick is checked with the guest key their call runs with
+        post.mockResolvedValue({ status: 403, data: { allowed: false, reason: 'not_owner' } });
+        expect(await checkGitHubWorkflows(ORBIT, { ...CALL, requesterKey: 'guest:wa-uuid-1' })).toBe('not_allowed');
+        expect(post.mock.calls[1][1]).toMatchObject({ requesterKey: 'guest:wa-uuid-1' });
+        expect(post.mock.calls[1][1]).not.toHaveProperty('forOwner');
         // A 403 that is not Orbit's own refusal of the use is no answer
         post.mockResolvedValue({ status: 403, data: 'Forbidden' });
         expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
