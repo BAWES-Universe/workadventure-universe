@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { chipsInHtml } from "../../../Mentions/Mentions";
+import { mentionContent, mentionsOfContent, mentionsUser, pillHref } from "../MatrixMentions";
+
+const NURA = { id: "@nura:matrix.test", name: "Núra" };
+const KHALID = { id: "@khalid:matrix.test", name: "Khalid" };
+
+describe("a group chat message that mentions people", () => {
+    it("lists who was picked and puts a pill on each name, in the order they stand in the words", () => {
+        const content = mentionContent("hi @Núra and @Khalid", [KHALID, NURA]);
+        expect(content["m.mentions"].user_ids).toEqual([KHALID.id, NURA.id]);
+        expect(content.format).toBe("org.matrix.custom.html");
+        expect(content.formatted_body).toBe(
+            `hi <a href="${pillHref(NURA.id)}">@Núra</a> and <a href="${pillHref(KHALID.id)}">@Khalid</a>`
+        );
+    });
+
+    it("keeps the escaped text and turns the box's newlines into line breaks", () => {
+        const content = mentionContent("a &amp; b\n@Khalid&nbsp;now", [KHALID]);
+        expect(content.formatted_body).toBe(`a &amp; b<br><a href="${pillHref(KHALID.id)}">@Khalid</a>&nbsp;now`);
+    });
+
+    it("pills the first free @Name of each person: two with the same name get one pill each", () => {
+        const twin = { id: "@twin:matrix.test", name: "Khalid" };
+        const content = mentionContent("@Khalid @Khalid", [KHALID, twin]);
+        expect(content.formatted_body).toBe(
+            `<a href="${pillHref(KHALID.id)}">@Khalid</a> <a href="${pillHref(twin.id)}">@Khalid</a>`
+        );
+        expect(content["m.mentions"].user_ids).toEqual([KHALID.id, twin.id]);
+    });
+
+    it("adds the person replied to once, as Element does, and no one twice", () => {
+        expect(mentionContent("ok", [], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
+        expect(mentionContent("@Núra ok", [NURA], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
+    });
+
+    it("lists no more people than the limit", () => {
+        const crowd = Array.from({ length: 40 }, (_, index) => ({ id: `@p${index}:matrix.test`, name: `P${index}` }));
+        expect(mentionContent("hi", crowd)["m.mentions"].user_ids).toHaveLength(20);
+    });
+});
+
+describe("a message read from the chat server", () => {
+    const names: Record<string, string> = { [NURA.id]: "Núra", [KHALID.id]: "Khalid" };
+    const nameOf = (id: string) => names[id];
+
+    it("shows the people the event lists, and which one is the reader", () => {
+        const content = { "m.mentions": { user_ids: [NURA.id, KHALID.id] } };
+        expect(mentionsOfContent(content, nameOf, KHALID.id)).toEqual([
+            { ...NURA, me: false },
+            { ...KHALID, me: true },
+        ]);
+        expect(mentionsUser(content, KHALID.id)).toBe(true);
+        expect(mentionsUser(content, "@other:matrix.test")).toBe(false);
+    });
+
+    it("ignores people the room does not know, and a list that is not a list", () => {
+        expect(mentionsOfContent({ "m.mentions": { user_ids: ["@ghost:matrix.test"] } }, nameOf, KHALID.id)).toEqual(
+            []
+        );
+        expect(mentionsOfContent({ "m.mentions": { user_ids: "nope" } }, nameOf, KHALID.id)).toEqual([]);
+        expect(mentionsOfContent({}, nameOf, KHALID.id)).toEqual([]);
+        expect(mentionsUser({}, KHALID.id)).toBe(false);
+        expect(mentionsUser({ "m.mentions": { user_ids: [KHALID.id] } }, undefined)).toBe(false);
+    });
+
+    it("never takes a mention from the words: a name with no id in the list is only text", () => {
+        expect(mentionsUser({ body: "@Khalid" }, KHALID.id)).toBe(false);
+    });
+
+    it("draws a pill as a chip, once, and the reader's chip is marked", () => {
+        const html = `hi <a href="${pillHref(KHALID.id)}">@Khalid</a>`;
+        const chipped = chipsInHtml(html, [{ ...KHALID, me: true }]);
+        expect(chipped).toContain('class="mention-chip mention-chip-me"');
+        expect(chipped.match(/mention-chip/g)?.length).toBe(2); // the class names of one chip
+        expect(chipped).not.toContain("<a ");
+    });
+
+    it("leaves a link to someone who is not listed alone", () => {
+        const html = `<a href="${pillHref("@other:matrix.test")}">@Other</a>`;
+        expect(
+            chipsInHtml(
+                html,
+                [KHALID].map((m) => ({ ...m, me: false }))
+            )
+        ).toBe(html);
+    });
+});

@@ -156,6 +156,22 @@ eventProcessor.registerPrivateEventProcessor("botVoiceDone", (event, sender) => 
     return event;
 });
 
+// A bot telling one person it did not read a line of theirs, so they can ask again with @: only a bot may send it, and
+// only about itself.
+eventProcessor.registerPrivateEventProcessor("botNotRead", (event, sender) => {
+    if (event.$case !== "botNotRead") {
+        throw new Error("Invalid event type");
+    }
+    const uuid = sender?.uuid ?? "";
+    if (!sender || !(sender.tags.includes("bot") || uuid.startsWith("bot-"))) {
+        throw new Error("Only a bot can send a not-read notice");
+    }
+    if (uuid.startsWith("bot-") && event.botNotRead.botId !== uuid.slice("bot-".length)) {
+        throw new Error("A bot can only send its own not-read notice");
+    }
+    return event;
+});
+
 // How a person wants to talk with bots (#1666) goes to a bot and to nobody else.
 eventProcessor.registerPrivateEventProcessor("voiceModeChoice", (event, _sender, receiver) => {
     if (event.$case !== "voiceModeChoice") {

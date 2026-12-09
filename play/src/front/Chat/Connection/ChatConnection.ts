@@ -16,6 +16,7 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
+import type { MentionCandidate, MentionedPerson, ShownMention } from "../Mentions/Mentions";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -115,6 +116,15 @@ export interface ChatRoom {
         galleryUrls?: string[]
     ) => void;
     readonly sendFiles: (files: FileList) => Promise<void>;
+    /**
+     * Who can be picked from the @ list in this chat (nearby chat: the others in the bubble; a group chat: its members).
+     * Without it, typing @ opens nothing (a direct chat has only the other person).
+     */
+    readonly mentionables?: Readable<MentionCandidate[]>;
+    /** Sends words with the people picked from the @ list, so each is told it was them (and a bot knows it was asked). */
+    readonly sendMentioning?: (message: string, mentions: MentionedPerson[]) => void;
+    /** How many messages that mention this person are still unread here: the chat shows an @ beside it until they are read. */
+    readonly unreadMentions?: Readable<number>;
     /** Taps on a bot's card (#1657): sends only the card's id and revision and what was tapped. Direct messages with bots. */
     readonly answerBotAsk?: (ask: Pick<BotAsk, "id" | "revision">, tap: BotAskTap) => Promise<void>;
     readonly setTimelineAsRead: () => void;
@@ -195,6 +205,18 @@ export interface ChatRoomModeration {
  */
 export type KeptQuiet = "" | "unsaid" | "stopped";
 
+/** How to talk to a bot that joined a bubble with others: the line under "{bot} joined", and the person the button mentions. */
+export interface BotTip {
+    bot: MentionedPerson;
+}
+
+/** What a bot told this person about a line of theirs it did not read, so they can ask it again with @ (or leave it). */
+export interface NotRead {
+    bot: MentionedPerson;
+    /** The words of the line, as sent. */
+    words: string;
+}
+
 export interface ChatMessage {
     id: string;
     sender: AnyKindOfUser | undefined;
@@ -215,6 +237,12 @@ export interface ChatMessage {
     botStatus?: BotStatusNote;
     /** When a bot's status note was sent, on this device's clock, so it compares with this device's lookups. */
     botStatusAt?: number;
+    /** Set on a message that mentions this person (people and bots alike): its row is lit for them alone. */
+    mentionsMe?: boolean;
+    /** Set on a line the game drew under "{bot} joined the discussion": how to talk to that bot, and a button that puts @{bot} in the box. */
+    botTip?: BotTip;
+    /** Set on this person's own line that a bot in the bubble did not read: a note under it, with a way to ask again. */
+    notRead?: Readable<NotRead | undefined>;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
@@ -321,6 +349,8 @@ export type ChatMessageContent = {
     voiceDuration?: number;
     /** The shape of a voice message: levels from 0 to 1, when its sender wrote it down. */
     voiceWaveform?: number[];
+    /** The people this message mentions, with which one is the reader: they are drawn as chips. */
+    mentions?: ShownMention[];
     /** The file could not be fetched (gone, or the network failed). It is tried again the next time it is shown. */
     mediaFailed?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */

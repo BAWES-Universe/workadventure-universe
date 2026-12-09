@@ -1,0 +1,251 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+    activeMention,
+    askAgainWords,
+    chipsInHtml,
+    filterCandidates,
+    insertMention,
+    mentionKeyAction,
+    mentionChipHtml,
+    mentionsMe,
+    plainName,
+    readComposer,
+    shownMentions,
+    withMentionAdded,
+    type MentionCandidate,
+} from "../Mentions";
+
+const salma: MentionCandidate = { id: "room_12", name: "Salma", isBot: true };
+const khalid: MentionCandidate = { id: "room_7", name: "Khalid", isBot: false };
+const nura: MentionCandidate = { id: "room_3", name: "Núra Al Sabah", isBot: false };
+
+describe("the @ list", () => {
+    it("lists everyone for a bare @, in the order given", () => {
+        expect(filterCandidates([salma, khalid], "").map((c) => c.name)).toEqual(["Salma", "Khalid"]);
+    });
+
+    it("narrows by what is typed: names that start with it first, then names with a word that does, accents ignored", () => {
+        expect(filterCandidates([salma, khalid, nura], "sa").map((c) => c.name)).toEqual(["Salma", "Núra Al Sabah"]);
+        expect(filterCandidates([salma, khalid, nura], "nura").map((c) => c.name)).toEqual(["Núra Al Sabah"]);
+        expect(filterCandidates([salma, khalid, nura], "KH").map((c) => c.name)).toEqual(["Khalid"]);
+        expect(filterCandidates([salma, khalid], "zz")).toEqual([]);
+    });
+
+    it("reads Arabic names the same way", () => {
+        const arabic: MentionCandidate = { id: "room_9", name: "نورة", isBot: false };
+        expect(filterCandidates([salma, arabic], "نو")).toEqual([arabic]);
+        expect(plainName("Núra!")).toBe("nura");
+    });
+});
+
+describe("what is sent from the box", () => {
+    it("turns each chip into @Name in the words and lists who was picked, once each", () => {
+        const html = `${mentionChipHtml({ id: "room_12", name: "Salma" })}&nbsp;make it more modern ${mentionChipHtml({
+            id: "room_12",
+            name: "Salma",
+        })} and ${mentionChipHtml({ id: "room_7", name: "Khalid" })}`;
+        const read = readComposer(html);
+        expect(read.words).toBe("@Salma make it more modern @Salma and @Khalid");
+        expect(read.mentions).toEqual([
+            { id: "room_12", name: "Salma" },
+            { id: "room_7", name: "Khalid" },
+        ]);
+    });
+
+    it("leaves a box without chips exactly as it was", () => {
+        expect(readComposer("hello<br>there &amp; you")).toEqual({ words: "hello<br>there &amp; you", mentions: [] });
+    });
+
+    it("keeps a name with markup in it as words, never as markup", () => {
+        const read = readComposer(mentionChipHtml({ id: "room_5", name: `<b onclick="x">Eve</b>` }));
+        expect(read.words).toBe('@&lt;b onclick="x"&gt;Eve&lt;/b&gt;');
+        expect(read.mentions).toHaveLength(1);
+    });
+
+    it("does not take typed words that look like a chip for one", () => {
+        const read = readComposer('&lt;span class="mention-chip" data-mention-id="room_1"&gt;@x&lt;/span&gt;');
+        expect(read.mentions).toEqual([]);
+    });
+});
+
+describe("a message with mentions", () => {
+    it("draws each @Name of a person it mentions as a chip, wherever it stands, and marks the reader's", () => {
+        const mentions = shownMentions(
+            [
+                { id: "room_7", name: "Khalid" },
+                { id: "room_12", name: "Salma" },
+            ],
+            "room_7"
+        );
+        const html = chipsInHtml("<p>@Khalid can you ask @Salma, please?</p>", mentions);
+        expect(html).toBe(
+            '<p><span class="mention-chip mention-chip-me" dir="ltr">@Khalid</span> can you ask <span class="mention-chip" dir="ltr">@Salma</span>, please?</p>'
+        );
+        expect(mentionsMe(mentions)).toBe(true);
+    });
+
+    it("leaves @names nobody was picked for, longer names that only start the same, links and code", () => {
+        const mentions = shownMentions([{ id: "room_7", name: "Al" }], "room_1");
+        const html = '<p>@Alex and @Al! <a href="https://x.test/@Al">@Al</a> <code>@Al</code> mail@Al</p>';
+        const drawn = chipsInHtml(html, mentions);
+        expect(drawn).toContain("@Alex and ");
+        expect(drawn).toContain('<span class="mention-chip" dir="ltr">@Al</span>!');
+        expect(drawn).toContain('<a href="https://x.test/@Al">@Al</a>');
+        expect(drawn).toContain("<code>@Al</code>");
+        expect(drawn).toContain("mail@Al");
+        expect(mentionsMe(mentions)).toBe(false);
+    });
+
+    it("never turns a name into markup", () => {
+        const mentions = shownMentions([{ id: "room_5", name: "<img src=x onerror=alert(1)>" }], undefined);
+        const drawn = chipsInHtml("<p>@&lt;img src=x onerror=alert(1)&gt; hi</p>", mentions);
+        expect(drawn).not.toContain("<img");
+    });
+
+    it("changes nothing without mentions", () => {
+        expect(chipsInHtml("<p>@Khalid</p>", [])).toBe("<p>@Khalid</p>");
+        expect(chipsInHtml("<p>@Khalid</p>", undefined)).toBe("<p>@Khalid</p>");
+    });
+});
+
+describe("typing @ in the box", () => {
+    let box: HTMLDivElement | undefined;
+
+    afterEach(() => {
+        box?.remove();
+        box = undefined;
+    });
+
+    function typed(text: string, html?: string): HTMLDivElement {
+        box = document.createElement("div");
+        box.setAttribute("contenteditable", "true");
+        document.body.appendChild(box);
+        if (html !== undefined) box.innerHTML = html;
+        else box.textContent = text;
+        const last = box.lastChild;
+        if (last?.nodeType === Node.TEXT_NODE) {
+            const range = document.createRange();
+            range.setStart(last, (last as Text).data.length);
+            range.collapse(true);
+            const selection = window.getSelection()!;
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        return box;
+    }
+
+    it("sees a bare @ and what follows it", () => {
+        expect(activeMention(typed("@"))?.query).toBe("");
+        expect(activeMention(typed("@sa"))?.query).toBe("sa");
+        expect(activeMention(typed("hello @sa"))?.query).toBe("sa");
+        expect(activeMention(typed("(@sa"))?.query).toBe("sa");
+    });
+
+    it("does not take an @ inside a word, an e-mail address, or a finished mention for the start of one", () => {
+        expect(activeMention(typed("mail@sa"))).toBeUndefined();
+        expect(activeMention(typed("@sa "))).toBeUndefined();
+        expect(activeMention(typed("hello"))).toBeUndefined();
+    });
+
+    it("replaces the @ and what was typed with a chip and a space, and puts the caret after it", () => {
+        const field = typed("hi @sa");
+        const active = activeMention(field)!;
+        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe(true);
+        expect(field.querySelector(".mention-chip")?.textContent).toBe("@Salma");
+        expect(readComposer(field.innerHTML).words).toBe("hi @Salma ");
+        const caret = window.getSelection()!.getRangeAt(0);
+        expect(caret.collapsed).toBe(true);
+        expect(caret.startContainer.textContent).toBe(" ");
+    });
+
+    it("does not take an @ typed inside a chip", () => {
+        const field = typed("", `${mentionChipHtml({ id: "room_12", name: "@Salma" })}`);
+        const chip = field.querySelector(".mention-chip")!;
+        const range = document.createRange();
+        range.setStart(chip.firstChild!, 3);
+        range.collapse(true);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        expect(activeMention(field)).toBeUndefined();
+    });
+
+    it("picking someone already in the box leaves their name as words, not a second chip", () => {
+        const field = typed("", `${mentionChipHtml({ id: "room_12", name: "Salma" })}&nbsp;and @sa`);
+        const active = activeMention(field)!;
+        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe(false);
+        expect(field.querySelectorAll(".mention-chip")).toHaveLength(1);
+        expect(readComposer(field.innerHTML).words).toBe("@Salma and @Salma ");
+    });
+});
+
+describe("asking a bot again after it did not read a line", () => {
+    it("turns the bot's name inside the sentence into the mention", () => {
+        expect(askAgainWords("what about a logo Salma?", "Salma")).toBe("what about a logo @Salma?");
+        expect(askAgainWords("salma what about a logo", "Salma")).toBe("@Salma what about a logo");
+    });
+
+    it("puts the mention first when the line never said the name", () => {
+        expect(askAgainWords("make it more modern", "Salma")).toBe("@Salma make it more modern");
+    });
+
+    it("leaves a line that already mentions it, and does not take part of a longer word for the name", () => {
+        expect(askAgainWords("@Salma logo?", "Salma")).toBe("@Salma logo?");
+        expect(askAgainWords("Salmawi logo", "Salma")).toBe("@Salma Salmawi logo");
+    });
+
+    it("writes a name with markup as words", () => {
+        expect(askAgainWords("hi", "A<B")).toBe("@A&lt;B hi");
+    });
+});
+
+describe("the tip's button", () => {
+    it("puts the chip in an empty box, and after what is typed in a box with words", () => {
+        const salmaChip = mentionChipHtml({ id: "room_12", name: "Salma" });
+        expect(withMentionAdded("", { id: "room_12", name: "Salma" })).toBe(`${salmaChip}&nbsp;`);
+        expect(withMentionAdded("<br>", { id: "room_12", name: "Salma" })).toBe(`${salmaChip}&nbsp;`);
+        expect(withMentionAdded("make it modern", { id: "room_12", name: "Salma" })).toBe(
+            `make it modern&nbsp;${salmaChip}&nbsp;`
+        );
+    });
+
+    it("does not put the same person in twice", () => {
+        const once = withMentionAdded("hi", { id: "room_12", name: "Salma" });
+        expect(withMentionAdded(once, { id: "room_12", name: "Salma" })).toBe(once);
+    });
+});
+
+describe("the keys of the @ list", () => {
+    const open = { count: 3, active: 0 };
+
+    it("moves the highlight with the arrows and wraps round", () => {
+        expect(mentionKeyAction("ArrowDown", open)).toEqual({ kind: "move", active: 1 });
+        expect(mentionKeyAction("ArrowDown", { count: 3, active: 2 })).toEqual({ kind: "move", active: 0 });
+        expect(mentionKeyAction("ArrowUp", open)).toEqual({ kind: "move", active: 2 });
+    });
+
+    it("picks the highlighted row with Enter or Tab", () => {
+        expect(mentionKeyAction("Enter", open)).toEqual({ kind: "pick" });
+        expect(mentionKeyAction("Tab", open)).toEqual({ kind: "pick" });
+    });
+
+    it("closes the list with Esc", () => {
+        expect(mentionKeyAction("Escape", open)).toEqual({ kind: "close" });
+    });
+
+    it("leaves Shift+Enter (a new line), Shift+Tab, letters and a composing keyboard alone", () => {
+        expect(mentionKeyAction("Enter", { ...open, shift: true })).toBeUndefined();
+        expect(mentionKeyAction("Tab", { ...open, shift: true })).toBeUndefined();
+        expect(mentionKeyAction("a", open)).toBeUndefined();
+        expect(mentionKeyAction("Enter", { ...open, composing: true })).toBeUndefined();
+        expect(mentionKeyAction("Enter", { count: 0, active: 0 })).toBeUndefined();
+    });
+});
+
+describe("a chip in Arabic text", () => {
+    it("is written left to right, inside right-to-left words, in the box and in a message", () => {
+        expect(mentionChipHtml({ id: "u1", name: "Salma" })).toContain('dir="ltr"');
+        const shown = chipsInHtml("مرحبا @Salma كيف الحال", [{ id: "u1", name: "Salma", me: false }]);
+        expect(shown).toContain('<span class="mention-chip" dir="ltr">@Salma</span>');
+        expect(shown.startsWith("مرحبا ")).toBe(true);
+    });
+});

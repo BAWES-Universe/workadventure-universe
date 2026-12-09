@@ -1436,6 +1436,8 @@ message PrivateSpaceEvent {
     InviteToSpeakPrivateMessage inviteToSpeak = 30;
     DeclineToSpeakPrivateMessage declineToSpeak = 31;
     MoveToAudiencePrivateMessage moveToAudience = 32;
+    // Ours again from 40, clear of the numbers upstream may add after 32.
+    BotNotReadMessage botNotRead = 40;
   }
 }
 
@@ -1519,6 +1521,16 @@ message BotVoiceDoneMessage {
 }
 
 /**
+ * A bot tells one person it did not read a line they sent in a bubble with others, so they can ask it again with @ (@ mentions).
+ * Only a bot may send it, and only about itself. It makes no AI call and nothing is stored: the line is not read.
+ */
+message BotNotReadMessage {
+  string botId = 1;
+  string botName = 2;
+  string messageId = 3;  // the id the person's game chose for that line, so their chat can put the note under it
+}
+
+/**
  * A person tells a voice bot how they want to talk with bots (#1666). Only a bot may be the receiver (the pusher
  * refuses it otherwise). The values are the voice worker's modes (bots/voice/protocol.ts).
  */
@@ -1568,6 +1580,7 @@ message SpaceMessage {
   optional uint32 voiceDurationMs = 13; // A voice note's length, measured by its sender
   repeated uint32 voiceWaveform = 14;   // A voice note's shape, 0 to 1024 per point (as Matrix writes it)
   optional string onlyFor = 15;         // What a bot sends in a reply to someone who was alone with it (#1993): the space user id of that person. The pusher delivers it to nobody else. Not set: everyone in the space, as before
+  repeated string mentions = 16;        // The people (space user ids) the sender picked from the @ list, bots included. Carried with the message, never guessed from its words: a bot reads a line that mentions it, and a person mentioned sees theirs lit
 }
 
 /**

@@ -6,6 +6,10 @@
  * they are inside the follow-up window right after it answered them. What anyone else says is dropped unread: no
  * transcript, no memory, no personal facts, no AI call. Everyone in the bubble still sees the bot's answer.
  *
+ * Two more ways to be heard, both carried by the message and never guessed from its words: the sender picked the bot from
+ * the @ list (the message lists who it mentions, anywhere in the line), or replied to one of the bot's own messages.
+ * Someone else's @, a plain name later in a sentence, and people talking to each other stay unread.
+ *
  * One instance per bot. `BotClient` asks it before a chat line reaches the behavior, and a voice bot asks it before
  * a spoken turn is offered back to the person as their line (see `VoiceCalls.hears`).
  */
@@ -24,7 +28,18 @@ export function followUpSeconds(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 /** Why a line was let through (or not). Only `ignored` stops it. */
-export type Attention = 'alone' | 'named' | 'summoned' | 'follow-up' | 'ignored';
+export type Attention = 'alone' | 'named' | 'mentioned' | 'reply' | 'summoned' | 'follow-up' | 'ignored';
+
+/** What the line itself says about who it is for, as its sender's game wrote it (not guessed from the words). */
+export interface LineHints {
+    /** The message lists this bot's own space user id among the people it mentions. */
+    mentionsMe?: boolean;
+    /** The message is a typed reply to one of this bot's own messages. */
+    repliesToMe?: boolean;
+}
+
+/** The most lines per person kept as "was for the bot" (see `addressed`). */
+const MAX_ADDRESSED_PER_PERSON = 8;
 
 /**
  * Words people put before a name when they call someone ("hey Nora, ...", "يا نورة"), in the languages people use with
@@ -59,6 +74,15 @@ export class BotAttention {
     private readonly answeredAt = new Map<string, Map<number, number>>();
     /** Who told the bot they are done, by space: nothing but its name (or a summon) reaches it from them until they say it. */
     private readonly closed = new Map<string, Set<number>>();
+    /**
+     * The last few lines each person addressed to the bot with an @ or a reply, by space. A line waiting for its turn is asked
+     * again later without its hints (`isForBot`), and must still be for the bot.
+     */
+    private readonly addressed = new Map<string, Map<number, string[]>>();
+    /** Who was already told the bot did not read a line of theirs, by space: once per person per visit. */
+    private readonly explained = new Map<string, Set<number>>();
+    /** Who the bot last answered in each space, and when: a line from someone else right after is easily taken for a follow-up. */
+    private readonly lastAnswer = new Map<string, { userId: number; at: number }>();
 
     constructor(
         botName: string,
@@ -96,6 +120,9 @@ export class BotAttention {
         this.people.get(spaceName)?.delete(userId);
         this.answeredAt.get(spaceName)?.delete(userId);
         this.closed.get(spaceName)?.delete(userId);
+        this.addressed.get(spaceName)?.delete(userId);
+        this.explained.get(spaceName)?.delete(userId);
+        if (this.lastAnswer.get(spaceName)?.userId === userId) this.lastAnswer.delete(spaceName);
     }
 
     /** The bot left the space: nobody's window carries over to the next time. */
@@ -103,6 +130,9 @@ export class BotAttention {
         this.people.delete(spaceName);
         this.answeredAt.delete(spaceName);
         this.closed.delete(spaceName);
+        this.addressed.delete(spaceName);
+        this.explained.delete(spaceName);
+        this.lastAnswer.delete(spaceName);
     }
 
     /** More than the speaker is in the bubble. The speaker counts even if their join was not seen yet. */
@@ -126,9 +156,13 @@ export class BotAttention {
     }
 
     /** Decides without changing anything: asking twice about the same line gives the same answer. */
-    attention(spaceName: string, speakerId: number, text: string): Attention {
+    attention(spaceName: string, speakerId: number, text: string, hints: LineHints = {}): Attention {
         if (!this.isGroup(spaceName, speakerId)) return 'alone';
         if (this.isNamed(text)) return 'named';
+        // Picked from the @ list (anywhere in the line) or a typed reply to the bot's own message: as good as its name
+        if (hints.mentionsMe) return 'mentioned';
+        if (hints.repliesToMe) return 'reply';
+        if (this.addressed.get(spaceName)?.get(speakerId)?.includes(text)) return 'mentioned';
         if (this.isSummonedBy(speakerId)) return 'summoned';
         // They told the bot they are done: not even the answer to an earlier line, or a line of theirs waiting, brings them back
         if (this.closed.get(spaceName)?.has(speakerId)) return 'ignored';
@@ -143,10 +177,45 @@ export class BotAttention {
      * Whether what this person said is for the bot. Their name from someone who had said they were done is what brings
      * them back (asking again about the same line gives the same answer: it is already back).
      */
-    hears(spaceName: string, speakerId: number, text: string): boolean {
-        const attention = this.attention(spaceName, speakerId, text);
-        if (attention === 'named') this.closed.get(spaceName)?.delete(speakerId);
+    hears(spaceName: string, speakerId: number, text: string, hints: LineHints = {}): boolean {
+        const attention = this.attention(spaceName, speakerId, text, hints);
+        if (attention === 'named' || attention === 'mentioned' || attention === 'reply') {
+            this.closed.get(spaceName)?.delete(speakerId);
+            if (hints.mentionsMe || hints.repliesToMe) this.rememberAddressed(spaceName, speakerId, text);
+        }
         return attention !== 'ignored';
+    }
+
+    private rememberAddressed(spaceName: string, speakerId: number, text: string): void {
+        let people = this.addressed.get(spaceName);
+        if (!people) this.addressed.set(spaceName, (people = new Map()));
+        const lines = (people.get(speakerId) ?? []).filter((line) => line !== text);
+        lines.push(text);
+        people.set(speakerId, lines.slice(-MAX_ADDRESSED_PER_PERSON));
+    }
+
+    /**
+     * Whether to tell this person, once, that the bot did not read the line they just sent (call it for a line `hears` turned away):
+     * only where it is easy to think the bot should have, which is the bot's name later in the sentence, or a line right after the
+     * bot answered someone else. Once per person per visit, and never for a line the bot is working on or that is not words.
+     */
+    shouldExplain(spaceName: string, speakerId: number, text: string): boolean {
+        if (!this.isGroup(spaceName, speakerId) || !text.trim()) return false;
+        if (this.explained.get(spaceName)?.has(speakerId)) return false;
+        if (this.attention(spaceName, speakerId, text) !== 'ignored') return false;
+        const last = this.lastAnswer.get(spaceName);
+        const rightAfterOthers = last !== undefined && last.userId !== speakerId && this.now() - last.at < this.followUp * 1000;
+        if (!this.namesLater(text) && !rightAfterOthers) return false;
+        let set = this.explained.get(spaceName);
+        if (!set) this.explained.set(spaceName, (set = new Set()));
+        set.add(speakerId);
+        return true;
+    }
+
+    /** Whether the bot's name is a whole word somewhere in the line (the start is `isNamed`'s). */
+    private namesLater(text: string): boolean {
+        if (!this.name) return false;
+        return ` ${plainWords(text)} `.includes(` ${this.name} `);
     }
 
     /**
@@ -200,6 +269,7 @@ export class BotAttention {
 
     /** The bot has answered this person: they can go on without its name for the follow-up window (not after they said they are done: see `ended`). */
     answered(spaceName: string, speakerId: number): void {
+        this.lastAnswer.set(spaceName, { userId: speakerId, at: this.now() });
         if (this.closed.get(spaceName)?.has(speakerId)) return;
         let answers = this.answeredAt.get(spaceName);
         if (!answers) this.answeredAt.set(spaceName, (answers = new Map()));

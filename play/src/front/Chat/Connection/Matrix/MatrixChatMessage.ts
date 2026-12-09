@@ -35,6 +35,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
+import { mentionsOfContent, mentionsUser } from "./MatrixMentions";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -66,6 +67,8 @@ export class MatrixChatMessage implements ChatMessage {
     content: Writable<ChatMessageContent>;
     sender: ChatUser | undefined;
     isMyMessage: boolean;
+    /** Set when the message mentions this person (by the event's own list): its row is lit for them alone. */
+    readonly mentionsMe: boolean;
     date: Date | null;
     isQuotedMessage: boolean | undefined;
     quotedMessage: ChatMessage | undefined;
@@ -135,6 +138,8 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
+        this.mentionsMe =
+            !this.isMyMessage && mentionsUser(event.getOriginalContent(), this.room.client.getUserId() ?? undefined);
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -313,7 +318,19 @@ export class MatrixChatMessage implements ChatMessage {
         this.mediaHold = undefined;
     }
 
+    /** The message's content, with the people it mentions (by the event's own list) so they are drawn as chips. */
     private getMessageContent(): ChatMessageContent {
+        const content = this.getMessageContentWithoutMentions();
+        if (this.type !== "text" || this.event.isDecryptionFailure()) return content;
+        const mentions = mentionsOfContent(
+            this.event.getOriginalContent(),
+            (userId) => this.room.getMember(userId)?.name,
+            this.room.client.getUserId() ?? undefined
+        );
+        return mentions.length > 0 ? { ...content, mentions } : content;
+    }
+
+    private getMessageContentWithoutMentions(): ChatMessageContent {
         const unsigned = this.event.getUnsigned();
         const relation = unsigned["m.relations"];
         if (this.event.isDecryptionFailure()) {

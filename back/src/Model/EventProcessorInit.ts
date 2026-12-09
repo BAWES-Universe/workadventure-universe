@@ -2,6 +2,21 @@ import { EventProcessor } from "./EventProcessor";
 
 export const eventProcessor = new EventProcessor();
 
+/** The most people one message can mention: more than anyone picks by hand, so a crafted message can't fan out wider. */
+export const MAX_MENTIONS = 20;
+
+/** The people a message mentions, as the sender picked them: only people in the space, each once. Anything else is dropped. */
+export function mentionsInSpace(mentions: string[] | undefined, users: { spaceUserId: string }[]): string[] {
+    if (!mentions || mentions.length === 0) return [];
+    const present = new Set(users.map((user) => user.spaceUserId));
+    const kept: string[] = [];
+    for (const id of mentions) {
+        if (present.has(id) && !kept.includes(id)) kept.push(id);
+        if (kept.length >= MAX_MENTIONS) break;
+    }
+    return kept;
+}
+
 eventProcessor.registerPublicEventProcessor("spaceMessage", (event, senderId, users) => {
     if (event.$case !== "spaceMessage") {
         // FIXME: improve the typing of the method to avoid this
@@ -34,6 +49,8 @@ eventProcessor.registerPublicEventProcessor("spaceMessage", (event, senderId, us
             // The one person a bot's message is for (#1993). Passed on as it is: the pusher delivers it to that person
             // alone, and only when a bot sent it
             onlyFor: event.spaceMessage.onlyFor,
+            // Who the sender picked from the @ list: only people really in the space (see mentionsInSpace)
+            mentions: mentionsInSpace(event.spaceMessage.mentions, users),
         },
     };
 });

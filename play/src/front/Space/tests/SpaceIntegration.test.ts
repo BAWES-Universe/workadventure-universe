@@ -515,6 +515,7 @@ describe("", () => {
                         galleryUrls: [],
                         fileNames: [],
                         voiceWaveform: [],
+                        mentions: [],
                     },
                 },
             },
