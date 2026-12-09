@@ -1718,7 +1718,7 @@ export class AIService {
         // A reply through a person's own key tells Orbit how it went, so a key that keeps failing is marked Down
         let reportHealth = false;
         // The key and model the reply goes out on, as resolved: a report names them, so Orbit can drop one that arrives after the Brick moved
-        let sentOn: { providerId: string; model: string } | undefined;
+        let sentOn: { providerId: string; model?: string } | undefined;
 
         try {
             // Who is talking comes first: a Brick that stands in a room (#2005) is served by who is asking
@@ -1758,7 +1758,9 @@ export class AIService {
             // Usage is recorded against the provider that really answered (Universe AI is its Default, a key is the key)
             usageProviderId = config.providerId;
             reportHealth = resolved.source === 'own-key';
-            sentOn = { providerId: config.providerId, model: config.model };
+            // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
+            // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
+            sentOn = { providerId: config.providerId, ...(resolved.forOthers ? {} : { model: config.model }) };
 
             // Vision routing (per-request decision tree):
             // - Main model itself can see images (supports vision) -> send the

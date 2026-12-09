@@ -2705,14 +2705,14 @@ export class AdminApiService {
      * slows or breaks a reply. `sentOn` names the key and model the reply went out on: Orbit drops a report for a key or model the bot has
      * left since, so a late report never counts against what it moved to.
      */
-    async reportAiHealth(botId: string, outcome: { ok: true } | { ok: false; rejected: boolean; status?: number }, sentOn?: { providerId: string; model: string }): Promise<void> {
+    async reportAiHealth(botId: string, outcome: { ok: true } | { ok: false; rejected: boolean; status?: number }, sentOn?: { providerId: string; model?: string }): Promise<void> {
         if (!this.isConfigured()) return;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) return;
         try {
             await axios.post(
                 `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/ai-health`,
-                sentOn ? { ...outcome, providerId: sentOn.providerId, model: sentOn.model } : outcome,
+                sentOn ? { ...outcome, providerId: sentOn.providerId, ...(sentOn.model ? { model: sentOn.model } : {}) } : outcome,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 10000 }
             );
         } catch (error) {

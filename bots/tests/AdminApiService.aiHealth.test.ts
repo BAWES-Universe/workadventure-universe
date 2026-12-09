@@ -42,6 +42,11 @@ describe('reporting how a reply on a person\'s own key went', () => {
         expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1', model: 'gpt-x' });
     });
 
+    it('names the key alone when the reply was served to someone else (no model: it leaves the Brick\'s run of refused replies alone)', async () => {
+        await service.reportAiHealth('bot-1', { ok: false, rejected: false, status: 400 }, { providerId: 'key-1' });
+        expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1' });
+    });
+
     it('sends only the outcome when it is not told where the reply went out', async () => {
         await service.reportAiHealth('bot-1', { ok: true });
         expect(asked.body).toEqual({ ok: true });
