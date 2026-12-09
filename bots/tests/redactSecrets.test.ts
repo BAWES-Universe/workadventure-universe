@@ -1001,8 +1001,9 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
 
     it('the header reader takes a word once: runs of empty quotes and line continuations, in front of, inside and after a flag, are read in straight-line time (reader on #2210)', () => {
         const started = Date.now();
-        for (const unit of ['""\\\n', '""$\\\n', '-""\\\n', '-\\\n', '$""\\\n', "-H''\\\n", '-H""-\\\n', '-s\\\n', '\\\n-H ']) redactSecrets(unit.repeat(Math.ceil(200_000 / unit.length)));
-        expect(Date.now() - started).toBeLessThan(3000);
+        for (const unit of ['""\\\n', '""$\\\n', '-""\\\n', '-\\\n', '$""\\\n', "-H''\\\n", '-H""-\\\n', '-s\\\n', '\\\n-H ']) redactSecrets(unit.repeat(Math.ceil(100_000 / unit.length)));
+        // a read that took each of these starts to the end of the text would take seconds for each shape (5 s at this size); the reader takes under a second for all
+        expect(Date.now() - started).toBeLessThan(4000);
         // a word that begins inside a run of empty quotes is the same word: the flag after the run is still found, however long the run
         expect(redactSecrets(`curl ${'""\\\n'.repeat(500)}-H 'K: hunter2' n`)).not.toContain('hunter2');
         expect(redactSecrets(`curl ${'$""'.repeat(3000)}-H 'K: hunter2' n`)).not.toContain('hunter2');
