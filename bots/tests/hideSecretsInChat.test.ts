@@ -580,6 +580,16 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a header inside a password that is never closed leaves no stray bracket after the hidden mark (Opus read of a3ea04813)', () => {
+        for (const text of [`password: 'abc12 -H "X-T: zzz zzz`, `password: "abc12 -H 'X-T: zzz zzz`, `pw: "abc12 curl -H 'X-T: zzz zzz`]) {
+            expect(hideSecrets(text), text).toMatch(/\[hidden\]$/);
+            expect(hideSecrets(text), text).not.toMatch(/\]\]/);
+        }
+        // a closing mark that is really there stays
+        expect(hideSecrets(`{"password":"x9abcd"}`)).toBe(`{"password":"[hidden]"}`);
+        expect(hideSecrets(`password: 'abc12 -H "X-T: zzz"x pwtail more' done`)).toBe(`password: '[hidden]' done`);
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

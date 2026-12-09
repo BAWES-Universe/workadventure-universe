@@ -806,9 +806,11 @@ function hidePiece(text: string): string {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
+    // What closes a value stays after the hidden mark (`"`, `}`, `]`, `,`): but the `]` that ends a hidden mark inside the value (a header inside a never closed password) is not one
+    const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
-    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
-    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);
+    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_LIST, (g) => g[1]);
