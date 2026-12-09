@@ -171,8 +171,8 @@ const SECRET_QUERY =
     /([?&;#](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|key|secret|client_secret|sig|signature|password|passwd|pwd|auth|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&\s#"'<>)]+/gi;
 const LONG_CODE_QUERY = /([?&;#]code=)[A-Za-z0-9._~%-]{20,}/gi;
 
-/** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. */
-const URL_LOGIN = /\b([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
+/** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. A scheme begins after anything that is not a letter or a digit (an underscore in front of `https://` is no reason to leave the login showing). */
+const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
 
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;

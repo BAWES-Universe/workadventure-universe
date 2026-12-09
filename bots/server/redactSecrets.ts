@@ -69,9 +69,9 @@ const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
  * of `a.a.a.` or `sk-sk-` would start a try that read the whole run before it found no `://`, a quadratic read of about a second for 64K characters).
  */
 // The login ends at `/`, `?` or `#` when no `:` came before it (`https://host.test?alice@example.test` has no login); a login with a `:` (user:password) may hold `?` and `#`, for a password that holds them is still a password
-// A dotted host and a port in front of a `?` that is followed by a `key=` before the `@` (`https://10.0.0.5:8080?email=alice@example.test`) are no login: the query holds the `@`, and the host stays.
-// Anything else with a `:` is a login, a password that begins with digits and holds a raw `?` or `#` included (`postgres://app.user:1234?x@host`, `smtp://user.name:12345#abc@mail.test`).
-const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?![^\s/?#@'":.]*\.[^\s/?#@'":]*:\d{1,5}\?[^\s/?#@'"=]*=)(?:[^\s/?#@'":]*:[^\s/@'"]*|[^\s/?#@'":]+)@/y;
+// A host and a port before a query that holds an `@` (`https://example.test:8443?alice@example.test`) are hidden with it: the end of a login cannot be told from the end of a port (a password may begin with
+// digits and hold a raw `?` or `#`: `postgres://app.user:1234?x@host`), and a login shown in part is a leak. Hiding the host is the price (a vote of GPT and the auditor, 9 Dec).
+const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?:[^\s/?#@'":]*:[^\s/@'"]*|[^\s/?#@'":]+)@/y;
 /** A run of the characters a scheme is made of that is followed by `://`, found once from its first character (a start inside a run is never tried). */
 const SCHEME_RUN = /(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+(?=:\/\/)/g;
 

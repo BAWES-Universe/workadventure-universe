@@ -165,6 +165,32 @@ describe('what a Brick is told', () => {
     });
 });
 
+describe('a link with a login after an underscore or another mark (vote of 9 Dec)', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+    const logins = ['_https://sara:pw1234@host.example/x', 'x_https://sara:pw1234@host.example/x', 'ahttps://sara:pw1234@host.example/x', '_postgres://app.user:1234?x@host', 'curl "_https://sara:pw1234@host.example/x" ok', 'smtp://user.name:12345#abc@mail.example.com', 'redis://default.user:99?x@host.test'];
+
+    it('hides the login whole in the final text and in every size of stream piece', () => {
+        for (const text of logins) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 3), streamedAt(text, 7), streamedAt(text, 1000)]) {
+                expect(out, text).toContain(HIDDEN);
+                expect(out, text).not.toMatch(/pw1234|1234|12345|99\?x|abc|sara|app\.user/);
+            }
+        }
+    });
+
+    it('keeps a harmless link and its words as they were written', () => {
+        for (const text of ['see https://example.test:8443/health for the page', 'mail alice@example.test about it', '_notes_ are at https://example.test/a_b']) {
+            expect(hideSecrets(text)).toBe(text);
+            expect(streamedAt(text, 3)).toBe(text);
+        }
+    });
+});
+
 describe('StreamHider', () => {
     it('holds back what could still turn out to be a secret, shows plain words at once, and never shows a key that arrived in two pieces', () => {
         const hider = new StreamHider();

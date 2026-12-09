@@ -1058,7 +1058,7 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(4000);
     }, 60_000);
 
-    it('empty quotes in front of a matched header are read once, a flag-like word at the end of a quoted header value never lets a real header show, a host and port before a query with a key are no login (CodeRabbit on 141af5174, Opus M5, L17 on 9561e1062)', () => {
+    it('empty quotes in front of a matched header are read once, a flag-like word at the end of a quoted header value never lets a real header show, a host and port before a query with an `@` hide with the login (CodeRabbit on 141af5174, Opus M5, L17 on 9561e1062, vote of 9 Dec)', () => {
         // N pairs of empty quotes and continuations in front of a real header: one read, not one per pair
         const started = Date.now();
         for (const unit of ['""\\\n', "''\\\n", '$""', '""']) {
@@ -1084,21 +1084,44 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
             expect(redactSecrets(text), text).not.toContain('hunter2');
             expect(redactSecrets(text), text).not.toContain('def-hunter2');
         }
-        // a host and a port in front of a query with a `key=` are no login (the `@` is in the query); every other login with a `:` hides, a password that begins with digits and holds a raw `?` or `#` too (Opus L17)
-        for (const url of ['https://10.0.0.5:8080?email=alice@example.test', 'https://example.test:8443?x=1&mail=a@example.test ok']) expect(redactSecrets(url).startsWith(url.slice(0, url.indexOf('?') + 1)), url).toBe(true);
-        for (const url of ['smtp://user.name:12345#abc@mail.example.com', 'mysql://db.admin:2024#Pass@db.example.com:3306/app', 'ftp://first.last:007#!xyz@host.test', 'postgres://alice%40corp.com:31337#k@host.test', 'git clone https://first.last:4096#@github.com/x.git', 'redis://default.user:99?x@host.test', '_https://example.test:8443?alice@example.test']) {
+        // a host and a port in front of a query that holds an `@` are hidden with it, and every login with a `:` hides whole, a password that begins with digits and holds a raw `?` or `#` too
+        // (a vote of GPT and the auditor, 9 Dec: when the end of a login cannot be told from a port, hide the whole span)
+        for (const url of ['smtp://user.name:12345#abc@mail.example.com', 'mysql://db.admin:2024#Pass@db.example.com:3306/app', 'ftp://first.last:007#!xyz@host.test', 'postgres://alice%40corp.com:31337#k@host.test', 'git clone https://first.last:4096#@github.com/x.git', 'redis://default.user:99?x@host.test', 'postgres://app.user:1234?sslmode=require@host.test', '_https://example.test:8443?alice@example.test', 'https://10.0.0.5:8080?email=alice@example.test']) {
             const out = redactSecrets(url);
             expect(out, url).toContain(HIDDEN);
-            expect(out, url).not.toMatch(/2024|abc|Pass|xyz|alice|31337|12345|1234\?|4096|007|99\?x/);
+            expect(out, url).not.toMatch(/2024|abc|Pass|xyz|alice|31337|12345|1234|4096|007|99\?x|8443|8080/);
         }
         expect(redactSecrets('https://user:pw@example.test ok')).toBe(`https://${HIDDEN}@example.test ok`);
         expect(redactSecrets('https://john.smith:s3cret?x@host.test ok')).toBe(`https://${HIDDEN}@host.test ok`);
         expect(redactSecrets('https://admin:1234?x@host.test ok')).toBe(`https://${HIDDEN}@host.test ok`);
+        // a harmless address with a port and no login stays readable (the control)
+        for (const harmless of ['https://example.test:8443/health done', 'see https://example.test:8443 for the page', 'mail alice@example.test about it']) expect(redactSecrets(harmless), harmless).toBe(harmless);
         // the check of a dotted host is read once (a long run of dots is no slower)
         const long = Date.now();
         redactSecrets(`https://${'a.'.repeat(40_000)}b ok`);
         expect(Date.now() - long).toBeLessThan(1000);
     }, 60_000);
+
+    it('a header cut off before its closing quote, or with a flag-like word in front, never leaves any part of its value (vote of GPT and the auditor, 9 Dec)', () => {
+        // The secret is made up. Each text is cut at a different place; a hidden marker elsewhere in the output must not make a shown fragment pass.
+        const secret = 'zq7hunterTWO';
+        const fragments = ['zq7', 'hunter', 'TWO', 'terTW'];
+        const heads = ['curl -H "X-Api-Key: ', "curl -H 'X-Api-Key: ", 'curl --header "X-Api-Key: ', 'curl -d "use -H" -H " X-Api-Key: ', 'curl -m "x -H "a -H " X-Api-Key: ', 'curl -H -H "-H" "X-Api-Key: ', 'curl -sSH "X-Api-Key: ', 'curl -H "X: a -H" https://example.test done ', 'curl -H "X-Ok: fine" -H "X-Api-Key: '];
+        for (const head of heads) {
+            // whole, and cut after every character of the secret, and with more text after it
+            for (let cut = 1; cut <= secret.length; cut++) {
+                for (const tail of ['', '" n', "' n", ' https://example.test done']) {
+                    const text = `${head}${secret.slice(0, cut)}${tail}`;
+                    const out = redactSecrets(text);
+                    for (const fragment of fragments) if (secret.slice(0, cut).includes(fragment)) expect(out, text).not.toContain(fragment);
+                }
+            }
+        }
+        // the control: a harmless command next to them reads as it was written
+        for (const harmless of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -s -o out.txt https://example.test/a done', 'ls -lH /tmp && echo done']) expect(redactSecrets(harmless), harmless).not.toContain('zq7');
+        expect(redactSecrets('ls -la /tmp && echo done')).toBe('ls -la /tmp && echo done');
+        expect(redactSecrets('echo "use -H for headers" and go on')).toContain('go on');
+    });
 
     it('the header reader follows the shell: a flag before an operator takes nothing, a value may stand on the next line, a quote that opens inside a word hides to its end', () => {
         // `-H` and a command separator: the next word is another command's
