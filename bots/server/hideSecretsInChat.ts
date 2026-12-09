@@ -626,7 +626,8 @@ function openQuoteCarry(read: string): { at: number; carry: string } | null {
     const qualifies = new RegExp(`^(?:${units}){0,100}[\\d@#$%^&*!]`, 'u').test(value);
     const undecided = new RegExp(`^(?:${units}){0,99}$`, 'u').test(value);
     if (!qualifies && !undecided) return null;
-    const carry = `${found[0]}0000000`;
+    // (a blank after the digits: a header flag that begins the next piece is still read as a flag, which needs a blank in front of it)
+    const carry = `${found[0]}0000000 `;
     // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
     return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? { at: open, carry } : null;
 }
@@ -730,10 +731,9 @@ const AFTER_HEADER_VALUE = /^[.,;:!?)\]}>`*_]+$/;
  * Hides the values of the headers whose name is in a quote (`-H "X-T: …"`), to the quote that closes them, and what is glued to that quote (`"X-T: a"'b'` is one word to the shell: the
  * value is `a` and `b`). `close` is the quote that ends the value; a mark that only ends a sentence after it stays.
  */
-function hideQuotedHeaders(text: string, pattern: RegExp, close: string): string {
+function quotedHeaderSpans(text: string, pattern: RegExp, close: string): Array<[number, number]> {
     const own = new RegExp(pattern.source, pattern.flags);
-    let out = '';
-    let last = 0;
+    const spans: Array<[number, number]> = [];
     for (let found = own.exec(text); found !== null; found = own.exec(text)) {
         if (HARMLESS_HEADER.test(found[2])) continue;
         const valueEnd = found.index + found[0].length;
@@ -748,30 +748,86 @@ function hideQuotedHeaders(text: string, pattern: RegExp, close: string): string
         }
         // (a value that is empty, or already hidden, is left as it is unless something is glued to its quote: `"X-T: "'a'`, `"Authorization: [hidden]"a`)
         if (!glued && (found[3] === '' || found[3] === HIDDEN)) continue;
-        out += text.slice(last, found.index) + found[1] + HIDDEN;
-        hiddenSoFar++;
-        last = end;
+        spans.push([found.index + found[1].length, end]);
         own.lastIndex = end;
     }
-    return last === 0 && out === '' ? text : out + text.slice(last);
+    return spans;
+}
+
+/**
+ * Hides the parts of a text that are given as `[from, to)` spans, each with the hidden mark. Spans that overlap are one: the hidden part is their union (a password that begins inside a header's value and goes on
+ * past its end, or a header inside a password's value, hides both whole: each rule reads the text as it came, so neither takes the other's label away).
+ */
+function applySpans(text: string, spans: Array<[number, number]>): string {
+    if (spans.length === 0) return text;
+    spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let out = '';
+    let last = 0;
+    let from = spans[0][0];
+    let to = spans[0][1];
+    const close = (): void => {
+        out += text.slice(last, from) + HIDDEN;
+        hiddenSoFar++;
+        last = to;
+    };
+    for (let k = 1; k < spans.length; k++) {
+        if (spans[k][0] < to) to = Math.max(to, spans[k][1]);
+        else {
+            close();
+            [from, to] = spans[k];
+        }
+    }
+    close();
+    return out + text.slice(last);
 }
 
 /** Hides the values of the headers whose name is not in a quote (`-H X-T: a`, `-H X-T:'a b'`): the whole shell word that follows the name. */
-function hideBareHeaders(text: string): string {
+function bareHeaderSpans(text: string): Array<[number, number]> {
     const own = new RegExp(HEADER_BARE_START.source, HEADER_BARE_START.flags);
-    let out = '';
-    let last = 0;
+    const spans: Array<[number, number]> = [];
     for (let found = own.exec(text); found !== null; found = own.exec(text)) {
         if (HARMLESS_HEADER.test(found[2])) continue;
         const valueStart = found.index + found[0].length;
         const end = shellWordEnd(text, valueStart);
         if (text.slice(valueStart, end) === HIDDEN) continue;
-        out += text.slice(last, found.index) + found[1] + HIDDEN;
-        hiddenSoFar++;
-        last = end;
+        spans.push([found.index + found[1].length, end]);
         own.lastIndex = end;
     }
-    return last === 0 && out === '' ? text : out + text.slice(last);
+    return spans;
+}
+
+/** What closes a value stays after the hidden mark (`"`, `}`, `]`, `,`): but the `]` that ends a hidden mark inside the value (a header inside a never closed password) is not one. */
+const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+
+/** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value). */
+function passwordSpans(text: string): Array<[number, number]> {
+    const spans: Array<[number, number]> = [];
+    for (const rule of [PASSWORD_VALUE, PASSWORD_SHORT]) {
+        const own = new RegExp(rule.source, rule.flags);
+        for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+            const groups = found as unknown as string[];
+            if (isFilePath(groups[2])) continue;
+            const from = found.index + groups[1].length;
+            const to = found.index + found[0].length - closingMarks(groups).length;
+            if (to > from) spans.push([from, to]);
+        }
+    }
+    return spans;
+}
+
+/**
+ * A header's value that holds the start of a password's value hides the whole of that password's value, even where it goes on past the end of the header's own value (`-H "X-T: password: 'abc12"x pwtail more'`):
+ * the header would otherwise take the label away from the password, and the rest of its value would stay in sight. Each span is made to reach the end of every password value that begins inside it.
+ */
+function extendOverPasswords(text: string, spans: Array<[number, number]>): Array<[number, number]> {
+    if (spans.length === 0) return spans;
+    const passwords = passwordSpans(text);
+    if (passwords.length === 0) return spans;
+    return spans.map(([from, to]): [number, number] => {
+        let end = to;
+        for (const [passwordFrom, passwordTo] of passwords) if (passwordFrom >= from && passwordFrom < end && passwordTo > end) end = passwordTo;
+        return [from, end];
+    });
 }
 
 /** One piece of text with every credential hidden. */
@@ -779,8 +835,8 @@ function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
-    for (const [pattern, close] of HEADER_QUOTED) out = hideQuotedHeaders(out, pattern, close);
-    out = hideBareHeaders(out);
+    for (const [pattern, close] of HEADER_QUOTED) out = applySpans(out, extendOverPasswords(out, quotedHeaderSpans(out, pattern, close)));
+    out = applySpans(out, extendOverPasswords(out, bareHeaderSpans(out)));
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
@@ -806,8 +862,6 @@ function hidePiece(text: string): string {
         const code = codeRangesOf(out);
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
-    // What closes a value stays after the hidden mark (`"`, `}`, `]`, `,`): but the `]` that ends a hidden mark inside the value (a header inside a never closed password) is not one
-    const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
     out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);
     out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);

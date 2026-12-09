@@ -570,7 +570,8 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             for (let pad = 0; pad < 14; pad++) {
                 const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
                 expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
-                expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
+                // (what comes after the closing quote stays, except where the cut falls right at the header's own closing quote inside the password: there the rest of the line is hidden, when in doubt)
+                if (!shape.startsWith("password: 'abc12")) expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
             }
             const stream = new StreamHider();
             let shown = '';
@@ -588,6 +589,40 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         // a closing mark that is really there stays
         expect(hideSecrets(`{"password":"x9abcd"}`)).toBe(`{"password":"[hidden]"}`);
         expect(hideSecrets(`password: 'abc12 -H "X-T: zzz"x pwtail more' done`)).toBe(`password: '[hidden]' done`);
+    });
+
+    it('a header opened inside a password keeps hiding after the password closes first, across the cut of a long text (CodeRabbit on a3ea04813)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "abc12 -H 'X-T: ${words}" tailsecret more' done`,
+            `pw: "abc12 -H 'X-T: ${words}" tailsecret' done`,
+            `password: 'abc12 -H "X-T: ${words}' tailsecret more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 24)} stream`).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
+    it('a password that begins inside a header value and goes on past the header end is hidden whole (CodeRabbit on a3ea04813)', () => {
+        const cases: Array<[string, string]> = [
+            [`curl -H "X-T: password: 'abc12"x pwtail more' done`, `curl -H "X-T: [hidden]' done`],
+            [`curl -H "X-T: password: 'abc12" pwtail more' done`, `curl -H "X-T: [hidden]' done`],
+            [`curl -H 'X-T: password: "abc12 -H z" pwtail' done`, `curl -H 'X-T: [hidden]' done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail|abc12/);
+        }
+        // a header and a password that do not overlap are hidden as before
+        expect(hideSecrets(`curl -H "X-T: abc" -d 'password: "x9abcd" and more' done`)).toMatch(/-H "X-T: \[hidden\]" -d/);
     });
 
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
