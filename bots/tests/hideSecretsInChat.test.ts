@@ -535,6 +535,51 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a password the pattern accepts by escape units keeps its label across the cut of a long text (CodeRabbit on 2af68a2ab)', () => {
+        const slashes = '\\'.repeat(120);
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "${slashes}9 ${words}tailsecret" done`,
+            `password: "${'\\"'.repeat(60)}9 ${words}tailsecret" done`,
+            `pw: '${'\\\\'.repeat(60)}9 ${words}tailsecret' done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 16)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 16)} stream`).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
+    it('a header inside a long password value stays inside it across the cut, and a password inside a header stays inside that (CodeRabbit on 2af68a2ab)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "abc12 -H 'X-T: ${words}'x pwtail more" done`,
+            `password: "abc12 -H 'X-T: ${words}${words}'x pwtail more" done`,
+            `pw: 'abc12 -H "X-T: ${words}"x pwtail more' done`,
+            `curl -H 'X-T: ${words}password: "x9 ${words}" pwtail more' done`,
+            // (the header begins in the password's value and the cut falls near its end: both are open at the cut, the password the outer)
+            `password: 'abc12 ${'zz '.repeat(7520)}-H "X-T: ${'zz '.repeat(3136)}"x pwtail more' done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+                expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 24)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

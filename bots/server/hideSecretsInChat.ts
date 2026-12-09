@@ -137,14 +137,12 @@ function isCredentialRun(run: string): boolean {
 const OWN_CLOSERS: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’', '`': '`' };
 // (a quote that is part of the value: escaped by a backslash, as in `"abc12\" pwtail"` (a pair of backslashes is no escape); doubled, as in `'it''s9 pwtail'` (a shell joins the words, a CSV or a SQL string doubles the quote); or
 // followed by a character that goes on. A parse with one way to read each run, so a failed match never tries them again)
+/** One reading of a quoted value, unit by unit (the same for the pattern below and for the carry of a long text, so a value the pattern accepts is carried): `closers` is the quote that ends the value. */
+function valueUnits(closers: string): string {
+    return String.raw`\\\\|\\[${closers}]|[^${closers}\\\n]|\\(?![\\${closers}])|[${closers}]{2}|[${closers}](?![${closers}])(?=[^\s,}\]):;.!?])`;
+}
 const QUOTED_BODIES = Object.entries(OWN_CLOSERS)
-    .map(([open, closers]) => {
-        const inner = String.raw`\\\\|\\[${closers}]|[^${closers}\\\n]|\\(?![\\${closers}])|[${closers}]{2}|[${closers}](?![${closers}])(?=[^\s,}\]):;.!?])`;
-        return (
-            String.raw`(?<=${open})(?=(?:${inner}){0,100}[\d@#$%^&*!])` +
-            String.raw`(?:${inner}|[${closers}](?![${closers}])(?=[.!?][^\s${closers}])){5,}`
-        );
-    })
+    .map(([open, closers]) => String.raw`(?<=${open})(?=(?:${valueUnits(closers)}){0,100}[\d@#$%^&*!])` + String.raw`(?:${valueUnits(closers)}|[${closers}](?![${closers}])(?=[.!?][^\s${closers}])){5,}`)
     .join('|');
 /**
  * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it; a quote followed by `.`, `!` or `?` and then a blank ends it, as the end of a sentence does), so the
@@ -604,32 +602,33 @@ class HeaderValueWatch {
 }
 
 /** What the next piece of a long text needs in front of it when this one ends inside a header's quoted value: the flag and the name up to the value (empty when no header value is open at the end). */
-function openHeaderCarry(read: string): string {
+function openHeaderCarry(read: string): { at: number; carry: string } | null {
     const watch = new HeaderValueWatch();
-    return watch.update(read) >= 0 ? watch.carry(read) : '';
+    const at = watch.update(read);
+    return at >= 0 ? { at, carry: watch.carry(read) } : null;
 }
 
 /**
  * What the next piece of a long text needs in front of it when this one ends inside a password's quoted value: the label up to its opening quote, and a run of digits
  * so the value counts as a password whatever its own words are. Empty when no quoted value is open at the end (`read` ends with the first character of the next piece).
  */
-function openQuoteCarry(read: string): string {
+function openQuoteCarry(read: string): { at: number; carry: string } | null {
     const open = new QuotedPasswordWatch().update(read);
-    if (open < 0) return '';
+    if (open < 0) return null;
     const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags.replace('g', 'y'));
     label.lastIndex = open;
     const found = label.exec(read);
-    if (!found) return '';
-    // The value counts as a password by its own first hundred characters (a digit or a mark): a value that has shown none is ordinary words, and carrying a run of digits would
-    // make them one in the next piece; a value whose first hundred characters are not all here yet is carried as a password
+    if (!found) return null;
+    // The value counts as a password by its own first hundred units (a digit or a mark), read as the password pattern reads them: a value that has shown none is ordinary words, and
+    // carrying a run of digits would make them one in the next piece; a value whose first hundred units are not all here yet is carried as a password
     const value = read.slice(open + found[0].length);
-    // (the value is open, so a quote in it is part of it: the first hundred characters are read as they are)
-    const qualifies = /^[^\n]{0,100}[\d@#$%^&*!]/.test(value);
-    const undecided = /^[^\n]{0,99}$/.test(value);
-    if (!qualifies && !undecided) return '';
+    const units = valueUnits(OWN_CLOSERS[found[0].slice(-1)] ?? QUOTE_CHARS);
+    const qualifies = new RegExp(`^(?:${units}){0,100}[\\d@#$%^&*!]`, 'u').test(value);
+    const undecided = new RegExp(`^(?:${units}){0,99}$`, 'u').test(value);
+    if (!qualifies && !undecided) return null;
     const carry = `${found[0]}0000000`;
     // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
-    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? carry : '';
+    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? { at: open, carry } : null;
 }
 
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
@@ -887,11 +886,12 @@ export function hideSecrets(text: string): string {
         const both = carry ? hidePiece(read) : hidePiece(piece);
         hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
         // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
-        // (a password nested in a header's quoted value: the header's flag and name come first, then the password's label, so neither context is lost at the cut)
+        // (a password nested in a header's quoted value, or a header in a password's: both open at the cut, the one that began first is the outer, so the carry is its label and then the inner's, and neither context is lost)
         if (to < whole.length) {
-            const quoteCarry = openQuoteCarry(`${read}${whole[to]}`);
-            const headerCarry = openHeaderCarry(`${read}${whole[to]}`);
-            carry = quoteCarry && headerCarry ? `${headerCarry}${quoteCarry}` : quoteCarry || headerCarry || contextAtEnd(read, !/\s/.test(whole[to]));
+            const quote = openQuoteCarry(`${read}${whole[to]}`);
+            const header = openHeaderCarry(`${read}${whole[to]}`);
+            if (quote && header) carry = quote.at < header.at ? `${quote.carry}${header.carry}` : `${header.carry}${quote.carry}`;
+            else carry = quote?.carry || header?.carry || contextAtEnd(read, !/\s/.test(whole[to]));
         } else carry = '';
         from = to;
     }
