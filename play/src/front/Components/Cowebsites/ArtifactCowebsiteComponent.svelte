@@ -2188,10 +2188,6 @@
         color: rgba(255, 255, 255, 0.72);
         font-size: 13px;
     }
-    .publish-box .unavailable {
-        color: #fdba74;
-        font-size: 14px;
-    }
     .go.publish-full,
     .glass.publish-full {
         width: 100%;
