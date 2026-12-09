@@ -1047,6 +1047,10 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
             const text = `curl -s${'s'.repeat(n)}H 'X:"a hunter2"' n`;
             expect(redactSecrets(text), text).not.toContain('hunter2');
         }
+        // a flag word of exactly the read length, or cut by the step cap, still takes the next word as its value (Opus L16b-edge, L16c)
+        for (const text of [`curl -s${'s'.repeat(254)}H 'X:"a hunter2"' n`, `curl -s${'s'.repeat(253)}H "X: hunter2" n`, `curl -${'""'.repeat(1023)}H "X: hunter2" n`, `curl -${'""'.repeat(1022)}H "X: hunter2" n`, `curl --head${'""'.repeat(1023)}er "X: hunter2" n`, `curl --head${'""'.repeat(300)}er "X: hunter2" n`, `curl --h${'""'.repeat(1023)}eader "X: hunter2" n`]) {
+            expect(redactSecrets(text), text.slice(0, 40)).not.toContain('hunter2');
+        }
         // a cut read is still skipped in straight-line time
         const started = Date.now();
         redactSecrets(`curl -d "a -v" ${"-s\\''".repeat(40_000)}`);

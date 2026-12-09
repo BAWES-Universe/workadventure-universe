@@ -462,7 +462,7 @@ function urlCredentialSpans(text: string): Span[] {
 const FLAG_AT_START = new RegExp(`^(?:-${CURL_FLAGS}*H|--header)`);
 /** How much of a word is read to tell whether it begins with a header flag. */
 const HEAD_LENGTH = 256;
-const CAPPED_FLAGS = new RegExp(`^-${CURL_FLAGS}*$`);
+const CAPPED_FLAGS = new RegExp(`^(?:-${CURL_FLAGS}*|--(?:h(?:e(?:a(?:d(?:er?)?)?)?)?)?)$`);
 const HEAD_STEPS = 1024;
 const SECOND_OF_FLAG = new RegExp(`[-H${CURL_FLAGS.slice(1, -1)}]`);
 /** A quoted string at a position (`'…'`, `$'…'` with backslash escapes, `"…"` and `$"…"`), read in one pass. */
@@ -617,7 +617,7 @@ function headerSpans(text: string): Span[] {
         if (from >= logical.length) continue;
         let wordEnd = endOfShellWord(logical, from, at, shared);
         if (wordEnd <= from) continue;
-        if (cluster) {
+        if (cluster || (!word.ended && rest === '' && /^(?:\$?""|\$?'')*$/.test(logical.slice(word.end, wordEnd)))) {
             // the `H` may stand past what was read: the next word may be its value
             let next = wordEnd;
             while (next < logical.length && /\s/.test(logical[next])) next++;
