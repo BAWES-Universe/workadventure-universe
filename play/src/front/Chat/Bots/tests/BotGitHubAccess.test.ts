@@ -36,6 +36,7 @@ const look = (state: GitHubAccessLook["state"]): GitHubAccessLook => ({
     keyPageUrl: "https://github.com/settings/personal-access-tokens/new?name=x",
     shareUrl: "https://github.com/apps/bawes-universe/installations/new/permissions?target_id=1",
     hasKey: state === "key",
+    keyId: state === "key" ? "a".repeat(24) : undefined,
 });
 
 describe("the GitHub card a bot sends", () => {
@@ -108,6 +109,16 @@ describe("what the card shows", () => {
         expect(parseGitHubAccess(look("key_unreadable"), CARD.repo)?.state).toBe("key_unreadable");
     });
 
+    it("says it's in once another key replaced the refused one (another tab, the Apps page)", () => {
+        const refused = { ...needed, refusedKeyId: "a".repeat(24) };
+        expect(gitHubCardView({ case: "key_refused" }, look("key"), refused)).toBe("key_refused");
+        expect(gitHubCardView({ case: "key_refused" }, { ...look("key"), keyId: "b".repeat(24) }, refused)).toBe("in");
+        // Orbit names no key: nothing can be told apart, so the refused card stays
+        expect(gitHubCardView({ case: "key_refused" }, { ...look("key"), keyId: undefined }, refused)).toBe(
+            "key_refused"
+        );
+    });
+
     it("says it's in once the refused key is removed and the sign-in can work there", () => {
         expect(gitHubCardView({ case: "key_refused" }, look("in"), needed)).toBe("in");
         expect(gitHubCardView({ case: "key_refused" }, look("not_let_in"), needed)).toBe("offer");
@@ -148,6 +159,11 @@ describe("Orbit's answer about one repository", () => {
         expect(parsed?.letInUrl).toBeUndefined();
         expect(parsed?.keyPageUrl).toBeUndefined();
         expect(parsed?.shareUrl).toMatch(/^https:\/\/github\.com\//);
+    });
+
+    it("keeps the saved key's id only when it is one", () => {
+        expect(parseGitHubAccess(look("key"), CARD.repo)?.keyId).toBe("a".repeat(24));
+        expect(parseGitHubAccess({ ...look("key"), keyId: "github_pat_x" }, CARD.repo)?.keyId).toBeUndefined();
     });
 
     it("refuses an answer about another repository or a made-up state", () => {

@@ -127,6 +127,8 @@ export interface GitHubAccessLook {
     keyPageUrl: string | undefined;
     shareUrl: string | undefined;
     hasKey: boolean;
+    /** Which saved key that is (Orbit's hash of it, never the key): Remove sends it back, so a newer key is never removed. */
+    keyId: string | undefined;
 }
 
 const STATES: readonly string[] = ["in", "key", "key_unreadable", "waiting", "not_let_in", "read_only", "unknown"];
@@ -150,6 +152,7 @@ export function parseGitHubAccess(value: unknown, repo: string): GitHubAccessLoo
         keyPageUrl: gitHubPage(value.keyPageUrl),
         shareUrl: gitHubPage(value.shareUrl),
         hasKey: value.hasKey === true,
+        keyId: typeof value.keyId === "string" && /^[a-f0-9]{24}$/.test(value.keyId) ? value.keyId : undefined,
     };
 }
 

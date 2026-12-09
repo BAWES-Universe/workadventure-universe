@@ -59,8 +59,12 @@
     let copied = false;
     let removing = false;
     let removeFailed = false;
+    // The key this card's Remove took: its button stays hidden while Orbit still names that key (the next look shows it gone)
+    let removedKeyId: string | undefined;
+    // The saved key the card first saw refused: another key saved since (another tab, the Apps page) is a new way in
+    let refusedKeyId: string | undefined;
 
-    $: view = gitHubCardView(access, look, { needed, saved });
+    $: view = gitHubCardView(access, look, { needed, saved, refusedKeyId });
     $: if (view === "gone") onClose();
     $: if (view === "in" && tapped && !told) carryOn();
 
@@ -90,8 +94,10 @@
             // A look that fails after one worked (Orbit busy, too many looks) keeps what was shown: the card does not flip to "can't tell"
             const next = answer === null ? null : parseGitHubAccess(answer, access.repo) ?? null;
             if (next !== null || look === undefined || look === null) look = next;
+            if (refusedKeyId === undefined && access.case === "key_refused" && look?.state === "key")
+                refusedKeyId = look.keyId;
             // The first answer that still needs something makes a later "it's in" worth saying
-            const now = gitHubCardView(access, look, { needed, saved });
+            const now = gitHubCardView(access, look, { needed, saved, refusedKeyId });
             if (now !== "checking" && now !== "gone") needed = true;
         } finally {
             asking = false;
@@ -189,19 +195,23 @@
      * in the Brick is told to carry on.
      */
     async function removeKey(): Promise<void> {
-        if (removing) return;
+        if (removing || !look?.hasKey) return;
+        const keyId = look.keyId;
         removing = true;
         removeFailed = false;
         try {
-            await botApiService.dropGitHubRepoKey(access.repo);
+            // Only the key this card showed: a newer one saved since (another tab) is kept, and the card looks again
+            await botApiService.dropGitHubRepoKey(access.repo, keyId);
             if (destroyed) return;
             /* eslint-disable require-atomic-updates */
+            removedKeyId = keyId ?? "";
             keyOpen = false;
             tapped = true;
             watch();
             recheck(0);
-        } catch {
-            removeFailed = true;
+        } catch (error) {
+            if ((error as { code?: unknown } | undefined)?.code === "key_changed") recheck(0);
+            else removeFailed = true;
         } finally {
             removing = false;
             /* eslint-enable require-atomic-updates */
@@ -355,7 +365,7 @@
                 </div>
             {/if}
         {/if}
-        {#if view === "key_refused" && look?.hasKey}
+        {#if view === "key_refused" && look?.hasKey && (removedKeyId === undefined || removedKeyId !== (look.keyId ?? ""))}
             <button
                 class="gh-row"
                 disabled={removing}

@@ -91,7 +91,7 @@ export type GitHubCardView = "checking" | "offer" | "waiting" | "read_only" | "k
 export function gitHubCardView(
     card: Pick<BotGitHubAccess, "case">,
     look: GitHubAccessLook | null | undefined,
-    seen: { needed: boolean; saved: boolean }
+    seen: { needed: boolean; saved: boolean; refusedKeyId?: string }
 ): GitHubCardView {
     if (look === undefined) return "checking";
     if (seen.saved) return "in";
@@ -99,7 +99,9 @@ export function gitHubCardView(
     // The key saved for it is still the one GitHub said no to, or one Universe can no longer read: a Brick's next try runs with that
     // key (not the sign-in), so nothing is "in" until it is replaced or removed
     if (look.state === "key_unreadable") return "key_refused";
-    if (card.case === "key_refused" && look.state === "key") return "key_refused";
+    // Unless the key saved now is another one than the card first saw (replaced in another tab or on the Apps page)
+    const replaced = !!seen.refusedKeyId && !!look.keyId && look.keyId !== seen.refusedKeyId;
+    if (card.case === "key_refused" && look.state === "key" && !replaced) return "key_refused";
     if (look.state === "in" || look.state === "key") return seen.needed ? "in" : "gone";
     if (look.state === "waiting") return "waiting";
     if (look.state === "read_only") return "read_only";

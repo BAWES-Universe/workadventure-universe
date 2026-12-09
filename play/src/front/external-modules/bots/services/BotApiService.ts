@@ -1767,10 +1767,11 @@ export class BotApiService {
     }
 
     /** Removes the key saved for one repository: the person's own GitHub sign-in is used there again. */
-    async dropGitHubRepoKey(repo: string): Promise<unknown> {
+    /** With `keyId` (from the card's look) only that key is removed; Orbit answers 409 `key_changed` when a newer one was saved since. */
+    async dropGitHubRepoKey(repo: string, keyId?: string): Promise<unknown> {
         return await this.appsCall("/api/me/apps/github/repo-key", {
             method: "DELETE",
-            body: JSON.stringify({ repo }),
+            body: JSON.stringify(keyId ? { repo, keyId } : { repo }),
         });
     }
 
