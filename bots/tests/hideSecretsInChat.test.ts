@@ -669,6 +669,25 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a password whose value begins on the line after its label is hidden whole, whatever the search work (Opus on 5887a6e3c)', () => {
+        const long = `x9${'qqq '.repeat(280)}Zsecret`;
+        const cases: string[] = [];
+        for (const nl of ['\n', '\r\n']) {
+            cases.push(`password:${nl}"${long}" done`, `pw:${nl}\u201c${long}\u201d done`, `"password":${nl}"${long}" done`);
+            // a short value, after lines of open password values that used up the search work
+            cases.push(`${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} password:${nl}"Hunter2secret99" done`);
+            cases.push(`${"intro pw: 'x9 ".repeat(5)}${'zz '.repeat(400)} pw:${nl}\u201cHunter2secret99\u201d done`);
+        }
+        for (const text of cases) {
+            const out = hideSecrets(text);
+            expect(out, text.slice(0, 40)).not.toMatch(/Zsecret|Hunter2secret99/);
+            expect(out, text.slice(0, 40)).not.toMatch(/qqq qqq/);
+            expect(out.length, `${text.slice(0, 40)} not printed twice`).toBeLessThan(text.length);
+            expect(out.endsWith(' done'), text.slice(0, 40)).toBe(true);
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(0, 40)} stream ${size}`).not.toMatch(/Zsecret|Hunter2secret99/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
