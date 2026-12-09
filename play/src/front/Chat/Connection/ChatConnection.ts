@@ -215,6 +215,8 @@ export interface NotRead {
     bot: MentionedPerson;
     /** The words of the line, as sent. */
     words: string;
+    /** Whether the same people are still in the bubble: only then does Ask repeat the line to the audience it was said to. */
+    canAsk: boolean;
 }
 
 export interface ChatMessage {

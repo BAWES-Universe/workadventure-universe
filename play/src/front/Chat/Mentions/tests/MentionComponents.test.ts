@@ -13,6 +13,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                     notRead: ({ bot }: { bot: string }) => `${bot} didn't read this. Start with @${bot} to ask it.`,
                     ask: ({ bot }: { bot: string }) => `Ask ${bot}`,
                     gotIt: () => "Got it",
+                    notTheBot: () => "Not the bot",
                 },
             },
         }),
@@ -59,6 +60,18 @@ describe("the @ list", () => {
         expect(target.querySelector("[data-testid=mentionListHeading]")?.textContent).toBe("In your bubble");
     });
 
+    it("says so under a person who has the bot's name", async () => {
+        const twins: MentionCandidate[] = [
+            { id: "bot_1", name: "Salma", isBot: true },
+            { id: "p_9", name: "Salma", isBot: false },
+        ];
+        shown = new MentionList({ target, props: { candidates: twins, onPick: vi.fn(), personSubline: "Nearby" } });
+        await tick();
+        const rows = target.querySelectorAll("[data-testid=mentionOption]");
+        expect(rows[0].textContent).toContain("Hears you when you @ it");
+        expect(rows[1].textContent).toContain("Not the bot");
+    });
+
     it("marks the highlighted row and picks the one tapped", async () => {
         const onPick = vi.fn();
         shown = new MentionList({ target, props: { candidates, onPick, active: 1 } });
@@ -101,7 +114,7 @@ describe("the note under a line a bot did not read", () => {
     it("says the bot did not read it and how to ask, in the approved words, and offers Ask and Got it", async () => {
         const onAsk = vi.fn();
         const onDismiss = vi.fn();
-        const notRead = writable({ bot: { id: "bot_1", name: "Salma" }, words: "hey Salma?" } as never);
+        const notRead = writable({ bot: { id: "bot_1", name: "Salma" }, words: "hey Salma?", canAsk: true } as never);
         shown = new NotReadNote({ target, props: { notRead, onAsk, onDismiss } });
         await tick();
         const note = target.querySelector("[data-testid=botNotReadNote]");
@@ -115,8 +128,16 @@ describe("the note under a line a bot did not read", () => {
         expect(note?.textContent).toContain("Got it");
     });
 
+    it("offers no Ask when the people in the bubble are not the ones the line was said to", async () => {
+        const notRead = writable<unknown>({ bot: { id: "bot_1", name: "Salma" }, words: "x", canAsk: false });
+        shown = new NotReadNote({ target, props: { notRead: notRead as never, onAsk: vi.fn(), onDismiss: vi.fn() } });
+        await tick();
+        expect(target.querySelector("[data-testid=botNotReadAsk]")).toBeNull();
+        expect(target.querySelector("[data-testid=botNotReadDismiss]")).not.toBeNull();
+    });
+
     it("is gone once dismissed", async () => {
-        const notRead = writable<unknown>({ bot: { id: "bot_1", name: "Salma" }, words: "x" });
+        const notRead = writable<unknown>({ bot: { id: "bot_1", name: "Salma" }, words: "x", canAsk: true });
         shown = new NotReadNote({ target, props: { notRead: notRead as never, onAsk: vi.fn(), onDismiss: vi.fn() } });
         await tick();
         notRead.set(undefined);

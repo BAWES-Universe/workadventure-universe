@@ -43,6 +43,7 @@ import { parseNoteTranscript, type NoteTranscript } from "../../Bots/BotTranscri
 import { botsToTipAbout } from "../../Bots/BotMentionTip";
 import {
     askAgainWords,
+    MentionAlertLimiter,
     shownMentions,
     type MentionCandidate,
     type MentionedPerson,
@@ -416,6 +417,10 @@ export class ProximityChatRoom implements ChatRoom {
     });
     /** The bots already told about, in this stay in a bubble: "{bot} joined" is followed by how to talk to it once. */
     private readonly tippedBots = new Set<string>();
+    /** The people in the bubble when each of this person's recent lines was sent. */
+    private readonly audienceOf = new Map<string, string>();
+    /** A mention breaks through a muted chat now and then per sender, never for every line. */
+    private readonly mentionAlerts = new MentionAlertLimiter();
     private spaceNotReadSubscription: Subscription | undefined;
     /** Unread messages that mention this person, by session id, next to `_unreadBySession`. */
     private mentionsBySession = new Map<string, number>();
@@ -504,7 +509,15 @@ export class ProximityChatRoom implements ChatRoom {
         private soundManager: SoundManager,
         private notifyNewMessage = (message: ProximityChatMessage, mentionsMe = false) => {
             // A mention of this person is told even when the chat is muted (the rule WhatsApp keeps)
-            if (!localUserStore.getChatSounds() || (get(this.areNotificationsMuted) && !mentionsMe)) return;
+            if (!localUserStore.getChatSounds()) return;
+            if (get(this.areNotificationsMuted)) {
+                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
+                if (
+                    !mentionsMe ||
+                    !this.mentionAlerts.allow(message.sender.chatId ?? message.sender.username ?? "unknown")
+                )
+                    return;
+            }
             gameManager.getCurrentGameScene().playSound("new-message");
             notificationManager.createNotification(
                 new MessageNotification(
@@ -735,6 +748,9 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.lastMessageTimestamp = newMessage.date.getTime();
 
+        // Who was in the bubble for this line: "Ask {bot}" repeats it only to the same people
+        if (broadcast) this.rememberAudience(newMessage.id);
+
         // Use the room connection to send the message to other users of the space
         if (broadcast) {
             this._space?.emitPublicMessage({
@@ -803,24 +819,46 @@ export class ProximityChatRoom implements ChatRoom {
      * A bot in the bubble told this person it did not read their line: the note goes under it. Only the person's own line takes it, and
      * only from the bot that sent it (the game server already refuses anyone else).
      */
-    private showNotRead(
-        note: { botName: string; messageId: string },
-        bot: { spaceUserId: string; name: string }
-    ): void {
+    private showNotRead(note: { messageId: string }, bot: { spaceUserId: string; name: string }): void {
         const message = this.messages.get(note.messageId);
         if (!(message instanceof ProximityChatMessage) || !message.isMyMessage) return;
         message.notRead.set({
-            bot: { id: bot.spaceUserId, name: note.botName || bot.name },
+            // The name the bubble shows for the bot, never one the bot sent: the note and the resent words use it
+            bot: { id: bot.spaceUserId, name: bot.name },
             words: get(message.content).body,
+            canAsk: this.audienceSignature() === this.audienceOf.get(note.messageId),
         });
+    }
+
+    /** Who is in the bubble besides this person, as one string that changes when anyone comes or goes. */
+    private audienceSignature(): string {
+        return Array.from(this.users?.keys() ?? [])
+            .filter((id) => id !== this._spaceUserId)
+            .sort()
+            .join(",");
+    }
+
+    private rememberAudience(messageId: string): void {
+        this.audienceOf.set(messageId, this.audienceSignature());
+        // Only the latest lines can still be explained: the oldest are forgotten
+        if (this.audienceOf.size > 100) {
+            const oldest = this.audienceOf.keys().next().value;
+            if (oldest !== undefined) this.audienceOf.delete(oldest);
+        }
     }
 
     /** "Ask {bot}" under the note: the same words again, with the bot mentioned, and the note is gone. */
     askAgain(message: ChatMessage): void {
         if (!(message instanceof ProximityChatMessage)) return;
         const note = get(message.notRead);
+        if (!note) return;
+        // The bubble is not the one the line was said in: it would reach people who never heard it, so nothing is sent
+        if (!note.canAsk || this.audienceSignature() !== this.audienceOf.get(message.id)) {
+            message.notRead.set({ ...note, canAsk: false });
+            return;
+        }
         message.notRead.set(undefined);
-        if (!note || !this.users?.has(note.bot.id)) return;
+        if (!this.users?.has(note.bot.id)) return;
         this.sendMentioning(askAgainWords(note.words, note.bot.name), [note.bot]);
     }
 

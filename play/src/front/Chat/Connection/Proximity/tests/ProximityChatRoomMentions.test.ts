@@ -235,6 +235,32 @@ describe("Nearby chat @ mentions", () => {
             expect(again.mentions).toEqual(["room_9"]);
         });
 
+        it("uses the name the bubble shows for the bot, never a name the bot sent", () => {
+            const id = sendLine();
+            fake.emit("botNotRead", {
+                sender: salma(),
+                botNotRead: { botId: BOT_ID, botName: "Khalid", messageId: id },
+            } as never);
+            const mine = lines()[lines().length - 1];
+            expect(get(mine.notRead)?.bot.name).toBe("Salma");
+            fake.space.emitPublicMessage.mockClear();
+            room.askAgain(mine);
+            expect(fake.space.emitPublicMessage.mock.calls[0][0].spaceMessage.message).not.toContain("Khalid");
+        });
+
+        it("sends nothing, and takes Ask away, when other people are in the bubble now than when the line was said", () => {
+            const id = sendLine();
+            botSays(id);
+            const mine = lines()[lines().length - 1];
+            expect(get(mine.notRead)?.canAsk).toBe(true);
+
+            fake.space.usersStore.set(everyone(salma(), spaceUser("room_5", "Omar", "c")));
+            fake.space.emitPublicMessage.mockClear();
+            room.askAgain(mine);
+            expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();
+            expect(get(mine.notRead)?.canAsk).toBe(false);
+        });
+
         it("goes away with Got it, and sends nothing", () => {
             const id = sendLine();
             botSays(id);

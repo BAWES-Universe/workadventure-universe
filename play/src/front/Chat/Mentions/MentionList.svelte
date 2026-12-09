@@ -7,7 +7,7 @@
     import { PERSON_COLOUR_CONTEXT, WOKA_BY_CHAT_ID_CONTEXT, personPicture } from "../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../Stores/ChatUserWokaStore";
     import type { PictureStore } from "../../Stores/PictureStore";
-    import type { MentionCandidate } from "./Mentions";
+    import { lookalikeOfBot, type MentionCandidate } from "./Mentions";
 
     /**
      * The list that opens above the message box when @ is typed: who in this chat can be mentioned, bots and people alike (no "Bot"
@@ -51,7 +51,11 @@
             <div class="px-2 pb-1.5 pt-1 text-xs text-white/50" data-testid="mentionListHeading">{heading}</div>
         {/if}
         {#each candidates as candidate, index (candidate.id)}
-            {@const subline = candidate.isBot ? $LL.chat.mentions.botSubline() : personSubline}
+            {@const subline = candidate.isBot
+                ? $LL.chat.mentions.botSubline()
+                : lookalikeOfBot(candidate, candidates)
+                ? $LL.chat.mentions.notTheBot()
+                : personSubline}
             <!-- svelte-ignore a11y-click-events-have-key-events -->
             <div
                 id="{id}-{index}"

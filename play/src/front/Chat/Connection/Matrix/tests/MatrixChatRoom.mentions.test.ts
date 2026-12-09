@@ -21,7 +21,7 @@ vi.mock("../../../Stores/ChatStore", async () => {
     const { writable } = await import("svelte/store");
     return {
         isAChatRoomIsVisible: () => false,
-        navChat: { switchToChat: () => undefined },
+        navChat: { switchToChat: () => switchedToChat() },
         selectedChatMessageToReply: writable(null),
         botsChatIds: writable([]),
     };
@@ -30,10 +30,36 @@ vi.mock("../../../Stores/SelectRoomStore", async () => {
     const { writable } = await import("svelte/store");
     return { selectedRoomStore: writable(undefined) };
 });
-vi.mock("../../../../Phaser/Game/GameManager", () => ({ gameManager: {} }));
-vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: {} }));
+vi.mock("../../../../Phaser/Game/GameManager", () => ({
+    gameManager: { getCurrentGameScene: () => ({ playSound: () => false }) },
+}));
+vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: { getChatSounds: () => true } }));
 vi.mock("../../../../Notification/MessageNotification", () => ({ MessageNotification: class {} }));
-vi.mock("../../../../Notification/NotificationManager", () => ({ notificationManager: {} }));
+const created = vi.hoisted(() => [] as unknown[]);
+const switchedToChat = vi.hoisted(() => vi.fn());
+vi.mock("../../../../Notification/NotificationManager", () => ({
+    notificationManager: { createNotification: (notification: unknown) => created.push(notification) },
+}));
+vi.mock("../../../../Notification/ChatSound", () => ({ chatSoundPlayed: () => undefined }));
+vi.mock("../../../../../i18n/i18n-svelte", async () => {
+    const { readable } = await import("svelte/store");
+    return {
+        default: readable({
+            chat: {
+                mentions: { alert: ({ name }: { name: string }) => `${name} mentioned you` },
+                messageActions: {
+                    photo: () => "Photo",
+                    photos: () => "Photos",
+                    files: () => "Files",
+                    video: () => "Video",
+                    voice: () => "Voice",
+                    audio: () => "Audio",
+                },
+            },
+        }),
+        LL: readable({}),
+    };
+});
 vi.mock("../MatrixMedia", () => ({
     holdMatrixMedia: vi.fn(),
     changingMatrixAvatarStore: () => ({ subscribe: () => () => {} }),
@@ -59,7 +85,16 @@ vi.mock("../MatrixChatRoomMember", async () => {
         },
     };
 });
-vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
+vi.mock("../MatrixChatMessage", async () => {
+    const { writable } = await import("svelte/store");
+    return {
+        MatrixChatMessage: class {
+            type = "text";
+            content = writable({ body: "hi" });
+            sender = { chatId: "@sara:matrix.test", username: "Sara" };
+        },
+    };
+});
 vi.mock("../MatrixChatMessageReaction", () => ({ MatrixChatMessageReaction: class {} }));
 
 import { get } from "svelte/store";
@@ -81,7 +116,7 @@ describe("@ mentions in a group chat", () => {
         { userId: BOT, name: "Salma", membership: "join" },
     ];
 
-    function build(notify = vi.fn()): MatrixChatRoom {
+    function build(notify: ReturnType<typeof vi.fn> | null = vi.fn()): MatrixChatRoom {
         const room = {
             roomId: "!group:matrix.test",
             name: "Team",
@@ -113,7 +148,7 @@ describe("@ mentions in a group chat", () => {
             on: () => {},
             off: () => {},
         } as unknown as Room;
-        return new MatrixChatRoom(room, notify as never);
+        return new MatrixChatRoom(room, (notify ?? undefined) as never);
     }
 
     const event = (sender: string, content: Record<string, unknown>) =>
@@ -174,6 +209,21 @@ describe("@ mentions in a group chat", () => {
             event(SARA, { body: "@Omar look", "m.mentions": { user_ids: [OMAR] } })
         );
         expect(get(room.unreadMentions)).toBe(0);
+    });
+
+    it("tells of a muted chat's mention only now and then per sender, and never takes the reader to the chat", () => {
+        created.length = 0;
+        switchedToChat.mockClear();
+        const room = build(null);
+        room.areNotificationsMuted.set(true);
+        const handle = (room as unknown as { handleNewMessage: (e: unknown) => void }).handleNewMessage.bind(room);
+        const mention = () => event(SARA, { body: "@Me look", "m.mentions": { user_ids: [ME] } });
+        handle(mention());
+        handle(mention());
+        handle(event(SARA, { body: "chatter" }));
+        expect(created).toHaveLength(1);
+        // Never taken to the chat: it stays where it was
+        expect(switchedToChat).not.toHaveBeenCalled();
     });
 
     it("tells of a mention even when the chat is muted, and of nothing else", () => {

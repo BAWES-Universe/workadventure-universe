@@ -106,6 +106,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         ask: "اسأل {bot}",
         gotIt: "حسنًا",
         alert: "أشار إليك {name}",
+        notTheBot: "ليس البوت",
         unreadMention: "تمت الإشارة إليك",
     },
     timeLine: {

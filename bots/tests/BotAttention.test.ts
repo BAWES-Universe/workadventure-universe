@@ -399,8 +399,33 @@ describe('@ mentions and replies (a mention rides on the message; it is never gu
         const { attention } = group();
         attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
         attention.ended(SPACE, SARA);
-        expect(attention.attention(SPACE, SARA, 'add the prices')).toBe('mentioned');
-        expect(attention.attention(SPACE, SARA, 'something else entirely')).toBe('ignored');
+        expect(attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(true);
+        expect(attention.stillForBot(SPACE, SARA, 'something else entirely')).toBe(false);
+    });
+
+    it('takes the waiting line off once it is asked again: the same words said later are a new line, and not for it', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'ok', { mentionsMe: true });
+        attention.ended(SPACE, SARA);
+        expect(attention.stillForBot(SPACE, SARA, 'ok')).toBe(true);
+        // "ok" said again, to someone else, after they said they were done
+        attention.ended(SPACE, SARA);
+        expect(attention.attention(SPACE, SARA, 'ok')).toBe('ignored');
+        expect(attention.stillForBot(SPACE, SARA, 'ok')).toBe(false);
+    });
+
+    it('does not read the same words as a mention in a plain line, even right after', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'yes', { mentionsMe: true });
+        expect(attention.attention(SPACE, SARA, 'yes')).toBe('ignored');
+    });
+
+    it('lets a waiting line go stale: a line that waited for minutes is not for it', () => {
+        const t = group();
+        t.attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        t.attention.ended(SPACE, SARA);
+        t.advance(121_000);
+        expect(t.attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(false);
     });
 
     it('forgets what it kept when the person leaves', () => {
@@ -454,8 +479,9 @@ describe('telling someone the bot did not read their line', () => {
     it('stays quiet for a line it did read, and for a person alone with it', () => {
         const { attention } = group();
         expect(attention.shouldExplain(SPACE, SARA, 'a logo?')).toBe(false);
-        attention.hears(SPACE, SARA, 'x Salma', { mentionsMe: true });
-        expect(attention.shouldExplain(SPACE, SARA, 'x Salma')).toBe(false);
+        // A line it did read is never turned away, so it is never explained (named at the start, or mentioned)
+        expect(attention.shouldExplain(SPACE, SARA, 'Salma what about a logo?')).toBe(false);
+        expect(attention.shouldExplain(SPACE, SARA, 'x Salma')).toBe(true);
         const alone = setup('Salma');
         alone.attention.personJoined(SPACE, KHALID);
         expect(alone.attention.shouldExplain(SPACE, KHALID, 'what about a logo Salma?')).toBe(false);

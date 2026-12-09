@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     activeMention,
     askAgainWords,
@@ -6,6 +6,9 @@ import {
     filterCandidates,
     insertMention,
     mentionKeyAction,
+    MentionAlertLimiter,
+    lookalikeOfBot,
+    MAX_LIST_ROWS,
     mentionChipHtml,
     mentionsMe,
     plainName,
@@ -247,5 +250,57 @@ describe("a chip in Arabic text", () => {
         const shown = chipsInHtml("مرحبا @Salma كيف الحال", [{ id: "u1", name: "Salma", me: false }]);
         expect(shown).toContain('<span class="mention-chip" dir="ltr">@Salma</span>');
         expect(shown.startsWith("مرحبا ")).toBe(true);
+    });
+});
+
+describe("words that are not cleaned yet", () => {
+    it("are read in an inert template, so nothing in them loads or runs while the chips are made", () => {
+        const created = vi.spyOn(document, "createElement");
+        const html = '<img src=x onerror="window.pwned = 1"> hi @Khalid <a href="x">@Khalid</a>';
+        const shown = chipsInHtml(html, [{ id: "u1", name: "Khalid", me: false }]);
+        expect(shown).toContain('<span class="mention-chip" dir="ltr">@Khalid</span>');
+        // The words stay as they were (the chat cleans them next), and no live element was made from them
+        expect(shown).toContain("<img");
+        expect(created.mock.calls.map(([tag]) => tag)).not.toContain("div");
+        expect(created.mock.calls.map(([tag]) => tag)).toContain("template");
+        expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
+        created.mockClear();
+        readComposer(`<img src=x onerror="window.pwned = 1">${mentionChipHtml({ id: "u1", name: "Khalid" })}`);
+        expect(created.mock.calls.map(([tag]) => tag)).not.toContain("div");
+        created.mockRestore();
+    });
+});
+
+describe("a big room", () => {
+    it("draws no more rows than the limit, for a bare @ and for a letter", () => {
+        const crowd: MentionCandidate[] = Array.from({ length: 300 }, (_, index) => ({
+            id: `u${index}`,
+            name: `Sam ${index}`,
+            isBot: false,
+        }));
+        expect(filterCandidates(crowd, "")).toHaveLength(MAX_LIST_ROWS);
+        expect(filterCandidates(crowd, "s")).toHaveLength(MAX_LIST_ROWS);
+        expect(filterCandidates(crowd, "sam 299").map((c) => c.id)).toEqual(["u299"]);
+    });
+});
+
+describe("a muted chat", () => {
+    it("lets a sender's mention through once in a while, not for every line", () => {
+        const limiter = new MentionAlertLimiter(60_000);
+        expect(limiter.allow("@sara", 1000)).toBe(true);
+        expect(limiter.allow("@sara", 2000)).toBe(false);
+        expect(limiter.allow("@omar", 2000)).toBe(true);
+        expect(limiter.allow("@sara", 61_001)).toBe(true);
+    });
+});
+
+describe("a person named like a bot", () => {
+    it("is told apart from the bot in the list", () => {
+        const bot: MentionCandidate = { id: "b", name: "Salma", isBot: true };
+        const twin: MentionCandidate = { id: "p", name: "salma", isBot: false };
+        const other: MentionCandidate = { id: "o", name: "Omar", isBot: false };
+        expect(lookalikeOfBot(twin, [bot, twin, other])).toBe(true);
+        expect(lookalikeOfBot(other, [bot, twin, other])).toBe(false);
+        expect(lookalikeOfBot(bot, [bot, twin, other])).toBe(false);
     });
 });

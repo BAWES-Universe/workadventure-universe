@@ -39,6 +39,8 @@ export interface LineHints {
 }
 
 /** The most lines per person kept as "was for the bot" (see `addressed`). */
+/** How long a line addressed with an @ or a reply can wait for its turn and still be for the bot. */
+const ADDRESSED_LINE_SECONDS = 120;
 const MAX_ADDRESSED_PER_PERSON = 8;
 
 /**
@@ -76,9 +78,10 @@ export class BotAttention {
     private readonly closed = new Map<string, Set<number>>();
     /**
      * The last few lines each person addressed to the bot with an @ or a reply, by space. A line waiting for its turn is asked
-     * again later without its hints (`isForBot`), and must still be for the bot.
+     * again later without its hints (`stillForBot`), which takes it off the list: a line said later with the same words is a new line,
+     * and is not for the bot.
      */
-    private readonly addressed = new Map<string, Map<number, string[]>>();
+    private readonly addressed = new Map<string, Map<number, { text: string; at: number }[]>>();
     /** Who was already told the bot did not read a line of theirs, by space: once per person per visit. */
     private readonly explained = new Map<string, Set<number>>();
     /** Who the bot last answered in each space, and when: a line from someone else right after is easily taken for a follow-up. */
@@ -162,7 +165,6 @@ export class BotAttention {
         // Picked from the @ list (anywhere in the line) or a typed reply to the bot's own message: as good as its name
         if (hints.mentionsMe) return 'mentioned';
         if (hints.repliesToMe) return 'reply';
-        if (this.addressed.get(spaceName)?.get(speakerId)?.includes(text)) return 'mentioned';
         if (this.isSummonedBy(speakerId)) return 'summoned';
         // They told the bot they are done: not even the answer to an earlier line, or a line of theirs waiting, brings them back
         if (this.closed.get(spaceName)?.has(speakerId)) return 'ignored';
@@ -189,9 +191,26 @@ export class BotAttention {
     private rememberAddressed(spaceName: string, speakerId: number, text: string): void {
         let people = this.addressed.get(spaceName);
         if (!people) this.addressed.set(spaceName, (people = new Map()));
-        const lines = (people.get(speakerId) ?? []).filter((line) => line !== text);
-        lines.push(text);
+        const lines = (people.get(speakerId) ?? []).filter((line) => line.text !== text);
+        lines.push({ text, at: this.now() });
         people.set(speakerId, lines.slice(-MAX_ADDRESSED_PER_PERSON));
+    }
+
+    /**
+     * Whether a line that was waiting for its turn is still for the bot, asked again without the hints it came with. A line the person
+     * addressed to the bot (an @ or a reply) is, once: it is then taken off the list, so the same words said later are a new line.
+     * Anything else is decided as a line from now (their name brings them back, as in `hears`).
+     */
+    stillForBot(spaceName: string, speakerId: number, text: string): boolean {
+        const people = this.addressed.get(spaceName);
+        const lines = people?.get(speakerId);
+        const at = lines?.findIndex((line) => line.text === text && this.now() - line.at < ADDRESSED_LINE_SECONDS * 1000) ?? -1;
+        if (people && lines && at >= 0) {
+            people.set(speakerId, lines.filter((_, index) => index !== at));
+            this.closed.get(spaceName)?.delete(speakerId);
+            return true;
+        }
+        return this.hears(spaceName, speakerId, text);
     }
 
     /**

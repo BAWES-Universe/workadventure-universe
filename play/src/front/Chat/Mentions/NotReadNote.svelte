@@ -24,12 +24,14 @@
             <span>{$LL.chat.mentions.notRead({ bot: $notRead.bot.name })}</span>
         </span>
         <span class="flex gap-1.5">
-            <button
-                type="button"
-                class="min-h-[32px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white"
-                data-testid="botNotReadAsk"
-                on:click={onAsk}>{$LL.chat.mentions.ask({ bot: $notRead.bot.name })}</button
-            >
+            {#if $notRead.canAsk}
+                <button
+                    type="button"
+                    class="min-h-[32px] rounded-full bg-white/10 px-3 text-xs font-semibold text-white"
+                    data-testid="botNotReadAsk"
+                    on:click={onAsk}>{$LL.chat.mentions.ask({ bot: $notRead.bot.name })}</button
+                >
+            {/if}
             <button
                 type="button"
                 class="min-h-[32px] rounded-full px-3 text-xs font-semibold text-white/70"

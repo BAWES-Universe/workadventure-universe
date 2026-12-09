@@ -2516,7 +2516,7 @@ export class BotClient {
      * back. A line already waiting for its turn is asked this once the stop is settled, so a call by name that came in meanwhile is kept.
      */
     isForBot(spaceName: string, playerId: number, text: string): boolean {
-        return this.attention.hears(spaceName, playerId, text);
+        return this.attention.stillForBot(spaceName, playerId, text);
     }
 
     /** Tells one person, and only them, that the bot stopped listening to them without its name (#1670). */

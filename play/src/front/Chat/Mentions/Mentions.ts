@@ -60,6 +60,13 @@ export function plainName(text: string): string {
  * Names that start with it come first, then the order they were given in is kept.
  */
 export function filterCandidates(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
+    return filterAll(candidates, query).slice(0, MAX_LIST_ROWS);
+}
+
+/** The most rows the list draws: a big room shows its first matches, and more letters narrow it. */
+export const MAX_LIST_ROWS = 50;
+
+function filterAll(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
     const wanted = plainName(query);
     if (wanted === "") return [...candidates];
     const starts: MentionCandidate[] = [];
@@ -85,11 +92,12 @@ export function mentionChipHtml(person: MentionedPerson): string {
  */
 export function readComposer(html: string): { words: string; mentions: MentionedPerson[] } {
     if (!html.includes(MENTION_CHIP_CLASS)) return { words: html, mentions: [] };
-    const holder = document.createElement("div");
+    // A template is inert: the words are parsed without anything in them loading or running
+    const holder = document.createElement("template");
     holder.innerHTML = html;
     const mentions: MentionedPerson[] = [];
     for (const chip of Array.from(
-        holder.querySelectorAll<HTMLElement>(`span.${MENTION_CHIP_CLASS}[data-mention-id]`)
+        holder.content.querySelectorAll<HTMLElement>(`span.${MENTION_CHIP_CLASS}[data-mention-id]`)
     )) {
         const id = chip.dataset.mentionId ?? "";
         const name = chip.dataset.mentionName ?? "";
@@ -145,9 +153,9 @@ export function insertMention(root: HTMLElement, active: ActiveMention, person: 
         active.range.deleteContents();
         return false;
     }
-    const holder = doc.createElement("div");
+    const holder = doc.createElement("template");
     holder.innerHTML = mentionChipHtml(person);
-    const chip = holder.firstElementChild as HTMLElement;
+    const chip = holder.content.firstElementChild as HTMLElement;
     active.range.deleteContents();
     if (already) {
         // Picked twice: the words stay as typed, so nothing is lost
@@ -193,12 +201,15 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
     const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
     const pattern = new RegExp(`${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
 
-    const holder = document.createElement("div");
+    // A template is inert: a message is parsed here before it is cleaned, and nothing in it may load or run
+    const holder = document.createElement("template");
     holder.innerHTML = html;
     // A pill (a link to the person, which a chat app sends for a mention) is a chip as well
     const byId = new Map<string, ShownMention>();
     for (const mention of mentions) byId.set(mention.id, mention);
-    for (const link of Array.from(holder.querySelectorAll<HTMLAnchorElement>('a[href^="https://matrix.to/#/"]'))) {
+    for (const link of Array.from(
+        holder.content.querySelectorAll<HTMLAnchorElement>('a[href^="https://matrix.to/#/"]')
+    )) {
         let id = "";
         try {
             id = decodeURIComponent((link.getAttribute("href") ?? "").slice("https://matrix.to/#/".length));
@@ -213,7 +224,7 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
         chip.textContent = `@${mention.name}`;
         link.replaceWith(chip);
     }
-    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(holder.content, NodeFilter.SHOW_TEXT);
     const texts: Text[] = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const parent = (node as Text).parentElement;
@@ -306,4 +317,32 @@ export function mentionKeyAction(
         default:
             return undefined;
     }
+}
+
+/**
+ * Lets a mention break through a muted chat only now and then per sender: anyone in a chat can mention anyone, so a muted reader
+ * is told at most once a minute by each person, never once for every line.
+ */
+export class MentionAlertLimiter {
+    private readonly last = new Map<string, number>();
+
+    constructor(private readonly gapMs = 60_000) {}
+
+    allow(sender: string, now = Date.now()): boolean {
+        const before = this.last.get(sender);
+        if (before !== undefined && now - before < this.gapMs) return false;
+        this.last.set(sender, now);
+        // The oldest are forgotten, so a long-running page keeps a short list
+        if (this.last.size > 200) {
+            for (const [key, at] of this.last) if (now - at >= this.gapMs) this.last.delete(key);
+        }
+        return true;
+    }
+}
+
+/** True when this person shares a name with a bot in the list: the row then says so, since bots and people look alike. */
+export function lookalikeOfBot(candidate: MentionCandidate, candidates: readonly MentionCandidate[]): boolean {
+    if (candidate.isBot) return false;
+    const name = plainName(candidate.name);
+    return candidates.some((other) => other.isBot && plainName(other.name) === name);
 }

@@ -124,6 +124,8 @@ const chat: BaseTranslation = {
         // A notification, even when the chat is muted
         alert: "{name} mentioned you",
         // The mark beside a chat in the Chats list while a mention of you is unread
+        // Under a person who has the same name as a bot in the list, so the two are told apart
+        notTheBot: "Not the bot",
         unreadMention: "You were mentioned",
     },
     timeLine: {

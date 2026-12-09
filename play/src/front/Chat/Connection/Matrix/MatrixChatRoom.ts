@@ -59,7 +59,7 @@ import { chatSoundPlayed } from "../../../Notification/ChatSound";
 import { notificationManager } from "../../../Notification/NotificationManager";
 import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
-import type { MentionCandidate, MentionedPerson } from "../../Mentions/Mentions";
+import { MentionAlertLimiter, type MentionCandidate, type MentionedPerson } from "../../Mentions/Mentions";
 import { botIdFromChatId } from "../../Bots/BotChatStatus";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
@@ -127,6 +127,8 @@ export class MatrixChatRoom
     readonly unreadMentions: Writable<number>;
     /** Mentions that arrived in this page while the chat was not on screen: next to the server's count, which is not kept for a muted chat. */
     private mentionsSeenHere = 0;
+    /** A mention breaks through a muted chat now and then per sender (anyone in a chat can list anyone), never for every line. */
+    private readonly mentionAlerts = new MentionAlertLimiter();
     pictureStore: PictureStore;
     private readonly pictureMxc: Writable<string | undefined>;
     messages: SearchableArrayStore<string, MatrixChatMessage>;
@@ -173,8 +175,15 @@ export class MatrixChatRoom
     constructor(
         private matrixRoom: Room,
         private notifyNewMessage = (message: MatrixChatMessage, mentionsMe = false) => {
-            // A mention of this person is told even when the chat is muted
-            if (!localUserStore.getChatSounds() || (get(this.areNotificationsMuted) && !mentionsMe)) return;
+            if (!localUserStore.getChatSounds()) return;
+            if (get(this.areNotificationsMuted)) {
+                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
+                if (
+                    !mentionsMe ||
+                    !this.mentionAlerts.allow(message.sender?.chatId ?? message.sender?.username ?? "unknown")
+                )
+                    return;
+            }
             if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
@@ -552,7 +561,12 @@ export class MatrixChatRoom
             // on: its answer follows (#1646)
             if (!readBotSteps(senderID, event.getContent()) && !readNoteTranscript(senderID, event.getContent())) {
                 this.notifyNewMessage(message, mentionsMe);
-                if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                // A muted chat tells of a mention but never takes the reader to it
+                if (
+                    !get(this.areNotificationsMuted) &&
+                    !isAChatRoomIsVisible() &&
+                    get(selectedRoomStore)?.id !== "proximity"
+                ) {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
