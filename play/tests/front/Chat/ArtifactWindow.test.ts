@@ -839,6 +839,18 @@ describe("the artifact window", () => {
             byTestId("artifactPreview")?.click();
             await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
             await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
+            // From now on the server says what it published, as it does
+            const afterPublish = sharedAs("link", 4, { version: 4 });
+            api.fetchArtifact.mockImplementation((_id: string, _chat: unknown, wanted?: number) =>
+                Promise.resolve({
+                    ...afterPublish,
+                    version: {
+                        ...afterPublish.version,
+                        number: wanted ?? 4,
+                        url: `https://artifacts.test/v${wanted ?? 4}.html`,
+                    },
+                })
+            );
             byTestId("artifactPreviewPublish")?.click();
             await tick();
             expect(api.publishArtifact).toHaveBeenCalledWith(ID, 4, CHAT);
@@ -867,11 +879,26 @@ describe("the artifact window", () => {
             byTestId("artifactPreview")?.click();
             await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
             await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
+            const afterPublish = sharedAs("link", 5, { version: 4 });
+            api.fetchArtifact.mockImplementation((_id: string, _chat: unknown, wanted?: number) =>
+                Promise.resolve({
+                    ...afterPublish,
+                    version: {
+                        ...afterPublish.version,
+                        number: wanted ?? 5,
+                        url: `https://artifacts.test/v${wanted ?? 5}.html`,
+                    },
+                })
+            );
             byTestId("artifactPreviewPublish")?.click();
             await tick();
             // 4 is what the sheet listed, 5 was never looked at
             expect(api.publishArtifact).toHaveBeenCalledTimes(1);
             expect(api.publishArtifact).toHaveBeenCalledWith(ID, 4, CHAT);
+            // The page that comes on show is 5, which is not out: its bar says it has changes, and no receipt claims it is live
+            await vi.waitFor(() => expect(byTestId("artifactPreviewBar")).toBeNull());
+            await vi.waitFor(() => expect(byTestId("artifactPublishBar")).not.toBeNull());
+            expect(byTestId("artifactReceipt")).toBeNull();
         });
 
         it("lets the owner take the page back from the Share menu too, also when nothing changed since it was published", async () => {

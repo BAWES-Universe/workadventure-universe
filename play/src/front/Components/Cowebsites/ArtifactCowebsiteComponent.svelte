@@ -372,6 +372,9 @@
         }
         return about ? `${by} · ${about}` : by;
     })();
+    // What was just published is told only while it is the page on show: when a newer version came in meanwhile (a preview opened
+    // on one, and published it), the page on show has changes that wait, and its bar says so instead of "it is out now"
+    $: receiptHolds = !!receipt && !unpublishedChanges;
     // The owner's bars (one at a time): the page is viewed as it is now, and either was just published, or has changes that wait, or is not out yet
     $: showPublishBar =
         phase === "ready" &&
@@ -381,9 +384,9 @@
         !shareOpen &&
         !sheetOpen &&
         !confirm &&
-        !receipt &&
+        !receiptHolds &&
         (unpublishedChanges || publishState.kind === "notPublished");
-    $: showReceipt = phase === "ready" && !!opened?.you.owner && !!receipt && isLatest && !previewing;
+    $: showReceipt = phase === "ready" && !!opened?.you.owner && receiptHolds && isLatest && !previewing;
     // "People in this chat" only while the owner is in the nearby chat it was made in, naming who is in it now;
     // otherwise the same choice reads "Just you", the only one who can open it then
     $: inItsChat =
