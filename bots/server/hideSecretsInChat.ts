@@ -174,6 +174,14 @@ const LONG_CODE_QUERY = /([?&;#]code=)[A-Za-z0-9._~%-]{20,}/gi;
 /** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. A scheme begins after anything that is not a letter or a digit (an underscore in front of `https://` is no reason to leave the login showing). */
 const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
 
+/**
+ * A header given to a command: `curl -H "X-Api-Key: …"`, `--header 'X-Token: …'`, `-HX-Key:…`. The name stays, the value goes, whatever the name is (a custom header is a key as often as not), and a quote that
+ * is not closed hides the rest of the line (the text may be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER. The value is
+ * bounded at 600 characters (a technical bound, not a policy), the same bound the stream holds a reply for after the flag (HEADER_REACH).
+ */
+const HEADER_QUOTED = /(?<![\p{L}\p{N}_-])((?:-[A-Za-z]{0,6}H|--header)(?:[ \t]{1,3}|=|(?<=H))\$?(["'])[ \t]{0,3}([A-Za-z][A-Za-z0-9_-]{0,63})[ \t]{0,2}:[ \t]{0,3})([^\n]{1,600}?)(?=\2|\n|$)/gu;
+const HEADER_BARE = /(?<![\p{L}\p{N}_-])((?:-[A-Za-z]{0,6}H|--header)(?:[ \t]{1,3}|=|(?<=H))([A-Za-z][A-Za-z0-9_-]{0,63})[ \t]{0,2}:[ \t]{0,3})([^\s"']{1,600})/gu;
+const HARMLESS_HEADER = /^(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)$/i;
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
@@ -414,6 +422,8 @@ function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
+    out = replaceAll(out, HEADER_QUOTED, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[3]) && g[4] !== HIDDEN);
+    out = replaceAll(out, HEADER_BARE, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[2]) && g[3] !== HIDDEN);
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
@@ -586,10 +596,14 @@ const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'e
 /** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
 const TRIGGER =
     /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|passwort|contrase[ñn]as?|mot de passe|senha|wachtwoord|credentials?|bearer|basic|authorization|otp|codes?|pin|c[oó]digo)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:pass|pw)(?=\s{0,3}[:=])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
+/** The flag of a header given to a command (`-H`, `-sSH`, `--header`): what follows it may be a secret for as long as HEADER_REACH (the capital H only: `ls -lh` holds nothing). */
+const HEADER_FLAG = /(?<![\p{L}\p{N}_-])(?:--header|-[A-Za-z]{0,6}H)/gu;
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
 /** A link's login may run 200 characters before its `@` (URL_LOGIN): its text is held that long. */
 const LINK_REACH = 210;
+/** A header's value may run 600 characters after its flag (HEADER_VALUE): its text is held that long. */
+const HEADER_REACH = 640;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
@@ -613,11 +627,15 @@ function holdFrom(text: string, wordStart?: number): number {
     const blank = wordStart !== undefined ? wordStart : blankIn >= 0 ? tailAt + blankIn + 1 : tailAt;
     let from = couldBeginSecret(text.slice(blank)) ? blank : text.length;
     // What follows a trigger or a run of digits may still turn out to be a secret: it waits until enough has come after it
-    const window = text.slice(-(LINK_REACH + 40));
+    const window = text.slice(-(HEADER_REACH + 40));
     const base = text.length - window.length;
     for (const found of window.matchAll(TRIGGER)) {
         const at = base + (found.index ?? 0);
         if (text.length - at <= (found[0] === '://' ? LINK_REACH : TRIGGER_REACH)) from = Math.min(from, at);
+    }
+    for (const found of window.matchAll(HEADER_FLAG)) {
+        const at = base + (found.index ?? 0);
+        if (text.length - at <= HEADER_REACH) from = Math.min(from, at);
     }
     // Digits wait with whatever is held after them: their words (`... is your code`) are among it, and are not in sight until it is let out
     const heldAt = from;

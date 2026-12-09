@@ -191,6 +191,58 @@ describe('a link with a login after an underscore or another mark (vote of 9 Dec
     });
 });
 
+describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+    // made-up secret; every text is cut after each of its characters
+    const secret = 'zq7hunterTWO';
+    const fragments = ['zq7', 'hunter', 'TWO', 'terTW'];
+    const heads = ['curl -H "X-Api-Key: ', "curl -H 'X-Api-Key: ", 'curl --header "X-Auth: ', 'curl --header=\'X-Token: ', 'curl -HX-Api-Key:', 'curl -H X-Api-Key:', 'curl -sSH "X-Meta: 5 ', 'curl -H "Accept: text/plain" -H "X-Key: ', 'run: curl -H "X-Api-Key: '];
+
+    it('hides every part of a custom header value, whole, cut off after any character, and in every size of stream piece', () => {
+        for (const head of heads) {
+            for (let cut = 1; cut <= secret.length; cut++) {
+                for (const tail of ['', '" n', "' n", ' https://example.test done']) {
+                    const text = `${head}${secret.slice(0, cut)}${tail}`;
+                    for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 4), streamedAt(text, 1000)]) {
+                        for (const fragment of fragments) if (secret.slice(0, cut).includes(fragment)) expect(out, text).not.toContain(fragment);
+                    }
+                }
+            }
+        }
+    });
+
+    it('hides a long value to its closing quote and keeps the words after it', () => {
+        const text = `curl -H "X-Api-Key: ${'a1B2'.repeat(100)}" https://example.test done`;
+        for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 50)]) {
+            expect(out).not.toContain('a1B2a1B2');
+            expect(out.endsWith('" https://example.test done')).toBe(true);
+        }
+    });
+
+    it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
+        for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
+            expect(hideSecrets(text), text).toBe(text);
+            expect(streamedAt(text, 3), text).toBe(text);
+        }
+    });
+
+    it('is read in straight-line time', () => {
+        const started = Date.now();
+        hideSecrets('-H "a:'.repeat(20_000));
+        hideSecrets('-H a:b '.repeat(20_000));
+        hideSecrets(`curl -H "X: ${'x'.repeat(100_000)}`);
+        const hider = new StreamHider();
+        for (let i = 0; i < 4000; i++) hider.push('-H "a: b" ');
+        hider.finish();
+        expect(Date.now() - started).toBeLessThan(5000);
+    }, 60_000);
+});
+
 describe('StreamHider', () => {
     it('holds back what could still turn out to be a secret, shows plain words at once, and never shows a key that arrived in two pieces', () => {
         const hider = new StreamHider();
