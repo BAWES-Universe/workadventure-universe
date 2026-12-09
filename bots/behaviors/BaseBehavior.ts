@@ -15,6 +15,8 @@ import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
+import { cutWithNote } from '../server/BrickAppAnswer';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
@@ -57,6 +59,11 @@ export interface ConversationState {
     endedByPerson?: boolean;
     /** When the line being answered now reached the bot: a card shown after that was not there when it was written (#1661) */
     heardAt?: number;
+    /**
+     * This turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their
+     * words: what they say meanwhile waits quietly for its turn, and nothing about it is asked of a quick model.
+     */
+    approvalNote?: boolean;
 }
 
 /**
@@ -122,6 +129,11 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
 
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
+
+/** The longest note about an approved action kept in a bubble's history (#1658), as a direct message keeps one. */
+const APPROVAL_NOTE_HISTORY_MAX = 1500;
+/** What a turn that answers such a note is "about", for whatever checks a line said meanwhile: never what the tool said. */
+const APPROVAL_NOTE_TASK = '[an action they approved on their card]';
 
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
@@ -198,15 +210,36 @@ export abstract class BaseBehavior {
         const botId = bot?.getBotId();
         if (!bot || !botId || !this.aiService) return false;
         this.conversationMemory?.startConversation(botId, playerId);
-        this.conversationMemory?.addMessage(botId, playerId, note, 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
+        // Kept as a direct message keeps such a note: cut short, and with no part of a key, token or password from what the tool said
+        this.conversationMemory?.addMessage(botId, playerId, hideSecrets(cutWithNote(note, APPROVAL_NOTE_HISTORY_MAX)), 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
         if (this.isBusyWith(playerId)) return true;
-        // Told before the turn starts: only this very note is answered as the system's line (a person typing the same words is not)
-        this.aiService.expectApprovalNote(botId, playerId, note);
         bot.startTyping(spaceName);
-        void this.safeGenerateResponse(spaceName, playerId, note, note, botId, (signal, images) => this.generateAIResponseStream(spaceName, playerId, note, botId, signal, images)).catch((error) => {
+        // The turn's task, as anything that checks a line said meanwhile reads it, names the tap and holds nothing the tool said:
+        // only the turn itself is given the note. The turn is marked as the note's, so the server answers it as one (never as their words).
+        void this.safeGenerateResponse(
+            spaceName,
+            playerId,
+            APPROVAL_NOTE_TASK,
+            note,
+            botId,
+            (signal, images) => this.generateAIResponseStream(spaceName, playerId, note, botId, signal, images),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            Date.now(),
+            undefined,
+            true
+        ).catch((error) => {
             console.error(`[${this.constructor.name}] Could not carry on after an approved action: ${error?.name ?? 'Error'}`);
         });
         return true;
+    }
+
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(userId: number): boolean {
+        const state = this.activeConversations.get(userId);
+        return !!state?.isGenerating && state.approvalNote === true;
     }
 
     /** Whether the bot is answering this person right now, or has a line of theirs waiting for its turn. */
@@ -2120,7 +2153,9 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        /** The turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their words */
+        approvalNote = false
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
@@ -2143,7 +2178,10 @@ export abstract class BaseBehavior {
 
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
-        if (started) started.heardAt = heardAt;
+        if (started) {
+            started.heardAt = heardAt;
+            started.approvalNote = approvalNote;
+        }
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
@@ -2265,6 +2303,13 @@ export abstract class BaseBehavior {
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
+
+        // The bot is answering the note about an action this person approved on their card (#1658): what it says may hold what the
+        // tool said, so no quick model is asked about this line (its answer goes to everyone here). It waits quietly for its turn.
+        if (state.approvalNote) {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
+            return 'queued';
+        }
 
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and

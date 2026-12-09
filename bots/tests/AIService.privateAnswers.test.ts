@@ -126,6 +126,8 @@ async function scene(options: { others?: string[] | undefined; unknown?: boolean
         holdSpeech: vi.fn(),
         releaseSpeech: vi.fn(),
         replyStarts: vi.fn(),
+        // The bot says when the turn it writes answers the system's note about an approved action (#1658)
+        answeringApprovalNote: vi.fn((_playerId: number) => false),
     };
 
     const say = async (text: string, kind: { greeting?: boolean; retry?: boolean; playerId?: number } = {}) => {
@@ -837,10 +839,14 @@ describe('AIService: carrying on after an action approved on a card in a bubble 
 
     it('in a group, goes on for the person who tapped alone, with no tools, and everyone else reads the fixed line', async () => {
         const given = model(['Barrak Ali is a Kuwaiti documentary photographer, known for his exhibitions.']);
-        const { service, say, sentPrivately } = await scene();
-        service.expectApprovalNote(BOT, KHALID, NOTE);
+        const { botClient, adminApi, say, sentPrivately } = await scene();
+        botClient.answeringApprovalNote.mockReturnValue(true);
         const { room } = await say(NOTE);
 
+        // Its own reply: the person's reply limit is asked for it
+        expect(adminApi.checkReplyAllowance).toHaveBeenCalledTimes(1);
+        // The model is told the line is the system's, not the person's words
+        expect(given[0].system).toContain('THIS TURN: the newest message is a line from the system');
         // One answer, made for the person alone: no answer for everyone is made from what the tool said
         expect(given).toHaveLength(1);
         expect(given[0].user).toBe(NOTE);
@@ -853,44 +859,55 @@ describe('AIService: carrying on after an action approved on a card in a bubble 
 
     it('alone with the bot, goes on in the chat as any answer does', async () => {
         const given = model(['Barrak Ali is a Kuwaiti documentary photographer.']);
-        const { service, say, sentPrivately } = await scene({ others: [] });
-        service.expectApprovalNote(BOT, KHALID, NOTE);
+        const { botClient, say, sentPrivately } = await scene({ others: [] });
+        botClient.answeringApprovalNote.mockReturnValue(true);
         const { room } = await say(NOTE);
 
         expect(given).toHaveLength(1);
         expect(given[0].user).toBe(NOTE);
+        expect(given[0].system).toContain('THIS TURN: the newest message is a line from the system');
         expect(room).toBe('Barrak Ali is a Kuwaiti documentary photographer.');
         expect(sentPrivately()).toEqual([]);
     });
 
     it('never answers or closes a card that waits for the person: the note is not something they said', async () => {
         model(['Barrak Ali is a Kuwaiti documentary photographer.']);
-        const { service, say } = await scene({ others: [] });
+        const { service, botClient, say } = await scene({ others: [] });
         const approvals = cards();
         service.useApprovals(approvals as any);
-        service.expectApprovalNote(BOT, KHALID, NOTE);
+        botClient.answeringApprovalNote.mockReturnValue(true);
         await say(NOTE);
         expect(approvals.newRequest).not.toHaveBeenCalled();
         expect(approvals.answerQuestionByMessage).not.toHaveBeenCalled();
         expect(approvals.onPersonMessage).not.toHaveBeenCalled();
 
         // What the person types next is theirs, as ever: it answers a question card that waits for them
+        botClient.answeringApprovalNote.mockReturnValue(false);
         model(['Sure.']);
         await say('Tell me more');
         expect(approvals.answerQuestionByMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('is only the note the server expects: the same words typed by a person are an ordinary message, used up once', async () => {
-        const given = model(['OK.', 'OK.']);
-        const { service, say, sentPrivately } = await scene();
+    it('is only a turn the bot started for the note: the same words typed by a person are an ordinary message', async () => {
+        const given = model(['OK.']);
+        const { say, sentPrivately } = await scene();
         await say(NOTE);
-        // In a group, an ordinary message is answered for everyone, with the rule about private things
+        // In a group, an ordinary message is answered for everyone, with the rule about private things, and is not a system line
         expect(given[0].system).toContain('PRIVATE THINGS');
-        expect(sentPrivately()).toEqual([]);
-
-        service.expectApprovalNote(BOT, KHALID, 'another note');
-        await say(NOTE);
-        expect(given[1].system).toContain('PRIVATE THINGS');
+        expect(given[0].system).not.toContain('THIS TURN: the newest message is a line from the system');
         expect(sentPrivately()).toEqual([]);
     });
+
+    it('in a group, says nothing and sends nothing at the reply limit: the limit is shown as for any reply', async () => {
+        const given = model(['Barrak Ali is a Kuwaiti documentary photographer.']);
+        const { botClient, adminApi, say, sentPrivately } = await scene();
+        adminApi.checkReplyAllowance.mockResolvedValue({ limit: 20, resetsAt: '2026-12-10T00:00:00Z', who: 'person' });
+        botClient.answeringApprovalNote.mockReturnValue(true);
+        const { room, chunks } = await say(NOTE);
+        expect(given).toHaveLength(0);
+        expect(sentPrivately()).toEqual([]);
+        expect(room).toBe('');
+        expect(chunks.at(-1)).toMatchObject({ done: true, replyLimit: { limit: 20 } });
+    });
+
 });

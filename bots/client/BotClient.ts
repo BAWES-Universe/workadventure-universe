@@ -2676,6 +2676,11 @@ export class BotClient {
         return this.behavior.carryOnAfterApproval(spaceName, playerId, note);
     }
 
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(playerId: number): boolean {
+        return this.behavior?.answeringApprovalNote(playerId) ?? false;
+    }
+
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
     inBubble(playerId: number): boolean {
         return this.getBubbleUserIds(playerId) !== undefined;
