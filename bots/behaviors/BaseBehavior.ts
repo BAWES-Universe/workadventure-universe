@@ -211,7 +211,8 @@ export abstract class BaseBehavior {
         if (!bot || !botId || !this.aiService) return false;
         this.conversationMemory?.startConversation(botId, playerId);
         // Kept as a direct message keeps such a note: cut short, and with no part of a key, token or password from what the tool said
-        this.conversationMemory?.addMessage(botId, playerId, hideSecrets(cutWithNote(note, APPROVAL_NOTE_HISTORY_MAX)), 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
+        // (hidden before the cut, so a key the cut splits is never left half shown, and again after it)
+        this.conversationMemory?.addMessage(botId, playerId, hideSecrets(cutWithNote(hideSecrets(note), APPROVAL_NOTE_HISTORY_MAX)), 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
         if (this.isBusyWith(playerId)) return true;
         bot.startTyping(spaceName);
         // The turn's task, as anything that checks a line said meanwhile reads it, names the tap and holds nothing the tool said:
@@ -1898,6 +1899,13 @@ export abstract class BaseBehavior {
         // A resting bot (its key is down and its owner chose Stop replying) says one fixed line. Asking again could only
         // bring the same line back, and the failed retries would end with no reply at all (#374).
         if (this.aiService.isRestingLine(fullMessage)) {
+            return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
+        }
+
+        // The answer to the note about an action the person approved on their card (#1658) is never written again: a second try
+        // would be an ordinary turn, read again for who is here, with what the tool said in its message (two approvals in a row can
+        // well read alike). The answer stands as it is.
+        if (this.answeringApprovalNote(playerId)) {
             return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
         }
 

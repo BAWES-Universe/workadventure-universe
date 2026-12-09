@@ -36,6 +36,22 @@ class TestableBehavior extends BaseBehavior {
     state(senderId: number): any {
         return (this as any).activeConversations.get(senderId);
     }
+    writeAgain(playerId: number, message: string) {
+        return this.regenerateOnRepetition({
+            botId: 'bot-1',
+            playerId,
+            playerMessage: message,
+            chatInstructions: 'You are a test bot.',
+            aiProviderRef: 'provider-1',
+            spaceName: 'bubble-space',
+            context: '',
+            processed: { cleaned: 'It ran.', metrics: { repetitionScore: 0.95 } } as any,
+            processedMessage: 'It ran.',
+            fullMessage: 'It ran.',
+            responseId: 'resp-note',
+            debugLabel: 'Test',
+        });
+    }
     startAnswering(senderId: number, spaceName: string): void {
         this.startGeneration(senderId, spaceName);
     }
@@ -49,7 +65,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('BaseBehavior: carrying on after an approved action in a bubble (#1658)', () => {
     let behavior: TestableBehavior;
     let memory: ConversationMemory;
-    const ai = { quickClassify: vi.fn(async () => ({ action: 'answer', message: 'It says Barrak Ali is a photographer.' })), isRestingLine: vi.fn(() => false) };
+    const ai = { generateBotResponseStream: vi.fn(), quickClassify: vi.fn(async () => ({ action: 'answer', message: 'It says Barrak Ali is a photographer.' })), isRestingLine: vi.fn(() => false) };
     const bot = {
         getBotId: vi.fn(() => 'bot-1'),
         startTyping: vi.fn(),
@@ -128,5 +144,28 @@ describe('BaseBehavior: carrying on after an approved action in a bubble (#1658)
         await flush();
         expect(behavior.answered).toEqual([NOTE, 'what did it say?']);
         expect(behavior.asNote).toEqual([true, false]);
+    });
+
+    it('never writes the answer to the note again for sounding like an earlier one: a second try could be read by whoever walked up', async () => {
+        let finish!: () => void;
+        behavior.hold = new Promise<void>((resolve) => (finish = resolve));
+        behavior.carryOnAfterApproval(SPACE, PERSON, NOTE);
+        await flush();
+        const kept = await behavior.writeAgain(PERSON, NOTE);
+        expect(ai.generateBotResponseStream).not.toHaveBeenCalled();
+        expect(kept).toMatchObject({ processedMessage: 'It ran.', responseId: 'resp-note' });
+        expect(bot.sendStreamMessage).not.toHaveBeenCalled();
+        finish();
+        await flush();
+    });
+
+    it('hides a key before cutting the note, so a key the cut splits is not left half shown', () => {
+        const key = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+        // The cut falls inside the key: what is left of it is too short to be known as one
+        const note = `${'y'.repeat(1490)} ${key} after`;
+        behavior.carryOnAfterApproval(SPACE, PERSON, note);
+        const kept = memory.getMemory('bot-1', PERSON)!.conversationHistory.at(-1)!.message;
+        expect(kept).not.toContain('ghp_A1b2');
+        expect(kept).toContain('[hidden]');
     });
 });
