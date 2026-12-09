@@ -452,6 +452,46 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a password value ends only at its own closing quote: a quote of another kind inside it stays hidden (Opus read of 882b9aa7a)', () => {
+        const cases: Array<[string, string]> = [
+            [`echo password: "x9 zz -H 'X-T: zz' pwtail more" done`, `echo password: "[hidden]" done`],
+            [`password: "x9 'a' pwtail" done`, `password: "[hidden]" done`],
+            [`pw: 'x9 "..." pwtail' done`, `pw: '[hidden]' done`],
+            ['password: `x9 \'a\' "b" pwtail` done', 'password: `[hidden]` done'],
+            [`password: “x9 "a" pwtail” done`, `password: “[hidden]” done`],
+            [`password: ‘x9 'a' pwtail’ done`, `password: ‘[hidden]’ done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail|zz|more/);
+        }
+        // the fields beside a quoted password stay, and a value of the same kind inside it still ends where the sentence ends
+        expect(hideSecrets(`{"password":"x9abcd","name":"Main"}`)).toBe(`{"password":"[hidden]","name":"Main"}`);
+        expect(hideSecrets(`password: "x9abcd", then 'a' and "b" stay`)).toMatch(/then 'a' and "b" stay/);
+    });
+
+    it('a quote of another kind inside a long password value does not end it at the cut of a long text (Opus read of 882b9aa7a)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "x9 ${words}'a' pwtail more" done`,
+            `password: "x9 ${words}${words}'a' pwtail more" done`,
+            `pw: 'x9 ${words}"a" pwtail more' done`,
+            `echo password: "x9 ${words}-H 'X-T: zz' pwtail more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 30)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+                expect(out.endsWith(' done'), `${shape.slice(0, 30)} pad ${pad} end`).toBe(true);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 30)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
