@@ -462,6 +462,7 @@ function urlCredentialSpans(text: string): Span[] {
 const FLAG_AT_START = new RegExp(`^(?:-${CURL_FLAGS}*H|--header)`);
 /** How much of a word is read to tell whether it begins with a header flag. */
 const HEAD_LENGTH = 256;
+const CAPPED_FLAGS = new RegExp(`^-${CURL_FLAGS}*$`);
 const HEAD_STEPS = 1024;
 const SECOND_OF_FLAG = new RegExp(`[-H${CURL_FLAGS.slice(1, -1)}]`);
 /** A quoted string at a position (`'…'`, `$'…'` with backslash escapes, `"…"` and `$"…"`), read in one pass. */
@@ -567,11 +568,24 @@ function headerSpans(text: string): Span[] {
         const start = i === 0 || (blankBefore && !((logical[i - 1] === ' ' || logical[i - 1] === '\t') && backslashedAt(logical, i - 1))) || (!blankBefore && at[i] > at[i - 1] + 1);
         if (!start || /\s/.test(logical[i])) continue;
         const word = headOfWord(logical, i);
-        const flag = word.viable ? FLAG_AT_START.exec(word.head) : null;
+        // A flag cluster too long to read (`-sssss…`) may hold the `H` past the end of the read: it counts as a flag (fail closed)
+        const real = word.viable ? FLAG_AT_START.exec(word.head) : null;
+        const cluster = real === null && word.viable && !word.ended && CAPPED_FLAGS.test(word.head);
+        const flag: string[] | null = real ?? (cluster ? ['-'] : null);
         if (flag === null) {
             // A word that begins inside the empty quotes in front of this one reads the same, and one that begins inside a word read as far as the read goes is not worth reading
             // again (a flag after a line continuation in a short word is, as in a long run of them it is not): they are not read again
-            i = Math.max(i, word.ended ? word.first - 1 : word.end - 1);
+            // (a read cut short is skipped only as far as its first blank: a blank inside a quote is a word start of its own, and a real flag may follow it)
+            let stop = word.end;
+            if (!word.ended) {
+                for (let k = 0; k < word.head.length; k++) {
+                    if (/[\s;&|()<>]/.test(word.head[k])) {
+                        stop = word.after[k] - 1;
+                        break;
+                    }
+                }
+            }
+            i = Math.max(i, word.ended ? word.first - 1 : stop - 1);
             continue;
         }
         const rest = word.head.slice(flag[0].length);
@@ -601,8 +615,14 @@ function headerSpans(text: string): Span[] {
             continue;
         }
         if (from >= logical.length) continue;
-        const wordEnd = endOfShellWord(logical, from, at, shared);
+        let wordEnd = endOfShellWord(logical, from, at, shared);
         if (wordEnd <= from) continue;
+        if (cluster) {
+            // the `H` may stand past what was read: the next word may be its value
+            let next = wordEnd;
+            while (next < logical.length && /\s/.test(logical[next])) next++;
+            if (next > wordEnd && next < logical.length) wordEnd = Math.max(wordEnd, endOfShellWord(logical, next, at, shared));
+        }
         // The header ends with its first quoted string (what is glued to it is a part of its own)
         let valueEnd = wordEnd;
         if (from === flagEnd || rest === '') {

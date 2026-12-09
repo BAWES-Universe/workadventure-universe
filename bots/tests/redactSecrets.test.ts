@@ -1032,6 +1032,28 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(2000);
     }, 60_000);
 
+    it('a long word before a real header does not skip it, and a flag cluster too long to read counts as a flag (Opus M4, L16b on #2210)', () => {
+        // a quote that ends in a flag-like word that is not -H: the closing quote is read as an opening one, and the read may reach the cap after a real -H began
+        let leaks = 0;
+        for (let filler = 140; filler <= 330; filler++) {
+            for (const tail of ['-v', '--verbose', '-s', '-k']) {
+                const text = `curl -d "a ${tail}" https://example.com/a${'x'.repeat(filler)} -H "X-Api-Key: hunter2" n`;
+                if (redactSecrets(text).includes('hunter2')) leaks++;
+            }
+        }
+        expect(leaks).toBe(0);
+        // a cluster of 256+ flag letters hides the word it is in
+        for (const n of [200, 254, 255, 256, 300, 2000]) {
+            const text = `curl -s${'s'.repeat(n)}H 'X:"a hunter2"' n`;
+            expect(redactSecrets(text), text).not.toContain('hunter2');
+        }
+        // a cut read is still skipped in straight-line time
+        const started = Date.now();
+        redactSecrets(`curl -d "a -v" ${"-s\\''".repeat(40_000)}`);
+        redactSecrets(`curl ${'"a -v" '.repeat(20_000)}`);
+        expect(Date.now() - started).toBeLessThan(4000);
+    }, 60_000);
+
     it('the header reader follows the shell: a flag before an operator takes nothing, a value may stand on the next line, a quote that opens inside a word hides to its end', () => {
         // `-H` and a command separator: the next word is another command's
         expect(redactSecrets('curl -H;echo K:v')).toBe('curl -H;echo K:v');
