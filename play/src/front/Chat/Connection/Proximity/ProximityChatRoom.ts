@@ -18,7 +18,9 @@ import type {
     ChatMessageReaction,
     ChatMessageType,
     ChatRoom,
+    BotTip,
     KeptQuiet,
+    NotRead,
     SharedFileInfo,
 } from "../ChatConnection";
 import { TYPING_STOP_GRACE_MS } from "../ChatConnection";
@@ -38,6 +40,15 @@ import {
 import { selectedRoomStore } from "../../Stores/SelectRoomStore";
 import { isBotUser, mapExtendedSpaceUserToChatUser } from "../../UserProvider/ChatUserMapper";
 import { parseNoteTranscript, type NoteTranscript } from "../../Bots/BotTranscript";
+import { botsToTipAbout } from "../../Bots/BotMentionTip";
+import {
+    askAgainWords,
+    MentionAlertLimiter,
+    shownMentions,
+    type MentionCandidate,
+    type MentionedPerson,
+    type ShownMention,
+} from "../../Mentions/Mentions";
 import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
@@ -165,6 +176,10 @@ export interface ProximityChatMessageOptions {
     spoken?: boolean;
     /** Who sent it, by spaceUserId: what a bot heard in a voice note goes under that sender's note only. */
     fromSpaceUserId?: string;
+    /** The line under "{bot} joined the discussion": how to talk to that bot in a bubble with others. */
+    botTip?: BotTip;
+    /** The message mentions this person: its row is lit for them. */
+    mentionsMe?: boolean;
 }
 
 /** A steps line still working when this tab leaves stops where it was, so it doesn't spin on (#1545). */
@@ -222,6 +237,12 @@ export class ProximityChatMessage implements ChatMessage {
     readonly stoppedBySpeech: Writable<boolean> = writable(false);
     /** Whether a voice bot kept this reply, written for this person alone, from being heard by someone else too (#1993). */
     readonly keptQuiet: Writable<KeptQuiet> = writable("");
+    /** Set on a line the game drew under "{bot} joined the discussion": how to talk to that bot. Local and in memory only. */
+    botTip?: BotTip;
+    /** Set when this message mentions this person: its row is lit for them. */
+    mentionsMe?: boolean;
+    /** A bot in the bubble told this person it did not read this line of theirs: the note under it, and its Ask / Got it. */
+    readonly notRead: Writable<NotRead | undefined> = writable(undefined);
     /** Set on a bot's streamed reply: which reply it is, so its voice can be stopped while it is being heard (round 8). */
     voiceReply?: { responseId: string; botSpaceUserId: string };
     constructor(
@@ -242,6 +263,8 @@ export class ProximityChatMessage implements ChatMessage {
         if (options.steps) this.steps = writable(options.steps);
         if (options.ask) this.ask = writable(options.ask);
         this.privateReply = options.privateReply;
+        this.botTip = options.botTip;
+        this.mentionsMe = options.mentionsMe;
         this.quotedMessage = options.quotedMessage;
         this.isQuotedMessage = options.isQuotedMessage;
         const isConversation =
@@ -252,6 +275,7 @@ export class ProximityChatMessage implements ChatMessage {
             !options.toolSignIn &&
             !options.steps &&
             !options.ask &&
+            !options.botTip &&
             !options.privateReply;
         const hasContent = type !== "incoming" && type !== "outcoming";
         this.canReact.set(isConversation && hasContent && options.react !== undefined);
@@ -374,6 +398,33 @@ export class ProximityChatRoom implements ChatRoom {
      * The other people in the current space, excluding only this tab's own avatar (never by account or uuid).
      */
     public readonly participants: Readable<ProximityChatParticipant[]> = { subscribe: this._participants.subscribe };
+    /**
+     * Who can be picked from the @ list: the others in the bubble, bots first (a bot only reads a line that mentions it, or starts with
+     * its name, when there is company). This tab's own avatar is never listed.
+     */
+    public readonly mentionables: Readable<MentionCandidate[]> = derived(this._participants, (participants) => {
+        const toCandidate = (participant: ProximityChatParticipant): MentionCandidate => ({
+            id: participant.id,
+            name: participant.name,
+            isBot: participant.bot,
+            pictureStore: participant.pictureStore,
+            chatId: participant.chatId,
+        });
+        return [
+            ...participants.filter((participant) => participant.bot).map(toCandidate),
+            ...participants.filter((participant) => !participant.bot).map(toCandidate),
+        ];
+    });
+    /** The bots already told about, in this stay in a bubble: "{bot} joined" is followed by how to talk to it once. */
+    private readonly tippedBots = new Set<string>();
+    /** The people in the bubble when each of this person's recent lines was sent. */
+    private readonly audienceOf = new Map<string, string>();
+    /** A mention breaks through a muted chat now and then per sender, never for every line. */
+    private readonly mentionAlerts = new MentionAlertLimiter();
+    private spaceNotReadSubscription: Subscription | undefined;
+    /** Unread messages that mention this person, by session id, next to `_unreadBySession`. */
+    private mentionsBySession = new Map<string, number>();
+    public readonly unreadMentions: Writable<number> = writable(0);
     private readonly _spaceKind: Writable<ProximitySpaceKind> = writable("none");
     public readonly spaceKind: Readable<ProximitySpaceKind> = { subscribe: this._spaceKind.subscribe };
     private readonly _spaceJoinedAt: Writable<number | undefined> = writable(undefined);
@@ -456,8 +507,15 @@ export class ProximityChatRoom implements ChatRoom {
         iframeListenerInstance: Pick<typeof iframeListener, "newChatMessageWritingStatusStream">,
         private remotePlayersRepository: RemotePlayersRepository,
         private soundManager: SoundManager,
-        private notifyNewMessage = (message: ProximityChatMessage) => {
-            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+        private notifyNewMessage = (message: ProximityChatMessage, mentionsMe = false) => {
+            // A mention of this person is told even when the chat is muted (the rule WhatsApp keeps)
+            if (!localUserStore.getChatSounds()) return;
+            if (get(this.areNotificationsMuted)) {
+                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
+                const sender = message.sender.spaceUserId ?? message.sender.chatId;
+                // A sender that cannot be told apart is not let through a mute: they would hold back everyone else's alerts
+                if (!mentionsMe || !sender || !this.mentionAlerts.allow(sender)) return;
+            }
             gameManager.getCurrentGameScene().playSound("new-message");
             notificationManager.createNotification(
                 new MessageNotification(
@@ -471,7 +529,8 @@ export class ProximityChatRoom implements ChatRoom {
                         audio: get(LL).chat.messageActions.audio(),
                     }),
                     this.id,
-                    get(this.name)
+                    get(this.name),
+                    mentionsMe ? get(LL).chat.mentions.alert({ name: message.sender.username ?? "unknown" }) : undefined
                 )
             );
         }
@@ -508,6 +567,7 @@ export class ProximityChatRoom implements ChatRoom {
             stash.takenBy = this;
             this.messages.push(...stash.messages);
             this._unreadBySession.set(stash.unreadBySession);
+            this.mentionsBySession = new Map(stash.mentionsBySession ?? []);
             this._unsentDrafts.set(stash.unsentDrafts);
             this._unsentVoiceNotes.set(stash.unsentVoiceNotes);
             this.refreshUnreadTotals(stash.unreadBySession);
@@ -610,7 +670,8 @@ export class ProximityChatRoom implements ChatRoom {
         fileName?: string,
         fileNames?: string[],
         spoken?: SpokenLine,
-        voice?: VoiceNoteDetails
+        voice?: VoiceNoteDetails,
+        mentions: MentionedPerson[] = []
     ): void {
         // A line the person sends while a voice bot is still hearing them wins: what they were saying stays a draft
         if (broadcast && !spoken) this.voiceDrafts.update(afterTypedSend);
@@ -651,6 +712,8 @@ export class ProximityChatRoom implements ChatRoom {
             fileNames: fileNames,
             isVoice,
             ...(voiceOnWire ? voiceNoteFromWire(voiceOnWire.voiceDurationMs, voiceOnWire.voiceWaveform) : {}),
+            // The people this line mentions, drawn as chips for its sender too
+            ...(broadcast && mentions.length > 0 ? { mentions: shownMentions(mentions, undefined) } : {}),
         };
 
         const spaceUser = this.users?.get(this._spaceUserId);
@@ -683,6 +746,9 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.lastMessageTimestamp = newMessage.date.getTime();
 
+        // Who was in the bubble for this line: "Ask {bot}" repeats it only to the same people
+        if (broadcast) this.rememberAudience(newMessage.id);
+
         // Use the room connection to send the message to other users of the space
         if (broadcast) {
             this._space?.emitPublicMessage({
@@ -703,6 +769,8 @@ export class ProximityChatRoom implements ChatRoom {
                     spoken: spoken ? { botId: spoken.botId, turnId: spoken.turnId } : undefined,
                     voiceDurationMs: voiceOnWire?.voiceDurationMs,
                     voiceWaveform: voiceOnWire?.voiceWaveform ?? [],
+                    // Carried with the line, never guessed from its words: a bot reads a line that mentions it
+                    mentions: mentions.map((person) => person.id),
                 },
             });
         }
@@ -715,6 +783,119 @@ export class ProximityChatRoom implements ChatRoom {
                 console.error("Error while sending message to WorkAdventure scripting API", e);
             }
         }
+    }
+
+    /**
+     * The line under "{bot} joined the discussion" for each bot that now needs it (see botsToTipAbout): how to talk to it in a bubble
+     * with others. Local, like the line for someone joining: it is sent to nobody, and everyone in the bubble draws their own.
+     */
+    private addBotTipLines(users: Iterable<SpaceUserExtended>): void {
+        for (const bot of botsToTipAbout(users, this._spaceUserId, this.tippedBots)) {
+            const me = this.users?.get(this._spaceUserId);
+            const person = { id: bot.spaceUserId, name: bot.name };
+            const line = new ProximityChatMessage(
+                uuidv4(),
+                me ? mapExtendedSpaceUserToChatUser(me) : this.unknownUser,
+                writable({
+                    body: get(LL).chat.mentions.botTip({ bot: person.name }),
+                    url: undefined,
+                    urls: undefined,
+                    filename: undefined,
+                    fileNames: undefined,
+                }),
+                new Date(),
+                true,
+                "incoming",
+                { botTip: { bot: person } }
+            );
+            this.messages.push(line);
+            this.lastMessageTimestamp = line.date.getTime();
+        }
+    }
+
+    /**
+     * A bot in the bubble told this person it did not read their line: the note goes under it. Only the person's own line takes it, and
+     * only from the bot that sent it (the game server already refuses anyone else).
+     */
+    private showNotRead(note: { messageId: string }, bot: { spaceUserId: string; name: string }): void {
+        const message = this.messages.get(note.messageId);
+        if (!(message instanceof ProximityChatMessage) || !message.isMyMessage) return;
+        message.notRead.set({
+            // The name the bubble shows for the bot, never one the bot sent: the note and the resent words use it
+            bot: { id: bot.spaceUserId, name: bot.name },
+            words: get(message.content).body,
+            canAsk: this.audienceSignature() === this.audienceOf.get(note.messageId),
+        });
+    }
+
+    /** Who is in the bubble besides this person, as one string that changes when anyone comes or goes. */
+    private audienceSignature(): string {
+        return Array.from(this.users?.keys() ?? [])
+            .filter((id) => id !== this._spaceUserId)
+            .sort()
+            .join(",");
+    }
+
+    /**
+     * Someone came or left: a note offers "Ask" only while the bubble is the one its line was said to (the click would refuse it
+     * otherwise), so it goes away when others come and is back when they leave again.
+     */
+    private refreshNotReadAsk(): void {
+        const now = this.audienceSignature();
+        for (const [messageId, audience] of this.audienceOf) {
+            const message = this.messages.get(messageId);
+            if (!(message instanceof ProximityChatMessage)) continue;
+            const note = get(message.notRead);
+            const same = audience === now;
+            if (note && note.canAsk !== same) message.notRead.set({ ...note, canAsk: same });
+        }
+    }
+
+    private rememberAudience(messageId: string): void {
+        this.audienceOf.set(messageId, this.audienceSignature());
+        // Only the latest lines can still be explained: the oldest are forgotten
+        if (this.audienceOf.size > 100) {
+            const oldest = this.audienceOf.keys().next().value;
+            if (oldest !== undefined) this.audienceOf.delete(oldest);
+        }
+    }
+
+    /** "Ask {bot}" under the note: the same words again, with the bot mentioned, and the note is gone. */
+    askAgain(message: ChatMessage): void {
+        if (!(message instanceof ProximityChatMessage)) return;
+        const note = get(message.notRead);
+        if (!note) return;
+        // The bubble is not the one the line was said in: it would reach people who never heard it, so nothing is sent
+        if (!note.canAsk || this.audienceSignature() !== this.audienceOf.get(message.id)) {
+            message.notRead.set({ ...note, canAsk: false });
+            return;
+        }
+        message.notRead.set(undefined);
+        if (!this.users?.has(note.bot.id)) return;
+        this.sendMentioning(askAgainWords(note.words, note.bot.name), [note.bot]);
+    }
+
+    /** "Got it": the note is gone. */
+    dismissNotRead(message: ChatMessage): void {
+        if (message instanceof ProximityChatMessage) message.notRead.set(undefined);
+    }
+
+    /** Words with the people picked from the @ list. */
+    sendMentioning(message: string, mentions: MentionedPerson[]): void {
+        this.sendMessage(
+            message,
+            "proximity",
+            true,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            mentions
+        );
     }
 
     private addEnteringChatWithUsers(users: SpaceUserExtended[]) {
@@ -869,7 +1050,8 @@ export class ProximityChatRoom implements ChatRoom {
         replyTo?: SpaceMessageQuote | null,
         spoken?: boolean,
         voiceDurationMs?: number | null,
-        voiceWaveform?: number[] | null
+        voiceWaveform?: number[] | null,
+        mentionedIds?: string[] | null
     ): void {
         // Ignore messages from the current user
         if (senderUserId === this._spaceUserId) {
@@ -910,6 +1092,15 @@ export class ProximityChatRoom implements ChatRoom {
 
         const isVoice = messageType === "audio" && isVoiceNoteFileName(fileName ?? undefined);
 
+        // Who the line mentions: the people in the bubble it names, with which one is this person
+        const mentions: ShownMention[] = [];
+        for (const id of mentionedIds ?? []) {
+            const name = this.users?.get(id)?.name;
+            if (name && !mentions.some((mention) => mention.id === id))
+                mentions.push(...shownMentions([{ id, name }], this._spaceUserId));
+        }
+        const mentionsMe = mentions.some((mention) => mention.me);
+
         // Create content message
         const newChatMessageContent = {
             body: message,
@@ -920,6 +1111,7 @@ export class ProximityChatRoom implements ChatRoom {
             isVoice,
             // The length and shape its sender measured; a note without them is read from its file.
             ...(isVoice ? voiceNoteFromWire(voiceDurationMs, voiceWaveform) : {}),
+            ...(mentions.length > 0 ? { mentions } : {}),
         };
 
         const spaceUser = this.users?.get(senderUserId);
@@ -960,6 +1152,7 @@ export class ProximityChatRoom implements ChatRoom {
                 react: isShared ? this.reactToMessage : undefined,
                 spoken,
                 fromSpaceUserId: senderUserId,
+                mentionsMe,
             }
         );
 
@@ -974,9 +1167,9 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.lastMessageTimestamp = newMessage.date.getTime();
 
-        this.notifyNewMessage(newMessage);
+        this.notifyNewMessage(newMessage, mentionsMe);
 
-        this.markUnread();
+        this.markUnread(mentionsMe);
         // Send bubble message to WorkAdventure scripting API (text only)
         if (messageType === "proximity") {
             try {
@@ -1193,6 +1386,7 @@ export class ProximityChatRoom implements ChatRoom {
     private endVoiceDrafts(): void {
         this.spaceVoiceDraftSubscription?.unsubscribe();
         this.spaceVoiceDoneSubscription?.unsubscribe();
+        this.spaceNotReadSubscription?.unsubscribe();
         this.voiceDrafts.set([]);
     }
 
@@ -1402,6 +1596,7 @@ export class ProximityChatRoom implements ChatRoom {
         const selected = get(selectedProximitySessionStore);
         if (selected === undefined) {
             this._unreadBySession.set(new Map());
+            this.mentionsBySession.clear();
             this.refreshUnreadTotals(new Map());
             return;
         }
@@ -1460,11 +1655,12 @@ export class ProximityChatRoom implements ChatRoom {
      * Counts a message that arrived as unread in its stay, unless that stay is the one open in the thread.
      * Reading one stay never marks another read.
      */
-    private markUnread(): void {
+    private markUnread(mentionsMe = false): void {
         const sessionId = this.arrivalSessionId;
         if (this.isShowing(sessionId)) return;
         const unread = new Map(get(this._unreadBySession));
         unread.set(sessionId, (unread.get(sessionId) ?? 0) + 1);
+        if (mentionsMe) this.mentionsBySession.set(sessionId, (this.mentionsBySession.get(sessionId) ?? 0) + 1);
         this._unreadBySession.set(unread);
         this.refreshUnreadTotals(unread);
     }
@@ -1475,7 +1671,10 @@ export class ProximityChatRoom implements ChatRoom {
         const stayIds = this.sessionOf(sessionId)?.stayIds ?? [sessionId];
         if (!stayIds.some((id) => current.has(id))) return;
         const unread = new Map(current);
-        for (const id of stayIds) unread.delete(id);
+        for (const id of stayIds) {
+            unread.delete(id);
+            this.mentionsBySession.delete(id);
+        }
         this._unreadBySession.set(unread);
         this.refreshUnreadTotals(unread);
     }
@@ -1553,6 +1752,9 @@ export class ProximityChatRoom implements ChatRoom {
         for (const count of unread.values()) total += count;
         this.hasUnreadMessages.set(total > 0);
         this.unreadNotificationCount.set(total);
+        let mentioned = 0;
+        for (const [sessionId, count] of this.mentionsBySession) if (unread.has(sessionId)) mentioned += count;
+        this.unreadMentions.set(mentioned);
     }
 
     /** Keeps what the composer still held when its stay ended, to show it there as unsent. */
@@ -1622,6 +1824,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.handedOver = {
             messages,
             unreadBySession: new Map(get(this._unreadBySession)),
+            mentionsBySession: new Map(this.mentionsBySession),
             unsentDrafts,
             unsentVoiceNotes: new Map(get(this._unsentVoiceNotes)),
             wasSelected: get(selectedRoomStore) === this,
@@ -1682,6 +1885,7 @@ export class ProximityChatRoom implements ChatRoom {
                     galleryUrls: [],
                     fileNames: [],
                     voiceWaveform: [],
+                    mentions: [],
                 },
             });
         }
@@ -1852,6 +2056,7 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.usersUnsubscriber = this._space.usersStore.subscribe((users) => {
             this.users = users;
+            this.refreshNotReadAsk();
             this._participants.set(
                 Array.from(users.values())
                     .filter((user) => user.spaceUserId !== this._spaceUserId)
@@ -1892,6 +2097,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
+        this.tippedBots.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
         this.spaceMessageSubscription = this._space.observePublicEvent("spaceMessage").subscribe((event) => {
@@ -1917,7 +2123,8 @@ export class ProximityChatRoom implements ChatRoom {
                 event.spaceMessage.replyTo,
                 event.spaceMessage.spoken !== undefined,
                 event.spaceMessage.voiceDurationMs,
-                event.spaceMessage.voiceWaveform
+                event.spaceMessage.voiceWaveform,
+                event.spaceMessage.mentions
             );
             // if the proximity chat is not open, open it to see the message
             openChat("bubble");
@@ -2012,6 +2219,15 @@ export class ProximityChatRoom implements ChatRoom {
             if (!isBotUser(event.sender) || event.sender.uuid !== `bot-${event.botVoiceDone.botId}`) return;
             if (blackListManager.isBlackListed(event.sender.uuid)) return;
             this.addVoiceDoneLine(event.botVoiceDone.botName || event.sender.name);
+        });
+
+        // A bot in the bubble telling this person it did not read a line of theirs (@ mentions), sent to them only. A note under that
+        // line, with a way to ask again: it is sent to nobody else.
+        this.spaceNotReadSubscription?.unsubscribe();
+        this.spaceNotReadSubscription = this._space.observePrivateEvent("botNotRead").subscribe((event) => {
+            if (!isBotUser(event.sender) || event.sender.uuid !== `bot-${event.botNotRead.botId}`) return;
+            if (blackListManager.isBlackListed(event.sender.uuid)) return;
+            this.showNotRead(event.botNotRead, event.sender);
         });
 
         // Subscribe to streaming bot responses — tokens arrive incrementally
@@ -2232,6 +2448,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this.spaceStreamMessageSubscription?.unsubscribe();
                 this.streamMessages.clear();
                 this.botReplies.clear();
+                this.tippedBots.clear();
                 this.clearStaleWorkTimers();
                 forgetBotFeelings();
                 this.closeScriptingAudioStreamManagers();
@@ -2271,6 +2488,11 @@ export class ProximityChatRoom implements ChatRoom {
             }
 
             this.addEnteringChatWithUsers(users);
+            // Walking into a bubble with a bot and other people: how to talk to the bot
+            this.addBotTipLines(
+                this.users?.values() ??
+                    [this.users?.get(this._spaceUserId), ...users].filter((user) => user !== undefined)
+            );
             // Walking into a bubble that already has two voice bots: they are answering in text, and the chat says why
             if (voiceBotCount(users, this._spaceUserId) >= 2) this.addTwoVoiceBotsLine();
         }
@@ -2281,6 +2503,8 @@ export class ProximityChatRoom implements ChatRoom {
                 return;
             }
             this.addIncomingUser(spaceUser);
+            // A bot arrived into a bubble with others, or the second person arrived beside a bot: how to talk to it
+            if (this._space) this.addBotTipLines(get(this._space.usersStore).values());
             // The second voice bot has just arrived: both answer in text now
             if (
                 isVoiceBotUser(spaceUser) &&
@@ -2473,6 +2697,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
+        this.tippedBots.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
 
@@ -2559,6 +2784,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
         this.botReplies.clear();
+        this.tippedBots.clear();
         this.clearStaleWorkTimers();
         forgetBotFeelings();
         this.clearTypingMembers();

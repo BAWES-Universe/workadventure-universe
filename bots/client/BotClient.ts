@@ -54,7 +54,7 @@ import { sharedNoteHearing } from '../voice/NoteHearingWiring';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
-import { BotAttention, followUpSeconds } from './BotAttention';
+import { BotAttention, followUpSeconds, type LineHints } from './BotAttention';
 import { SpaceAudience } from './SpaceAudience';
 import type { Heard } from '../memory/Heard';
 import { isBotSpaceUser, type BotAsksPort } from '../mcp/NearbyAsks';
@@ -1616,6 +1616,7 @@ export class BotClient {
                                 galleryUrls: [],
                                 fileNames: [],
                                 voiceWaveform: [],
+                                mentions: [],
                                 ...to,
                             },
                         },
@@ -2111,6 +2112,7 @@ export class BotClient {
                                 fileNames: [],
                                 fileName,
                                 voiceWaveform: [],
+                                mentions: [],
                                 ...to,
                             },
                         },
@@ -2162,6 +2164,7 @@ export class BotClient {
                                 galleryUrls: extraUrls,
                                 fileNames: fileNames ?? [],
                                 voiceWaveform: [],
+                                mentions: [],
                                 ...to,
                             },
                         },
@@ -2513,7 +2516,7 @@ export class BotClient {
      * back. A line already waiting for its turn is asked this once the stop is settled, so a call by name that came in meanwhile is kept.
      */
     isForBot(spaceName: string, playerId: number, text: string): boolean {
-        return this.attention.hears(spaceName, playerId, text);
+        return this.attention.stillForBot(spaceName, playerId, text);
     }
 
     /** Tells one person, and only them, that the bot stopped listening to them without its name (#1670). */
@@ -2907,6 +2910,49 @@ export class BotClient {
     /** A recorded voice note, as the game names it: an audio file called "Voice message". */
     static isVoiceNote(spaceMessage: { mediaType?: string; fileName?: string }): boolean {
         return spaceMessage.mediaType === 'audio' && /^voice message\.[a-z0-9]{1,5}$/i.test((spaceMessage.fileName ?? '').trim());
+    }
+
+    /**
+     * What a nearby line says about who it is for, from what the sender's game wrote on it: the people it mentions (picked from the @ list,
+     * anywhere in the line) and the message it replies to. Never guessed from the words. A voice note's reply is `noteIsForMe`'s.
+     */
+    private lineHints(
+        spaceName: string,
+        spaceMessage: { mentions?: string[]; replyTo?: { senderUserId?: string }; mediaType?: string }
+    ): LineHints {
+        const mine = this.spaces.get(spaceName);
+        if (mine === undefined) return {};
+        return {
+            mentionsMe: spaceMessage.mentions?.includes(mine) === true,
+            repliesToMe: spaceMessage.replyTo?.senderUserId === mine,
+        };
+    }
+
+    /**
+     * Tells one person, and only them, that this bot did not read their last line, so their chat can offer to ask again with @. Only for
+     * typed words where it is easy to think the bot should have read them (see `BotAttention.shouldExplain`), once per person per visit.
+     * No AI call, nothing stored: the line itself is not read.
+     */
+    private tellNotRead(spaceName: string, playerId: number, spaceMessage: { id?: string; message: string; url?: string; mediaType?: string }): void {
+        if (!spaceMessage.id || spaceMessage.url || spaceMessage.mediaType) return;
+        if (!this.attention.shouldExplain(spaceName, playerId, spaceMessage.message)) return;
+        const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
+        if (!receiverUserId) return;
+        this.send({
+            message: {
+                $case: 'privateEvent',
+                privateEvent: {
+                    spaceName,
+                    receiverUserId,
+                    spaceEvent: {
+                        event: {
+                            $case: 'botNotRead',
+                            botNotRead: { botId: this.config.botId, botName: this.config.name, messageId: spaceMessage.id },
+                        },
+                    },
+                },
+            },
+        });
     }
 
     /**
@@ -3986,7 +4032,9 @@ export class BotClient {
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
+                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message, this.lineHints(spaceName, spaceMessage))) {
+                            // Not read, and nothing is stored or asked about it. Where the person could think it should have been, they are told so, once
+                            this.tellNotRead(spaceName, senderId, spaceMessage);
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)

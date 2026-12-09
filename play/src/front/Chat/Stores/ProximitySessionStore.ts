@@ -16,6 +16,8 @@ export const selectedProximitySessionStore = writable<string | undefined>(undefi
 export interface ProximityHistoryStash {
     messages: ChatMessage[];
     unreadBySession: Map<string, number>;
+    /** Which of those unread messages mention this person (@ mentions). */
+    mentionsBySession?: Map<string, number>;
     unsentDrafts: Map<string, string>;
     unsentVoiceNotes: Map<string, UnsentVoiceNote>;
     /** The proximity chat was the one open: the next map's opens in its place (a reconnect keeps you in it). */

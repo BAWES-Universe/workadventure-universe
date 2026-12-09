@@ -95,6 +95,20 @@ const chat: DeepPartial<Translation["chat"]> = {
     rankDown: "تخفيض",
     reinit: "إعادة التهيئة",
     enterText: "أدخل رسالة ...",
+    // @ mentions (bots and people, in bubbles and group chats)
+    mentions: {
+        botTip: "لتتحدث إلى {bot}، ابدأ بـ \u200E@{bot} أو ردّ على رسالته.",
+        listHeading: "في فقاعتك",
+        listLabel: "الأشخاص الذين يمكنك ذكرهم",
+        botSubline: "يسمعك عندما تذكره بـ \u200E@",
+        personSubline: "قريب منك",
+        notRead: "لم يقرأ {bot} هذه الرسالة. ابدأ بـ \u200E@{bot} لتسأله.",
+        ask: "اسأل {bot}",
+        gotIt: "حسنًا",
+        alert: "أشار إليك {name}",
+        notTheBot: "ليس البوت",
+        unreadMention: "تمت الإشارة إليك",
+    },
     timeLine: {
         title: "الخط الزمني الخاص بك",
         open: "افتح سجل الخط الزمني الخاص بك!",

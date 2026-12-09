@@ -59,6 +59,8 @@ import { chatSoundPlayed } from "../../../Notification/ChatSound";
 import { notificationManager } from "../../../Notification/NotificationManager";
 import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
+import { MentionAlertLimiter, type MentionCandidate, type MentionedPerson } from "../../Mentions/Mentions";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -68,6 +70,7 @@ import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
 import { changingMatrixAvatarStore } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
+import { mentionContent, mentionsUser } from "./MatrixMentions";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
 
@@ -118,6 +121,14 @@ export class MatrixChatRoom
     readonly type: "multiple" | "direct";
     readonly hasUnreadMessages: Writable<boolean>;
     readonly unreadNotificationCount: Writable<number>;
+    /** Who can be picked from the @ list: the other people of a group chat (a direct chat has only one other person). */
+    readonly mentionables: Readable<MentionCandidate[]>;
+    /** Messages that mention this person and are still unread: the Chats list shows an @ beside the chat until they are read. */
+    readonly unreadMentions: Writable<number>;
+    /** Mentions that arrived in this page while the chat was not on screen: next to the server's count, which is not kept for a muted chat. */
+    private mentionsSeenHere = 0;
+    /** A mention breaks through a muted chat now and then per sender (anyone in a chat can list anyone), never for every line. */
+    private readonly mentionAlerts = new MentionAlertLimiter();
     pictureStore: PictureStore;
     private readonly pictureMxc: Writable<string | undefined>;
     messages: SearchableArrayStore<string, MatrixChatMessage>;
@@ -163,8 +174,14 @@ export class MatrixChatRoom
 
     constructor(
         private matrixRoom: Room,
-        private notifyNewMessage = (message: MatrixChatMessage) => {
-            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+        private notifyNewMessage = (message: MatrixChatMessage, mentionsMe = false) => {
+            if (!localUserStore.getChatSounds()) return;
+            if (get(this.areNotificationsMuted)) {
+                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
+                const sender = message.sender?.chatId;
+                // A sender that cannot be told apart is not let through a mute: they would hold back everyone else's alerts
+                if (!mentionsMe || !sender || !this.mentionAlerts.allow(sender)) return;
+            }
             if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
@@ -178,7 +195,10 @@ export class MatrixChatRoom
                         audio: get(LL).chat.messageActions.audio(),
                     }),
                     this.id,
-                    get(this.name)
+                    get(this.name),
+                    mentionsMe
+                        ? get(LL).chat.mentions.alert({ name: message.sender?.username ?? "unknown" })
+                        : undefined
                 )
             );
         },
@@ -193,6 +213,7 @@ export class MatrixChatRoom
         this.type = this.getMatrixRoomType();
         this.hasUnreadMessages = writable(matrixRoom.getUnreadNotificationCount() > 0);
         this.unreadNotificationCount = writable(matrixRoom.getUnreadNotificationCount());
+        this.unreadMentions = writable(matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight));
         // The room's own picture, or for a direct chat the other person's (their woka, which Universe saves there).
         // It follows changes: a new room picture, or the other person saving a new woka.
         this.pictureMxc = writable(this.currentPictureMxc());
@@ -213,6 +234,7 @@ export class MatrixChatRoom
             this.members,
             (members) => members.filter((member) => member.id === this.matrixRoom.myUserId)[0]
         );
+        this.mentionables = this.mentionablesOf();
 
         this.timelineWindow = new TimelineWindow(matrixRoom.client, matrixRoom.getLiveTimeline().getTimelineSet());
         this.isEncrypted = writable(matrixRoom.hasEncryptionStateEvent());
@@ -404,6 +426,7 @@ export class MatrixChatRoom
             }
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
+            this.showUnreadMentions();
             if (event.getType() === "m.room.message") {
                 const eventId = event.getId();
 
@@ -523,12 +546,25 @@ export class MatrixChatRoom
                 return;
             }
         }
-        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
+        const mentionsMe = mentionsUser(event.getContent(), this.matrixRoom.client.getSafeUserId());
+        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && mentionsMe) {
+            this.countMention();
+        }
+        if (
+            isFresh &&
+            senderID !== this.matrixRoom.client.getSafeUserId() &&
+            (!get(this.areNotificationsMuted) || mentionsMe)
+        ) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646)
             if (!readBotSteps(senderID, event.getContent()) && !readNoteTranscript(senderID, event.getContent())) {
-                this.notifyNewMessage(message);
-                if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                this.notifyNewMessage(message, mentionsMe);
+                // A muted chat tells of a mention but never takes the reader to it
+                if (
+                    !get(this.areNotificationsMuted) &&
+                    !isAChatRoomIsVisible() &&
+                    get(selectedRoomStore)?.id !== "proximity"
+                ) {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
@@ -760,6 +796,8 @@ export class MatrixChatRoom
         this.matrixRoom.setUnreadNotificationCount(NotificationCountType.Total, 0);
         this.hasUnreadMessages.set(false);
         this.unreadNotificationCount.set(0);
+        this.mentionsSeenHere = 0;
+        this.unreadMentions.set(0);
         //TODO check doc with liveEvent
         this.matrixRoom.client
             .sendReadReceipt(this.matrixRoom.getLastLiveEvent() ?? null, ReceiptType.Read)
@@ -831,6 +869,64 @@ export class MatrixChatRoom
                 name: app.name,
             } as never
         );
+    }
+
+    /** The server's count of unread mentions or what this page saw, the larger: a muted chat's mentions are not counted by the server. */
+    private showUnreadMentions(): void {
+        this.unreadMentions.set(
+            Math.max(this.matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight), this.mentionsSeenHere)
+        );
+    }
+
+    private countMention(): void {
+        // A chat that is open on screen is being read: its mentions are read as they come
+        if (isAChatRoomIsVisible() && get(selectedRoomStore)?.id === this.id) return;
+        this.mentionsSeenHere++;
+        this.showUnreadMentions();
+    }
+
+    private mentionablesOf(): Readable<MentionCandidate[]> {
+        return derived(this.members, (members, set: (value: MentionCandidate[]) => void) => {
+            const others = members.filter(
+                (member) => member.id !== this.matrixRoom.myUserId && botIdFromChatId(member.id) === undefined
+            );
+            if (others.length === 0) {
+                set([]);
+                return;
+            }
+            const candidates = derived(
+                others.map((member) => derived([member.name, member.membership], (values) => values)),
+                (rows) =>
+                    rows.flatMap(([name, membership], index) =>
+                        membership === "join" && name.trim() !== ""
+                            ? [
+                                  {
+                                      id: others[index].id,
+                                      name,
+                                      isBot: false,
+                                      pictureStore: others[index].pictureStore,
+                                      chatId: others[index].id,
+                                  },
+                              ]
+                            : []
+                    )
+            );
+            return candidates.subscribe(set);
+        });
+    }
+
+    /** Sends words with the people picked from the @ list: the server tells them, and a chat app that shows pills shows theirs. */
+    sendMentioning(message: string, mentions: MentionedPerson[]) {
+        const content = this.getMessageContent(message);
+        const repliedTo = get(selectedChatMessageToReply)?.sender?.chatId;
+        this.matrixRoom.client
+            .sendMessage(this.matrixRoom.roomId, { ...content, ...mentionContent(message, mentions, repliedTo) })
+            .then(() => {
+                selectedChatMessageToReply.set(null);
+            })
+            .catch((error) => {
+                console.error(error);
+            });
     }
 
     sendMessage(message: string) {
