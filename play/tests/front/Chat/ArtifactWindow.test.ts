@@ -933,7 +933,9 @@ describe("the artifact window", () => {
             expect(byTestId("artifactNotPublished")).not.toBeNull();
         });
 
-        it("keeps the owner's change of who can open it when an answer made before it comes back, and does not bring 'Every change goes live' back", async () => {
+        // A guard, not the regression test for the followsLatest fix: `followsLatest` shows nowhere in the window once the page is switched
+        // away from the link, so this passes with or without that part of the fix. It pins the scope and the absence of the link box.
+        it("keeps the owner's change of who can open it when an answer made before it comes back (guard)", async () => {
             api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
             const live = sharedAs("link", 4, undefined, true, true);
             const website = await mountAs(live);
@@ -1068,6 +1070,30 @@ describe("the artifact window", () => {
                 (dialog.querySelector("button") as HTMLButtonElement).click();
                 await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).toBeNull());
                 await vi.waitFor(() => expect(document.activeElement).toBe(byTestId("artifactShare")));
+            });
+
+            it("keeps the focus in the question while Yes is working, so Esc and Tab still reach it and focus goes back after", async () => {
+                let finish: (value: unknown) => void = () => undefined;
+                api.unpublishArtifact.mockImplementation(
+                    () =>
+                        new Promise((resolve) => {
+                            finish = resolve;
+                        })
+                );
+                const dialog = await openQuestion();
+                const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+                const yes = byTestId("artifactUnpublishYes") as HTMLButtonElement;
+                yes.focus();
+                yes.click();
+                await vi.waitFor(() => expect(yes.disabled).toBe(true));
+                // Yes is disabled now (a browser drops the focus from a disabled button): the focus is on Cancel, inside the question
+                expect(document.activeElement).toBe(buttons[0]);
+                expect(key(dialog, { key: "Tab" }).defaultPrevented).toBe(true);
+                expect(document.activeElement).toBe(buttons[0]);
+                key(dialog, { key: "Escape" });
+                await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).toBeNull());
+                await vi.waitFor(() => expect(document.activeElement).toBe(byTestId("artifactShare")));
+                finish({ ...sharedAs("link", 4).artifact, published: null });
             });
 
             it("does not pull focus into the window when it closes while the person is somewhere else", async () => {

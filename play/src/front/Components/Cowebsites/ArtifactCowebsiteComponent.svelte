@@ -411,11 +411,10 @@
         const buttons = [...confirmDialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
         if (buttons.length === 0) return;
         const active = document.activeElement;
-        const outside = !confirmDialog.contains(active);
-        if (event.shiftKey && (outside || active === buttons[0])) {
+        if (event.shiftKey && active === buttons[0]) {
             event.preventDefault();
             buttons[buttons.length - 1].focus();
-        } else if (!event.shiftKey && (outside || active === buttons[buttons.length - 1])) {
+        } else if (!event.shiftKey && active === buttons[buttons.length - 1]) {
             event.preventDefault();
             buttons[0].focus();
         }
@@ -979,6 +978,8 @@
     // Takes the page back from everyone who has its link, at once (also for those with it open). It can be published again.
     function unpublish() {
         if (!opened || unpublishing || publishing || pendingShare) return;
+        // Yes is disabled while this runs, and a disabled button drops the keyboard focus to the page: keep it in the question
+        confirmCancel?.focus();
         unpublishing = true;
         unpublishFailed = false;
         void unpublishArtifact(id, actualCowebsite.chat).then(
@@ -1144,6 +1145,7 @@
     function restoreShown() {
         if (!opened || restoring) return;
         const number = opened.version.number;
+        confirmCancel?.focus();
         restoring = true;
         restoreFailed = false;
         void restoreArtifactVersion(id, number, actualCowebsite.chat).then(
