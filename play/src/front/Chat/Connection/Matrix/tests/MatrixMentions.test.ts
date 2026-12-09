@@ -116,13 +116,32 @@ describe("telling same-named people apart by their pills", () => {
         expect(orderedByPills(html, [second, first])).toEqual([first, second]);
     });
 
-    it("calls a renamed person what their pill says, so the old words still get their chip", () => {
+    it("finds a renamed person's old words by their pill, and draws the name the room knows", () => {
         const renamed = { id: "@a:matrix.test", name: "New", me: false };
         const ordered = orderedByPills(`<a href="${pillHref(renamed.id)}">@Old</a> hi`, [renamed]);
-        expect(ordered).toEqual([{ ...renamed, name: "Old" }]);
+        expect(ordered).toEqual([{ ...renamed, aka: "Old" }]);
         expect(chipsInHtml("<p>@Old hi</p>", ordered)).toBe(
-            '<p><span class="mention-chip" dir="ltr">@Old</span> hi</p>'
+            '<p><span class="mention-chip" dir="ltr">@New</span> hi</p>'
         );
+    });
+
+    it("never draws a chip for a name only the pill's label gave (a pill labelled as someone else)", () => {
+        const mallory = { id: "@m:matrix.test", name: "Mallory", me: false };
+        const html = `<a href="${pillHref(mallory.id)}">@Khalid</a> hi`;
+        const ordered = orderedByPills(html, [mallory]);
+        expect(chipsInHtml(html, ordered)).toBe('<span class="mention-chip" dir="ltr">@Mallory</span> hi');
+        // The words that said Khalid are shown as the person actually mentioned, so no chip ever names someone who was not
+        expect(chipsInHtml("<p>@Khalid hi</p>", ordered)).toBe(
+            '<p><span class="mention-chip" dir="ltr">@Mallory</span> hi</p>'
+        );
+        expect(ordered[0].name).toBe("Mallory");
+    });
+
+    it("ignores a very long label", () => {
+        const person = { id: "@a:matrix.test", name: "Sara", me: false };
+        const label = "x".repeat(5000);
+        const ordered = orderedByPills(`<a href="${pillHref(person.id)}">@${label}</a>`, [person]);
+        expect(ordered).toEqual([person]);
     });
 
     it("lights the reader's own chip wherever it stands", () => {

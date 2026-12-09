@@ -1,4 +1,10 @@
-import { MAX_MENTIONS, shownMentions, type MentionedPerson, type ShownMention } from "../../Mentions/Mentions";
+import {
+    MAX_AKA_LENGTH,
+    MAX_MENTIONS,
+    shownMentions,
+    type MentionedPerson,
+    type ShownMention,
+} from "../../Mentions/Mentions";
 
 /**
  * @ mentions in a group chat, the way Matrix writes them (intentional mentions, MSC3952): the people picked are listed in
@@ -96,9 +102,9 @@ export function mentionsOfContent(
 
 /**
  * The mentioned people in the order their pills stand in the message's HTML form, then anyone with no pill: two people with one name
- * are told apart by the order of their "@Name" in the words, and the pills are what says which is which. A person is called what their
- * pill says (the name they had when it was sent), since the words say that too, even if they have been renamed since. The words
- * themselves are not touched (their line breaks and code stay as written). Only real pill links count (code that spells one out does not).
+ * are told apart by the order of their "@Name" in the words, and the pills are what says which is which. A pill's label is only kept as
+ * what the words may call that person (`aka`, for someone renamed since): the name drawn is always the room's own, so a pill that
+ * is labelled as someone else shows no one else. The words themselves are not touched (their line breaks and code stay as written). Only real pill links count (code that spells one out does not).
  */
 export function orderedByPills(html: string, mentions: readonly ShownMention[]): ShownMention[] {
     const template = document.createElement("template");
@@ -128,7 +134,9 @@ export function orderedByPills(html: string, mentions: readonly ShownMention[]):
         .sort((a, b) => rank(a.mention) - rank(b.mention) || a.index - b.index)
         .map(({ mention }) => {
             const label = labels.get(mention.id);
-            return label && label !== mention.name ? { ...mention, name: label } : mention;
+            return label && label !== mention.name && label.length <= MAX_AKA_LENGTH
+                ? { ...mention, aka: label }
+                : mention;
         });
 }
 

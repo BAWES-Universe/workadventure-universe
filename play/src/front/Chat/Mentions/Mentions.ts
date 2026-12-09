@@ -29,6 +29,21 @@ export interface MentionedPerson {
 /** A mention as a received message shows it: `me` is whether it is the person reading. */
 export interface ShownMention extends MentionedPerson {
     me: boolean;
+    /**
+     * What the message's own words called this person, when that is not their name in the room now (they were renamed, or their pill
+     * says something else). It only helps find their "@Name" in the words: a chip is always drawn with the name the room knows.
+     */
+    aka?: string;
+}
+
+/** The longest "also called" name taken from a message: a sender's pill label may be anything, and only has to match the words. */
+export const MAX_AKA_LENGTH = 64;
+
+/** The names a mention may stand under in a message's words: the room's name for the person, and what the message called them. */
+function spokenNames(mention: ShownMention): string[] {
+    return mention.aka && mention.aka !== mention.name && mention.aka.length <= MAX_AKA_LENGTH
+        ? [mention.name, mention.aka]
+        : [mention.name];
 }
 
 /**
@@ -210,10 +225,12 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
     // picked, the next is the next (the box lists people in the order their chips stand). A pill names its person outright.
     const byName = new Map<string, ShownMention[]>();
     for (const mention of mentions) {
-        if (mention.name === "") continue;
-        const same = byName.get(mention.name);
-        if (!same) byName.set(mention.name, [mention]);
-        else if (!same.some((other) => other.id === mention.id)) same.push(mention);
+        for (const name of spokenNames(mention)) {
+            if (name === "") continue;
+            const same = byName.get(name);
+            if (!same) byName.set(name, [mention]);
+            else if (!same.some((other) => other.id === mention.id)) same.push(mention);
+        }
     }
     const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
     const pattern = new RegExp(`${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
@@ -304,9 +321,11 @@ export function protectMentionNames(body: string, mentions: readonly ShownMentio
     if (!mentions || mentions.length === 0 || !body.includes("@")) return body;
     const spellings = new Set<string>();
     for (const mention of mentions) {
-        if (!MARKDOWN_MARK.test(mention.name)) continue;
-        spellings.add(mention.name);
-        spellings.add(boxSpelling(mention.name));
+        for (const name of spokenNames(mention)) {
+            if (!MARKDOWN_MARK.test(name)) continue;
+            spellings.add(name);
+            spellings.add(boxSpelling(name));
+        }
     }
     if (spellings.size === 0) return body;
     const names = Array.from(spellings).sort((a, b) => b.length - a.length);
