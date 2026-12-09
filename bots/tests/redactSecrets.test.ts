@@ -999,6 +999,26 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(3000);
     }, 60_000);
 
+    it('the header reader takes a word once: runs of empty quotes and line continuations, in front of, inside and after a flag, are read in straight-line time (reader on #2210)', () => {
+        const started = Date.now();
+        for (const unit of ['""\\\n', '""$\\\n', '-""\\\n', '-\\\n', '$""\\\n', "-H''\\\n", '-H""-\\\n', '-s\\\n', '\\\n-H ']) redactSecrets(unit.repeat(Math.ceil(200_000 / unit.length)));
+        expect(Date.now() - started).toBeLessThan(3000);
+        // a word that begins inside a run of empty quotes is the same word: the flag after the run is still found, however long the run
+        expect(redactSecrets(`curl ${'""\\\n'.repeat(500)}-H 'K: hunter2' n`)).not.toContain('hunter2');
+        expect(redactSecrets(`curl ${'$""'.repeat(3000)}-H 'K: hunter2' n`)).not.toContain('hunter2');
+    }, 60_000);
+
+    it('the header reader follows the shell: a flag before an operator takes nothing, a value may stand on the next line, a quote that opens inside a word hides to its end', () => {
+        // `-H` and a command separator: the next word is another command's
+        expect(redactSecrets('curl -H;echo K:v')).toBe('curl -H;echo K:v');
+        // a flag that is the whole word takes the next word, after any blanks
+        expect(redactSecrets("curl -H    'K: hunter2'  n")).toBe(`curl -H ${HIDDEN}  n`);
+        // the header ends with its quote, what is glued to it goes too
+        expect(redactSecrets("curl -H 'K: v'hunter2 n")).toBe(`curl -H ${HIDDEN} n`);
+        // an unclosed quote hides the rest of the text (the text may be cut off)
+        expect(redactSecrets('curl "-HX: hunter2 and more')).toBe(`curl -H ${HIDDEN}`);
+    });
+
     it("a header value written as $'…', $\"…\" or with an escaped blank is hidden whole (Opus L7 on #2210)", () => {
         for (const text of ["curl -H $'K: hunter2' n", "curl --header=$'K: hunter2' n", "curl -H$'K: hunter2' n", "curl -H $'K: hun\\'ter2' n", 'curl -H $"K: hunter2" n', 'curl -H K:\\ hunter2 n']) {
             const out = redactSecrets(text);
