@@ -48,6 +48,7 @@
         activeMention,
         filterCandidates,
         insertMention,
+        mentionLimitReached,
         mentionKeyAction,
         readComposer,
         withMentionAdded,
@@ -148,12 +149,26 @@
     function pickMention(candidate: MentionCandidate | undefined) {
         if (!candidate || !messageInput || !typedMention) return;
         // A message mentions only so many people: nothing is touched and what was typed stays (no new wording for it)
-        if (insertMention(messageInput, typedMention, { id: candidate.id, name: candidate.name }) === "limit") return;
+        if (insertMention(messageInput, typedMention, { id: candidate.id, name: candidate.name }) === "limit") {
+            closeMentionList();
+            return;
+        }
         // The box holds the chip now: what is sent is read from it
         message = messageInput.innerHTML;
         typedMention = undefined;
         onInputHandler();
         messageInput.focus();
+    }
+
+    /** Closes the list for this @ (as Esc does): it stays closed until another @ is typed. */
+    function closeMentionList() {
+        if (typedMention) {
+            dismissedMention = {
+                node: typedMention.range.startContainer,
+                offset: typedMention.range.startOffset,
+            };
+        }
+        typedMention = undefined;
     }
 
     /** The keys of the @ list while it is open. True when the key was the list's. */
@@ -174,15 +189,15 @@
             const rows = typedMention ? filterCandidates($mentionables, typedMention.query) : [];
             // Nothing matches any more: the key is the box's own (Enter sends)
             if (rows.length === 0) return false;
-            pickMention(rows[Math.min(mentionActiveRow, rows.length - 1)]);
-        } else {
-            if (typedMention) {
-                dismissedMention = {
-                    node: typedMention.range.startContainer,
-                    offset: typedMention.range.startOffset,
-                };
+            // Nobody more can be added: the list closes and the key is the box's own (Enter sends the words as typed)
+            const row = rows[Math.min(mentionActiveRow, rows.length - 1)];
+            if (mentionLimitReached(messageInput, row.id)) {
+                closeMentionList();
+                return false;
             }
-            typedMention = undefined;
+            pickMention(row);
+        } else {
+            closeMentionList();
         }
         event.preventDefault();
         event.stopPropagation();

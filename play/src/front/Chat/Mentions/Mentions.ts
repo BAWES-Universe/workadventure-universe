@@ -141,6 +141,12 @@ export function activeMention(root: HTMLElement): ActiveMention | undefined {
     return { query, range };
 }
 
+/** Whether the box holds as many people as a message can mention, so a person not in it yet cannot be added. */
+export function mentionLimitReached(root: HTMLElement, personId: string): boolean {
+    const chips = Array.from(root.querySelectorAll<HTMLElement>(`.${MENTION_CHIP_CLASS}`));
+    return chips.length >= MAX_MENTIONS && !chips.some((chip) => chip.dataset.mentionId === personId);
+}
+
 /**
  * Puts the chip where the @ and what followed it were typed, with a space after it, and the caret after that. Says what happened:
  * "added"; "again" for a person already picked in this box (their name stays as words); "limit" when the box holds as many

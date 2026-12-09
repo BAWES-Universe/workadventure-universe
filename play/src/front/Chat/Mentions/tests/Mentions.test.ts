@@ -5,6 +5,7 @@ import {
     chipsInHtml,
     filterCandidates,
     insertMention,
+    mentionLimitReached,
     mentionKeyAction,
     MentionAlertLimiter,
     lookalikeOfBot,
@@ -385,6 +386,15 @@ describe("a message that already mentions as many people as it can", () => {
         expect(insertMention(box, active, { id: "room_99", name: "Salma" })).toBe("limit");
         expect(box.innerHTML).toBe(before);
         box.remove();
+    });
+
+    it("says the limit is reached for someone new, not for someone already in the box", () => {
+        const box = document.createElement("div");
+        box.innerHTML = crowd(MAX_MENTIONS);
+        expect(mentionLimitReached(box, "room_99")).toBe(true);
+        expect(mentionLimitReached(box, "room_3")).toBe(false);
+        box.innerHTML = crowd(MAX_MENTIONS - 1);
+        expect(mentionLimitReached(box, "room_99")).toBe(false);
     });
 
     it("does not add a chip from the tip button either", () => {
