@@ -922,6 +922,35 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(3000);
     }, 60_000);
 
+    it('a word that only looks like the header flag is no flag, so the real flag behind it still takes its value (Opus L11 on #2210)', () => {
+        for (const text of ['curl ""$-H -H hunter2 n', 'curl ""\\$\'-H\' -H hunter2 n', 'curl \\ ""$\'-H\' -H hunter2 n', 'curl $-H -H hunter2 n', "curl \\$'-H' -H hunter2 n"]) {
+            expect(redactSecrets(text), text).not.toContain('hunter2');
+        }
+    });
+
+    it('chains of empty $"" pieces, and a $ before many empty pairs, in front of the flag leave a header (Opus L9 rest on #2210)', () => {
+        const texts = ['curl $""$""-H \'K: hunter2\' n', 'curl ""$""$""-H \'K: hunter2\' n', 'curl $""\\-H \'K: hunter2\' n', 'curl ""$""$\'-H\' \'K: hunter2\' n', `curl $${"''".repeat(12)}-H 'K: v'hunter2 n`, `curl ${'$""'.repeat(30)}-H 'K: v'hunter2 n`];
+        for (const text of texts) expect(redactSecrets(text), text).not.toContain('hunter2');
+        const started = Date.now();
+        for (const text of ['$""'.repeat(100_000), `${'""$'.repeat(60_000)}-H 'K: v'hunter2`, '$""\\'.repeat(50_000)]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
+    it('a flag and its value in one quoted word, or a joined value with a quote in it, goes to the end of that word (Opus L10 on #2210)', () => {
+        const texts = ['curl "-HX-Api-Key: hunter2" n', "curl '-HX-Key: hunter2' n", 'curl "-sHX-Key: hunter2" n', "curl -HX-Key:'a b'hunter2 n", "curl -H$NAME:$'K: hunter2' n", 'curl "-H X-Key: hunter2" n', "curl $'-HX-Key: hunter2' n"];
+        for (const text of texts) {
+            const out = redactSecrets(text);
+            expect(out, text).not.toContain('hunter2');
+            expect(out, text).not.toContain('ter2');
+            expect(out.endsWith(' n'), text).toBe(true);
+        }
+        // a word that only holds a flag in a quote stays
+        expect(redactSecrets('echo x"-H a" b')).toBe('echo x"-H a" b');
+        const started = Date.now();
+        for (const text of ['"-H a '.repeat(60_000), "-HX:'a ".repeat(60_000), '"-H '.repeat(60_000)]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
     it("a header value written as $'…', $\"…\" or with an escaped blank is hidden whole (Opus L7 on #2210)", () => {
         for (const text of ["curl -H $'K: hunter2' n", "curl --header=$'K: hunter2' n", "curl -H$'K: hunter2' n", "curl -H $'K: hun\\'ter2' n", 'curl -H $"K: hunter2" n', 'curl -H K:\\ hunter2 n']) {
             const out = redactSecrets(text);

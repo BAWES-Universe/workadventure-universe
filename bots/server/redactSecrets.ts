@@ -67,9 +67,11 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 // would take the square of its length; `headerGluedSpans` looks at what stands in front of the whole run). The pairs after the flag are read only where a flag was found, so they need no bound.
 const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
 const headerFlag = (first: number, before: string): string => {
-    const pairs = `(?:""|'')${before}`;
-    // Empty pairs, then (only after a backslash or `$`, so the two runs of pairs never share a start) more empty pairs, then the flag in one of its spellings
-    return `${pairs}(?:(?:\\\\\\$?|\\$)${pairs})?(?:(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|'')*`;
+    // An empty piece is `""`, `''`, `$""` or `$''` (the shell reads each as nothing). After the pieces, one separator that is itself nothing in front of the flag: a backslash before `-`
+    // (`\-H` is `-H`) or a `$` before a quote (`$'-H'` is `-H`); a `$` before `-` (`$-` is a parameter) or a backslash before a quote (`\"` is a quote) is not. The pieces have different first
+    // characters (`$` or a quote), so a run splits into them in one way
+    const pieces = `(?:\\$?(?:""|''))${before}`;
+    return `${pieces}(?:\\\\(?=-)|\\$(?=['"]))?(?:(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|'')*`;
 };
 // A header's value as the shell reads it: `'…'`, `"…"`, `$'…'` (a backslash escapes a quote in it), `$"…"`, or a word (`K:\ v`)
 const SINGLE_VALUE = `'[^']*'`;
@@ -83,6 +85,11 @@ const HEADER_FLAG = new RegExp(`(^|\\s)(${headerFlag(3, '*')})(?:\\s+|=|(?=\\$?[
  * `headerGluedSpans` reads that word as a shell word (a quote, `$'…'`, a substitution or a backslash line break in it included).
  */
 const HEADER_GLUED_START = new RegExp(`(${headerFlag(2, '{0,8}')})(?:\\s+|=|(?=\\$?['"]))${QUOTED_VALUE}`, 'g');
+/**
+ * A header whose flag and value are one word (the flag and its value are said to the shell as one argument): the flag opens a quoted word (`"-HX-Api-Key: …"`, `'-sH …'`, `$"-H …"`), or is
+ * joined to a value that holds a quote or more (`-HX-Key:'a b'c`). The value is what the rest of that shell word holds, read by `headerWordSpans`.
+ */
+const HEADER_WORD_START = new RegExp(`(^|\\s)(?:\\$?(['"])(-${CURL_FLAGS}*H|--header)(?!\\2)(?=[\\s\\S])|(-${CURL_FLAGS}*H|--header)(?=[^\\s:]+:))`, 'g');
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
@@ -482,8 +489,10 @@ function urlCredentialSpans(text: string): Span[] {
 function emptyPairRuns(text: string): Int32Array {
     const starts = new Int32Array(text.length + 1);
     for (let i = 0; i <= text.length; i++) {
-        const a = i >= 2 ? text[i - 2] : '';
-        starts[i] = i >= 2 && (a === '"' || a === "'") && text[i - 1] === a ? starts[i - 2] : i;
+        const quote = i >= 2 ? text[i - 2] : '';
+        // The empty pair that ends in front of `i` begins at `p`; a `$` just before it belongs to the piece (`$""`)
+        const p = i >= 2 && (quote === '"' || quote === "'") && text[i - 1] === quote ? i - 2 : i;
+        starts[i] = p === i ? i : p >= 1 && text[p - 1] === '$' ? starts[p - 1] : starts[p];
     }
     return starts;
 }
@@ -521,12 +530,47 @@ function headerGluedSpans(text: string): Span[] {
     return spans;
 }
 
+/** Headers whose flag and value are one shell word (`curl "-HX-Api-Key: …"`): the whole of the word after the flag goes, read as the shell reads it. */
+function headerWordSpans(text: string): Span[] {
+    const { logical, at } = joinContinuations(text);
+    const spans: Span[] = [];
+    const shared = { left: Math.max(2000, 12 * logical.length) };
+    HEADER_WORD_START.lastIndex = 0;
+    for (let found = HEADER_WORD_START.exec(logical); found !== null; found = HEADER_WORD_START.exec(logical)) {
+        const quoted = found[3] !== undefined;
+        const flag = quoted ? found[3] : found[4];
+        const wordFrom = found.index + found[1].length;
+        // A quoted word is read whole from its opening (`$`) quote; a flag joined to its value is read from the end of the flag
+        const from = quoted ? wordFrom : wordFrom + flag.length;
+        const wordEnd = endOfShellWord(logical, from, at, shared);
+        if (wordEnd <= from) continue;
+        const start = at[wordFrom];
+        spans.push({ start, end: at[wordEnd], text: `${flag} ${HIDDEN}`, ...(quoted ? {} : { keepEnd: start + flag.length }) });
+        if (wordEnd >= logical.length) break;
+        HEADER_WORD_START.lastIndex = wordEnd;
+    }
+    return spans;
+}
+
+/** Whether the blank a match begins with (`blank` is what the match took as its start) is one a backslash escapes: an odd number of backslashes stands in front of it (a line break is a line continuation, no escaped blank). */
+function escapedBlank(text: string, index: number, blank: string): boolean {
+    if (blank !== ' ' && blank !== '\t') return false;
+    let slashes = 0;
+    for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) slashes++;
+    return slashes % 2 === 1;
+}
+
 /** The parts of the text a pattern finds, each said as `say` makes it. `keep` is how much of the front of the match `say` copies as it was written. */
-function spansOf(text: string, pattern: RegExp, say: (found: RegExpExecArray) => { start: number; text: string; keep?: number }): Span[] {
+function spansOf(text: string, pattern: RegExp, say: (found: RegExpExecArray) => { start: number; text: string; keep?: number } | null): Span[] {
     const spans: Span[] = [];
     pattern.lastIndex = 0;
     for (let found = pattern.exec(text); found !== null; found = pattern.exec(text)) {
         const one = say(found);
+        if (one === null) {
+            // Not a part after all: the search goes on from the next character (what the match took may hold one)
+            pattern.lastIndex = found.index + 1;
+            continue;
+        }
         spans.push({ start: found.index + one.start, end: found.index + found[0].length, text: one.text, ...(one.keep === undefined ? {} : { keepEnd: found.index + one.start + one.keep }) });
         if (found[0].length === 0) pattern.lastIndex++;
     }
@@ -551,8 +595,10 @@ const COMMAND_SHAPES = /&&|\|\||\$\(|`|\s\|\s|\s>>?\s|\s2>&?1|(^|\s)--?[A-Za-z][
 export function redactSecrets(text: string): string {
     const found: Span[] = [
         ...spansOf(text, AUTH_HEADER, (found) => ({ start: 0, text: `${found[1]}: ${HIDDEN}`, keep: found[1].length })),
-        ...spansOf(text, HEADER_FLAG, (found) => ({ start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
+        // A blank that a backslash escapes (`\ -H`) is part of the word before it, not the start of a flag
+        ...spansOf(text, HEADER_FLAG, (found) => (escapedBlank(text, found.index, found[1]) ? null : { start: found[1].length, text: `${found[2]} ${HIDDEN}`, keep: found[2].length })),
         ...headerGluedSpans(text),
+        ...headerWordSpans(text),
         ...spansOf(text, BEARER, (found) => ({ start: 0, text: `${found[1]} ${HIDDEN}`, keep: found[1].length })),
         ...urlCredentialSpans(text),
         ...spansOf(text, KNOWN_TOKENS, () => ({ start: 0, text: HIDDEN })),
