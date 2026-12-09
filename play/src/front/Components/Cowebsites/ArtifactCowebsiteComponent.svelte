@@ -127,6 +127,8 @@
     let confirm: "unpublish" | "restore" | undefined;
     /** Preview of what visitors will see (Published) against the owner's latest (Your changes), with Back and Publish changes. */
     let previewing: "published" | "changes" | undefined;
+    /** The latest version the owner had in front of them when the preview opened: Publish changes publishes this one, never a newer one that came in meanwhile. */
+    let previewReviewed: number | undefined;
     /** The owner took the page back from visitors in this window (or an earlier look at the versions says it was once published). */
     let unpublishedHere = false;
     /** What the window says it just did: the receipt bar after a publish, and "Published just now" or "Restored just now" in the row. */
@@ -434,7 +436,7 @@
         void loadText(number);
     }
 
-    async function load(version: number | undefined) {
+    async function load(version: number | undefined): Promise<boolean> {
         const mine = ++request;
         const choicesBefore = choicesNow();
         // A renewal of the version on show that is still on its way is out of date from the moment another opening starts:
@@ -451,7 +453,7 @@
         phase = "opening";
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat, version);
-            if (destroyed || mine !== request) return;
+            if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
@@ -476,13 +478,14 @@
             updateAvailable = undefined;
             offByOwner = false;
             phase = "ready";
+            return true;
         } catch (error) {
-            if (destroyed || mine !== request) return;
+            if (destroyed || mine !== request) return false;
             failure = failureOf(error);
             if (failure === "private") {
                 // Its owner made it "Just you" while it was open here: what was showing goes too
                 putAway("private");
-                return;
+                return false;
             }
             if (opened) {
                 // Another version could not be opened: keep the one showing, and say so.
@@ -491,9 +494,10 @@
                 phase = "ready";
                 // A renewal of the one showing that was due or on its way was dropped when this opening started: look after it again
                 lookAfterRenewal();
-                return;
+                return false;
             }
             phase = "failed";
+            return false;
         }
     }
 
@@ -529,6 +533,7 @@
         sheetOpen = false;
         confirm = undefined;
         previewing = undefined;
+        previewReviewed = undefined;
         failure = why;
         phase = "failed";
     }
@@ -857,10 +862,11 @@
     // (a bot's, say) has to be opened first (Back to latest), so nothing is ever published unseen. Only the owner has it, and never
     // their Brick; Orbit checks it again. `copyAfter`: "Publish and copy link" copies the link once it is out.
     function publish(copyAfter = false) {
-        // From the preview the page shown may be the published one: what goes out is still the latest, which the sheet listed
+        // From the preview the page shown may be the published one: what goes out is the latest the sheet listed when the
+        // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first
         if (!opened || publishing || unpublishing || pendingShare || !(isLatest || previewing)) return;
         const first = publishState.kind !== "published";
-        const number = previewing ? latest : opened.version.number;
+        const number = previewing ? previewReviewed ?? latest : opened.version.number;
         publishing = true;
         publishFailed = false;
         void publishArtifact(id, number, actualCowebsite.chat).then(
@@ -884,6 +890,7 @@
                 flash("published", first ? "live" : "updated");
                 if (previewing) {
                     previewing = undefined;
+                    previewReviewed = undefined;
                     versionStore.set(latest);
                 }
                 if (copyAfter) copyLink();
@@ -916,6 +923,7 @@
                 };
                 sheetOpen = false;
                 previewing = undefined;
+                previewReviewed = undefined;
                 receipt = undefined;
                 justHappened = undefined;
             },
@@ -952,11 +960,14 @@
     function showPreview(which: "published" | "changes") {
         if (publishState.kind !== "published") return;
         previewing = which;
-        versionStore.set(which === "published" ? publishState.version : latest);
+        // Set when the preview opens (the sheet had listed the versions by then); switching sides keeps it
+        if (previewReviewed === undefined) previewReviewed = latest;
+        versionStore.set(which === "published" ? publishState.version : previewReviewed);
     }
 
     function endPreview() {
         previewing = undefined;
+        previewReviewed = undefined;
         versionStore.set(latest);
         sheetOpen = true;
     }
@@ -1124,8 +1135,9 @@
 
     async function loadUpdate() {
         updateAvailable = undefined;
-        await load(undefined);
-        if (destroyed || phase !== "ready") return;
+        // "You're on the latest" is only said when the newest version really came on show: a failed opening keeps the old one
+        const loaded = await load(undefined);
+        if (!loaded || destroyed || phase !== "ready") return;
         onLatestToast = true;
         if (toastTimer) clearTimeout(toastTimer);
         toastTimer = setTimeout(() => (onLatestToast = false), 4000);
@@ -1710,6 +1722,15 @@
                                 ></b
                             >
                             <small>{$LL.chat.artifacts.shareNote()}</small>
+                            {#if opened?.you.owner}
+                                <button
+                                    type="button"
+                                    class="quiet danger start"
+                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    data-testid="artifactUnpublishShare"
+                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                                >
+                            {/if}
                         </div>
                     {:else if publishState.kind === "live"}
                         <div class="publish-box" data-testid="artifactLinkFollows">
@@ -1726,6 +1747,15 @@
                                     {$LL.chat.artifacts.switchPublish()}</button
                                 >
                                 <small>{$LL.chat.artifacts.switchHelp()}</small>
+                            {/if}
+                            {#if opened?.you.owner}
+                                <button
+                                    type="button"
+                                    class="quiet danger start"
+                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    data-testid="artifactUnpublishShare"
+                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                                >
                             {/if}
                         </div>
                     {:else}

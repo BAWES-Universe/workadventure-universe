@@ -606,7 +606,14 @@ describe("Brick templates, the game half (#2008)", () => {
             });
             game.lookAtTemplate.mockResolvedValue({ look: look() });
             await open();
+            game.openModal.mockClear();
             await click("templateShareLatest");
+            // The review sheet is what opens, for this Brick, as an already shared template, with a way back into the group
+            expect(game.openModal).toHaveBeenCalledTimes(1);
+            expect(game.openModal).toHaveBeenCalledWith(
+                TemplateLookSheet,
+                expect.objectContaining({ brickId: "b1", shared: true, onShared: expect.any(Function) })
+            );
             expect(game.shareTemplate).not.toHaveBeenCalled();
             expect(byId("templateUnpublished")).not.toBeNull();
         });

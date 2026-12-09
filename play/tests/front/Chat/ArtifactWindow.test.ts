@@ -846,6 +846,57 @@ describe("the artifact window", () => {
             expect(byTestId("artifactPreviewBar")).toBeNull();
         });
 
+        it("publishes the version the owner reviewed, not a newer one that came in while the preview opened", async () => {
+            api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
+            api.publishArtifact.mockResolvedValue(published4());
+            await mountAs(sharedAs("link", 4, { version: 3 }));
+            await openSheet();
+
+            // A newer version (5) is made meanwhile: opening the preview's page is what tells the window about it
+            const newer = sharedAs("link", 5, { version: 3 });
+            api.fetchArtifact.mockImplementation((_id: string, _chat: unknown, wanted?: number) =>
+                Promise.resolve({
+                    ...newer,
+                    version: {
+                        ...newer.version,
+                        number: wanted ?? 5,
+                        url: `https://artifacts.test/v${wanted ?? 5}.html`,
+                    },
+                })
+            );
+            byTestId("artifactPreview")?.click();
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 3));
+            await vi.waitFor(() => expect(byTestId("artifactPreviewFooter")).not.toBeNull());
+            byTestId("artifactPreviewPublish")?.click();
+            await tick();
+            // 4 is what the sheet listed, 5 was never looked at
+            expect(api.publishArtifact).toHaveBeenCalledTimes(1);
+            expect(api.publishArtifact).toHaveBeenCalledWith(ID, 4, CHAT);
+        });
+
+        it("lets the owner take the page back from the Share menu too, also when nothing changed since it was published", async () => {
+            api.unpublishArtifact.mockResolvedValue({ ...sharedAs("link", 4).artifact, published: null });
+            await mountAs(sharedAs("link", 4, { version: 4 }));
+            await openShareMenu();
+            expect(byTestId("artifactPublished")).not.toBeNull();
+            byTestId("artifactUnpublishShare")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).not.toBeNull());
+            // Asked first
+            expect(api.unpublishArtifact).not.toHaveBeenCalled();
+            byTestId("artifactUnpublishYes")?.click();
+            await tick();
+            expect(api.unpublishArtifact).toHaveBeenCalledWith(ID, CHAT);
+            await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).toBeNull());
+            await vi.waitFor(() => expect(byTestId("artifactNotPublished")).not.toBeNull());
+        });
+
+        it("offers Unpublish to nobody but the owner in the Share menu", async () => {
+            await mountAs(sharedAs("link", 4, { version: 4 }, false));
+            // Someone who is not the owner has no Share menu entry for it at all
+            expect(byTestId("artifactUnpublishShare")).toBeNull();
+            expect(byTestId("artifactShare")).toBeNull();
+        });
+
         it("takes the page back from visitors only after asking, at once, and says it is not published", async () => {
             api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
             let answered: (artifact: unknown) => void = () => {};
@@ -941,6 +992,23 @@ describe("the artifact window", () => {
                 expect(byTestId("artifactUpdateAvailable")).toBeNull();
                 expect(byTestId("artifactOnLatest")).not.toBeNull();
                 await settle(5_000);
+                expect(byTestId("artifactOnLatest")).toBeNull();
+            });
+
+            it("does not say it is on the latest when the update could not be loaded", async () => {
+                api.fetchArtifact.mockResolvedValue(visitor(3));
+                mountWindow();
+                await settle();
+                api.fetchArtifact.mockResolvedValue(visitor(4));
+                await settle(20_000);
+                expect(byTestId("artifactUpdateAvailable")).not.toBeNull();
+
+                vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(0, "offline"));
+                byTestId("artifactLoadUpdate")?.click();
+                await settle();
+                // The page on show is still the old one, and nothing claims otherwise
+                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
                 expect(byTestId("artifactOnLatest")).toBeNull();
             });
 
