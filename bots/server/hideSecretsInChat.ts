@@ -192,7 +192,7 @@ const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\s][^:"'“”‘’\n]{0,6
 function headerQuoted(open: string, close: string, escapes: boolean, flag = HEADER_FLAG_TEXT): RegExp {
     // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
     const inValue = escapes ? String.raw`(?:\\[\s\S]|\\$|[^\\${close}])` : `[^${close}]`;
-    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t\\r\\n]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
+    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t\\r\\n]*)(${inValue}*)(?=[${close}]|$)`, 'gu');
 }
 /** The patterns for a header whose name is in the quote, with the quote that closes each (ANSI-C quoting before the plain single quote, whose read it would end at a `\'`). */
 const HEADER_QUOTED: Array<[RegExp, string]> = [
@@ -473,7 +473,11 @@ class HeaderValueWatch {
             if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return this.tailAt;
             if (ch === '\\') {
                 if (this.tailAt + 1 >= text.length) return -1;
-                this.tailAt += 2;
+                // (a backslash and a line end, CRLF included, is a continuation: the word goes on; a CR that ends the text may be the first half of one)
+                if (text[this.tailAt + 1] === '\r') {
+                    if (this.tailAt + 2 >= text.length) return -1;
+                    this.tailAt += text[this.tailAt + 2] === '\n' ? 3 : 2;
+                } else this.tailAt += 2;
             } else if (ch === '$' && (text[this.tailAt + 1] === "'" || text[this.tailAt + 1] === '"')) {
                 this.tailQuote = '$' + text[this.tailAt + 1];
                 this.tailAt += 2;
@@ -484,6 +488,17 @@ class HeaderValueWatch {
                 this.tailAt++;
             } else this.tailAt++;
         }
+    }
+
+    /**
+     * What the next piece of a long text needs in front of it when this one ends inside a header's word, so it is read in the state this one ended in: inside the quote of the value (the label of
+     * the header), or inside a quote glued after it, or in a word that goes on, with a backslash or a CR that ended the text kept (the character after it is escaped, or the other half of a line end).
+     */
+    carry(text: string): string {
+        if (this.phase === 'value') return this.label + (this.escaped ? '\\' : '');
+        if (this.phase !== 'tail') return '';
+        if (this.tailQuote) return `-H a:${this.tailQuote}${this.tailEscaped ? '\\' : ''}`;
+        return `-H a:x${text.slice(this.tailAt)}`;
     }
 
     update(text: string): number {
@@ -536,7 +551,7 @@ class HeaderValueWatch {
 /** What the next piece of a long text needs in front of it when this one ends inside a header's quoted value: the flag and the name up to the value (empty when no header value is open at the end). */
 function openHeaderCarry(read: string): string {
     const watch = new HeaderValueWatch();
-    return watch.update(read) >= 0 ? `${watch.label}` : '';
+    return watch.update(read) >= 0 ? watch.carry(read) : '';
 }
 
 /**
@@ -665,13 +680,19 @@ function hideQuotedHeaders(text: string, pattern: RegExp, close: string): string
     let out = '';
     let last = 0;
     for (let found = own.exec(text); found !== null; found = own.exec(text)) {
-        if (HARMLESS_HEADER.test(found[2]) || found[3] === HIDDEN) continue;
+        if (HARMLESS_HEADER.test(found[2])) continue;
         const valueEnd = found.index + found[0].length;
         let end = valueEnd;
+        let glued = false;
         if (text[valueEnd] === close) {
             const tailEnd = shellWordEnd(text, valueEnd + 1);
-            if (tailEnd > valueEnd + 1 && !AFTER_HEADER_VALUE.test(text.slice(valueEnd + 1, tailEnd))) end = tailEnd;
+            if (tailEnd > valueEnd + 1 && !AFTER_HEADER_VALUE.test(text.slice(valueEnd + 1, tailEnd))) {
+                end = tailEnd;
+                glued = true;
+            }
         }
+        // (a value that is empty, or already hidden, is left as it is unless something is glued to its quote: `"X-T: "'a'`, `"Authorization: [hidden]"a`)
+        if (!glued && (found[3] === '' || found[3] === HIDDEN)) continue;
         out += text.slice(last, found.index) + found[1] + HIDDEN;
         hiddenSoFar++;
         last = end;

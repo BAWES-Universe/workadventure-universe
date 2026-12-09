@@ -387,6 +387,55 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(Date.now() - started).toBeLessThan(8_000);
     });
 
+    it('hides a value glued after an empty or already hidden first component (CodeRabbit on 57a74b78c)', () => {
+        for (const text of [`curl -H "X-T: "'huntertwo' done`, `curl -H 'X-T: '"huntertwo" done`, `curl -H "X-T:"'huntertwo' done`, `curl -H "X-T:"huntertwo done`, `curl -H "Authorization: abcdefghijkl"huntertwo done`, `curl -H "Authorization: abcdefghijkl"'hunter two' done`]) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two|abcdefghijkl/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 2), text).not.toMatch(/hunter|two|abcdefghijkl/);
+        }
+        // an empty value with nothing glued to it stays as it was written
+        for (const text of ['curl -H "X-T:" https://e.test done', "curl -H 'X-T: ' https://e.test done"]) expect(hideSecrets(text), text).toBe(text);
+    });
+
+    it('a header word that goes on after a backslash and a CRLF is followed to its end in a stream (CodeRabbit on 57a74b78c)', () => {
+        const hider = new StreamHider();
+        let shown = hider.push(`${'prose '.repeat(570)}curl -H X-T:abc${String.fromCharCode(92, 13, 10)}'`);
+        shown += hider.push('alpha '.repeat(120));
+        shown += hider.push('alpha '.repeat(120));
+        shown += hider.finish();
+        expect(shown).not.toContain('alpha');
+        // split anywhere: after the backslash, after the CR, after the LF
+        const text = `${'prose '.repeat(570)}curl -H X-T:abc${String.fromCharCode(92, 13, 10)}'${'alpha '.repeat(240)}' done`;
+        for (const size of [1, 2, 3, 5, 7, 64]) {
+            const split = new StreamHider();
+            let out = '';
+            for (let i = 0; i < text.length; i += size) out += split.push(text.slice(i, i + size));
+            out += split.finish();
+            expect(out, `size ${size}`).not.toContain('alpha');
+        }
+    });
+
+    it('a quote glued after a header value is still open at the cut of a long text (CodeRabbit on 57a74b78c)', () => {
+        const words = 'alpha '.repeat(11_000);
+        const shapes: Array<[string, string]> = [
+            [`curl -H "X-T: abc"'`, `${words}" huntertwo more' done`],
+            [`curl -H "X-T: abc"$'`, `${words}\\' huntertwo more' done`],
+            [`curl -H X-T:'`, `${words}" huntertwo more' done`],
+            [`curl -H "X-T: abc"“`, `${words}" huntertwo more” done`],
+        ];
+        for (const [open, rest] of shapes) {
+            // (the cut of a piece of 32,000 characters falls in the tail at some of these shifts)
+            for (let pad = 0; pad < 14; pad++) {
+                const text = `${'p'.repeat(pad)} ${open}${rest}`;
+                const out = hideSecrets(text);
+                expect(out, `${open} pad ${pad}`).not.toMatch(/huntertwo|alpha alpha/);
+            }
+            const text = `${open}${rest}`;
+            expect(hideSecrets(text), open).not.toMatch(/huntertwo|alpha alpha/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
