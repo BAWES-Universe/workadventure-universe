@@ -114,6 +114,9 @@ describe("what the card shows", () => {
         expect(repoKeyProblem({ code: "not_this_repo" })).toBe("not_this_repo");
         expect(repoKeyProblem({ code: "refused" })).toBe("refused");
         expect(repoKeyProblem({ code: "read_only" })).toBe("read_only");
+        expect(repoKeyProblem({ code: "not_one_repo_key" })).toBe("not_one_repo_key");
+        expect(repoKeyProblem({ code: "too_many" })).toBe("too_many");
+        expect(repoKeyProblem({ code: "too_many_tries" })).toBe("failed");
         expect(repoKeyProblem(new Error("network"))).toBe("failed");
         expect(repoKeyProblem(undefined)).toBe("failed");
     });

@@ -127,11 +127,13 @@ export function cardWords(
 }
 
 /** Why a key was not saved, as Orbit's `code` says it; anything else is a plain failure. */
-export type RepoKeyProblem = "refused" | "not_this_repo" | "read_only" | "failed";
+export type RepoKeyProblem = "refused" | "not_this_repo" | "read_only" | "not_one_repo_key" | "too_many" | "failed";
+
+const PROBLEMS: readonly string[] = ["refused", "not_this_repo", "read_only", "not_one_repo_key", "too_many"];
 
 export function repoKeyProblem(error: unknown): RepoKeyProblem {
     const code = (error as { code?: unknown } | undefined)?.code;
-    return code === "refused" || code === "not_this_repo" || code === "read_only" ? code : "failed";
+    return typeof code === "string" && PROBLEMS.includes(code) ? (code as RepoKeyProblem) : "failed";
 }
 
 /** Cards a person closed with the X, by message, for as long as the page is open. */

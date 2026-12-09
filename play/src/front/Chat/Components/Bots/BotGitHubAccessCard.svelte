@@ -74,7 +74,9 @@
         try {
             const answer = await botApiService.getGitHubAccess(access.repo).catch(() => null);
             if (destroyed) return;
-            look = answer === null ? null : parseGitHubAccess(answer, access.repo) ?? null;
+            // A look that fails after one worked (Orbit busy, too many looks) keeps what was shown: the card does not flip to "can't tell"
+            const next = answer === null ? null : parseGitHubAccess(answer, access.repo) ?? null;
+            if (next !== null || look === undefined || look === null) look = next;
             // The first answer that still needs something makes a later "it's in" worth saying
             const now = gitHubCardView(access, look, { needed, saved });
             if (now !== "checking" && now !== "gone") needed = true;
@@ -171,6 +173,8 @@
         if (which === "refused") return text.keyRefused();
         if (which === "not_this_repo") return text.keyNotThisRepo({ name });
         if (which === "read_only") return text.keyReadOnly({ name });
+        if (which === "not_one_repo_key") return text.keyNotOneRepo({ name });
+        if (which === "too_many") return text.keyTooMany();
         return text.keyFailed();
     }
 

@@ -992,6 +992,9 @@ const chat: BaseTranslation = {
         keyNotThisRepo: "This key doesn't reach {name}. Pick it under Repository access when you make the key.",
         keyReadOnly: "This key can only read {name}. Its GitHub account needs to be able to change it.",
         keyFailed: "Couldn't save the key just now. Try again.",
+        keyNotOneRepo:
+            "This key reaches everything your account can. Make a fine-grained key (it starts with github_pat_) for just {name}.",
+        keyTooMany: "Universe already keeps many keys like this. Remove one under Apps, GitHub first.",
         copyLink: "Copy a link to send them",
         copied: "Link copied",
         ownCopy: "Make my own copy",
