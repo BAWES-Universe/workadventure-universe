@@ -804,34 +804,66 @@ function bareHeaderSpans(text: string): Array<[number, number]> {
 /** What closes a value stays after the hidden mark (`"`, `}`, `]`, `,`): but the `]` that ends a hidden mark inside the value (a header inside a never closed password) is not one. */
 const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
 
+/** What a label ends in when its value comes on the next line (`token:`, `login =`, `password was`): the end of a line that an unclosed password value took with it. */
+const SWALLOWED_LABEL = /(?:[:=]|->|=>|—|–|\b(?:is|was|are|were))[ \t\r]*$/i;
+
+/**
+ * An unclosed password value runs to the end of its line, and with it a label that ends the line (`password: 'x9 zz token:`): the value of that label is on the next line, where no rule reads the label
+ * any more. The next line is hidden whole then, when in doubt.
+ */
+function nextLineOfSwallowedLabel(text: string, valueFrom: number, lineBreak: number): [number, number] | null {
+    if (lineBreak < 0 || lineBreak + 1 >= text.length || !SWALLOWED_LABEL.test(text.slice(Math.max(valueFrom, lineBreak - 80), lineBreak))) return null;
+    const after = text.indexOf('\n', lineBreak + 1);
+    const end = after < 0 ? text.length : after;
+    return end > lineBreak + 1 ? [lineBreak + 1, end] : null;
+}
+
 /** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value). */
 function passwordSpans(text: string): Array<[number, number]> {
     const spans: Array<[number, number]> = [];
     // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too. The work is bounded
     // per line of the VALUE (a label may end with a line end, so the value is on the next line), by a few times the length of the line: a line that needs more is hidden from the value to its end, the search
-    // goes on from just before the end of that line (a label that ends it has its value on the next line), and the next line has its own bound)
+    // goes on from 256 characters before the last character of that line that is not a blank (a label that ends the line has its value on the next line), and the next line has its own bound)
     for (const rule of [PASSWORD_VALUE, PASSWORD_SHORT]) {
         const own = new RegExp(rule.source, rule.flags);
         let lineEnd = -1;
         let budget = 0;
+        let resumeAt = 0;
+        let swallowedAt = -1;
+        const swallowed = (valueFrom: number, lineBreak: number): void => {
+            if (lineBreak === swallowedAt) return;
+            const next = nextLineOfSwallowedLabel(text, valueFrom, lineBreak);
+            if (next) spans.push(next);
+            swallowedAt = lineBreak;
+        };
         for (let found = own.exec(text); found !== null; found = own.exec(text)) {
             const groups = found as unknown as string[];
             const from = found.index + groups[1].length;
             if (from >= lineEnd) {
                 const newline = text.indexOf('\n', from);
                 lineEnd = newline < 0 ? text.length : newline;
-                budget = 4 * (lineEnd - (text.lastIndexOf('\n', from - 1) + 1)) + 1000;
+                const lineStart = text.lastIndexOf('\n', from - 1) + 1;
+                budget = 4 * (lineEnd - lineStart) + 1000;
+                let last = lineEnd;
+                while (last > from && (text[last - 1] === ' ' || text[last - 1] === '\t' || text[last - 1] === '\r')) last--;
+                resumeAt = last - 256;
             }
             own.lastIndex = Math.max(found.index + 1, from);
             budget -= found[0].length + 1;
             if (budget < 0) {
                 if (lineEnd > from) spans.push([from, lineEnd]);
-                own.lastIndex = Math.max(own.lastIndex, lineEnd - 256);
+                if (lineEnd < text.length) swallowed(from, lineEnd);
+                own.lastIndex = Math.max(own.lastIndex, resumeAt);
                 continue;
             }
             if (isFilePath(groups[2])) continue;
-            const to = found.index + found[0].length - closingMarks(groups).length;
+            const end = found.index + found[0].length;
+            const to = end - closingMarks(groups).length;
             if (to > from) spans.push([from, to]);
+            // (a value that runs to the end of its line, with nothing after it but blanks)
+            let k = end;
+            while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
+            if (text[k] === '\n' && closingMarks(groups) === '') swallowed(from, k);
         }
     }
     return spans;

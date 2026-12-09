@@ -683,9 +683,28 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             expect(out, text.slice(0, 40)).not.toMatch(/Zsecret|Hunter2secret99/);
             expect(out, text.slice(0, 40)).not.toMatch(/qqq qqq/);
             expect(out.length, `${text.slice(0, 40)} not printed twice`).toBeLessThan(text.length);
-            expect(out.endsWith(' done'), text.slice(0, 40)).toBe(true);
+            // (a label that ends a line which an unclosed value took with it hides the next line whole, when in doubt: only the long value that is read on its own keeps what follows it)
+            if (!text.startsWith('intro')) expect(out.endsWith(' done'), text.slice(0, 40)).toBe(true);
             for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(0, 40)} stream ${size}`).not.toMatch(/Zsecret|Hunter2secret99/);
         }
+    });
+
+    it('a label at the end of an exhausted line keeps its next-line value hidden past the window edge, and a label swallowed by an unclosed password value hides the next line (Opus on 369dabab0)', () => {
+        const cases = [
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} the password is${' '.repeat(300)}\n"Zsecret99x" done`,
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} the password is${'\t'.repeat(300)}\r\n"Zsecret99x" done`,
+            `password: 'x9 zz token:\n"Zsecret99x" done`,
+            `password: 'x9 zz api key:\r\n"Zsecret99x" done`,
+            `password: 'x9 zz password was\n"Zsecret99x" done`,
+            `password: 'x9 zz login:\n"Zsecret99x" done`,
+            `pw: "x9 zz token:\n\u201cZsecret99x\u201d done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text.slice(-40)).not.toContain('Zsecret99x');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(-40)} stream ${size}`).not.toContain('Zsecret99x');
+        }
+        // an ordinary unclosed value that does not end in a label leaves the next line alone
+        expect(hideSecrets(`password: 'x9 zz and so on\nnext line stays`)).toContain('next line stays');
     });
 
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
