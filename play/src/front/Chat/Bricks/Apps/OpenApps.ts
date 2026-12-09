@@ -2,7 +2,7 @@ import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { leaveChat } from "../../ChatBack";
 import { bricksPageOpenStore, navChat } from "../../Stores/ChatStore";
-import { appsSearchStart } from "./AppsSearch";
+import { appsForBrickStart, appsSearchStart, type AppsForBrick } from "./AppsSearch";
 import { requestAppBrick, takeAppBrickStart, type AppBrickTarget } from "./AppLink";
 
 /**
@@ -25,10 +25,12 @@ export function takeAppsPageRequest(): void {
 
 /**
  * Opens the Apps page. `search` starts it with a word in Search apps; `brick` opens one of the person's Bricks' screen for an
- * App (the link on a card of an App action).
+ * App (the link on a card of an App action); `forBrick` opens it for one Brick ("Connect an app" on that Brick's own Apps), so an
+ * App connected there is added to that Brick.
  */
-export function openAppsPage(options: { search?: string; brick?: AppBrickTarget } = {}): void {
+export function openAppsPage(options: { search?: string; brick?: AppBrickTarget; forBrick?: AppsForBrick } = {}): void {
     appsSearchStart.set(options.search?.trim() || undefined);
+    appsForBrickStart.set(options.forBrick);
     // A request without a Brick replaces one still waiting: the page opens as asked, not on an earlier card's Brick
     if (options.brick) requestAppBrick(options.brick);
     else takeAppBrickStart();

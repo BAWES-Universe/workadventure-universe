@@ -26,7 +26,7 @@
         takeAppPageStart,
         type AppBrickTarget,
     } from "./AppLink";
-    import { appsSearchStart } from "./AppsSearch";
+    import { appsForBrickStart, appsSearchStart, type AppsForBrick } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
     import {
@@ -116,6 +116,33 @@
         query = $appsSearchStart;
         appsSearchStart.set(undefined);
     }
+    // Opened from one Brick's own Apps ("Connect an app"): an App connected here is added to that Brick. Taken once.
+    let forBrick: AppsForBrick | undefined;
+    let forBrickFailed = false;
+    $: if ($appsForBrickStart !== undefined) {
+        forBrick = $appsForBrickStart;
+        forBrickFailed = false;
+        appsForBrickStart.set(undefined);
+    }
+
+    /**
+     * An App was just connected while the page is open for a Brick: that Brick is added to it, as the person came here to do.
+     * When Orbit refuses (the Brick has as many Apps as it may), the App's page still offers the Brick, and says why on a tap.
+     */
+    async function addToBrick(appId: string): Promise<void> {
+        if (!forBrick) return;
+        const { botId } = forBrick;
+        if (get(myAppsStore)?.some((one) => one.id === appId && one.bricks.some((brick) => brick.botId === botId)))
+            return;
+        try {
+            await botApiService.letBrickUseApp(appId, botId);
+            await loadMyApps(true);
+        } catch (error) {
+            console.warn("Could not add the Brick to the App it was connected for", error);
+            forBrickFailed = true;
+        }
+    }
+
     // "Connect Buffer" in the chat note that says an App they asked for is ready: that App's page opens, taken once
     $: if ($appKeyStart !== undefined) {
         openAppId = undefined;
@@ -357,6 +384,7 @@
                 return;
             }
             await loadMyApps(true);
+            await addToBrick(result.appId);
             // The list's GitHub row learns a GitHub connected here, through Universe's own GitHub App
             loadCatalogue().catch((error) => console.error(error));
             openAppId = result.appId;
@@ -417,9 +445,10 @@
     $: if (searchWord(query) !== askedName) askFailed = false;
 
     /** A custom App was added and the person chose Done: its page opens, to choose which Bricks use it */
-    function ownAppAdded(appId: string) {
+    async function ownAppAdded(appId: string) {
         addingOwn = false;
         missing = false;
+        await addToBrick(appId);
         openAppId = appId;
         loadMyApps(true).catch((error) => console.error(error));
     }
@@ -436,7 +465,8 @@
         loadCatalogue().catch((error) => console.error(error));
     }
 
-    function connectedHere(appId: string) {
+    async function connectedHere(appId: string) {
+        await addToBrick(appId);
         openKey = undefined;
         openRow = undefined;
         openAppId = appId;
@@ -468,6 +498,7 @@
             logo={logoOf.get(openAppId) ?? null}
             {startBrick}
             onStartBrickTaken={() => (startBrick = undefined)}
+            offerBrick={forBrick}
             onBack={() => (openAppId = undefined)}
         />
     {/key}
@@ -487,7 +518,7 @@
                 loadAsks().catch((error) => console.error(error));
                 feed.retry();
             }}
-            onConnected={connectedHere}
+            onConnected={(appId) => void connectedHere(appId)}
             onConnectedQuietly={refreshConnections}
         />
     {/key}
@@ -506,7 +537,25 @@
 {:else}
     <AppsShell title={text.title()} backLabel={text.backToBricks()} {onBack} testId="appsPage">
         <div class="ap-wrap">
-            <p class="ap-lead">{text.lead()}</p>
+            {#if forBrick}
+                <div class="ap-for" data-testid="appsForBrick">
+                    <span>{words.forBrick({ brick: forBrick.botName })}</span>
+                    <button
+                        type="button"
+                        class="ap-clear"
+                        aria-label={words.forBrickStop({ brick: forBrick.botName })}
+                        data-testid="appsForBrickStop"
+                        on:click={() => (forBrick = undefined)}><IconX font-size="16" /></button
+                    >
+                </div>
+                {#if forBrickFailed}
+                    <p class="ap-bad" data-testid="appsForBrickFailed">
+                        {words.forBrickFailed({ brick: forBrick.botName })}
+                    </p>
+                {/if}
+            {:else}
+                <p class="ap-lead">{text.lead()}</p>
+            {/if}
             <label class="ap-search" data-testid="appsSearch">
                 <IconSearch font-size="18" />
                 <input
@@ -573,7 +622,7 @@
                             name={app.name}
                             logo={logoOf.get(app.id) ?? null}
                             hint={yourLine(app)}
-                            warn={standingOf(app) !== "connected"}
+                            warn={standingOf(app) !== "connected" || app.bricks.length === 0}
                             badge={yourBadge(standingOf(app))}
                             testId="appsRow"
                             onTap={() => (openAppId = app.id)}
@@ -805,7 +854,7 @@
             addingOwn = false;
             loadMyApps(true).catch((error) => console.error(error));
         }}
-        onDone={ownAppAdded}
+        onDone={(appId) => void ownAppAdded(appId)}
         onOpenListed={(listed) => {
             addingOwn = false;
             missing = false;
@@ -827,6 +876,21 @@
         font-size: 14px;
         line-height: 1.4;
         color: rgba(244, 242, 250, 0.78);
+    }
+    .ap-for {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 2px 6px;
+        padding: 10px 6px 10px 12px;
+        border-radius: 12px;
+        background: rgba(167, 139, 250, 0.14);
+        font-size: 13.5px;
+        line-height: 1.4;
+        color: #e9e3ff;
+    }
+    .ap-for span {
+        flex: 1;
     }
     .ap-bad {
         margin: 0;
