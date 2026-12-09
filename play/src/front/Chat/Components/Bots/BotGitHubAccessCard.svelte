@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import type { BotGitHubAccess, RepoKeyProblem } from "../../Bots/BotGitHubAccess";
-    import { gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
+    import { cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
     import { cleanKey, parseGitHubAccess, type GitHubAccessLook } from "../../Bricks/Apps/GitHub";
     import LL from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -29,6 +29,8 @@
     export let onClose: () => void = () => {};
     /** Sends plain words to the Brick, in the person's name, in this chat. */
     export let onSay: (words: string) => void = () => {};
+    /** Shown in a bubble: what the card sends there is read by everyone nearby, so it names no repository. */
+    export let nearby = false;
     /** Changes when the chat moves on (a new message): the card asks Orbit again. */
     export let refresh: unknown = undefined;
 
@@ -126,11 +128,11 @@
     function carryOn(): void {
         if (told) return;
         told = true;
-        onSay(text.saidInNow({ bot, name }));
+        onSay(cardWords(text, access, "in", nearby));
     }
 
     function ownCopy(): void {
-        onSay(text.saidOwnCopy({ bot, name }));
+        onSay(cardWords(text, access, "own_copy", nearby));
         onClose();
     }
 
@@ -285,7 +287,7 @@
                             <input
                                 class="gh-in"
                                 type="password"
-                                autocomplete="off"
+                                autocomplete="new-password"
                                 spellcheck="false"
                                 bind:value={key}
                                 data-testid="botGitHubAccessKeyInput"

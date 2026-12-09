@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     BOT_GITHUB_ACCESS_KEY,
+    cardWords,
     closeGitHubAccess,
     gitHubCardView,
     isGitHubAccessClosed,
@@ -134,5 +135,33 @@ describe("Orbit's answer about one repository", () => {
         expect(parseGitHubAccess({ ...look("in"), state: "admin" }, CARD.repo)).toBeUndefined();
         expect(parseGitHubAccess({ ...look("in"), account: "evil" }, CARD.repo)).toBeUndefined();
         expect(parseGitHubAccess(look("in"), "bawes-universe/UNIVERSE-UX")?.state).toBe("in");
+    });
+});
+
+describe("what the card sends the Brick", () => {
+    const said = {
+        saidInNow: ({ bot, repo }: { bot: string; repo: string }) => `${bot}, ${repo} is in now. Please carry on.`,
+        saidOwnCopy: ({ bot, repo }: { bot: string; repo: string }) =>
+            `${bot}, please put the changes in my own copy of ${repo}.`,
+        saidInNowNearby: ({ bot }: { bot: string }) => `${bot}, it's in now. Please carry on.`,
+        saidOwnCopyNearby: ({ bot }: { bot: string }) => `${bot}, please put the changes in my own copy.`,
+    };
+    const access = { botName: "Nora", repo: "BAWES-Universe/universe-ux" };
+
+    it("names the repository in full in a direct message, so a same-named one elsewhere is never meant", () => {
+        expect(cardWords(said, access, "in", false)).toBe(
+            "Nora, BAWES-Universe/universe-ux is in now. Please carry on."
+        );
+        expect(cardWords(said, access, "own_copy", false)).toBe(
+            "Nora, please put the changes in my own copy of BAWES-Universe/universe-ux."
+        );
+    });
+
+    it("names no repository in a bubble, where everyone nearby reads it", () => {
+        for (const why of ["in", "own_copy"] as const) {
+            const words = cardWords(said, access, why, true);
+            expect(words).not.toMatch(/universe-ux|BAWES-Universe/i);
+            expect(words.startsWith("Nora, ")).toBe(true);
+        }
     });
 });

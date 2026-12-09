@@ -1912,6 +1912,7 @@
                         <BotGitHubAccessCard
                             access={dockedGitHub.githubAccess}
                             refresh={$messages?.length}
+                            nearby={!!proximityRoom}
                             onSay={(words) => room.sendMessage(words)}
                             onClose={() => {
                                 closeGitHubAccess(gitHubMessageId);

@@ -105,6 +105,27 @@ export function gitHubCardView(
     return card.case === "read_only" ? "read_only" : card.case === "key_refused" ? "key_refused" : "unknown";
 }
 
+/**
+ * What the person sends the Brick from the card, in their name: plain words it reads like anything they type. In a direct
+ * message they name the repository in full (owner/name), so the Brick can't take a same-named one under another owner. In a
+ * bubble everyone nearby reads them, so they name no repository at all: the Brick goes on with the one it was just refused.
+ */
+export function cardWords(
+    said: {
+        saidInNow: (args: { bot: string; repo: string }) => string;
+        saidOwnCopy: (args: { bot: string; repo: string }) => string;
+        saidInNowNearby: (args: { bot: string }) => string;
+        saidOwnCopyNearby: (args: { bot: string }) => string;
+    },
+    access: Pick<BotGitHubAccess, "botName" | "repo">,
+    why: "in" | "own_copy",
+    nearby: boolean
+): string {
+    const bot = access.botName;
+    if (nearby) return why === "in" ? said.saidInNowNearby({ bot }) : said.saidOwnCopyNearby({ bot });
+    return why === "in" ? said.saidInNow({ bot, repo: access.repo }) : said.saidOwnCopy({ bot, repo: access.repo });
+}
+
 /** Why a key was not saved, as Orbit's `code` says it; anything else is a plain failure. */
 export type RepoKeyProblem = "refused" | "not_this_repo" | "read_only" | "failed";
 
