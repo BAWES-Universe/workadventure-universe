@@ -409,6 +409,8 @@ class HeaderValueWatch {
     /** Where the flag of each header value that was read begins, and where its word ends (the latest few; an open one has no end yet): a live show whose window begins inside one is read from its flag. */
     private closed: Array<{ flag: number; close: number }> = [];
     private entry: { flag: number; close: number } | null = null;
+    /** How far the reply has been shown (set by the stream that reads it): the values that end before it are forgotten. */
+    shown = 0;
 
     /**
      * Where a live show must begin so a header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start` (-1 when none).
@@ -424,8 +426,11 @@ class HeaderValueWatch {
     private beginWord(at: number, leading = false): void {
         this.leading = leading;
         this.entry = { flag: this.openAt, close: Number.MAX_SAFE_INTEGER };
+        // A value is forgotten by place, once what was shown is past its end (never by how many came after it: a later header must not push out the one the shown point is inside)
+        this.closed = this.closed.filter((entry) => this.shown <= entry.close + 1);
         this.closed.push(this.entry);
-        if (this.closed.length > 16) this.closed.shift();
+        // (only a memory bound: the values that are not shown yet are the ones within the held part of the text, never this many)
+        if (this.closed.length > 4096) this.closed.shift();
         this.phase = 'tail';
         this.tailAt = at;
         this.tailQuote = '';
@@ -492,9 +497,13 @@ class HeaderValueWatch {
                 this.escaped = false;
                 this.searchFrom = end;
             }
-            const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
-            open.lastIndex = this.searchFrom;
-            const found = open.exec(text);
+            // (every flag has a dash: a text with none after the search point is not read by the pattern at all)
+            let found: RegExpExecArray | null = null;
+            if (text.indexOf('-', this.searchFrom) >= 0) {
+                const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
+                open.lastIndex = this.searchFrom;
+                found = open.exec(text);
+            }
             if (found === null) {
                 // (a flag, a name or a quote may still be arriving at the end of the text)
                 this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));
@@ -960,6 +969,7 @@ export class StreamHider {
         let cut = holdFrom(this.raw, this.wordStart);
         const open = this.quoted.update(this.raw);
         if (open >= 0 && open < cut) cut = open;
+        this.header.shown = this.shownRaw;
         const headerOpen = this.header.update(this.raw);
         if (headerOpen >= 0 && headerOpen < cut) cut = headerOpen;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));

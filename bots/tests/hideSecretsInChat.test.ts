@@ -457,6 +457,22 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(Date.now() - started).toBeLessThan(15_000);
     });
 
+    it('a long value stays hidden to its end however many headers come after it (Opus L21 on 1fd4e625a)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        for (const count of [1, 15, 16, 17, 40, 200]) {
+            for (const later of [' -H "X-B: z"', ' -H X-B:z']) {
+                const text = `${'prose '.repeat(570)}curl -H "X-A: ${words} k:tok12345"${later.repeat(count)} https://e.test done`;
+                for (const size of [1, 2, 7, 64]) {
+                    const hider = new StreamHider();
+                    let shown = '';
+                    for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                    shown += hider.finish();
+                    expect(shown, `${count} x${later} size ${size}`).not.toContain('tok12345');
+                }
+            }
+        }
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);
