@@ -133,7 +133,7 @@ describe("the nearby chat line the server passes on", () => {
 
         it("keeps no more than the limit, so one line cannot fan out", () => {
             const crowd = Array.from(
-                { length: 40 },
+                { length: 140 },
                 (_, i) => ({ spaceUserId: `room_${100 + i}`, name: `P${i}`, characterTextures: [] }) as unknown as SpaceUser
             );
             expect(
@@ -141,7 +141,7 @@ describe("the nearby chat line the server passes on", () => {
                     crowd.map((user) => user.spaceUserId),
                     [sender, ...crowd]
                 )
-            ).toHaveLength(20);
+            ).toHaveLength(100);
         });
     });
 });

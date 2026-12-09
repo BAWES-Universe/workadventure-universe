@@ -42,8 +42,8 @@ describe("a group chat message that mentions people", () => {
     });
 
     it("lists no more people than the limit", () => {
-        const crowd = Array.from({ length: 40 }, (_, index) => ({ id: `@p${index}:matrix.test`, name: `P${index}` }));
-        expect(mentionContent("hi", crowd)["m.mentions"].user_ids).toHaveLength(20);
+        const crowd = Array.from({ length: 140 }, (_, index) => ({ id: `@p${index}:matrix.test`, name: `P${index}` }));
+        expect(mentionContent("hi", crowd)["m.mentions"].user_ids).toHaveLength(100);
     });
 });
 

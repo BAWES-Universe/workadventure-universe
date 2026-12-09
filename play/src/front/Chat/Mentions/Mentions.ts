@@ -31,8 +31,11 @@ export interface ShownMention extends MentionedPerson {
     me: boolean;
 }
 
-/** The most people one message mentions (the same limit the game server keeps). */
-export const MAX_MENTIONS = 20;
+/**
+ * The most people one message mentions (the same limit the game server keeps): Discord's API documents the same cap for the users a
+ * message can mention ("Array of user ids to mention, max 100", Allowed Mentions Object).
+ */
+export const MAX_MENTIONS = 100;
 
 /** Class of the chip, in the box and in a message. */
 export const MENTION_CHIP_CLASS = "mention-chip";
