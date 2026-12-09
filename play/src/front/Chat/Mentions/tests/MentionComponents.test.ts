@@ -111,12 +111,6 @@ describe("the @ list", () => {
         Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     });
 
-    it("says why when one more person was picked than a message can mention", async () => {
-        shown = new MentionList({ target, props: { candidates, onPick: vi.fn(), note: "Up to 20 people" } });
-        await tick();
-        expect(target.querySelector("[data-testid=mentionListNote]")?.textContent).toBe("Up to 20 people");
-    });
-
     it("shows nothing when nobody matches", async () => {
         shown = new MentionList({ target, props: { candidates: [], onPick: vi.fn() } });
         await tick();

@@ -116,14 +116,11 @@
     $: mentionables = room.mentionables ?? readable<MentionCandidate[]>([]);
     let typedMention: ActiveMention | undefined;
     let mentionActiveRow = 0;
-    // Set when a pick was refused for the limit; the list says so until the @ changes
-    let mentionLimitHit = false;
     // Closed with Esc: stays closed for that @ until another is typed
     let dismissedMention: { node: Node; offset: number } | undefined;
     $: shownMentionCandidates = typedMention ? filterCandidates($mentionables, typedMention.query) : [];
     $: if (mentionActiveRow >= shownMentionCandidates.length) mentionActiveRow = 0;
     $: mentionListOpen = shownMentionCandidates.length > 0;
-    $: if (!typedMention) mentionLimitHit = false;
 
     function refreshMention() {
         if (!messageInput || document.activeElement !== messageInput || $mentionables.length === 0) {
@@ -144,20 +141,14 @@
             typedMention = undefined;
             return;
         }
-        if (found.query !== typedMention?.query) {
-            mentionActiveRow = 0;
-            mentionLimitHit = false;
-        }
+        if (found.query !== typedMention?.query) mentionActiveRow = 0;
         typedMention = found;
     }
 
     function pickMention(candidate: MentionCandidate | undefined) {
         if (!candidate || !messageInput || !typedMention) return;
-        // A message mentions only so many people: nothing is touched, what was typed stays and the list says why
-        if (insertMention(messageInput, typedMention, { id: candidate.id, name: candidate.name }) === "limit") {
-            mentionLimitHit = true;
-            return;
-        }
+        // A message mentions only so many people: nothing is touched and what was typed stays (no new wording for it)
+        if (insertMention(messageInput, typedMention, { id: candidate.id, name: candidate.name }) === "limit") return;
         // The box holds the chip now: what is sent is read from it
         message = messageInput.innerHTML;
         typedMention = undefined;
@@ -1344,7 +1335,6 @@
             active={mentionActiveRow}
             heading={room instanceof ProximityChatRoom ? $LL.chat.mentions.listHeading() : undefined}
             personSubline={room instanceof ProximityChatRoom ? $LL.chat.mentions.personSubline() : undefined}
-            note={mentionLimitHit ? $LL.chat.mentions.limitReached() : undefined}
             onPick={pickMention}
             onHover={(index) => (mentionActiveRow = index)}
         />

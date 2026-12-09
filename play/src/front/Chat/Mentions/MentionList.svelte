@@ -25,8 +25,6 @@
     export let onHover: (index: number) => void = () => {};
     /** The id of the list, so the box can point at the highlighted row for screen readers. */
     export let id = "mention-list";
-    /** A line under the rows, for when picking was refused (a message mentions only so many people). */
-    export let note: string | undefined = undefined;
 
     const wokaByChatId: Readable<Map<string, PictureStore>> = hasContext(WOKA_BY_CHAT_ID_CONTEXT)
         ? getContext(WOKA_BY_CHAT_ID_CONTEXT)
@@ -96,9 +94,6 @@
                 </span>
             </div>
         {/each}
-        {#if note}
-            <div class="px-2 pb-1 pt-1.5 text-xs text-white/60" role="status" data-testid="mentionListNote">{note}</div>
-        {/if}
     </div>
 {/if}
 
