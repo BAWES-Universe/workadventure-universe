@@ -730,6 +730,27 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(Date.now() - began).toBeLessThan(20_000);
     }, 60_000);
 
+    it('a label followed by any number of blanks or tabs and a line end hides the value on the next line, whole and streamed, long replies too (Dev desk, 9 Dec)', () => {
+        const pad = 'The weather is fine today and so on. '.repeat(100);
+        for (const label of ['api key:', 'token:', 'secret key =', 'the key is', 'password:', 'pw:', 'pass =', 'credentials ->', 'passcode is']) {
+            for (const [count, blank, lineEnd] of [
+                [5, ' ', '\n'],
+                [100, ' ', '\n'],
+                [390, ' ', '\n'],
+                [400, '\t', '\r\n'],
+                [5000, ' ', '\n'],
+            ] as const) {
+                for (const text of [`Please use ${label}${blank.repeat(count)}${lineEnd}"Zsecret99x" done`, `${pad}${label}${blank.repeat(count)}${lineEnd}"Zsecret99x" done`]) {
+                    const name = `${label} ${count} ${JSON.stringify(blank)} ${text.length}`;
+                    expect(hideSecrets(text), name).not.toContain('Zsecret99x');
+                    for (const size of text.startsWith('Please') ? [1, 3, 7] : [7, 64]) expect(streamedAt(text, size), `${name} stream ${size}`).not.toContain('Zsecret99x');
+                }
+            }
+        }
+        // a label with blanks and no line end after them reads as before (a plain word after many blanks is not a value)
+        expect(hideSecrets(`the token:${' '.repeat(50)}is here today`)).toContain('is here today');
+    }, 120_000);
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

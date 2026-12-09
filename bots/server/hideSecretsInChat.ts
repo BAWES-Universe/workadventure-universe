@@ -77,9 +77,11 @@ const CODE_SPANS = /```[\s\S]*?```|`[^`\n]*`/g;
 const QCLOSE = '["\'`”’]?';
 const CREDENTIAL_WORD =
     '(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
+/** What may follow a label's colon before its value: up to three blanks or line ends, or any number of blanks and tabs when a line end comes after them (the value is on the next line). */
+const GAP = '(?:\\s{0,3}|[ \\t]*\\r?\\n\\s{0,3})';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
-    '(?:\\s{0,3}(?:[:=]|->|=>)\\s{0,3}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)\\s{0,3}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})';
+    `(?:\\s{0,3}(?:[:=]|->|=>)${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
 /**
  * Marks a chat writes around a word or its value: bold, strike, code ticks, table bars, `<b>` and `<strong>`: `**Token:** abc…`, `| Token | abc… |`.
  * Bounded, so it is read in linear time.
@@ -151,7 +153,7 @@ const QUOTED_BODIES = Object.entries(OWN_CLOSERS)
 const PASSWORD_BODY = `(?:${QUOTED_BODIES}|(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`;
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)${GAP}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -173,7 +175,7 @@ const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run)
  * and never a count, a fraction or a date.
  */
 const PASSWORD_SHORT = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]${GAP}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -1152,6 +1154,8 @@ function holdFrom(text: string, wordStart?: number): number {
 const LONG_REPLY = 3_000;
 /** How much of what was already shown a long reply is read again with what follows, so a secret's trigger is still in sight. */
 const CONTEXT_BACK = 400;
+/** A run of blanks this long can take a label out of the hold that follows a credential word: the window of a long reply that begins inside it, or inside the label before it, is moved to the label. */
+const BLANK_RUN = 64;
 
 /**
  * A reply that is written piece by piece (the map's streamed chat): what has come so far is read as one text, and the end of it that could still turn
@@ -1219,11 +1223,11 @@ export class StreamHider {
             if (/\s/.test(piece[i])) {
                 if (this.blankOpen < 0) this.blankOpen = at;
             } else if (this.blankOpen >= 0) {
-                if (at - this.blankOpen >= CONTEXT_BACK) this.setBlankRun(this.blankOpen, at);
+                if (at - this.blankOpen >= BLANK_RUN) this.setBlankRun(this.blankOpen, at);
                 this.blankOpen = -1;
             }
         }
-        if (this.blankOpen >= 0 && this.raw.length - this.blankOpen >= CONTEXT_BACK) this.setBlankRun(this.blankOpen, this.raw.length);
+        if (this.blankOpen >= 0 && this.raw.length - this.blankOpen >= BLANK_RUN) this.setBlankRun(this.blankOpen, this.raw.length);
     }
 
     private setBlankRun(from: number, to: number): void {
@@ -1324,7 +1328,8 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            // A window that begins inside a long run of blanks is read with the words in front of the run (a label whose value is after the blanks), which are out of its sight
+            // A window that begins inside the label in front of a long run of blanks begins before the label; one that begins inside the run is read with the label in front of it (the label's value is after the blanks)
+            if (this.blankFrom >= 0 && start > this.blankFrom - 80 && start <= this.blankFrom) start = Math.max(0, this.blankFrom - 80);
             const front = lead || (start > this.blankFrom && start <= this.blankTo && this.blankFrom >= 0 ? this.blankLabel : '');
             const shownBefore = hideSecrets(front + text.slice(start, this.shownRaw));
             const hidden = hideSecrets(front + text.slice(start));
