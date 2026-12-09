@@ -32,7 +32,7 @@ const candidates: MentionCandidate[] = [
 
 describe("the @ list", () => {
     let target: HTMLElement;
-    let shown: { $destroy: () => void } | undefined;
+    let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
     beforeEach(() => {
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -89,6 +89,32 @@ describe("the @ list", () => {
         const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
         target.querySelector("[data-testid=mentionOption]")?.dispatchEvent(press);
         expect(press.defaultPrevented).toBe(true);
+    });
+
+    it("brings the highlighted row into view as the keys move it", async () => {
+        // The test browser has no scrollIntoView: a stand-in for this test
+        const scrolled = vi.fn();
+        Object.defineProperty(Element.prototype, "scrollIntoView", {
+            value: scrolled,
+            configurable: true,
+            writable: true,
+        });
+        shown = new MentionList({ target, props: { candidates, onPick: vi.fn(), active: 0 } });
+        await tick();
+        await tick();
+        scrolled.mockClear();
+        shown.$set({ active: 1 });
+        await tick();
+        await tick();
+        expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+        expect(scrolled.mock.contexts[0]).toBe(target.querySelectorAll("[data-testid=mentionOption]")[1]);
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+
+    it("says why when one more person was picked than a message can mention", async () => {
+        shown = new MentionList({ target, props: { candidates, onPick: vi.fn(), note: "Up to 20 people" } });
+        await tick();
+        expect(target.querySelector("[data-testid=mentionListNote]")?.textContent).toBe("Up to 20 people");
     });
 
     it("shows nothing when nobody matches", async () => {

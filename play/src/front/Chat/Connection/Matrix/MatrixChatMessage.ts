@@ -35,7 +35,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
-import { mentionsOfContent, mentionsUser } from "./MatrixMentions";
+import { mentionsOfContent, mentionsUser, PILL_PREFIX } from "./MatrixMentions";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -68,7 +68,7 @@ export class MatrixChatMessage implements ChatMessage {
     sender: ChatUser | undefined;
     isMyMessage: boolean;
     /** Set when the message mentions this person (by the event's own list): its row is lit for them alone. */
-    readonly mentionsMe: boolean;
+    mentionsMe: boolean;
     date: Date | null;
     isQuotedMessage: boolean | undefined;
     quotedMessage: ChatMessage | undefined;
@@ -138,8 +138,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
-        this.mentionsMe =
-            !this.isMyMessage && mentionsUser(event.getOriginalContent(), this.room.client.getUserId() ?? undefined);
+        this.mentionsMe = this.readMentionsMe();
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -251,11 +250,22 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
+    /** Whether the event's own list of mentions names this person (never what the words say). */
+    private readMentionsMe(): boolean {
+        return (
+            !this.isMyMessage &&
+            mentionsUser(this.event.getOriginalContent(), this.room.client.getUserId() ?? undefined)
+        );
+    }
+
     private updateMessageContentOnDecryptedEvent() {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
-        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
+        // The list of mentions is inside the cipher too: a message that mentions this person lights its row once it is read
+        const mentioned = this.readMentionsMe();
+        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards()) || mentioned !== this.mentionsMe;
+        this.mentionsMe = mentioned;
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
@@ -322,12 +332,25 @@ export class MatrixChatMessage implements ChatMessage {
     private getMessageContent(): ChatMessageContent {
         const content = this.getMessageContentWithoutMentions();
         if (this.type !== "text" || this.event.isDecryptionFailure()) return content;
+        const original = this.event.getOriginalContent();
         const mentions = mentionsOfContent(
-            this.event.getOriginalContent(),
+            original,
             (userId) => this.room.getMember(userId)?.name,
             this.room.client.getUserId() ?? undefined
         );
-        return mentions.length > 0 ? { ...content, mentions } : content;
+        if (mentions.length === 0) return content;
+        // The HTML form keeps each pill's link to its person, so two people with one name stay two chips. It stands in for the plain
+        // words only while those are the message's own (not an edit's, not the fixed ideas line), as a reply's already does.
+        const html: unknown = original.formatted_body;
+        if (
+            typeof html === "string" &&
+            original.format === "org.matrix.custom.html" &&
+            html.includes(PILL_PREFIX) &&
+            content.body === original.body
+        ) {
+            return { ...content, body: html, mentions };
+        }
+        return { ...content, mentions };
     }
 
     private getMessageContentWithoutMentions(): ChatMessageContent {

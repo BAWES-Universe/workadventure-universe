@@ -107,6 +107,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         gotIt: "حسنًا",
         alert: "أشار إليك {name}",
         notTheBot: "ليس البوت",
+        // Under the @ list when one more person is picked than a message can mention
+        limitReached: "يمكنك ذكر 20 شخصًا كحد أقصى في رسالة واحدة.",
         unreadMention: "تمت الإشارة إليك",
     },
     timeLine: {

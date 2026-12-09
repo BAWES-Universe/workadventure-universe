@@ -836,6 +836,18 @@ export class ProximityChatRoom implements ChatRoom {
             .join(",");
     }
 
+    /** Someone came or left: a note whose line was said to a different bubble no longer offers "Ask", as the click would refuse it anyway. */
+    private refreshNotReadAsk(): void {
+        const now = this.audienceSignature();
+        for (const [messageId, audience] of this.audienceOf) {
+            if (audience === now) continue;
+            const message = this.messages.get(messageId);
+            if (!(message instanceof ProximityChatMessage)) continue;
+            const note = get(message.notRead);
+            if (note?.canAsk) message.notRead.set({ ...note, canAsk: false });
+        }
+    }
+
     private rememberAudience(messageId: string): void {
         this.audienceOf.set(messageId, this.audienceSignature());
         // Only the latest lines can still be explained: the oldest are forgotten
@@ -2041,6 +2053,7 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.usersUnsubscriber = this._space.usersStore.subscribe((users) => {
             this.users = users;
+            this.refreshNotReadAsk();
             this._participants.set(
                 Array.from(users.values())
                     .filter((user) => user.spaceUserId !== this._spaceUserId)

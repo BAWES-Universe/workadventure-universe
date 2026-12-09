@@ -179,13 +179,13 @@
 >
     <MessageCircleIcon />
 </ActionBarButton>
-{#if $chatZoneLiveStore || totalUnreadCount > 0}
+{#if $chatZoneLiveStore || totalUnreadCount > 0 || hasUnreadMention}
     <div>
         <span class="w-4 h-4 block rounded-full absolute -top-1 start-1 animate-ping bg-white" />
         <span class="w-3 h-3 block rounded-full absolute -top-0.5 start-1.5 bg-white" />
     </div>
 {/if}
-{#if totalUnreadCount > 0}
+{#if totalUnreadCount > 0 || hasUnreadMention}
     <div
         class="{hasUnreadMention
             ? 'chat-mention-badge'

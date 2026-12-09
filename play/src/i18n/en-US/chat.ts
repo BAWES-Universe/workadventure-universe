@@ -126,6 +126,8 @@ const chat: BaseTranslation = {
         // The mark beside a chat in the Chats list while a mention of you is unread
         // Under a person who has the same name as a bot in the list, so the two are told apart
         notTheBot: "Not the bot",
+        // Under the @ list when one more person is picked than a message can mention
+        limitReached: "You can mention up to 20 people in one message.",
         unreadMention: "You were mentioned",
     },
     timeLine: {

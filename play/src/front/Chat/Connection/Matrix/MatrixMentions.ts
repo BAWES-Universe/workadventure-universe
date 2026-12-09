@@ -12,9 +12,21 @@ function escapeText(text: string): string {
     return text.replace(/[&<>]/g, (char) => ESCAPES[char]);
 }
 
+/** What every Matrix pill's link starts with. */
+export const PILL_PREFIX = "https://matrix.to/#/";
+
 /** The link a Matrix pill points at, which is how clients tell a pill from any other link. */
 export function pillHref(userId: string): string {
-    return `https://matrix.to/#/${encodeURIComponent(userId)}`;
+    return `${PILL_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+const NAME_CHAR = /[\p{L}\p{N}_]/u;
+
+/** Whether the words at `at` (length `length`) stand alone as a name: no letter, number or _ right before the @ or right after. */
+function standsAlone(message: string, at: number, length: number): boolean {
+    const before = at > 0 ? message[at - 1] : "";
+    const after = message.slice(at + length, at + length + 1);
+    return !NAME_CHAR.test(before) && !NAME_CHAR.test(after);
 }
 
 /**
@@ -39,7 +51,10 @@ export function mentionContent(
         for (;;) {
             const at = message.indexOf(text, from);
             if (at < 0) break;
-            if (!found.some((other) => at < other.at + other.text.length && other.at < at + text.length)) {
+            if (
+                standsAlone(message, at, text.length) &&
+                !found.some((other) => at < other.at + other.text.length && other.at < at + text.length)
+            ) {
                 found.push({ at, text, id: mention.id });
                 break;
             }

@@ -142,17 +142,19 @@ export function activeMention(root: HTMLElement): ActiveMention | undefined {
 }
 
 /**
- * Puts the chip where the @ and what followed it were typed, with a space after it, and the caret after that. Returns whether
- * it did: a person already picked in this box, or too many people, are not added again.
+ * Puts the chip where the @ and what followed it were typed, with a space after it, and the caret after that. Says what happened:
+ * "added"; "again" for a person already picked in this box (their name stays as words); "limit" when the box holds as many
+ * people as a message can mention, in which case nothing is touched and what was typed stays.
  */
-export function insertMention(root: HTMLElement, active: ActiveMention, person: MentionedPerson): boolean {
+export function insertMention(
+    root: HTMLElement,
+    active: ActiveMention,
+    person: MentionedPerson
+): "added" | "again" | "limit" {
     const doc = root.ownerDocument;
     const chips = Array.from(root.querySelectorAll<HTMLElement>(`.${MENTION_CHIP_CLASS}`));
     const already = chips.some((chip) => chip.dataset.mentionId === person.id);
-    if (chips.length >= MAX_MENTIONS) {
-        active.range.deleteContents();
-        return false;
-    }
+    if (!already && chips.length >= MAX_MENTIONS) return "limit";
     const holder = doc.createElement("template");
     holder.innerHTML = mentionChipHtml(person);
     const chip = holder.content.firstElementChild as HTMLElement;
@@ -166,7 +168,7 @@ export function insertMention(root: HTMLElement, active: ActiveMention, person: 
         after.setStartAfter(active.range.endContainer);
         after.collapse(true);
         selection?.addRange(after);
-        return false;
+        return "again";
     }
     const space = doc.createTextNode("\u00A0");
     active.range.insertNode(space);
@@ -179,7 +181,7 @@ export function insertMention(root: HTMLElement, active: ActiveMention, person: 
         selection.removeAllRanges();
         selection.addRange(after);
     }
-    return true;
+    return "added";
 }
 
 function escapeRegExp(text: string): string {
@@ -195,9 +197,15 @@ const AFTER_NAME = "(?![\\p{L}\\p{N}_])";
  */
 export function chipsInHtml(html: string, mentions: readonly ShownMention[] | undefined): string {
     if (!mentions || mentions.length === 0 || !html.includes("@")) return html;
-    const byName = new Map<string, ShownMention>();
-    for (const mention of mentions)
-        if (mention.name !== "" && !byName.has(mention.name)) byName.set(mention.name, mention);
+    // People who share a name are told apart by order: the first "@Name" in the words is the first person of that name the sender
+    // picked, the next is the next (the box lists people in the order their chips stand). A pill names its person outright.
+    const byName = new Map<string, ShownMention[]>();
+    for (const mention of mentions) {
+        if (mention.name === "") continue;
+        const same = byName.get(mention.name);
+        if (!same) byName.set(mention.name, [mention]);
+        else if (!same.some((other) => other.id === mention.id)) same.push(mention);
+    }
     const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
     const pattern = new RegExp(`${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
 
@@ -207,6 +215,7 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
     // A pill (a link to the person, which a chat app sends for a mention) is a chip as well
     const byId = new Map<string, ShownMention>();
     for (const mention of mentions) byId.set(mention.id, mention);
+    const pilled = new Set<string>();
     for (const link of Array.from(
         holder.content.querySelectorAll<HTMLAnchorElement>('a[href^="https://matrix.to/#/"]')
     )) {
@@ -218,12 +227,20 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
         }
         const mention = byId.get(id);
         if (!mention) continue;
+        pilled.add(id);
         const chip = document.createElement("span");
         chip.className = mention.me ? `${MENTION_CHIP_CLASS} ${MENTION_ME_CLASS}` : MENTION_CHIP_CLASS;
         chip.setAttribute("dir", "ltr");
         chip.textContent = `@${mention.name}`;
         link.replaceWith(chip);
     }
+    // The people of a name that no pill covers, in order, for the plain "@Name" words to take one by one
+    const waiting = new Map<string, ShownMention[]>();
+    for (const [name, same] of byName)
+        waiting.set(
+            name,
+            same.filter((mention) => !pilled.has(mention.id))
+        );
     const walker = document.createTreeWalker(holder.content, NodeFilter.SHOW_TEXT);
     const texts: Text[] = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -238,8 +255,11 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
         const parts: Node[] = [];
         for (let found = pattern.exec(value); found; found = pattern.exec(value)) {
             const lead = found[1];
-            const mention = byName.get(found[2]);
-            if (!mention) continue;
+            const same = byName.get(found[2]);
+            if (!same) continue;
+            // The next person of this name not met yet; once all are, the words keep to the last one
+            const queue = waiting.get(found[2]) ?? [];
+            const mention = queue.length > 1 ? (queue.shift() as ShownMention) : queue[0] ?? same[same.length - 1];
             const start = found.index + lead.length;
             if (start > last) parts.push(document.createTextNode(value.slice(last, start)));
             const chip = document.createElement("span");
@@ -254,6 +274,34 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
         text.replaceWith(...parts);
     }
     return holder.innerHTML;
+}
+
+const MARKDOWN_MARK = /[\\`*_{}[\]()#+\-.!|~<>&]/;
+const MARKDOWN_MARKS = new RegExp(MARKDOWN_MARK.source, "g");
+
+/**
+ * A message's words with each mentioned "@Name" made literal for Markdown (a name like **Sara** or a_b_ would otherwise turn into
+ * bold or italics, and the chip could no longer find the name). Code (fenced or inline) is left as it was written.
+ */
+export function protectMentionNames(body: string, mentions: readonly ShownMention[] | undefined): string {
+    if (!mentions || mentions.length === 0 || !body.includes("@")) return body;
+    const names = Array.from(new Set(mentions.map((mention) => mention.name)))
+        .filter((name) => MARKDOWN_MARK.test(name))
+        .sort((a, b) => b.length - a.length);
+    if (names.length === 0) return body;
+    const pattern = new RegExp(`${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
+    return body
+        .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+        .map((part, index) =>
+            index % 2 === 1
+                ? part
+                : part.replace(
+                      pattern,
+                      (_all, lead: string, name: string) =>
+                          `${lead}@${name.replace(MARKDOWN_MARKS, (mark) => `\\${mark}`)}`
+                  )
+        )
+        .join("");
 }
 
 /** Whether any of the mentions is the person reading. */
@@ -286,9 +334,13 @@ export function askAgainWords(words: string, botName: string): string {
     return `${mention} ${words}`;
 }
 
-/** The box with a person's chip added at the end, after what is typed and followed by a space. A person already in the box is not added twice. */
+/** The box with a person's chip added at the end, after what is typed and followed by a space. A person already in the box is not added twice, and a box that holds the most a message can mention is left as it is. */
 export function withMentionAdded(current: string, person: MentionedPerson): string {
     if (current.includes(`data-mention-id="${escapeHtml(person.id)}"`)) return current;
+    // The same limit as the typed path: a chip past it would be sent as plain words, with no mention behind it
+    const holder = document.createElement("template");
+    holder.innerHTML = current;
+    if (holder.content.querySelectorAll(`.${MENTION_CHIP_CLASS}`).length >= MAX_MENTIONS) return current;
     const typed = current.replace(/(?:<br\s*\/?>|&nbsp;|\s)+$/i, "");
     return `${typed === "" ? "" : `${typed}&nbsp;`}${mentionChipHtml(person)}&nbsp;`;
 }

@@ -12,6 +12,8 @@ import {
     mentionChipHtml,
     mentionsMe,
     plainName,
+    protectMentionNames,
+    MAX_MENTIONS,
     readComposer,
     shownMentions,
     withMentionAdded,
@@ -105,6 +107,34 @@ describe("a message with mentions", () => {
         expect(drawn).not.toContain("<img");
     });
 
+    it("tells people who share a name apart by order, so the reader's own chip is gold wherever they stand", () => {
+        const mentions = shownMentions(
+            [
+                { id: "room_7", name: "Sara" },
+                { id: "room_9", name: "Sara" },
+            ],
+            "room_9"
+        );
+        const html = chipsInHtml("<p>@Sara and @Sara</p>", mentions);
+        expect(html).toBe(
+            '<p><span class="mention-chip" dir="ltr">@Sara</span> and <span class="mention-chip mention-chip-me" dir="ltr">@Sara</span></p>'
+        );
+    });
+
+    it("lets a pill name its person outright, and the plain words take the people left", () => {
+        const mentions = shownMentions(
+            [
+                { id: "@a:m.test", name: "Sara" },
+                { id: "@b:m.test", name: "Sara" },
+            ],
+            "@b:m.test"
+        );
+        const html = chipsInHtml('<p><a href="https://matrix.to/#/%40b%3Am.test">@Sara</a> and @Sara</p>', mentions);
+        expect(html).toBe(
+            '<p><span class="mention-chip mention-chip-me" dir="ltr">@Sara</span> and <span class="mention-chip" dir="ltr">@Sara</span></p>'
+        );
+    });
+
     it("changes nothing without mentions", () => {
         expect(chipsInHtml("<p>@Khalid</p>", [])).toBe("<p>@Khalid</p>");
         expect(chipsInHtml("<p>@Khalid</p>", undefined)).toBe("<p>@Khalid</p>");
@@ -153,7 +183,7 @@ describe("typing @ in the box", () => {
     it("replaces the @ and what was typed with a chip and a space, and puts the caret after it", () => {
         const field = typed("hi @sa");
         const active = activeMention(field)!;
-        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe(true);
+        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe("added");
         expect(field.querySelector(".mention-chip")?.textContent).toBe("@Salma");
         expect(readComposer(field.innerHTML).words).toBe("hi @Salma ");
         const caret = window.getSelection()!.getRangeAt(0);
@@ -175,7 +205,7 @@ describe("typing @ in the box", () => {
     it("picking someone already in the box leaves their name as words, not a second chip", () => {
         const field = typed("", `${mentionChipHtml({ id: "room_12", name: "Salma" })}&nbsp;and @sa`);
         const active = activeMention(field)!;
-        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe(false);
+        expect(insertMention(field, active, { id: "room_12", name: "Salma" })).toBe("again");
         expect(field.querySelectorAll(".mention-chip")).toHaveLength(1);
         expect(readComposer(field.innerHTML).words).toBe("@Salma and @Salma ");
     });
@@ -316,5 +346,50 @@ describe("a person named like a bot", () => {
         const letterO: MentionCandidate = { id: "p6", name: "Robo", isBot: false };
         for (const person of [capitalI, fullwidth]) expect(lookalikeOfBot(person, [bot, person])).toBe(true);
         expect(lookalikeOfBot(letterO, [zeroBot, letterO])).toBe(true);
+    });
+});
+
+describe("mentioned names that hold Markdown", () => {
+    it("makes the name literal, so the chip can find it, and leaves code alone", () => {
+        const mentions = shownMentions([{ id: "room_3", name: "**Sara**" }], undefined);
+        expect(protectMentionNames("hi @**Sara** ok", mentions)).toBe("hi @\\*\\*Sara\\*\\* ok");
+        expect(protectMentionNames("`@**Sara**` and @**Sara**", mentions)).toBe("`@**Sara**` and @\\*\\*Sara\\*\\*");
+    });
+
+    it("changes nothing for names with no Markdown, or without mentions", () => {
+        const plain = shownMentions([{ id: "room_3", name: "Sara" }], undefined);
+        expect(protectMentionNames("hi @Sara", plain)).toBe("hi @Sara");
+        expect(protectMentionNames("hi @**Sara**", [])).toBe("hi @**Sara**");
+    });
+});
+
+describe("a message that already mentions as many people as it can", () => {
+    function crowd(count: number): string {
+        return Array.from({ length: count }, (_, index) =>
+            mentionChipHtml({ id: `room_${index}`, name: `P${index}` })
+        ).join("&nbsp;");
+    }
+
+    it("keeps what was typed when one more person is picked", () => {
+        const box = document.createElement("div");
+        document.body.append(box);
+        box.innerHTML = `${crowd(MAX_MENTIONS)}&nbsp;@sa`;
+        const text = box.lastChild as Text;
+        const range = document.createRange();
+        range.setStart(text, text.data.length);
+        range.collapse(true);
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        const active = activeMention(box)!;
+        const before = box.innerHTML;
+        expect(insertMention(box, active, { id: "room_99", name: "Salma" })).toBe("limit");
+        expect(box.innerHTML).toBe(before);
+        box.remove();
+    });
+
+    it("does not add a chip from the tip button either", () => {
+        const full = crowd(MAX_MENTIONS);
+        expect(withMentionAdded(full, { id: "room_99", name: "Salma" })).toBe(full);
+        expect(withMentionAdded(crowd(MAX_MENTIONS - 1), { id: "room_99", name: "Salma" })).toContain("room_99");
     });
 });

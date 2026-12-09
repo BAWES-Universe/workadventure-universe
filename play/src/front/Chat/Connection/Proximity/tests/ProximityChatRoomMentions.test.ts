@@ -255,6 +255,8 @@ describe("Nearby chat @ mentions", () => {
             expect(get(mine.notRead)?.canAsk).toBe(true);
 
             fake.space.usersStore.set(everyone(salma(), spaceUser("room_5", "Omar", "c")));
+            // Ask goes away as soon as someone arrives, not only when it is pressed
+            expect(get(mine.notRead)?.canAsk).toBe(false);
             fake.space.emitPublicMessage.mockClear();
             room.askAgain(mine);
             expect(fake.space.emitPublicMessage).not.toHaveBeenCalled();

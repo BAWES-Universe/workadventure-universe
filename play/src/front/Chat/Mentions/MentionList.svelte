@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { getContext, hasContext } from "svelte";
+    import { getContext, hasContext, tick } from "svelte";
     import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
@@ -25,6 +25,8 @@
     export let onHover: (index: number) => void = () => {};
     /** The id of the list, so the box can point at the highlighted row for screen readers. */
     export let id = "mention-list";
+    /** A line under the rows, for when picking was refused (a message mentions only so many people). */
+    export let note: string | undefined = undefined;
 
     const wokaByChatId: Readable<Map<string, PictureStore>> = hasContext(WOKA_BY_CHAT_ID_CONTEXT)
         ? getContext(WOKA_BY_CHAT_ID_CONTEXT)
@@ -32,6 +34,13 @@
     const colourOf: Readable<PersonColourOf> = hasContext(PERSON_COLOUR_CONTEXT)
         ? getContext(PERSON_COLOUR_CONTEXT)
         : readable(() => undefined);
+
+    // The keys move the highlight while the focus stays in the box: the browser would not bring the row into view by itself
+    async function showActiveRow(row: number) {
+        await tick();
+        document.getElementById(`${id}-${row}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+    $: if (candidates.length > 0) void showActiveRow(active);
 
     // A tap picks without taking the focus from the box (so the keyboard stays up on a phone)
     function keepFocus(event: Event) {
@@ -87,6 +96,9 @@
                 </span>
             </div>
         {/each}
+        {#if note}
+            <div class="px-2 pb-1 pt-1.5 text-xs text-white/60" role="status" data-testid="mentionListNote">{note}</div>
+        {/if}
     </div>
 {/if}
 

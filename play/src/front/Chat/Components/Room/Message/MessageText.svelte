@@ -5,7 +5,7 @@
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
-    import { chipsInHtml, type ShownMention } from "../../../Mentions/Mentions";
+    import { chipsInHtml, protectMentionNames, type ShownMention } from "../../../Mentions/Mentions";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
@@ -68,7 +68,8 @@
     // Code waits for its highlighter.
     function render(body: string, mentions: ShownMention[] | undefined) {
         const renderId = ++latestRender;
-        const healed = remend(body);
+        // A mentioned name with Markdown in it (**Sara**) stays as written, so its chip can find it
+        const healed = remend(protectMentionNames(body, mentions));
         if (!healed.includes("```")) {
             try {
                 // The people it mentions are drawn as chips (their ids came with the message, so only they are)

@@ -29,6 +29,13 @@ describe("a group chat message that mentions people", () => {
         expect(content["m.mentions"].user_ids).toEqual([KHALID.id, twin.id]);
     });
 
+    it("pills a whole name only: a short name is not found inside a longer one", () => {
+        const al = { id: "@al:matrix.test", name: "Al" };
+        const content = mentionContent("@Alex hi @Al", [al]);
+        expect(content.formatted_body).toBe(`@Alex hi <a href="${pillHref(al.id)}">@Al</a>`);
+        expect(mentionContent("mail@Al", [al]).formatted_body).toBe("mail@Al");
+    });
+
     it("adds the person replied to once, as Element does, and no one twice", () => {
         expect(mentionContent("ok", [], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
         expect(mentionContent("@Núra ok", [NURA], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
