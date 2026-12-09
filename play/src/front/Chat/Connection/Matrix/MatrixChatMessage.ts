@@ -35,7 +35,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
-import { mentionsOfContent, mentionsUser, PILL_PREFIX } from "./MatrixMentions";
+import { mentionsOfContent, mentionsUser, orderedByPills, PILL_PREFIX } from "./MatrixMentions";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -339,16 +339,11 @@ export class MatrixChatMessage implements ChatMessage {
             this.room.client.getUserId() ?? undefined
         );
         if (mentions.length === 0) return content;
-        // The HTML form keeps each pill's link to its person, so two people with one name stay two chips. It stands in for the plain
-        // words only while those are the message's own (not an edit's, not the fixed ideas line), as a reply's already does.
+        // Two people with one name are told apart by the pills of the HTML form (they stand in the order of the "@Name" in the words).
+        // The words stay the plain ones: their line breaks and code are what Markdown needs, and what a notification shows.
         const html: unknown = original.formatted_body;
-        if (
-            typeof html === "string" &&
-            original.format === "org.matrix.custom.html" &&
-            html.includes(PILL_PREFIX) &&
-            content.body === original.body
-        ) {
-            return { ...content, body: html, mentions };
+        if (typeof html === "string" && original.format === "org.matrix.custom.html" && html.includes(PILL_PREFIX)) {
+            return { ...content, mentions: orderedByPills(html, mentions) };
         }
         return { ...content, mentions };
     }

@@ -56,19 +56,32 @@ function eventWith(initial: Record<string, unknown>) {
 }
 
 describe("a group chat message that mentions people", () => {
-    it("keeps each pill's own link, so two people with one name stay two chips", () => {
+    it("tells two people with one name apart by their pills, and leaves the words as written", () => {
         const html = `<a href="${pillHref(FIRST)}">@Khalid</a> and <a href="${pillHref(SECOND)}">@Khalid</a>`;
         const { event } = eventWith({
             msgtype: "m.text",
             body: "@Khalid and @Khalid",
             format: "org.matrix.custom.html",
             formatted_body: html,
-            "m.mentions": { user_ids: [FIRST, SECOND] },
+            // The list is in no particular order: the pills say which "@Khalid" is which
+            "m.mentions": { user_ids: [SECOND, FIRST] },
         });
         const message = new MatrixChatMessage(event, room, false, true);
         const content = get(message.content);
-        expect(content.body).toBe(html);
+        expect(content.body).toBe("@Khalid and @Khalid");
         expect(content.mentions?.map((mention) => mention.id)).toEqual([FIRST, SECOND]);
+    });
+
+    it("keeps line breaks and code in the words, so Markdown and notifications still work", () => {
+        const body = "@Khalid look:\n```js\nlet a = 1;\n```";
+        const { event } = eventWith({
+            msgtype: "m.text",
+            body,
+            format: "org.matrix.custom.html",
+            formatted_body: `<a href="${pillHref(FIRST)}">@Khalid</a> look:<br>...`,
+            "m.mentions": { user_ids: [FIRST] },
+        });
+        expect(get(new MatrixChatMessage(event, room, false, true).content).body).toBe(body);
     });
 
     it("keeps the plain words when the message has no pill, or no mentions", () => {

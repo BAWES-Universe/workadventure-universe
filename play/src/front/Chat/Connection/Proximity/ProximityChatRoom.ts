@@ -836,15 +836,18 @@ export class ProximityChatRoom implements ChatRoom {
             .join(",");
     }
 
-    /** Someone came or left: a note whose line was said to a different bubble no longer offers "Ask", as the click would refuse it anyway. */
+    /**
+     * Someone came or left: a note offers "Ask" only while the bubble is the one its line was said to (the click would refuse it
+     * otherwise), so it goes away when others come and is back when they leave again.
+     */
     private refreshNotReadAsk(): void {
         const now = this.audienceSignature();
         for (const [messageId, audience] of this.audienceOf) {
-            if (audience === now) continue;
             const message = this.messages.get(messageId);
             if (!(message instanceof ProximityChatMessage)) continue;
             const note = get(message.notRead);
-            if (note?.canAsk) message.notRead.set({ ...note, canAsk: false });
+            const same = audience === now;
+            if (note && note.canAsk !== same) message.notRead.set({ ...note, canAsk: same });
         }
     }
 

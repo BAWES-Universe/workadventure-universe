@@ -94,6 +94,32 @@ export function mentionsOfContent(
     return shownMentions(people, myUserId);
 }
 
+/**
+ * The mentioned people in the order their pills stand in the message's HTML form, then anyone with no pill: two people with one name
+ * are told apart by the order of their "@Name" in the words, and the pills are what says which is which. The words themselves are
+ * not touched (their line breaks and code stay as written).
+ */
+export function orderedByPills(html: string, mentions: readonly ShownMention[]): ShownMention[] {
+    const order: string[] = [];
+    for (const found of html.matchAll(/href=["']https:\/\/matrix\.to\/#\/([^"'?]+)/g)) {
+        let id = found[1];
+        try {
+            id = decodeURIComponent(id);
+        } catch {
+            // Taken as written
+        }
+        if (!order.includes(id)) order.push(id);
+    }
+    const rank = (mention: ShownMention) => {
+        const at = order.indexOf(mention.id);
+        return at < 0 ? order.length : at;
+    };
+    return mentions
+        .map((mention, index) => ({ mention, index }))
+        .sort((a, b) => rank(a.mention) - rank(b.mention) || a.index - b.index)
+        .map((entry) => entry.mention);
+}
+
 /** Whether an event mentions this person, by its own list (never by what the words say). */
 export function mentionsUser(content: Record<string, unknown>, userId: string | undefined): boolean {
     if (!userId) return false;

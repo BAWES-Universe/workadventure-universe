@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chipsInHtml } from "../../../Mentions/Mentions";
-import { mentionContent, mentionsOfContent, mentionsUser, pillHref } from "../MatrixMentions";
+import { mentionContent, mentionsOfContent, mentionsUser, orderedByPills, pillHref } from "../MatrixMentions";
 
 const NURA = { id: "@nura:matrix.test", name: "Núra" };
 const KHALID = { id: "@khalid:matrix.test", name: "Khalid" };
@@ -91,5 +91,32 @@ describe("a message read from the chat server", () => {
                 [KHALID].map((m) => ({ ...m, me: false }))
             )
         ).toBe(html);
+    });
+});
+
+describe("telling same-named people apart by their pills", () => {
+    const first = { id: "@a:matrix.test", name: "Sara", me: false };
+    const second = { id: "@b:matrix.test", name: "Sara", me: true };
+    const third = { id: "@c:matrix.test", name: "Omar", me: false };
+
+    it("puts the people in the order their pills stand, and anyone with no pill last", () => {
+        const html = `<a href="${pillHref(second.id)}">@Sara</a> and <a href='${pillHref(first.id)}'>@Sara</a>`;
+        expect(orderedByPills(html, [first, third, second])).toEqual([second, first, third]);
+    });
+
+    it("keeps the list as it is when no pill names anyone", () => {
+        expect(orderedByPills("hi @Sara", [first, second])).toEqual([first, second]);
+        expect(orderedByPills('<a href="https://x.test/">x</a>', [first, second])).toEqual([first, second]);
+    });
+
+    it("lights the reader's own chip wherever it stands", () => {
+        const ordered = orderedByPills(
+            `<a href="${pillHref(first.id)}">@Sara</a><a href="${pillHref(second.id)}">@Sara</a>`,
+            [second, first]
+        );
+        const html = chipsInHtml("<p>@Sara and @Sara</p>", ordered);
+        expect(html).toBe(
+            '<p><span class="mention-chip" dir="ltr">@Sara</span> and <span class="mention-chip mention-chip-me" dir="ltr">@Sara</span></p>'
+        );
     });
 });

@@ -263,6 +263,16 @@ describe("Nearby chat @ mentions", () => {
             expect(get(mine.notRead)?.canAsk).toBe(false);
         });
 
+        it("offers Ask again when the people the line was said to are the ones in the bubble again", () => {
+            const id = sendLine();
+            botSays(id);
+            const mine = lines()[lines().length - 1];
+            fake.space.usersStore.set(everyone(salma(), spaceUser("room_5", "Omar", "c")));
+            expect(get(mine.notRead)?.canAsk).toBe(false);
+            fake.space.usersStore.set(everyone(salma()));
+            expect(get(mine.notRead)?.canAsk).toBe(true);
+        });
+
         it("goes away with Got it, and sends nothing", () => {
             const id = sendLine();
             botSays(id);

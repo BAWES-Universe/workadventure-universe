@@ -1,3 +1,4 @@
+import { Marked } from "marked";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     activeMention,
@@ -351,16 +352,41 @@ describe("a person named like a bot", () => {
 });
 
 describe("mentioned names that hold Markdown", () => {
+    const people = (name: string) => shownMentions([{ id: "room_3", name }], undefined);
+    const drawn = (name: string) => {
+        const { words } = readComposer(`hi ${mentionChipHtml({ id: "room_3", name })}&nbsp;ok`);
+        const mentions = people(name);
+        return chipsInHtml(
+            new Marked({ breaks: true }).parse(protectMentionNames(words, mentions)) as string,
+            mentions
+        );
+    };
+
     it("makes the name literal, so the chip can find it, and leaves code alone", () => {
-        const mentions = shownMentions([{ id: "room_3", name: "**Sara**" }], undefined);
+        const mentions = people("**Sara**");
         expect(protectMentionNames("hi @**Sara** ok", mentions)).toBe("hi @\\*\\*Sara\\*\\* ok");
         expect(protectMentionNames("`@**Sara**` and @**Sara**", mentions)).toBe("`@**Sara**` and @\\*\\*Sara\\*\\*");
     });
 
     it("changes nothing for names with no Markdown, or without mentions", () => {
-        const plain = shownMentions([{ id: "room_3", name: "Sara" }], undefined);
-        expect(protectMentionNames("hi @Sara", plain)).toBe("hi @Sara");
+        expect(protectMentionNames("hi @Sara", people("Sara"))).toBe("hi @Sara");
         expect(protectMentionNames("hi @**Sara**", [])).toBe("hi @**Sara**");
+    });
+
+    it("draws a chip for a name made of backticks, the way the box writes it", () => {
+        expect(drawn("`Sara`")).toContain('<span class="mention-chip" dir="ltr">@`Sara`</span>');
+        expect(drawn("**Sara**")).toContain("@**Sara**</span>");
+    });
+
+    it("finds a name with & < > in the way the box writes it, and keeps its entities", () => {
+        expect(drawn("**A&B**")).toContain("@**A&amp;B**</span>");
+        expect(drawn("A&B")).toContain("@A&amp;B</span>");
+        expect(drawn("*A<B>*")).toContain("@*A&lt;B&gt;*</span>");
+    });
+
+    it("still leaves a real code span alone", () => {
+        const mentions = people("**Sara**");
+        expect(protectMentionNames("see `x` and `@**Sara**`", mentions)).toBe("see `x` and `@**Sara**`");
     });
 });
 

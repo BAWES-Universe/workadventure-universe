@@ -286,31 +286,37 @@ export function chipsInHtml(html: string, mentions: readonly ShownMention[] | un
 }
 
 const MARKDOWN_MARK = /[\\`*_{}[\]()#+\-.!|~<>&]/;
-const MARKDOWN_MARKS = new RegExp(MARKDOWN_MARK.source, "g");
+/** A Markdown mark, or an HTML entity the box wrote for & < > (which stays as it is). */
+const MARK_OR_ENTITY = new RegExp(`&(?:amp|lt|gt);|${MARKDOWN_MARK.source}`, "g");
+const CODE_SPAN = "```[\\s\\S]*?```|`[^`\\n]*`";
+
+/** The way the box writes a name in the words: & < > as entities. */
+function boxSpelling(name: string): string {
+    return name.replace(/[&<>]/g, (char) => ESCAPES[char]);
+}
 
 /**
  * A message's words with each mentioned "@Name" made literal for Markdown (a name like **Sara** or a_b_ would otherwise turn into
- * bold or italics, and the chip could no longer find the name). Code (fenced or inline) is left as it was written.
+ * bold or italics, and the chip could no longer find the name). The name is found as typed and as the box writes it (& < > as
+ * entities). Code (fenced or inline) is left as it was written, but a name whose own characters are backticks is still a name.
  */
 export function protectMentionNames(body: string, mentions: readonly ShownMention[] | undefined): string {
     if (!mentions || mentions.length === 0 || !body.includes("@")) return body;
-    const names = Array.from(new Set(mentions.map((mention) => mention.name)))
-        .filter((name) => MARKDOWN_MARK.test(name))
-        .sort((a, b) => b.length - a.length);
-    if (names.length === 0) return body;
-    const pattern = new RegExp(`${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
-    return body
-        .split(/(```[\s\S]*?```|`[^`\n]*`)/)
-        .map((part, index) =>
-            index % 2 === 1
-                ? part
-                : part.replace(
-                      pattern,
-                      (_all, lead: string, name: string) =>
-                          `${lead}@${name.replace(MARKDOWN_MARKS, (mark) => `\\${mark}`)}`
-                  )
-        )
-        .join("");
+    const spellings = new Set<string>();
+    for (const mention of mentions) {
+        if (!MARKDOWN_MARK.test(mention.name)) continue;
+        spellings.add(mention.name);
+        spellings.add(boxSpelling(mention.name));
+    }
+    if (spellings.size === 0) return body;
+    const names = Array.from(spellings).sort((a, b) => b.length - a.length);
+    // Whichever starts first wins: a "@" that begins a name is a name even when backticks follow, and code that starts before it is code
+    const pattern = new RegExp(`(${CODE_SPAN})|${BEFORE_AT}@(${names.map(escapeRegExp).join("|")})${AFTER_NAME}`, "gu");
+    return body.replace(pattern, (all: string, code: string | undefined, lead: string | undefined, name: string) =>
+        code !== undefined
+            ? all
+            : `${lead}@${name.replace(MARK_OR_ENTITY, (mark) => (mark.length > 1 ? mark : `\\${mark}`))}`
+    );
 }
 
 /** Whether any of the mentions is the person reading. */
