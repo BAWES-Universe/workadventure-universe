@@ -490,7 +490,12 @@ describe("the line under a paying page in the artifact window (the approved mock
         renewedAt("https://files.test/3b");
         await vi.advanceTimersByTimeAsync(299_000);
         await settle();
-        expect(api.fetchArtifact).toHaveBeenLastCalledWith("a1", undefined, 3);
+        // (A visitor with the page open also asks now and then whether its owner published something else: no version named)
+        expect(api.fetchArtifact.mock.calls.filter((call) => call[2] !== undefined).at(-1)).toEqual([
+            "a1",
+            undefined,
+            3,
+        ]);
         expect(frameNow(target)).toBe(frame);
         expect(frame.getAttribute("src")).toBe("https://files.test/3b");
         await sayFrom(frame.contentWindow, { universe: "use-app", app: "examplepay", request: "r1", session: "s1" });
