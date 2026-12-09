@@ -642,6 +642,20 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(Date.now() - began).toBeLessThan(5_000);
     }, 60_000);
 
+    it('a line of many open password values that goes past the search work is hidden to its end only, later lines stay (Opus on c1f429228)', () => {
+        const line = `my notes: ${"pw: 'x9 and some more words ".repeat(24)}`;
+        const text = `${line}\nplain second line stays\npassword: "tail9secret" then third line stays`;
+        const out = hideSecrets(text);
+        expect(out).not.toMatch(/some more words|tail9secret/);
+        expect(out).toContain('plain second line stays');
+        expect(out).toContain('then third line stays');
+        for (const size of [1, 7, 64]) {
+            const streamed = streamedAt(text, size);
+            expect(streamed, `stream ${size}`).toContain('plain second line stays');
+            expect(streamed, `stream ${size}`).not.toMatch(/some more words|tail9secret/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

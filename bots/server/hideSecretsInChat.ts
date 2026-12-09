@@ -807,19 +807,26 @@ const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'
 /** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value). */
 function passwordSpans(text: string): Array<[number, number]> {
     const spans: Array<[number, number]> = [];
-    // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too; the work is bounded
-    // by a few times the length of the text, and a text that needs more is hidden from there to its end)
-    let budget = 4 * text.length + 1000;
+    // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too. The work is bounded
+    // per line, by a few times the length of the line (a value never goes past its line): a line that needs more is hidden from there to its end, and the next line has its own)
     for (const rule of [PASSWORD_VALUE, PASSWORD_SHORT]) {
         const own = new RegExp(rule.source, rule.flags);
+        let lineEnd = -1;
+        let budget = 0;
         for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+            if (found.index >= lineEnd) {
+                const newline = text.indexOf('\n', found.index);
+                lineEnd = newline < 0 ? text.length : newline;
+                budget = 4 * (lineEnd - (text.lastIndexOf('\n', found.index) + 1)) + 1000;
+            }
             const groups = found as unknown as string[];
             const from = found.index + groups[1].length;
             own.lastIndex = Math.max(found.index + 1, from);
             budget -= found[0].length + 1;
             if (budget < 0) {
-                spans.push([from, text.length]);
-                return spans;
+                spans.push([from, lineEnd]);
+                own.lastIndex = Math.max(own.lastIndex, lineEnd);
+                continue;
             }
             if (isFilePath(groups[2])) continue;
             const to = found.index + found[0].length - closingMarks(groups).length;
