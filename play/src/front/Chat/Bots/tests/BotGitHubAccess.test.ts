@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     ACCESS_BACKOFF_MS,
     AccessPacer,
+    PacedChecks,
     BOT_GITHUB_ACCESS_KEY,
     cardWords,
     closeGitHubAccess,
@@ -201,5 +202,42 @@ describe("how often the card asks Orbit", () => {
         let asked = 0;
         for (let at = 0; at < 60_000; at += 250) if (pacer.take(at, 4500)) asked += 1;
         expect(asked).toBeLessThanOrEqual(14);
+    });
+});
+
+describe("a check that comes too soon", () => {
+    it("runs once the gap is up instead of being dropped, on one timer, and not after the card closed", () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(0);
+            const run = vi.fn();
+            const checks = new PacedChecks(run);
+            checks.ask(Date.now(), 0);
+            expect(run).toHaveBeenCalledTimes(1);
+            // Back from GitHub two seconds later: too soon, so it waits for the gap instead of being lost
+            vi.setSystemTime(2000);
+            checks.ask(Date.now(), 5000);
+            checks.ask(Date.now(), 5000);
+            expect(run).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(2999);
+            expect(run).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(1);
+            expect(run).toHaveBeenCalledTimes(2);
+            // Closed while one waits: it never runs
+            checks.ask(Date.now(), 5000);
+            checks.stop();
+            vi.advanceTimersByTime(10_000);
+            expect(run).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("waits out a 429 pause before the next check", () => {
+        const pacer = new AccessPacer();
+        pacer.take(0, 0);
+        pacer.failed({ status: 429 }, 0);
+        expect(pacer.wait(1000, 5000)).toBe(ACCESS_BACKOFF_MS - 1000);
+        expect(pacer.wait(ACCESS_BACKOFF_MS, 5000)).toBe(0);
     });
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import type { BotGitHubAccess, RepoKeyProblem } from "../../Bots/BotGitHubAccess";
-    import { AccessPacer, cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
+    import { PacedChecks, cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
     import { cleanKey, parseGitHubAccess, type GitHubAccessLook } from "../../Bricks/Apps/GitHub";
     import LL from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -63,18 +63,24 @@
 
     let destroyed = false;
     let asking = false;
-    const pacer = new AccessPacer();
+    // Every check keeps its gap from the last; one that comes too soon runs once the gap is up
+    const checks = new PacedChecks(() => void askOrbit());
     let watchTimer: ReturnType<typeof setInterval> | undefined;
     let watchUntil = 0;
 
-    async function recheck(minGap = RECHECK_EVERY_MS): Promise<void> {
-        if (asking || saved || !pacer.take(Date.now(), minGap)) return;
-        /* eslint-disable require-atomic-updates, svelte/infinite-reactive-loop */
+    function recheck(minGap = RECHECK_EVERY_MS): void {
+        if (asking || saved) return;
+        checks.ask(Date.now(), minGap);
+    }
+
+    async function askOrbit(): Promise<void> {
+        if (asking || saved || destroyed) return;
+        /* eslint-disable require-atomic-updates */
         asking = true;
         try {
             const answer = await botApiService.getGitHubAccess(access.repo).catch((error: unknown) => {
                 // A "too many" from Orbit pauses asking for a minute
-                pacer.failed(error, Date.now());
+                checks.pacer.failed(error, Date.now());
                 return null;
             });
             if (destroyed) return;
@@ -86,7 +92,7 @@
             if (now !== "checking" && now !== "gone") needed = true;
         } finally {
             asking = false;
-            /* eslint-enable require-atomic-updates, svelte/infinite-reactive-loop */
+            /* eslint-enable require-atomic-updates */
         }
     }
 
@@ -100,16 +106,16 @@
                 return;
             }
             // The timer's own beat may land a little early: a small slack keeps it from skipping every other beat
-            void recheck(WATCH_EVERY_MS - 500);
+            recheck(WATCH_EVERY_MS - 500);
         }, WATCH_EVERY_MS);
     }
 
     function onFocus(): void {
-        if (document.visibilityState === "visible") void recheck();
+        if (document.visibilityState === "visible") recheck();
     }
 
     onMount(() => {
-        void recheck(0);
+        recheck(0);
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onFocus);
     });
@@ -118,13 +124,13 @@
         window.removeEventListener("focus", onFocus);
         document.removeEventListener("visibilitychange", onFocus);
         if (watchTimer) clearInterval(watchTimer);
+        checks.stop();
     });
 
     let lastRefresh = refresh;
     $: if (refresh !== lastRefresh) {
         lastRefresh = refresh;
-        // eslint-disable-next-line svelte/infinite-reactive-loop
-        if (look !== undefined) void recheck();
+        if (look !== undefined) recheck();
     }
 
     function wentToGitHub(): void {

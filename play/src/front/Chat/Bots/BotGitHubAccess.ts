@@ -158,6 +158,55 @@ export class AccessPacer {
     failed(error: unknown, now: number): void {
         if ((error as { status?: unknown } | undefined)?.status === 429) this.pausedUntil = now + ACCESS_BACKOFF_MS;
     }
+
+    /** How long until an ask with this gap may go out (0: now). */
+    wait(now: number, minGap: number): number {
+        return Math.max(0, this.pausedUntil - now, this.lastAt + minGap - now);
+    }
+}
+
+type TimerHandle = ReturnType<typeof setTimeout>;
+
+/**
+ * The card's checks, paced: one that comes too soon after the last (the person back from GitHub within a few seconds) is not dropped
+ * but runs once the gap is up, on a single timer, so the card never waits for some later trigger to notice the change.
+ */
+export class PacedChecks {
+    readonly pacer = new AccessPacer();
+    private later: TimerHandle | undefined;
+    private stopped = false;
+
+    constructor(
+        private readonly run: () => void,
+        private readonly timers: {
+            set: (go: () => void, ms: number) => TimerHandle;
+            clear: (handle: TimerHandle) => void;
+        } = {
+            set: (go, ms) => setTimeout(go, ms),
+            clear: (handle) => clearTimeout(handle),
+        }
+    ) {}
+
+    /** Runs a check now when the gap allows, otherwise once when it is up (one waiting check at most). */
+    ask(now: number, minGap: number): void {
+        if (this.stopped) return;
+        if (this.pacer.take(now, minGap)) {
+            this.run();
+            return;
+        }
+        if (this.later) return;
+        this.later = this.timers.set(() => {
+            this.later = undefined;
+            this.ask(Date.now(), minGap);
+        }, this.pacer.wait(now, minGap));
+    }
+
+    /** The card closed: nothing waits any more. */
+    stop(): void {
+        this.stopped = true;
+        if (this.later) this.timers.clear(this.later);
+        this.later = undefined;
+    }
 }
 
 /** Cards a person closed with the X, by message, for as long as the page is open. */
