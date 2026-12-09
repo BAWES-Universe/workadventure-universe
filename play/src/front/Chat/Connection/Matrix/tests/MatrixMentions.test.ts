@@ -109,6 +109,22 @@ describe("telling same-named people apart by their pills", () => {
         expect(orderedByPills('<a href="https://x.test/">x</a>', [first, second])).toEqual([first, second]);
     });
 
+    it("ignores a pill link that is only spelled out in code", () => {
+        const html = `<code>href="${pillHref(second.id)}"</code> <a href="${pillHref(
+            first.id
+        )}">@Sara</a><a href="${pillHref(second.id)}">@Sara</a>`;
+        expect(orderedByPills(html, [second, first])).toEqual([first, second]);
+    });
+
+    it("calls a renamed person what their pill says, so the old words still get their chip", () => {
+        const renamed = { id: "@a:matrix.test", name: "New", me: false };
+        const ordered = orderedByPills(`<a href="${pillHref(renamed.id)}">@Old</a> hi`, [renamed]);
+        expect(ordered).toEqual([{ ...renamed, name: "Old" }]);
+        expect(chipsInHtml("<p>@Old hi</p>", ordered)).toBe(
+            '<p><span class="mention-chip" dir="ltr">@Old</span> hi</p>'
+        );
+    });
+
     it("lights the reader's own chip wherever it stands", () => {
         const ordered = orderedByPills(
             `<a href="${pillHref(first.id)}">@Sara</a><a href="${pillHref(second.id)}">@Sara</a>`,

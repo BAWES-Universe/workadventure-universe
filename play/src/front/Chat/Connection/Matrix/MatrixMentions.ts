@@ -96,19 +96,28 @@ export function mentionsOfContent(
 
 /**
  * The mentioned people in the order their pills stand in the message's HTML form, then anyone with no pill: two people with one name
- * are told apart by the order of their "@Name" in the words, and the pills are what says which is which. The words themselves are
- * not touched (their line breaks and code stay as written).
+ * are told apart by the order of their "@Name" in the words, and the pills are what says which is which. A person is called what their
+ * pill says (the name they had when it was sent), since the words say that too, even if they have been renamed since. The words
+ * themselves are not touched (their line breaks and code stay as written). Only real pill links count (code that spells one out does not).
  */
 export function orderedByPills(html: string, mentions: readonly ShownMention[]): ShownMention[] {
+    const template = document.createElement("template");
+    template.innerHTML = html;
     const order: string[] = [];
-    for (const found of html.matchAll(/href=["']https:\/\/matrix\.to\/#\/([^"'?]+)/g)) {
-        let id = found[1];
+    const labels = new Map<string, string>();
+    for (const link of template.content.querySelectorAll("a[href]")) {
+        const href = link.getAttribute("href") ?? "";
+        if (!href.startsWith(PILL_PREFIX)) continue;
+        let id = href.slice(PILL_PREFIX.length).split("?")[0];
         try {
             id = decodeURIComponent(id);
         } catch {
             // Taken as written
         }
-        if (!order.includes(id)) order.push(id);
+        if (order.includes(id)) continue;
+        order.push(id);
+        const label = (link.textContent ?? "").trim().replace(/^@/, "");
+        if (label) labels.set(id, label);
     }
     const rank = (mention: ShownMention) => {
         const at = order.indexOf(mention.id);
@@ -117,7 +126,10 @@ export function orderedByPills(html: string, mentions: readonly ShownMention[]):
     return mentions
         .map((mention, index) => ({ mention, index }))
         .sort((a, b) => rank(a.mention) - rank(b.mention) || a.index - b.index)
-        .map((entry) => entry.mention);
+        .map(({ mention }) => {
+            const label = labels.get(mention.id);
+            return label && label !== mention.name ? { ...mention, name: label } : mention;
+        });
 }
 
 /** Whether an event mentions this person, by its own list (never by what the words say). */
