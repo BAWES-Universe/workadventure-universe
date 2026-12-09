@@ -656,6 +656,19 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a password rule that goes past its search work does not leave the other rule unread (CodeRabbit on c1f429228)', () => {
+        for (const [many, later] of [
+            [`password: 'x9 and some more words `, `pw: "tail9secret" end`],
+            [`pw: 'x9 and some more words `, `password: "tail9secret" end`],
+        ]) {
+            const text = `my notes: ${many.repeat(24)}\nplain second line stays\n${later}`;
+            const out = hideSecrets(text);
+            expect(out, many).not.toMatch(/some more words|tail9secret/);
+            expect(out, many).toContain('plain second line stays');
+            expect(out, many).toContain(' end');
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
