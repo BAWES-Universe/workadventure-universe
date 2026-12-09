@@ -182,7 +182,7 @@ const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{
 /** Zero-width characters may sit anywhere in a flag, a name or the blanks between them: the text is read without those next to a letter, a digit or a mark (`readable`), and a stream is read as it comes, so they are allowed here. */
 const ZW = String.raw`[\u200B-\u200D\u2060\uFEFF]*`;
 const spread = (word: string): string => word.split('').join(ZW);
-const HEADER_FLAG_CORE = String.raw`(?<![\p{L}\p{N}_-])["'“‘]?${ZW}(?:-${ZW}(?:[A-Za-z]${ZW}){0,6}H|-${ZW}-${ZW}${spread('header')})${ZW}["'”’]?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}=?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}`;
+const HEADER_FLAG_CORE = String.raw`(?<![\p{L}\p{N}_-])(?![\u200B-\u200D\u2060\uFEFF])["'“‘]?${ZW}(?:-${ZW}(?:[A-Za-z]${ZW}){0,6}H|-${ZW}-${ZW}${spread('header')})${ZW}["'”’]?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}=?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}`;
 const HEADER_FLAG_TEXT = String.raw`${HEADER_FLAG_CORE}\$?`;
 /** The same with the `$` that makes a single-quoted value ANSI-C quoted (`$'X-T: a\'b'`: a backslash escapes the next character). */
 const HEADER_FLAG_ANSI = String.raw`${HEADER_FLAG_CORE}\$`;

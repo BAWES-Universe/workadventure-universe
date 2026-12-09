@@ -445,6 +445,15 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         hideSecrets(`-H "a: b"${"'x ".repeat(30_000)}`);
         hideSecrets('-H $\'a: b\\\''.repeat(15_000));
         hideSecrets(`-H${'\u200B'.repeat(50_000)}"a: b`);
+        // (a long run of zero-width characters in front of a flag, after quotes, or between the letters of a flag: each attempt to read a flag must begin on a visible character)
+        hideSecrets(`${'\u200B'.repeat(60_000)}-H "a: b"`);
+        hideSecrets(`${'"\u200B'.repeat(30_000)}-H "a: b"`);
+        hideSecrets(`-${'\u200B'.repeat(60_000)}H "a: b"`);
+        hideSecrets(`${'-\u200B'.repeat(30_000)}H "a: b"`);
+        const watch = new StreamHider();
+        for (let i = 0; i < 30_000; i += 1000) watch.push(`${'\u200B'.repeat(1000)}`);
+        watch.push('-H "a: b" done ');
+        watch.finish();
         expect(Date.now() - started).toBeLessThan(15_000);
     });
 
