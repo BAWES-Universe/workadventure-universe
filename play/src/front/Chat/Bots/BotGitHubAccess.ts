@@ -96,7 +96,9 @@ export function gitHubCardView(
     if (look === undefined) return "checking";
     if (seen.saved) return "in";
     if (look === null) return card.case === "read_only" ? "read_only" : "unknown";
-    // The key saved for it is still the one GitHub said no to
+    // The key saved for it is still the one GitHub said no to, or one Universe can no longer read: a Brick's next try runs with that
+    // key (not the sign-in), so nothing is "in" until it is replaced or removed
+    if (look.state === "key_unreadable") return "key_refused";
     if (card.case === "key_refused" && look.state === "key") return "key_refused";
     if (look.state === "in" || look.state === "key") return seen.needed ? "in" : "gone";
     if (look.state === "waiting") return "waiting";
@@ -127,9 +129,16 @@ export function cardWords(
 }
 
 /** Why a key was not saved, as Orbit's `code` says it; anything else is a plain failure. */
-export type RepoKeyProblem = "refused" | "not_this_repo" | "read_only" | "not_one_repo_key" | "too_many" | "failed";
+export type RepoKeyProblem =
+    | "refused"
+    | "not_this_repo"
+    | "read_only"
+    | "not_one_repo_key"
+    | "too_many"
+    | "moved"
+    | "failed";
 
-const PROBLEMS: readonly string[] = ["refused", "not_this_repo", "read_only", "not_one_repo_key", "too_many"];
+const PROBLEMS: readonly string[] = ["refused", "not_this_repo", "read_only", "not_one_repo_key", "too_many", "moved"];
 
 export function repoKeyProblem(error: unknown): RepoKeyProblem {
     const code = (error as { code?: unknown } | undefined)?.code;

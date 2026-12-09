@@ -973,7 +973,12 @@ const chat: BaseTranslation = {
         lineWaiting: "GitHub sent them your request for {name}. {bot} carries on once it's in.",
         lineReadOnly:
             "Your GitHub can read {name} but not change it. {bot} can put the changes in your own copy, so nothing is lost.",
-        lineKeyRefused: "Make a new key that can change {name}, or let Universe in instead.",
+        lineKeyRefused: "Make a new key that can change {name}, or remove it to use your GitHub sign-in.",
+        lineKeyUnreadable:
+            "Universe can't read the key saved for {name} any more. Make a new one, or remove it to use your GitHub sign-in.",
+        removeKey: "Remove the key, use my GitHub sign-in",
+        removingKey: "Removing…",
+        removeFailed: "Couldn't remove the key just now. Try again.",
         lineIn: "{bot} can carry on with the work.",
         lineSent: "Told {bot} to carry on.",
         lineUnknown: "GitHub couldn't be asked just now. You can still let Universe in.",
@@ -995,6 +1000,7 @@ const chat: BaseTranslation = {
         keyNotOneRepo:
             "This key reaches everything your account can. Make a fine-grained key (it starts with github_pat_) for just {name}.",
         keyTooMany: "Universe already keeps many keys like this. Remove one under Apps, GitHub first.",
+        keyMoved: "{name} was renamed or moved on GitHub. Ask {bot} to use its new name.",
         copyLink: "Copy a link to send them",
         copied: "Link copied",
         ownCopy: "Make my own copy",

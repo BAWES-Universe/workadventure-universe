@@ -110,10 +110,11 @@ function repoKey(value: unknown): GitHubRepoKey | undefined {
 
 /**
  * Where one repository stands for the person's GitHub, as Orbit's `/api/me/apps/github/access` says (the permission card): in
- * (Universe is let in, nothing to do), key (a key for just this repository is saved), waiting (the person asked the owners),
+ * (Universe is let in, nothing to do), key (a key for just this repository is saved: a Brick's next try runs with it, whatever the
+ * sign-in may do), key_unreadable (a key is saved but Universe can no longer read it), waiting (the person asked the owners),
  * not_let_in, read_only (they may only read it) or unknown (GitHub could not be asked).
  */
-export type GitHubAccessState = "in" | "key" | "waiting" | "not_let_in" | "read_only" | "unknown";
+export type GitHubAccessState = "in" | "key" | "key_unreadable" | "waiting" | "not_let_in" | "read_only" | "unknown";
 
 export interface GitHubAccessLook {
     state: GitHubAccessState;
@@ -128,7 +129,7 @@ export interface GitHubAccessLook {
     hasKey: boolean;
 }
 
-const STATES: readonly string[] = ["in", "key", "waiting", "not_let_in", "read_only", "unknown"];
+const STATES: readonly string[] = ["in", "key", "key_unreadable", "waiting", "not_let_in", "read_only", "unknown"];
 
 /** Orbit's answer for one repository, or undefined when it is not that. Only GitHub's own pages are kept. */
 export function parseGitHubAccess(value: unknown, repo: string): GitHubAccessLook | undefined {

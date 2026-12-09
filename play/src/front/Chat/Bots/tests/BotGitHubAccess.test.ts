@@ -98,6 +98,19 @@ describe("what the card shows", () => {
 
     it("keeps a refused key's card while that key is still saved", () => {
         expect(gitHubCardView({ case: "key_refused" }, look("key"), fresh)).toBe("key_refused");
+        expect(gitHubCardView({ case: "key_refused" }, look("key"), needed)).toBe("key_refused");
+    });
+
+    it("never says it's in while a key Universe can't read is saved: the next try runs with that key", () => {
+        for (const kind of ["not_let_in", "read_only", "key_refused"] as const) {
+            expect(gitHubCardView({ case: kind }, look("key_unreadable"), needed)).toBe("key_refused");
+        }
+        expect(parseGitHubAccess(look("key_unreadable"), CARD.repo)?.state).toBe("key_unreadable");
+    });
+
+    it("says it's in once the refused key is removed and the sign-in can work there", () => {
+        expect(gitHubCardView({ case: "key_refused" }, look("in"), needed)).toBe("in");
+        expect(gitHubCardView({ case: "key_refused" }, look("not_let_in"), needed)).toBe("offer");
     });
 
     it("follows Orbit: waiting, read only, not let in", () => {
@@ -119,6 +132,7 @@ describe("what the card shows", () => {
         expect(repoKeyProblem({ code: "read_only" })).toBe("read_only");
         expect(repoKeyProblem({ code: "not_one_repo_key" })).toBe("not_one_repo_key");
         expect(repoKeyProblem({ code: "too_many" })).toBe("too_many");
+        expect(repoKeyProblem({ code: "moved" })).toBe("moved");
         expect(repoKeyProblem({ code: "too_many_tries" })).toBe("failed");
         expect(repoKeyProblem(new Error("network"))).toBe("failed");
         expect(repoKeyProblem(undefined)).toBe("failed");

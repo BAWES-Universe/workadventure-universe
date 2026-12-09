@@ -14,6 +14,7 @@
         IconGitFork,
         IconKey,
         IconLock,
+        IconTrash,
         IconX,
     } from "@wa-icons";
 
@@ -56,6 +57,8 @@
     let busy = false;
     let problem: RepoKeyProblem | undefined;
     let copied = false;
+    let removing = false;
+    let removeFailed = false;
 
     $: view = gitHubCardView(access, look, { needed, saved });
     $: if (view === "gone") onClose();
@@ -180,12 +183,38 @@
         }
     }
 
+    /**
+     * A key GitHub said no to (or one Universe can't read) is what a Brick's next try runs with, so letting Universe in does not help
+     * until it is gone: Remove forgets it, and the card asks Orbit again where the sign-in stands. The person's own tap, so once it is
+     * in the Brick is told to carry on.
+     */
+    async function removeKey(): Promise<void> {
+        if (removing) return;
+        removing = true;
+        removeFailed = false;
+        try {
+            await botApiService.dropGitHubRepoKey(access.repo);
+            if (destroyed) return;
+            /* eslint-disable require-atomic-updates */
+            keyOpen = false;
+            tapped = true;
+            watch();
+            recheck(0);
+        } catch {
+            removeFailed = true;
+        } finally {
+            removing = false;
+            /* eslint-enable require-atomic-updates */
+        }
+    }
+
     function problemWords(which: RepoKeyProblem): string {
         if (which === "refused") return text.keyRefused();
         if (which === "not_this_repo") return text.keyNotThisRepo({ name });
         if (which === "read_only") return text.keyReadOnly({ name });
         if (which === "not_one_repo_key") return text.keyNotOneRepo({ name });
         if (which === "too_many") return text.keyTooMany();
+        if (which === "moved") return text.keyMoved({ name, bot });
         return text.keyFailed();
     }
 
@@ -220,7 +249,9 @@
                 {:else if view === "read_only"}
                     {text.lineReadOnly({ name, bot })}
                 {:else if view === "key_refused"}
-                    {text.lineKeyRefused({ name })}
+                    {look?.state === "key_unreadable"
+                        ? text.lineKeyUnreadable({ name })
+                        : text.lineKeyRefused({ name })}
                 {:else if view === "unknown"}
                     {text.lineUnknown()}
                 {:else if (look?.partly ?? access.partly) && !access.yours}
@@ -322,6 +353,20 @@
                         data-testid="botGitHubAccessKeySave">{busy ? text.savingKey() : text.saveKey()}</button
                     >
                 </div>
+            {/if}
+        {/if}
+        {#if view === "key_refused" && look?.hasKey}
+            <button
+                class="gh-row"
+                disabled={removing}
+                on:click={() => void removeKey()}
+                data-testid="botGitHubAccessRemoveKey"
+                ><IconTrash />{removing ? text.removingKey() : text.removeKey()}</button
+            >
+            {#if removeFailed}
+                <span class="gh-bad" role="status" data-testid="botGitHubAccessRemoveProblem"
+                    >{text.removeFailed()}</span
+                >
             {/if}
         {/if}
         <button class="gh-quiet" on:click={onClose} data-testid="botGitHubAccessNotNow">{text.notNow()}</button>
