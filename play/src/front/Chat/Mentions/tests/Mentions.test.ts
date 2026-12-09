@@ -310,5 +310,11 @@ describe("a person named like a bot", () => {
         const cyrillic: MentionCandidate = { id: "p2", name: "S\u0430lma", isBot: false };
         const spaced: MentionCandidate = { id: "p3", name: "Sal ma", isBot: false };
         for (const person of [hidden, cyrillic, spaced]) expect(lookalikeOfBot(person, [bot, person])).toBe(true);
+        const capitalI: MentionCandidate = { id: "p4", name: "SaIma", isBot: false };
+        const fullwidth: MentionCandidate = { id: "p5", name: "Ｓａｌｍａ", isBot: false };
+        const zeroBot: MentionCandidate = { id: "b2", name: "R0bo", isBot: true };
+        const letterO: MentionCandidate = { id: "p6", name: "Robo", isBot: false };
+        for (const person of [capitalI, fullwidth]) expect(lookalikeOfBot(person, [bot, person])).toBe(true);
+        expect(lookalikeOfBot(letterO, [zeroBot, letterO])).toBe(true);
     });
 });

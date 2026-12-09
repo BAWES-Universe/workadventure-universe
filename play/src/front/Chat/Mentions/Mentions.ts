@@ -356,9 +356,8 @@ const LOOKALIKE_LETTERS: Record<string, string> = {
     с: "c",
     х: "x",
     у: "y",
-    і: "i",
-    ј: "j",
     ѕ: "s",
+    ј: "j",
     ԁ: "d",
     һ: "h",
     к: "k",
@@ -370,16 +369,22 @@ const LOOKALIKE_LETTERS: Record<string, string> = {
     ο: "o",
     ρ: "p",
     ν: "v",
-    ι: "i",
     κ: "k",
     τ: "t",
     υ: "u",
     χ: "x",
+    // l, I, i, 1 and the Cyrillic і are drawn alike, and so are 0 and o
+    i: "l",
+    і: "l",
+    ι: "l",
+    ı: "l",
+    "1": "l",
+    "0": "o",
 };
 
 /** A name as the eye reads it: invisible characters dropped, spaces and accents ignored, drawn-alike letters the same. */
 function lookalikeKey(name: string): string {
-    return plainName(name.replace(/\p{Cf}/gu, ""))
+    return plainName(name.normalize("NFKC").replace(/\p{Cf}/gu, ""))
         .replace(/[^\p{L}\p{N}]/gu, "")
         .replace(/./gu, (char) => LOOKALIKE_LETTERS[char] ?? char);
 }

@@ -178,7 +178,9 @@ export class MatrixChatRoom
             if (!localUserStore.getChatSounds()) return;
             if (get(this.areNotificationsMuted)) {
                 // Only a mention of this person is told in a muted chat, and from each person at most once in a while
-                if (!mentionsMe || !this.mentionAlerts.allow(message.sender?.chatId ?? "unknown")) return;
+                const sender = message.sender?.chatId;
+                // A sender that cannot be told apart is not let through a mute: they would hold back everyone else's alerts
+                if (!mentionsMe || !sender || !this.mentionAlerts.allow(sender)) return;
             }
             if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
