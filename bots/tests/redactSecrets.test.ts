@@ -1009,6 +1009,29 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets(`curl ${'$""'.repeat(3000)}-H 'K: hunter2' n`)).not.toContain('hunter2');
     }, 60_000);
 
+    it('a header is found after text that holds a flag inside quotes, and a head too long to read hides its word (Opus H1, L16 on #2210)', () => {
+        const before = ['curl -d "a -Hb"', 'git commit -m "add -H flag" && curl', 'git commit -m "add -H flag"; curl', "echo 'try -sH x' && curl", 'ls -lH && curl', 'grep -H "don\'t" f; curl', 'curl -d "x -H y -H" --data-raw "-H z"', 'curl -m "-H -H"'];
+        for (const lead of before) {
+            for (const header of ['-H "X-Api-Key: hunter2"', "-H 'X-Api-Key: hunter2'", '--header "X-Api-Key: hunter2"', '-HX-Api-Key:hunter2']) {
+                const text = `${lead} ${header} https://x n`;
+                expect(redactSecrets(text), text).not.toContain('hunter2');
+            }
+        }
+        // (the flag-like word inside the quote and the real header overlap, so what is between them goes with them: no more than that)
+        expect(redactSecrets('curl -d "a -Hb" -H "X-Api-Key: hunter2" n')).toMatch(/^curl -d "a .*\[hidden\] n$/);
+        expect(redactSecrets('ls -lH && curl -H "X-Api-Key: hunter2" n')).not.toContain('hunter2');
+        // a flag with a head longer than the reader reads: nothing it holds shows
+        for (const header of [`"-HX-${'a'.repeat(300)}: hunter2"`, `-HX-${'a'.repeat(300)}:hunter2`, `-H${'""'.repeat(2000)}X:hunter2`]) {
+            const text = `curl ${header} n`;
+            expect(redactSecrets(text), text).not.toContain('hunter2');
+            expect(redactSecrets(text), text).toContain(' n');
+        }
+        // continuations inside a long flag word are not each a word of their own
+        const started = Date.now();
+        for (const unit of ['-\\\n', '-""\\\n', '-s\\\n', "-H''\\\n"]) redactSecrets(unit.repeat(Math.ceil(100_000 / unit.length)));
+        expect(Date.now() - started).toBeLessThan(2000);
+    }, 60_000);
+
     it('the header reader follows the shell: a flag before an operator takes nothing, a value may stand on the next line, a quote that opens inside a word hides to its end', () => {
         // `-H` and a command separator: the next word is another command's
         expect(redactSecrets('curl -H;echo K:v')).toBe('curl -H;echo K:v');

@@ -569,8 +569,9 @@ function headerSpans(text: string): Span[] {
         const word = headOfWord(logical, i);
         const flag = word.viable ? FLAG_AT_START.exec(word.head) : null;
         if (flag === null) {
-            // A word that begins inside the empty quotes in front of this one reads the same: it is not read again
-            i = Math.max(i, word.first - 1);
+            // A word that begins inside the empty quotes in front of this one reads the same, and one that begins inside a word read as far as the read goes is not worth reading
+            // again (a flag after a line continuation in a short word is, as in a long run of them it is not): they are not read again
+            i = Math.max(i, word.ended ? word.first - 1 : word.end - 1);
             continue;
         }
         const rest = word.head.slice(flag[0].length);
@@ -584,9 +585,12 @@ function headerSpans(text: string): Span[] {
         }
         while (written && (logical.startsWith('""', flagEnd) || logical.startsWith("''", flagEnd))) flagEnd += 2;
         let from: number;
-        if (rest === '') {
+        if (!word.ended) {
+            // A flag with a word too long to read (a header name of 250 characters is no header name, but nothing it holds may show): the whole word goes
+            from = i;
+        } else if (rest === '') {
             // The flag alone: the next word is its value
-            if (!word.ended || !/\s/.test(logical[word.end] ?? '')) continue;
+            if (!/\s/.test(logical[word.end] ?? '')) continue;
             from = word.end;
             while (from < logical.length && /\s/.test(logical[from])) from++;
         } else if (written && (rest[0] === '=' || /^[^:]+:/.test(rest) || /^\$?['"]/.test(logical.slice(flagEnd, flagEnd + 2)))) {
@@ -613,7 +617,6 @@ function headerSpans(text: string): Span[] {
         spans.push({ start: begin, end: valueEnd < wordEnd ? at[valueEnd - 1] + 1 : at[wordEnd], text: say, ...keepEnd });
         if (wordEnd > valueEnd) spans.push({ start: begin, end: at[wordEnd], text: say, ...keepEnd });
         if (wordEnd >= logical.length) break;
-        i = Math.max(i, wordEnd - 1);
     }
     return spans;
 }
