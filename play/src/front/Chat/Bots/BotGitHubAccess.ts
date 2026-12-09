@@ -1,0 +1,125 @@
+import { cleanRepo, type GitHubAccessLook } from "../Bricks/Apps/GitHub";
+import { botIdFromChatId } from "./BotChatStatus";
+
+/**
+ * The card a Brick shows its owner when GitHub said no to it (permission card, mock approved by Khalid 7 Dec 2026): Universe is
+ * not let into the repository, the person may only read it, or the key saved for it said no. Orbit works out which and puts it
+ * on the tool's answer; the bot server passes it on. In nearby chat it comes as a private event of the bot (kind "github"); in
+ * direct messages as the `universe.github_access` field of the bot's notice. Only a bot may send it; no AI writes it. The card
+ * holds no address: before it offers anything the game asks Orbit where the repository stands, and opens only Orbit's pages.
+ */
+export const BOT_GITHUB_ACCESS_KEY = "universe.github_access";
+
+export type GitHubAccessCase = "not_let_in" | "read_only" | "key_refused";
+
+export interface BotGitHubAccess {
+    botId: string;
+    botName: string;
+    repo: string;
+    account: string;
+    accountType: "User" | "Organization";
+    case: GitHubAccessCase;
+    /** The repository is in the person's own GitHub account */
+    yours: boolean;
+    /** Universe is on the account already, without this repository ticked */
+    partly: boolean;
+}
+
+const CASES: readonly string[] = ["not_let_in", "read_only", "key_refused"];
+const NAME_MAX = 120;
+
+/** A card as the bot sends it, or undefined when it is not one. */
+export function parseBotGitHubAccess(value: unknown, botId: string, botName: string): BotGitHubAccess | undefined {
+    if (!value || typeof value !== "object" || Array.isArray(value) || !botId) return undefined;
+    const raw = value as Record<string, unknown>;
+    const repo = cleanRepo(raw.repo);
+    if (!repo) return undefined;
+    const account = typeof raw.account === "string" ? raw.account : "";
+    // The account is the repository's owner, never another name
+    if (account.toLowerCase() !== repo.split("/")[0].toLowerCase()) return undefined;
+    if (typeof raw.case !== "string" || !CASES.includes(raw.case)) return undefined;
+    return {
+        botId,
+        botName: botName.trim().slice(0, NAME_MAX),
+        repo,
+        account,
+        accountType: raw.accountType === "User" ? "User" : "Organization",
+        case: raw.case as GitHubAccessCase,
+        yours: raw.yours === true,
+        partly: raw.partly === true,
+    };
+}
+
+/** The card a bubble's private event carries (its body is the card as JSON). */
+export function parseNearbyGitHubAccess(body: string, botId: string, botName: string): BotGitHubAccess | undefined {
+    try {
+        return parseBotGitHubAccess(JSON.parse(body), botId, botName);
+    } catch {
+        return undefined;
+    }
+}
+
+/** The card a bot's direct message notice carries, or undefined when it has none or is not from a bot. */
+export function readBotGitHubAccess(
+    sender: string | null | undefined,
+    content: Record<string, unknown>,
+    botName: string
+): BotGitHubAccess | undefined {
+    const botId = botIdFromChatId(sender);
+    if (!botId || content.msgtype !== "m.notice") return undefined;
+    return parseBotGitHubAccess(content[BOT_GITHUB_ACCESS_KEY], botId, botName);
+}
+
+/** The repository's own name, as the card says it ("universe-ux" for BAWES-Universe/universe-ux). */
+export function repoName(repo: string): string {
+    return repo.split("/")[1] ?? repo;
+}
+
+/**
+ * What the card shows, from the bot's card and what Orbit says now (undefined while it is asked, null when it can't be):
+ * - checking: nothing works until Orbit answered, so an old card never offers a fix that is done;
+ * - offer: let Universe in, or a key for just this repository;
+ * - waiting: the person asked the owners (GitHub's own request), with a link to send them;
+ * - read_only: their GitHub may only read it: their own copy instead;
+ * - key_refused: the key saved for it can't do this: a new key, or let Universe in;
+ * - in: it opened while the card was shown (or a key was saved from it): the Brick carries on;
+ * - gone: it was open already when the card was first shown: nothing to offer, the card closes;
+ * - unknown: GitHub or Orbit couldn't be asked: the card says so and offers what Orbit gave.
+ */
+export type GitHubCardView = "checking" | "offer" | "waiting" | "read_only" | "key_refused" | "in" | "gone" | "unknown";
+
+export function gitHubCardView(
+    card: Pick<BotGitHubAccess, "case">,
+    look: GitHubAccessLook | null | undefined,
+    seen: { needed: boolean; saved: boolean }
+): GitHubCardView {
+    if (look === undefined) return "checking";
+    if (seen.saved) return "in";
+    if (look === null) return card.case === "read_only" ? "read_only" : "unknown";
+    // The key saved for it is still the one GitHub said no to
+    if (card.case === "key_refused" && look.state === "key") return "key_refused";
+    if (look.state === "in" || look.state === "key") return seen.needed ? "in" : "gone";
+    if (look.state === "waiting") return "waiting";
+    if (look.state === "read_only") return "read_only";
+    if (look.state === "not_let_in") return "offer";
+    return card.case === "read_only" ? "read_only" : card.case === "key_refused" ? "key_refused" : "unknown";
+}
+
+/** Why a key was not saved, as Orbit's `code` says it; anything else is a plain failure. */
+export type RepoKeyProblem = "refused" | "not_this_repo" | "read_only" | "failed";
+
+export function repoKeyProblem(error: unknown): RepoKeyProblem {
+    const code = (error as { code?: unknown } | undefined)?.code;
+    return code === "refused" || code === "not_this_repo" || code === "read_only" ? code : "failed";
+}
+
+/** Cards a person closed with the X, by message, for as long as the page is open. */
+const closedGitHubAccess = new Set<string>();
+
+export function closeGitHubAccess(messageId: string): void {
+    closedGitHubAccess.add(messageId);
+}
+
+export function isGitHubAccessClosed(messageId: string): boolean {
+    return closedGitHubAccess.has(messageId);
+}

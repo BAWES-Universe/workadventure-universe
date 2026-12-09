@@ -165,6 +165,8 @@ export interface AIStreamChunk {
     toolSignIn?: import('../mcp/ToolSignInCard').ToolSignInCard;
     /** Whoever sends that card says how it went: a card that did not get out is shown again at the next reply. */
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
+    /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
+    githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     content: string; // Token content (empty string if done)
     done: boolean; // Whether this is the final chunk
     /** Set on the only chunk of a reply stopped by a reply limit (#1159). */

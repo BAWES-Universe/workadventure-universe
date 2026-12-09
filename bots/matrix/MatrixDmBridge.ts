@@ -30,6 +30,7 @@ import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
+import { gitHubAccessContent } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
@@ -2610,6 +2611,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 );
                 reply.toolSignInDelivery?.(sent);
             };
+            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, a notice after the reply. Checked like the
+            // Reconnect card: nothing goes once a purge has begun, or when someone else joined the room meanwhile
+            const sendGitHubAccess = async (): Promise<void> => {
+                if (!reply?.githubAccess) return;
+                if (this.saysNothing(botId) || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
+                const notice = gitHubAccessContent(reply.githubAccess, await this.botName(botId, config));
+                await out
+                    .sendMessage(botUserId, event.room_id, notice)
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error?.message ?? error));
+            };
             // Answered together with the messages that waited with it (#1159): that one answer was sent for all of them
             if (reply?.answeredTogether !== undefined) {
                 answered = reply.answeredTogether;
@@ -2630,8 +2641,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
                 await couldNotAnswer(config);
-                // An empty answer does not take the manager's Reconnect card with it
-                if (reply && !reply.failed) await sendSignIn();
+                // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
+                if (reply && !reply.failed) {
+                    await sendSignIn();
+                    await sendGitHubAccess();
+                }
                 return;
             }
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
@@ -2790,6 +2804,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             await proveIfWhole();
             answered = true;
+            // The GitHub card comes after the Brick's own line about it (permission card mock: words first, then the card)
+            await sendGitHubAccess();
             // An App they asked for is ready: said once, in whichever chat they are in when Orbit has it due. After every part of the answer
             // (words, cards, files) has gone, so the look-up can never delay them
             await this.sayReadyApps(botId, user.uuid, user.isGuest, event.room_id, botUserId, person.matrixUserId, out).catch((error) =>

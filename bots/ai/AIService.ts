@@ -27,6 +27,7 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
+import { takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
@@ -2612,6 +2613,12 @@ export class AIService {
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
                             });
+                            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
+                            const githubAccess = takeGitHubAccess(toolResults, !(options?.onlyForThem || forOthers));
+                            if (githubAccess) {
+                                const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
+                                if (shown) yield { content: '', done: false, githubAccess: shown };
+                            }
                             // A card went to one person alone (#1658): the line everyone reads is the whole reply, said instead of the model's own words
                             if (present !== undefined && toolResults.some((tr) => readsForTheGroup(tr.name))) {
                                 readForTheGroup = true;
@@ -4210,6 +4217,29 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
 
         return { tools, toolServerMap, issues };
+    }
+
+    /**
+     * The GitHub card for the Brick's owner (permission card, mock approved 7 Dec 2026): in a bubble a private event to them alone, sent
+     * now; in a direct message it is returned for the reply to send as a notice after its words. A Brick's GitHub works only for its
+     * owner, so the person asking is the owner. Never throws.
+     */
+    private showGitHubAccess(
+        card: GitHubAccessCard,
+        botId: string | undefined,
+        channel: 'world' | 'dm',
+        botClient: BotClient | undefined,
+        spaceName: string | undefined,
+        playerId: number | undefined
+    ): GitHubAccessCard | undefined {
+        if (channel === 'dm') return card;
+        if (!botId || !botClient || !spaceName || playerId === undefined) return undefined;
+        try {
+            botClient.sendAskEvent(spaceName, playerId, { kind: 'github', id: `github-${botId}`, revision: Date.now(), body: JSON.stringify(card) });
+        } catch (error) {
+            console.warn('[AIService] Could not show the GitHub card:', error instanceof Error ? error.message : error);
+        }
+        return undefined;
     }
 
     /** Who was shown a Reconnect card for which outage (#1819). */

@@ -10,6 +10,7 @@
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
 import { hideSecrets } from './hideSecretsInChat';
+import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
@@ -201,6 +202,8 @@ export interface DmReply {
     toolSignIn?: ToolSignInCard;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
+    /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
+    githubAccess?: GitHubAccessCard;
     /**
      * This message waited behind an answer in progress and was answered together with the others that waited (#1159):
      * nothing is sent for it. True once that one answer was given, false when it failed or was a reply limit card.
@@ -657,6 +660,7 @@ export class DmReplyService extends BaseBehavior {
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
+        let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
@@ -718,6 +722,11 @@ export class DmReplyService extends BaseBehavior {
                 }
                 if (chunk.toolStepResults) {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
+                    continue;
+                }
+                if (chunk.githubAccess) {
+                    // The newest refusal of this reply is the card: one card per reply
+                    githubAccess = chunk.githubAccess;
                     continue;
                 }
                 if (chunk.toolSignIn) {
@@ -890,6 +899,7 @@ export class DmReplyService extends BaseBehavior {
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
+            ...(githubAccess ? { githubAccess } : {}),
         };
     }
 

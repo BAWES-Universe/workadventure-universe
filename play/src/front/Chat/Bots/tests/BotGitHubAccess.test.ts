@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import {
+    BOT_GITHUB_ACCESS_KEY,
+    closeGitHubAccess,
+    gitHubCardView,
+    isGitHubAccessClosed,
+    parseBotGitHubAccess,
+    parseNearbyGitHubAccess,
+    readBotGitHubAccess,
+    repoKeyProblem,
+    repoName,
+} from "../BotGitHubAccess";
+import { parseGitHubAccess, type GitHubAccessLook } from "../../Bricks/Apps/GitHub";
+
+const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
+const CARD = {
+    repo: "BAWES-Universe/universe-ux",
+    account: "BAWES-Universe",
+    accountType: "Organization",
+    case: "not_let_in",
+    yours: false,
+    partly: true,
+};
+const look = (state: GitHubAccessLook["state"]): GitHubAccessLook => ({
+    state,
+    repo: CARD.repo,
+    account: CARD.account,
+    accountType: "Organization",
+    yours: false,
+    partly: true,
+    letInUrl: "https://github.com/apps/bawes-universe/installations/new/permissions?target_id=1",
+    keyPageUrl: "https://github.com/settings/personal-access-tokens/new?name=x",
+    shareUrl: "https://github.com/apps/bawes-universe/installations/new/permissions?target_id=1",
+    hasKey: state === "key",
+});
+
+describe("the GitHub card a bot sends", () => {
+    it("reads a card and keeps only its own fields", () => {
+        expect(parseBotGitHubAccess({ ...CARD, extra: "x" }, BOT, " Nora ")).toEqual({
+            botId: BOT,
+            botName: "Nora",
+            ...CARD,
+        });
+    });
+
+    it("refuses a card whose account is not the repository's owner, a bad name or a made-up case", () => {
+        expect(parseBotGitHubAccess({ ...CARD, account: "evil" }, BOT, "Nora")).toBeUndefined();
+        expect(parseBotGitHubAccess({ ...CARD, repo: "a/b/c" }, BOT, "Nora")).toBeUndefined();
+        expect(parseBotGitHubAccess({ ...CARD, repo: "javascript:alert(1)" }, BOT, "Nora")).toBeUndefined();
+        expect(parseBotGitHubAccess({ ...CARD, case: "merge" }, BOT, "Nora")).toBeUndefined();
+        expect(parseBotGitHubAccess(CARD, "", "Nora")).toBeUndefined();
+        expect(parseBotGitHubAccess([CARD], BOT, "Nora")).toBeUndefined();
+    });
+
+    it("reads it from a bubble's private event and from a bot's notice only", () => {
+        expect(parseNearbyGitHubAccess(JSON.stringify(CARD), BOT, "Nora")?.repo).toBe(CARD.repo);
+        expect(parseNearbyGitHubAccess("not json", BOT, "Nora")).toBeUndefined();
+        const content = { msgtype: "m.notice", body: "words", [BOT_GITHUB_ACCESS_KEY]: CARD };
+        expect(readBotGitHubAccess(`@bot_${BOT}:matrix.example`, content, "Nora")?.case).toBe("not_let_in");
+        expect(readBotGitHubAccess("@sam:matrix.example", content, "Nora")).toBeUndefined();
+        expect(
+            readBotGitHubAccess(`@bot_${BOT}:matrix.example`, { ...content, msgtype: "m.text" }, "Nora")
+        ).toBeUndefined();
+    });
+
+    it("names the repository by its own name", () => {
+        expect(repoName("BAWES-Universe/universe-ux")).toBe("universe-ux");
+    });
+
+    it("remembers a closed card for as long as the page is open", () => {
+        expect(isGitHubAccessClosed("m1")).toBe(false);
+        closeGitHubAccess("m1");
+        expect(isGitHubAccessClosed("m1")).toBe(true);
+    });
+});
+
+describe("what the card shows", () => {
+    const fresh = { needed: false, saved: false };
+    const needed = { needed: true, saved: false };
+
+    it("offers nothing until Orbit answered", () => {
+        expect(gitHubCardView({ case: "not_let_in" }, undefined, fresh)).toBe("checking");
+    });
+
+    it("closes a card that is done already when it is first shown", () => {
+        expect(gitHubCardView({ case: "not_let_in" }, look("in"), fresh)).toBe("gone");
+        expect(gitHubCardView({ case: "not_let_in" }, look("key"), fresh)).toBe("gone");
+    });
+
+    it("says it's in once it opened while the card was shown, or a key was saved from it", () => {
+        expect(gitHubCardView({ case: "not_let_in" }, look("in"), needed)).toBe("in");
+        expect(gitHubCardView({ case: "key_refused" }, look("key"), { needed: true, saved: true })).toBe("in");
+    });
+
+    it("keeps a refused key's card while that key is still saved", () => {
+        expect(gitHubCardView({ case: "key_refused" }, look("key"), fresh)).toBe("key_refused");
+    });
+
+    it("follows Orbit: waiting, read only, not let in", () => {
+        expect(gitHubCardView({ case: "not_let_in" }, look("waiting"), fresh)).toBe("waiting");
+        expect(gitHubCardView({ case: "not_let_in" }, look("read_only"), fresh)).toBe("read_only");
+        expect(gitHubCardView({ case: "read_only" }, look("not_let_in"), fresh)).toBe("offer");
+    });
+
+    it("falls back on the bot's card when GitHub or Orbit can't be asked", () => {
+        expect(gitHubCardView({ case: "read_only" }, null, fresh)).toBe("read_only");
+        expect(gitHubCardView({ case: "not_let_in" }, null, fresh)).toBe("unknown");
+        expect(gitHubCardView({ case: "not_let_in" }, look("unknown"), fresh)).toBe("unknown");
+        expect(gitHubCardView({ case: "key_refused" }, look("unknown"), fresh)).toBe("key_refused");
+    });
+
+    it("reads why a key was not saved", () => {
+        expect(repoKeyProblem({ code: "not_this_repo" })).toBe("not_this_repo");
+        expect(repoKeyProblem({ code: "refused" })).toBe("refused");
+        expect(repoKeyProblem({ code: "read_only" })).toBe("read_only");
+        expect(repoKeyProblem(new Error("network"))).toBe("failed");
+        expect(repoKeyProblem(undefined)).toBe("failed");
+    });
+});
+
+describe("Orbit's answer about one repository", () => {
+    it("keeps only GitHub's own pages", () => {
+        const parsed = parseGitHubAccess(
+            { ...look("not_let_in"), letInUrl: "https://evil.example/x", keyPageUrl: "http://github.com/x" },
+            CARD.repo
+        );
+        expect(parsed?.letInUrl).toBeUndefined();
+        expect(parsed?.keyPageUrl).toBeUndefined();
+        expect(parsed?.shareUrl).toMatch(/^https:\/\/github\.com\//);
+    });
+
+    it("refuses an answer about another repository or a made-up state", () => {
+        expect(parseGitHubAccess(look("in"), "BAWES-Universe/other")).toBeUndefined();
+        expect(parseGitHubAccess({ ...look("in"), state: "admin" }, CARD.repo)).toBeUndefined();
+        expect(parseGitHubAccess({ ...look("in"), account: "evil" }, CARD.repo)).toBeUndefined();
+        expect(parseGitHubAccess(look("in"), "bawes-universe/UNIVERSE-UX")?.state).toBe("in");
+    });
+});

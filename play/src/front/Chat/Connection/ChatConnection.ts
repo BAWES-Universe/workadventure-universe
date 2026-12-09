@@ -8,6 +8,7 @@ import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
+import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -221,6 +222,8 @@ export interface ChatMessage {
     replyLimit?: BotReplyLimit;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
     toolSignIn?: BotToolSignIn;
+    /** Set when GitHub said no to a bot and this person owns it (permission card, 7 Dec 2026): drawn pinned above the message box. */
+    githubAccess?: BotGitHubAccess;
     /** Set on a nearby line made from what its sender said out loud to a voice bot (#1664): a small mic mark beside its time. */
     spoken?: boolean;
     /** Set on a voice bot's reply whose voice stopped part-way because someone spoke over it (#1665): a quiet line under it. */

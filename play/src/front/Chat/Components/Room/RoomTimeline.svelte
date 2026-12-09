@@ -43,6 +43,8 @@
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
+    import BotGitHubAccessCard from "../Bots/BotGitHubAccessCard.svelte";
+    import { closeGitHubAccess, isGitHubAccessClosed } from "../../Bots/BotGitHubAccess";
     import {
         askBarFits,
         chatAsks,
@@ -407,7 +409,7 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn);
+    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -582,6 +584,20 @@
         const open = [...newestOfBot.values()].filter(
             (message) => (message.toolSignIn?.lost.length ?? 0) > 0 && !isToolSignInClosed(message.id)
         );
+        return open.length > 0 ? open[open.length - 1] : undefined;
+    })();
+    // The newest GitHub card a Brick showed its owner (permission card, mock approved 7 Dec 2026), pinned above the message box
+    // until they close it or it is done. Each bot has its newest card only; the card asks Orbit where the repository stands first.
+    let gitHubClosedCount = 0;
+    $: dockedGitHub = (() => {
+        void gitHubClosedCount;
+        const newestOfBot = new Map<string, ChatMessage>();
+        for (const message of $messages ?? []) {
+            if (!message.githubAccess) continue;
+            newestOfBot.delete(message.githubAccess.botId);
+            newestOfBot.set(message.githubAccess.botId, message);
+        }
+        const open = [...newestOfBot.values()].filter((message) => !isGitHubAccessClosed(message.id));
         return open.length > 0 ? open[open.length - 1] : undefined;
     })();
     $: askStore = (partnerBotId || proximityRoom) && messages ? chatAsks(messages) : readable([]);
@@ -1886,6 +1902,20 @@
                             onClose={() => {
                                 closeToolSignIn(signInMessageId);
                                 signInClosedCount += 1;
+                            }}
+                        />
+                    {/key}
+                {/if}
+                {#if dockedGitHub?.githubAccess}
+                    {@const gitHubMessageId = dockedGitHub.id}
+                    {#key gitHubMessageId}
+                        <BotGitHubAccessCard
+                            access={dockedGitHub.githubAccess}
+                            refresh={$messages?.length}
+                            onSay={(words) => room.sendMessage(words)}
+                            onClose={() => {
+                                closeGitHubAccess(gitHubMessageId);
+                                gitHubClosedCount += 1;
                             }}
                         />
                     {/key}
