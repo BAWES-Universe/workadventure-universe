@@ -897,6 +897,31 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(redactSecrets('curl -HAuthorization:hunter2 next')).toBe(`curl -H ${HIDDEN} next`);
     });
 
+    it('a flag joined to a value that is a variable or holds other marks before the colon is a header (Opus L8 on #2210)', () => {
+        for (const text of ['curl -H$NAME:hunter2 n', 'curl -H${NAME}:hunter2 n', 'curl -HX~K:hunter2 n', 'curl -HX+K:hunter2 n']) {
+            const out = redactSecrets(text);
+            expect(out, text).toBe(`curl -H ${HIDDEN} n`);
+        }
+        expect(redactSecrets('Use -H: it sets a header')).toBe('Use -H: it sets a header');
+    });
+
+    it('empty quote pairs in front of any spelling of the flag still leave a header, whatever follows the flag (Opus L9 on #2210)', () => {
+        for (const run of ['', '""', "''", '""""',"''".repeat(9), '""'.repeat(30)]) {
+            for (const flag of ['\\-H', '-"H"', '$\'-H\'', '\\-sH', "-'H'", '"-"H', '--header']) {
+                for (const value of [" 'K: hunter2' n", " 'K: v'hunter2 n", ' "K: hunter2" n']) {
+                    const text = `curl ${run}${flag}${value}`;
+                    const out = redactSecrets(text);
+                    expect(out, text).not.toContain('hunter2');
+                    expect(out, text).not.toContain('ter2');
+                }
+            }
+        }
+        expect(redactSecrets(`echo x""\\-H 'a'b c`)).toBe(`echo x""\\-H 'a'b c`);
+        const started = Date.now();
+        for (const text of ['""\\'.repeat(100_000), `${'""$'.repeat(80_000)}`, `${'""\\$""'.repeat(40_000)}-H 'K: v'hunter2`]) redactSecrets(text);
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
     it("a header value written as $'…', $\"…\" or with an escaped blank is hidden whole (Opus L7 on #2210)", () => {
         for (const text of ["curl -H $'K: hunter2' n", "curl --header=$'K: hunter2' n", "curl -H$'K: hunter2' n", "curl -H $'K: hun\\'ter2' n", 'curl -H $"K: hunter2" n', 'curl -H K:\\ hunter2 n']) {
             const out = redactSecrets(text);
