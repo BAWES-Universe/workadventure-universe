@@ -707,6 +707,29 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(hideSecrets(`password: 'x9 zz and so on\nnext line stays`)).toContain('next line stays');
     });
 
+    it('a blank line, or many blanks, between a swallowed label and its value do not show the value; a stream agrees with the whole text across a long run of blanks (Opus on 87be45e63)', () => {
+        const pad = 'The weather is fine today and so on. '.repeat(100);
+        const cases = [
+            `password: 'x9 zz token:\n\n"Zsecret99x" done`,
+            `password: 'x9 zz token:\r\n  \t\r\n\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${' '.repeat(100)}\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${' '.repeat(5000)}\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${'\t'.repeat(300)}\r\n"Zsecret99x" done`,
+            // (long replies are read with a window of context: it begins inside the run of blanks, and the label is out of its sight)
+            `${pad}the password is${' '.repeat(1500)}\n"Zsecret99x" done`,
+            `${pad}the password is${'\n'.repeat(1500)}"Zsecret99x" done`,
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(1400)} the password is${' '.repeat(1300)}\n"Zsecret99x" done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text.slice(-40)).not.toContain('Zsecret99x');
+            for (const size of [1, 3, 7, 64, 1000]) expect(streamedAt(text, size), `${text.slice(-40)} stream ${size}`).not.toContain('Zsecret99x');
+        }
+        // blanks that are only blanks, streamed a character at a time, stay linear
+        const began = Date.now();
+        streamedAt(' '.repeat(10_000), 1);
+        expect(Date.now() - began).toBeLessThan(20_000);
+    }, 60_000);
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

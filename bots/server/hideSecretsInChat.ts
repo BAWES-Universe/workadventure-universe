@@ -812,8 +812,21 @@ const SWALLOWED_LABEL = /(?:[:=]|->|=>|—|–|\b(?:is|was|are|were))[ \t\r]*$/i
  * any more. The next line is hidden whole then, when in doubt.
  */
 function nextLineOfSwallowedLabel(text: string, valueFrom: number, lineBreak: number): [number, number] | null {
-    if (lineBreak < 0 || lineBreak + 1 >= text.length || !SWALLOWED_LABEL.test(text.slice(Math.max(valueFrom, lineBreak - 80), lineBreak))) return null;
-    const after = text.indexOf('\n', lineBreak + 1);
+    if (lineBreak < 0 || lineBreak + 1 >= text.length) return null;
+    // (the blanks that end the line are not part of the label: the look-back is taken before them)
+    let tail = lineBreak;
+    while (tail > valueFrom && (text[tail - 1] === ' ' || text[tail - 1] === '\t' || text[tail - 1] === '\r')) tail--;
+    if (!SWALLOWED_LABEL.test(text.slice(Math.max(valueFrom, tail - 80), tail))) return null;
+    // (lines that hold only blanks are skipped: the value is on the first line that holds anything)
+    let start = lineBreak + 1;
+    for (;;) {
+        let k = start;
+        while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
+        if (k >= text.length) return null;
+        if (text[k] !== '\n') break;
+        start = k + 1;
+    }
+    const after = text.indexOf('\n', start);
     const end = after < 0 ? text.length : after;
     return end > lineBreak + 1 ? [lineBreak + 1, end] : null;
 }
@@ -1163,6 +1176,12 @@ export class StreamHider {
     private header = new HeaderValueWatch(true);
     /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
     private listLabel = '';
+    /** The latest run of blanks (and line ends) that was longer than the window reads back, in the raw text: `[from, to)`, and the words in front of it (the label whose value may come after it). */
+    private blankFrom = -1;
+    private blankTo = -1;
+    private blankLabel = '';
+    /** Where the run of blanks that ends the raw text begins (-1 when the text does not end in one). */
+    private blankOpen = -1;
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
@@ -1177,6 +1196,7 @@ export class StreamHider {
         for (let at = this.raw.indexOf('-----BEGIN', Math.max(0, before - 9)); at !== -1; at = this.raw.indexOf('-----BEGIN', at + 1)) {
             if (!this.begins.includes(at)) this.begins.push(at);
         }
+        this.noteBlanks(before, piece);
         if (this.lost) return '';
         // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
         let cut = holdFrom(this.raw, this.wordStart);
@@ -1190,6 +1210,26 @@ export class StreamHider {
         const label = this.quoted.labelAround(cut);
         if (label >= 0 && label < cut) cut = label;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
+    }
+
+    /** Keeps the place of a long run of blanks (the label in front of it is out of sight of a window that begins inside it): one pass over each piece. */
+    private noteBlanks(before: number, piece: string): void {
+        for (let i = 0; i < piece.length; i++) {
+            const at = before + i;
+            if (/\s/.test(piece[i])) {
+                if (this.blankOpen < 0) this.blankOpen = at;
+            } else if (this.blankOpen >= 0) {
+                if (at - this.blankOpen >= CONTEXT_BACK) this.setBlankRun(this.blankOpen, at);
+                this.blankOpen = -1;
+            }
+        }
+        if (this.blankOpen >= 0 && this.raw.length - this.blankOpen >= CONTEXT_BACK) this.setBlankRun(this.blankOpen, this.raw.length);
+    }
+
+    private setBlankRun(from: number, to: number): void {
+        if (from !== this.blankFrom) this.blankLabel = this.raw.slice(Math.max(0, from - 80), from);
+        this.blankFrom = from;
+        this.blankTo = to;
     }
 
     /** The rest at the end of the reply, when its final message carries no text of its own. */
@@ -1218,6 +1258,10 @@ export class StreamHider {
         this.header = new HeaderValueWatch(true);
         this.listLabel = '';
         this.listCodesAt = 0;
+        this.blankFrom = -1;
+        this.blankTo = -1;
+        this.blankLabel = '';
+        this.blankOpen = -1;
     }
 
     /** Where the first code of that list is in the raw text (the window of a long reply begins there, so it never begins inside the label). */
@@ -1280,15 +1324,17 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
-            const hidden = hideSecrets(lead + text.slice(start));
+            // A window that begins inside a long run of blanks is read with the words in front of the run (a label whose value is after the blanks), which are out of its sight
+            const front = lead || (start > this.blankFrom && start <= this.blankTo && this.blankFrom >= 0 ? this.blankLabel : '');
+            const shownBefore = hideSecrets(front + text.slice(start, this.shownRaw));
+            const hidden = hideSecrets(front + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
                 this.lost = true;
                 return '';
             }
-            const codesAt = StreamHider.listGoesOn(lead + text.slice(start));
+            const codesAt = StreamHider.listGoesOn(front + text.slice(start));
             this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
-            if (codesAt >= lead.length) this.listCodesAt = start + codesAt - lead.length;
+            if (codesAt >= front.length) this.listCodesAt = start + codesAt - front.length;
             this.shownRaw = text.length;
             const more = hidden.slice(shownBefore.length);
             this.out += more;
