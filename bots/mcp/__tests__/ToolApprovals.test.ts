@@ -197,6 +197,19 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(s.orbit.actions.get('act_2')!.coversWorkflows).toBeUndefined();
     });
 
+    it('is saved under the Brick’s link the call goes through, and its tap runs on that same link with the claimed attempt as the call id (what Orbit binds the OK to)', async () => {
+        await s.approvals.propose(input({ decision: WORKFLOW }));
+        const saved = s.orbit.actions.get('act_1')!;
+        // connectionRef is the Brick's server row (bot_mcp_servers id): Orbit's link takes the OK only for the server the call is sent to
+        expect(saved.connectionRef).toBe(ENTRY.serverId);
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.find).toHaveBeenCalledWith('b1', 'create_issue', ENTRY.serverId);
+        const [, ranOn, , , , use] = s.run.mock.calls[0] as [string, ToolServerEntry, string, unknown, string, { callId: string }];
+        expect(ranOn.serverId).toBe(saved.connectionRef);
+        expect(use.callId).toBe('att_act_1');
+    });
+
     it('keeps the line when the call’s own lines fill the card', async () => {
         const { withWorkflowLine } = await import('../ToolApprovals');
         const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
