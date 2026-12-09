@@ -411,6 +411,10 @@ class HeaderValueWatch {
     private entry: { flag: number; close: number } | null = null;
     /** How far the reply has been shown (set by the stream that reads it): the values that end before it are forgotten. */
     shown = 0;
+    private cleanAt = 64;
+
+    /** `remember`: keep the places of the values that were read (for a stream, which asks `flagFor` where a live show must begin). */
+    constructor(private readonly remember = false) {}
 
     /**
      * Where a live show must begin so a header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start` (-1 when none).
@@ -426,11 +430,18 @@ class HeaderValueWatch {
     private beginWord(at: number, leading = false): void {
         this.leading = leading;
         this.entry = { flag: this.openAt, close: Number.MAX_SAFE_INTEGER };
-        // A value is forgotten by place, once what was shown is past its end (never by how many came after it: a later header must not push out the one the shown point is inside)
-        this.closed = this.closed.filter((entry) => this.shown <= entry.close + 1);
-        this.closed.push(this.entry);
-        // (only a memory bound: the values that are not shown yet are the ones within the held part of the text, never this many)
-        if (this.closed.length > 4096) this.closed.shift();
+        // (only a stream that shows a text as it grows needs the values to be remembered: a read of a whole text, or of one piece of it, never asks for them)
+        if (this.remember) {
+            this.closed.push(this.entry);
+            // A value is forgotten by place, once what was shown is past its end (never by how many came after it: a later header must not push out the one the shown point is inside).
+            // The list is cleaned when it has doubled since the last time, so the work of keeping it is the same for every header, however many there are
+            if (this.closed.length > this.cleanAt) {
+                this.closed = this.closed.filter((entry) => this.shown <= entry.close + 1);
+                // (only a memory bound: the values that are not shown yet are the ones within the held part of the text, never this many)
+                if (this.closed.length > 4096) this.closed = this.closed.slice(-2048);
+                this.cleanAt = Math.max(64, this.closed.length * 2);
+            }
+        }
         this.phase = 'tail';
         this.tailAt = at;
         this.tailQuote = '';
@@ -947,7 +958,7 @@ export class StreamHider {
     /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
     private quoted = new QuotedPasswordWatch();
     /** Finds a header's quoted value that is still open: its text is held from its flag until the quote that ends it comes. */
-    private header = new HeaderValueWatch();
+    private header = new HeaderValueWatch(true);
     /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
     private listLabel = '';
 
@@ -998,7 +1009,7 @@ export class StreamHider {
         this.begins = [];
         this.wordStart = 0;
         this.quoted = new QuotedPasswordWatch();
-        this.header = new HeaderValueWatch();
+        this.header = new HeaderValueWatch(true);
         this.listLabel = '';
         this.listCodesAt = 0;
     }

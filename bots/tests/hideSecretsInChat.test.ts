@@ -457,6 +457,18 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(Date.now() - started).toBeLessThan(15_000);
     });
 
+    it('the final text of a reply full of headers is read in straight-line time, and fast (Opus L22 on 5ea0aed2c)', () => {
+        for (const one of [' -H "X-B: z"', ' -H a:b', ' -Ha:b']) {
+            const text = `curl${one.repeat(Math.ceil(1_600_000 / one.length))} https://e.test done`;
+            const started = Date.now();
+            const out = hideSecrets(text);
+            const took = Date.now() - started;
+            expect(out, one).not.toMatch(/X-B: z|a:b/);
+            // (this took 2 to 6 s at 5ea0aed2c, 0.4 to 0.6 s before it: a shared CI runner is slower than a laptop, but not by that much)
+            expect(took, one).toBeLessThan(2_500);
+        }
+    }, 60_000);
+
     it('a long value stays hidden to its end however many headers come after it (Opus L21 on 1fd4e625a)', () => {
         const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
         for (const count of [1, 15, 16, 17, 40, 200]) {
