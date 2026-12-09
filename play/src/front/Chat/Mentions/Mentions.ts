@@ -343,6 +343,43 @@ export class MentionAlertLimiter {
 /** True when this person shares a name with a bot in the list: the row then says so, since bots and people look alike. */
 export function lookalikeOfBot(candidate: MentionCandidate, candidates: readonly MentionCandidate[]): boolean {
     if (candidate.isBot) return false;
-    const name = plainName(candidate.name);
-    return candidates.some((other) => other.isBot && plainName(other.name) === name);
+    const name = lookalikeKey(candidate.name);
+    return candidates.some((other) => other.isBot && lookalikeKey(other.name) === name);
+}
+
+/** Letters of other alphabets that are drawn like Latin ones (a Cyrillic "а" for "a"). */
+const LOOKALIKE_LETTERS: Record<string, string> = {
+    а: "a",
+    е: "e",
+    о: "o",
+    р: "p",
+    с: "c",
+    х: "x",
+    у: "y",
+    і: "i",
+    ј: "j",
+    ѕ: "s",
+    ԁ: "d",
+    һ: "h",
+    к: "k",
+    м: "m",
+    т: "t",
+    в: "b",
+    н: "h",
+    α: "a",
+    ο: "o",
+    ρ: "p",
+    ν: "v",
+    ι: "i",
+    κ: "k",
+    τ: "t",
+    υ: "u",
+    χ: "x",
+};
+
+/** A name as the eye reads it: invisible characters dropped, spaces and accents ignored, drawn-alike letters the same. */
+function lookalikeKey(name: string): string {
+    return plainName(name.replace(/\p{Cf}/gu, ""))
+        .replace(/[^\p{L}\p{N}]/gu, "")
+        .replace(/./gu, (char) => LOOKALIKE_LETTERS[char] ?? char);
 }

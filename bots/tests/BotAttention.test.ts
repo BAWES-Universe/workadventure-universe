@@ -398,15 +398,23 @@ describe('@ mentions and replies (a mention rides on the message; it is never gu
     it('keeps a line it let through for a mention for later: a line waiting its turn is still for it when asked again without the hints', () => {
         const { attention } = group();
         attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
-        attention.ended(SPACE, SARA);
         expect(attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(true);
         expect(attention.stillForBot(SPACE, SARA, 'something else entirely')).toBe(false);
+    });
+
+    it('puts "done" first: after they said they were done, a waiting @ line is not for it, and does not bring them back', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        attention.ended(SPACE, SARA);
+        expect(attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(false);
+        expect(attention.attention(SPACE, SARA, 'and the dates?')).toBe('ignored');
+        // their name still does, as for any line
+        expect(attention.stillForBot(SPACE, SARA, 'Salma and the dates?')).toBe(true);
     });
 
     it('takes the waiting line off once it is asked again: the same words said later are a new line, and not for it', () => {
         const { attention } = group();
         attention.hears(SPACE, SARA, 'ok', { mentionsMe: true });
-        attention.ended(SPACE, SARA);
         expect(attention.stillForBot(SPACE, SARA, 'ok')).toBe(true);
         // "ok" said again, to someone else, after they said they were done
         attention.ended(SPACE, SARA);
@@ -423,7 +431,6 @@ describe('@ mentions and replies (a mention rides on the message; it is never gu
     it('lets a waiting line go stale: a line that waited for minutes is not for it', () => {
         const t = group();
         t.attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
-        t.attention.ended(SPACE, SARA);
         t.advance(121_000);
         expect(t.attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(false);
     });

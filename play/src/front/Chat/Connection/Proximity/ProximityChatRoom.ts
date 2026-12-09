@@ -514,7 +514,7 @@ export class ProximityChatRoom implements ChatRoom {
                 // Only a mention of this person is told in a muted chat, and from each person at most once in a while
                 if (
                     !mentionsMe ||
-                    !this.mentionAlerts.allow(message.sender.chatId ?? message.sender.username ?? "unknown")
+                    !this.mentionAlerts.allow(message.sender.spaceUserId ?? message.sender.chatId ?? "unknown")
                 )
                     return;
             }

@@ -303,4 +303,12 @@ describe("a person named like a bot", () => {
         expect(lookalikeOfBot(other, [bot, twin, other])).toBe(false);
         expect(lookalikeOfBot(bot, [bot, twin, other])).toBe(false);
     });
+
+    it("is told apart even when the name hides a zero-width character or a drawn-alike letter", () => {
+        const bot: MentionCandidate = { id: "b", name: "Salma", isBot: true };
+        const hidden: MentionCandidate = { id: "p1", name: "Sal\u200Bma", isBot: false };
+        const cyrillic: MentionCandidate = { id: "p2", name: "S\u0430lma", isBot: false };
+        const spaced: MentionCandidate = { id: "p3", name: "Sal ma", isBot: false };
+        for (const person of [hidden, cyrillic, spaced]) expect(lookalikeOfBot(person, [bot, person])).toBe(true);
+    });
 });

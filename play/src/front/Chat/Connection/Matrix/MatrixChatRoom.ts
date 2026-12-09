@@ -178,11 +178,7 @@ export class MatrixChatRoom
             if (!localUserStore.getChatSounds()) return;
             if (get(this.areNotificationsMuted)) {
                 // Only a mention of this person is told in a muted chat, and from each person at most once in a while
-                if (
-                    !mentionsMe ||
-                    !this.mentionAlerts.allow(message.sender?.chatId ?? message.sender?.username ?? "unknown")
-                )
-                    return;
+                if (!mentionsMe || !this.mentionAlerts.allow(message.sender?.chatId ?? "unknown")) return;
             }
             if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(

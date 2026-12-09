@@ -199,15 +199,16 @@ export class BotAttention {
     /**
      * Whether a line that was waiting for its turn is still for the bot, asked again without the hints it came with. A line the person
      * addressed to the bot (an @ or a reply) is, once: it is then taken off the list, so the same words said later are a new line.
-     * Anything else is decided as a line from now (their name brings them back, as in `hears`).
+     * Once they said they are done, or for anything else, it is decided as a line from now (their name brings them back, as in `hears`).
      */
     stillForBot(spaceName: string, speakerId: number, text: string): boolean {
+        // "Done" comes first: after they said they were done, a waiting line is for the bot only if it says the name, as any line
+        if (this.closed.get(spaceName)?.has(speakerId)) return this.hears(spaceName, speakerId, text);
         const people = this.addressed.get(spaceName);
         const lines = people?.get(speakerId);
         const at = lines?.findIndex((line) => line.text === text && this.now() - line.at < ADDRESSED_LINE_SECONDS * 1000) ?? -1;
         if (people && lines && at >= 0) {
             people.set(speakerId, lines.filter((_, index) => index !== at));
-            this.closed.get(spaceName)?.delete(speakerId);
             return true;
         }
         return this.hears(spaceName, speakerId, text);
