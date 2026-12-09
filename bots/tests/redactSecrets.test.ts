@@ -962,6 +962,43 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(3000);
     }, 60_000);
 
+    it('an escaped blank in front of a flag makes it part of the word before it, and a long run of them is read in straight-line time (Opus M3 on #2210)', () => {
+        expect(redactSecrets('echo x\\ -H=a b')).toBe('echo x\\ -H=a b');
+        expect(redactSecrets('echo x\\\\ -H=a b')).toBe(`echo x\\\\ -H ${HIDDEN} b`.replace('-H ', '-H '));
+        expect(redactSecrets("curl x\\ -H a -H 'K: v'hunter2 n")).not.toContain('hunter2');
+        const started = Date.now();
+        for (const unit of ['\\ -H=a', '\\ -HK:a', '\\ ""-H=a', "\\ -HK:'a'", ' -HK:\\', '=\\ -H', '\\ "-H', "\\ '-sH"]) redactSecrets(`x${unit.repeat(Math.ceil(200_000 / unit.length))}`);
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
+    it('a separate value that holds a quote and a blank, or a flag put together from quotes and backslashes, is hidden to the end of its word (Opus L13, L10 rest on #2210)', () => {
+        const texts = [
+            'curl -H X-Auth:"Token abc123secret" https://x n',
+            "curl -H X-Api-Key:'key hunter2' n",
+            "curl -H X:a$'b \\\\ hunter2' n",
+            'curl --header=X-Key:"a hunter2" n',
+            'curl -"HX: hunter2" n',
+            'curl \\-"HX: hunter2" n',
+            'curl "-"\'HX: hunter2\' n',
+            "curl -'sHX: a b hunter2' n",
+            "curl \"\"'-HX-Key: hunter2' n",
+            'curl $\'\'"-HX: hunter2" n',
+            "curl ''\"-H X: hunter2\" n",
+            'curl -H\\ X:\\ hunter2 n',
+        ];
+        for (const text of texts) {
+            const out = redactSecrets(text);
+            expect(out, text).not.toContain('hunter2');
+            expect(out, text).not.toContain('abc123secret');
+            expect(out.endsWith(' n') || out.endsWith('https://x n'), text).toBe(true);
+        }
+        // words that only look like it stay
+        for (const text of ['Use -H: to set a header', 'ls -lh /tmp: done', 'echo x"-H a" b c', "echo x'-H a' b"]) expect(redactSecrets(text), text).toBe(text);
+        const started = Date.now();
+        for (const unit of ['"-H ', "-H X:'", '-"H', "''\"-HX: ", '-H ', '-H\\ X:\\ ', "-H X:\"a ", '"-']) redactSecrets(unit.repeat(Math.ceil(200_000 / unit.length)));
+        expect(Date.now() - started).toBeLessThan(3000);
+    }, 60_000);
+
     it("a header value written as $'…', $\"…\" or with an escaped blank is hidden whole (Opus L7 on #2210)", () => {
         for (const text of ["curl -H $'K: hunter2' n", "curl --header=$'K: hunter2' n", "curl -H$'K: hunter2' n", "curl -H $'K: hun\\'ter2' n", 'curl -H $"K: hunter2" n', 'curl -H K:\\ hunter2 n']) {
             const out = redactSecrets(text);
