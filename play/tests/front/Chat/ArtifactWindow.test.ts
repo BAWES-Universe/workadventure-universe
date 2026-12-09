@@ -901,6 +901,100 @@ describe("the artifact window", () => {
             expect(byTestId("artifactReceipt")).toBeNull();
         });
 
+        it('keeps an older page out of "Every change goes live" when an opening that began before Unpublish answers after it', async () => {
+            api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
+            const live = sharedAs("link", 4, undefined, true, true);
+            const website = await mountAs(live);
+            // The question about taking it back is open, and an earlier version is asked for (it is on its way) while the page
+            // still shows every change
+            await openShareMenu();
+            api.unpublishArtifact.mockResolvedValue({ ...live.artifact, published: null, followsLatest: false });
+            byTestId("artifactUnpublishShare")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).not.toBeNull());
+            let answer: (value: unknown) => void = () => undefined;
+            api.fetchArtifact.mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        answer = resolve;
+                    })
+            );
+            website.version.set(3);
+            await tick();
+            byTestId("artifactUnpublishYes")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).toBeNull());
+            // The answer was made before Unpublish: it must not bring "Every change goes live" back
+            answer({ ...live, version: { ...live.version, number: 3, url: "https://artifacts.test/v3.html" } });
+            await vi.waitFor(() =>
+                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html")
+            );
+            // The Share menu is still open, and says it is not published
+            await vi.waitFor(() => expect(byTestId("artifactShareMenu")).not.toBeNull());
+            expect(byTestId("artifactLinkFollows")).toBeNull();
+            expect(byTestId("artifactNotPublished")).not.toBeNull();
+        });
+
+        it("takes the receipt away when the page is switched to Just you, and shows the link to copy by hand when the clipboard says no", async () => {
+            Object.defineProperty(navigator, "clipboard", {
+                value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) },
+                configurable: true,
+            });
+            await mountAs(sharedAs("link", 3));
+            await openShareMenu();
+            api.publishArtifact.mockResolvedValue({
+                ...sharedAs("link", 3).artifact,
+                published: { version: 3, at: AT },
+            });
+            byTestId("artifactPublish")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactReceipt")).not.toBeNull());
+            // Publish and copy link, and the clipboard refused: the link is there to copy by hand
+            await vi.waitFor(() =>
+                expect(byTestId("artifactReceiptLinkText")?.textContent).toBe(`https://orbit.test/a/${ID}`)
+            );
+
+            await openShareMenu();
+            api.shareArtifact.mockResolvedValue({ ...sharedAs("link", 3).artifact, openScope: "me" });
+            byTestId("artifactOpenMe")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactReceipt")).toBeNull());
+        });
+
+        it("does not leave Published selected when the published version could not be opened for the preview", async () => {
+            api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            await mountAs(sharedAs("link", 4, { version: 3 }));
+            await openSheet();
+            api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(0, "offline"));
+            byTestId("artifactPreview")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactSwitchFailed")).not.toBeNull());
+            // Version 4 is still on show, and that is the side that is selected
+            expect(byTestId("artifactPreviewChanges")?.getAttribute("aria-checked")).toBe("true");
+            expect(byTestId("artifactPreviewPublished")?.getAttribute("aria-checked")).toBe("false");
+        });
+
+        it("opens the newest version first when one came in while the Publish changes sheet was open", async () => {
+            api.fetchArtifactVersions.mockResolvedValue([change(5, "Added a map"), change(4, "Moved demos to 6 PM")]);
+            await mountAs(sharedAs("link", 4, { version: 3 }));
+            await openSheet();
+            // Version 5 is listed now: nothing goes out unseen, so the sheet says to open it first
+            expect(byTestId("artifactPublishChanges")).toBeNull();
+            expect(api.publishArtifact).not.toHaveBeenCalled();
+            byTestId("artifactPublishOpenLatestSheet")?.click();
+            await vi.waitFor(() => expect(api.fetchArtifact).toHaveBeenLastCalledWith(ID, CHAT, 5));
+        });
+
+        it("names the question about taking the page back, and moves keyboard focus into it", async () => {
+            api.fetchArtifactVersions.mockResolvedValue([change(4, "Moved demos to 6 PM")]);
+            await mountAs(sharedAs("link", 4, { version: 3 }));
+            await openSheet();
+            byTestId("artifactUnpublish")?.click();
+            await vi.waitFor(() => expect(byTestId("artifactUnpublishConfirm")).not.toBeNull());
+            const dialog = byTestId("artifactUnpublishConfirm") as HTMLElement;
+            const titleId = dialog.getAttribute("aria-labelledby") ?? "";
+            expect(titleId).not.toBe("");
+            // The name is the question's own title, inside it
+            expect(dialog.querySelector(`[id="${titleId}"]`)).not.toBeNull();
+            await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+        });
+
         it("lets the owner take the page back from the Share menu too, also when nothing changed since it was published", async () => {
             api.unpublishArtifact.mockResolvedValue({ ...sharedAs("link", 4).artifact, published: null });
             await mountAs(sharedAs("link", 4, { version: 4 }));
@@ -1037,6 +1131,51 @@ describe("the artifact window", () => {
                 // The page on show is still the old one, and nothing claims otherwise
                 expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
                 expect(byTestId("artifactOnLatest")).toBeNull();
+            });
+
+            it("is told the page is taken back when Load update finds it gone, and not left with an old page and a vague error", async () => {
+                api.fetchArtifact.mockResolvedValue(visitor(3));
+                mountWindow();
+                await settle();
+                api.fetchArtifact.mockResolvedValue(visitor(4));
+                await settle(20_000);
+                expect(byTestId("artifactUpdateAvailable")).not.toBeNull();
+
+                api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+                byTestId("artifactLoadUpdate")?.click();
+                await settle();
+                expect(byTestId("artifactOff")).not.toBeNull();
+                expect(byTestId("artifactFrame")).toBeNull();
+                expect(byTestId("artifactSwitchFailed")).toBeNull();
+            });
+
+            it("ignores a late look about a page that was opened again since: it does not take back what Load update just reopened", async () => {
+                api.fetchArtifact.mockResolvedValue(visitor(3));
+                mountWindow();
+                await settle();
+                api.fetchArtifact.mockResolvedValue(visitor(4));
+                await settle(20_000);
+                expect(byTestId("artifactUpdateAvailable")).not.toBeNull();
+
+                // The next look leaves, and is slow
+                let fail: (error: unknown) => void = () => undefined;
+                api.fetchArtifact.mockImplementationOnce(
+                    () =>
+                        new Promise((_resolve, reject) => {
+                            fail = reject;
+                        })
+                );
+                await settle(20_000);
+                // Meanwhile its owner published version 3 again, and the visitor reloads: the same number is on show again
+                api.fetchArtifact.mockResolvedValue(visitor(3));
+                byTestId("artifactLoadUpdate")?.click();
+                await settle();
+                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
+                // The late answer says it was not there when that look was made
+                fail(new api.ArtifactRequestError(404, "not_found"));
+                await settle();
+                expect(byTestId("artifactOff")).toBeNull();
+                expect(byTestId("artifactFrame")?.getAttribute("src")).toBe("https://artifacts.test/v3.html");
             });
 
             it("is told at once that the page isn't published any more, when its owner took it back", async () => {

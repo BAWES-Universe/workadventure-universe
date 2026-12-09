@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import {
@@ -159,6 +159,9 @@
     let menu: HTMLElement | undefined;
     let versionsButton: HTMLButtonElement | undefined;
     let shareButton: HTMLButtonElement | undefined;
+    /** The safe choice of the question that is open (Unpublish, Restore): keyboard focus goes there when it opens, and back to Share when it closes. */
+    let confirmCancel: HTMLButtonElement | undefined;
+    let confirmWasOpen = false;
     /** How tall the list may be, so it ends above the chat where the chat covers the window. */
     let menuRoom: number | undefined;
     /** The window was asked for room once while the list is open; it is not asked again until the list opens again. */
@@ -328,7 +331,7 @@
     // published, and the owner alone whether that version is still there.
     $: linkOpens = opened?.you.owner
         ? publishState.kind === "published" || publishState.kind === "live"
-        : sharedByLinkNow && (openScope === "link" || !!published);
+        : mayOfferSendTo({ owner: false, openScope, published, followsLatest: opened?.artifact.followsLatest });
     $: unpublishedChanges = publishState.kind === "published" && publishState.changes;
     $: lastPublished = publishState.kind === "published" ? when(publishState.at) : "";
     // The line under the name on the Send to sheet: who made it, and where it stands for the people who get its link
@@ -374,7 +377,16 @@
     })();
     // What was just published is told only while it is the page on show: when a newer version came in meanwhile (a preview opened
     // on one, and published it), the page on show has changes that wait, and its bar says so instead of "it is out now"
-    $: receiptHolds = !!receipt && !unpublishedChanges;
+    // (and while the link still opens something: switched to "Just you" it is not out any more)
+    $: if (!!confirm !== confirmWasOpen) {
+        confirmWasOpen = !!confirm;
+        void tick().then(() => {
+            if (destroyed) return;
+            if (confirm) confirmCancel?.focus();
+            else shareButton?.focus();
+        });
+    }
+    $: receiptHolds = !!receipt && !unpublishedChanges && linkOpens;
     // The owner's bars (one at a time): the page is viewed as it is now, and either was just published, or has changes that wait, or is not out yet
     $: showPublishBar =
         phase === "ready" &&
@@ -490,10 +502,22 @@
                 putAway("private");
                 return false;
             }
+            if (opened && failure === "gone" && version === undefined && visitorView) {
+                // A visitor's refresh to the latest that finds the page gone: it is taken back, as the next look would say
+                putAway("gone");
+                return false;
+            }
             if (opened) {
                 // Another version could not be opened: keep the one showing, and say so.
                 switchFailed = true;
                 versionStore.set(opened.version.number);
+                // A preview side that could not be opened is not the one selected: the page on show is
+                if (previewing) {
+                    previewing =
+                        publishState.kind === "published" && opened.version.number === publishState.version
+                            ? "published"
+                            : "changes";
+                }
                 phase = "ready";
                 // A renewal of the one showing that was due or on its way was dropped when this opening started: look after it again
                 lookAfterRenewal();
@@ -647,8 +671,13 @@
             ...answer,
             artifact: {
                 ...answer.artifact,
-                ...(sharedSince ? { openScope: opened.artifact.openScope } : {}),
-                ...(publishedSince ? { published: opened.artifact.published } : {}),
+                // `followsLatest` goes with both: a share change or a publish (or an Unpublish) writes it along with them
+                ...(sharedSince
+                    ? { openScope: opened.artifact.openScope, followsLatest: opened.artifact.followsLatest }
+                    : {}),
+                ...(publishedSince
+                    ? { published: opened.artifact.published, followsLatest: opened.artifact.followsLatest }
+                    : {}),
             },
         };
     }
@@ -1121,12 +1150,14 @@
         if (polling || destroyed || !opened || shownNumber === undefined || document.hidden) return;
         polling = true;
         const number = shownNumber;
+        // An opening of the same number made since (the page was reloaded meanwhile) is not what this look was about
+        const openingAtStart = opening;
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat);
-            if (destroyed || shownNumber !== number) return;
+            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
             updateAvailable = answer.version.number !== number ? answer : undefined;
         } catch (error) {
-            if (destroyed || shownNumber !== number) return;
+            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
             const why = failureOf(error);
             // A look that could not be made is not news: the next one tries again
             if (why !== "offline") putAway(why);
@@ -1287,6 +1318,11 @@
                             {$LL.chat.artifacts.copyLink()}{/if}
                     </button>
                 </span>
+            {/if}
+            {#if link && copied === "failed"}
+                <!-- The clipboard said no (Publish and copy link, or Copy link here): the link is there to copy by hand -->
+                <p class="receipt-fail" role="alert">{$LL.chat.artifacts.copyFailed()}</p>
+                <code class="link-text receipt-fail" data-testid="artifactReceiptLinkText">{link}</code>
             {/if}
         </div>
     {:else if showPublishBar}
@@ -1621,15 +1657,25 @@
                     <button type="button" class="glass" data-testid="artifactPreview" on:click={startPreview}
                         ><IconEye font-size="18" /> {$LL.chat.artifacts.preview()}</button
                     >
-                    <button
-                        type="button"
-                        class="go"
-                        disabled={publishing}
-                        data-testid="artifactPublishChanges"
-                        on:click={() => publish()}
-                        >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
-                        {$LL.chat.artifacts.publishChanges()}</button
-                    >
+                    {#if isLatest}
+                        <button
+                            type="button"
+                            class="go"
+                            disabled={publishing}
+                            data-testid="artifactPublishChanges"
+                            on:click={() => publish()}
+                            >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
+                            {$LL.chat.artifacts.publishChanges()}</button
+                        >
+                    {:else}
+                        <!-- A newer version came in while the sheet was open: it is opened first, so nothing goes out unseen -->
+                        <button
+                            type="button"
+                            class="go"
+                            data-testid="artifactPublishOpenLatestSheet"
+                            on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
+                        >
+                    {/if}
                 </div>
                 {#if publishFailed}
                     <p class="menu-note" role="alert" data-testid="artifactPublishFailedMenu">
@@ -1918,10 +1964,13 @@
             class="menu dialog wide"
             role="alertdialog"
             aria-modal="true"
+            aria-labelledby="artifact-confirm-title-{id}"
             data-testid={confirm === "restore" ? "artifactRestoreConfirm" : "artifactUnpublishConfirm"}
         >
             {#if confirm === "restore"}
-                <b class="dialog-title">{$LL.chat.artifacts.restoreTitle({ version: opened.version.number })}</b>
+                <b class="dialog-title" id="artifact-confirm-title-{id}"
+                    >{$LL.chat.artifacts.restoreTitle({ version: opened.version.number })}</b
+                >
                 <div class="thumb">
                     <i>{opened.version.title ?? title}</i>
                     <span
@@ -1941,7 +1990,7 @@
                         {$LL.chat.artifacts.restoreFailed()}
                     </p>{/if}
                 <div class="acts">
-                    <button type="button" class="quiet" on:click={() => (confirm = undefined)}
+                    <button type="button" class="quiet" bind:this={confirmCancel} on:click={() => (confirm = undefined)}
                         >{$LL.chat.artifacts.cancel()}</button
                     >
                     <button
@@ -1955,14 +2004,14 @@
                     >
                 </div>
             {:else}
-                <b class="dialog-title">{$LL.chat.artifacts.unpublishTitle()}</b>
+                <b class="dialog-title" id="artifact-confirm-title-{id}">{$LL.chat.artifacts.unpublishTitle()}</b>
                 <p class="p">{$LL.chat.artifacts.unpublishBody()}</p>
                 <p class="p dim">{$LL.chat.artifacts.unpublishStill()}</p>
                 {#if unpublishFailed}
                     <p class="menu-note" role="alert">{$LL.chat.artifacts.unpublishFailed()}</p>
                 {/if}
                 <div class="acts">
-                    <button type="button" class="quiet" on:click={() => (confirm = undefined)}
+                    <button type="button" class="quiet" bind:this={confirmCancel} on:click={() => (confirm = undefined)}
                         >{$LL.chat.artifacts.cancel()}</button
                     >
                     <button
@@ -2246,6 +2295,10 @@
     .old-note > span:first-child {
         flex: 1;
         min-width: 180px;
+    }
+    .old-note .receipt-fail {
+        flex-basis: 100%;
+        margin: 0;
     }
     .old-actions {
         display: flex;
