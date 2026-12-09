@@ -130,7 +130,7 @@ export class ToolGate {
         private readonly access: Pick<BotAccessGate, 'check'>,
         private readonly orbit: Pick<AdminApiService, 'canManageBotTools'> & {
             /** Asks Orbit what a GitHub change would do to workflows (GitHubWorkflowCheck.ts). Left out, no call is asked about (tests). */
-            checkGitHubWorkflows?: (call: GateCall) => Promise<WorkflowCheck | 'not_github' | null>;
+            checkGitHubWorkflows?: (call: GateCall) => Promise<WorkflowCheck | 'not_github' | 'not_allowed' | null>;
         },
         private readonly now: () => number = Date.now
     ) {}
@@ -264,7 +264,8 @@ export class ToolGate {
     private async withWorkflows(call: GateCall, policy: ServerPolicy, decision: GateDecision): Promise<GateDecision> {
         if (decision.kind === 'refuse' || !WORKFLOW_TOOLS.has(call.toolName) || call.args === undefined || !this.orbit.checkGitHubWorkflows) return decision;
         const found = await this.orbit.checkGitHubWorkflows(call).catch(() => null);
-        if (found === 'not_github') return decision;
+        // Not Universe's own GitHub, or a person Orbit lets not use it at all (the run is refused by Orbit the same way): judged as before
+        if (found === 'not_github' || found === 'not_allowed') return decision;
         if (found === null) return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);
         if (found.stop) return refusal('off', found.stop);
         if (!found.ask) return decision;

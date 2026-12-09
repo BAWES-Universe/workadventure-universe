@@ -35,13 +35,16 @@ export function readWorkflowCheck(value: unknown): WorkflowCheck | null {
 const TIMEOUT_MS = 20_000;
 
 /**
- * Asks Orbit about one call. `not_github` when the server is not Universe's own GitHub (Orbit takes the check only there); null when Orbit
- * could not say (the gate then lets nothing through). Never throws.
+ * Asks Orbit about one call, as the person the call would run for: their own key when signed in, otherwise no one (never "the owner": a
+ * guest is checked exactly as their call would be). `not_github` when the server is not Universe's own GitHub (Orbit takes the check only
+ * there, so a person's own server that names a tool like one of GitHub's is judged as before); `not_allowed` when Orbit lets this person
+ * not use the App at all (the call itself is refused by Orbit the same way, so the gate's answer stands); null when Orbit could not say
+ * (the gate then lets nothing through). Never throws.
  */
 export async function checkGitHubWorkflows(
     orbit: { adminApiUrl: string; serviceToken: string } | null,
     call: { botId: string; serverId: string; requesterKey?: string | null; toolName: string; args: unknown }
-): Promise<WorkflowCheck | 'not_github' | null> {
+): Promise<WorkflowCheck | 'not_github' | 'not_allowed' | null> {
     if (!orbit?.adminApiUrl || !orbit.serviceToken) return null;
     if (!call.args || typeof call.args !== 'object' || Array.isArray(call.args)) return null;
     try {
@@ -50,7 +53,7 @@ export async function checkGitHubWorkflows(
             {
                 botId: call.botId,
                 serverId: call.serverId,
-                ...(call.requesterKey ? { requesterKey: call.requesterKey } : { forOwner: true }),
+                ...(call.requesterKey ? { requesterKey: call.requesterKey } : {}),
                 message: { jsonrpc: '2.0', id: 'workflow-check', method: 'tools/call', params: { name: call.toolName, arguments: call.args } },
                 check: true,
             },
@@ -63,6 +66,7 @@ export async function checkGitHubWorkflows(
         );
         const data = response.data as { status?: unknown; body?: unknown; code?: unknown } | undefined;
         if (response.status === 400 && data?.code === 'refused') return 'not_github';
+        if (response.status === 403 && (data as { allowed?: unknown } | undefined)?.allowed === false) return 'not_allowed';
         if (response.status !== 200 || typeof data?.body !== 'string') return null;
         const rpc = JSON.parse(data.body) as { result?: { _meta?: Record<string, unknown> } };
         return readWorkflowCheck(rpc.result?._meta?.[WORKFLOW_CHECK_META]);

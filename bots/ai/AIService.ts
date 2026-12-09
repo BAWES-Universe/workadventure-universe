@@ -708,7 +708,8 @@ export class AIService {
                 checkGitHubWorkflows(this.adminApiUrl && process.env.BOT_SERVICE_TOKEN ? { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN } : null, {
                     botId: call.botId,
                     serverId: call.serverId,
-                    requesterKey: call.person.signedIn ? call.person.identifier : null,
+                    // The person the call would run for (as the reply's own call names them): a guest is never checked as the owner
+                    requesterKey: call.person.signedIn && call.person.identifier ? call.person.identifier : null,
                     toolName: call.toolName,
                     args: call.args,
                 }),

@@ -459,7 +459,14 @@ describe('a GitHub change that may touch a workflow (Change workflow files, cons
         expect(checkGitHubWorkflows).not.toHaveBeenCalled();
     });
 
-    it('keeps the decision as it was for a server that is not Universe’s own GitHub', async () => {
+    it('keeps the decision as it was for a server that is not Universe’s own GitHub (a person’s own server may name its tools the same)', async () => {
         expect(await gateWith(github(), 'not_github').gate.decide(commit())).toMatchObject({ kind: 'run' });
+        const asks = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), 'not_github').gate.decide(commit());
+        expect(asks).toMatchObject({ kind: 'ask' });
+        expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
+    });
+
+    it('keeps the decision when Orbit lets this person not use the App at all: Orbit refuses the run itself the same way', async () => {
+        expect(await gateWith(github(), 'not_allowed').gate.decide(commit())).toMatchObject({ kind: 'run' });
     });
 });

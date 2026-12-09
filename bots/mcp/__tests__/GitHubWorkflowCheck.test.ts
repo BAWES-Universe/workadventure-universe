@@ -36,6 +36,11 @@ describe("Orbit's check of a GitHub change", () => {
     it('says not GitHub when Orbit takes no check for that server, and can’t say for anything else', async () => {
         post.mockResolvedValue({ status: 400, data: { code: 'refused' } });
         expect(await checkGitHubWorkflows(ORBIT, CALL)).toBe('not_github');
+        // An older Orbit that takes no check field turns the body away without the code: that is no answer, never "not GitHub"
+        post.mockResolvedValue({ status: 400, data: { error: 'Invalid request' } });
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
+        post.mockResolvedValue({ status: 404, data: { error: 'Not found' } });
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
         post.mockResolvedValue({ status: 502, data: { code: 'unavailable' } });
         expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
         post.mockResolvedValue(answer({ ask: 'yes' }));
@@ -44,6 +49,17 @@ describe("Orbit's check of a GitHub change", () => {
         expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
         expect(await checkGitHubWorkflows(null, CALL)).toBeNull();
         expect(await checkGitHubWorkflows(ORBIT, { ...CALL, args: undefined })).toBeNull();
+    });
+
+    it('checks a guest as the guest their call runs as, never as the owner, and says when Orbit lets them not use it at all', async () => {
+        post.mockResolvedValue({ status: 403, data: { allowed: false, reason: 'not_owner' } });
+        expect(await checkGitHubWorkflows(ORBIT, { ...CALL, requesterKey: null })).toBe('not_allowed');
+        const [, body] = post.mock.calls[0];
+        expect(body).not.toHaveProperty('forOwner');
+        expect(body).not.toHaveProperty('requesterKey');
+        // A 403 that is not Orbit's own refusal of the use is no answer
+        post.mockResolvedValue({ status: 403, data: 'Forbidden' });
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
     });
 
     it('reads only a well-formed answer', () => {
