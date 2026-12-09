@@ -1058,6 +1058,33 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(4000);
     }, 60_000);
 
+    it('empty quotes in front of a matched header are read once, a flag-like word at the end of a quoted header value is part of it, a host and port before a query are no login (CodeRabbit on 141af5174)', () => {
+        // N pairs of empty quotes and continuations in front of a real header: one read, not one per pair
+        const started = Date.now();
+        for (const unit of ['""\\\n', "''\\\n", '$""', '""']) {
+            const out = redactSecrets(`curl ${unit.repeat(Math.ceil(80_000 / unit.length))}-H "X: hunter2" done`);
+            expect(out).not.toContain('hunter2');
+            expect(out.endsWith(' done')).toBe(true);
+        }
+        expect(Date.now() - started).toBeLessThan(3000);
+        // a header value that ends in `-H`: the header goes, what follows it stays
+        expect(redactSecrets('curl -H "X: a -H" https://example.test done')).toBe(`curl -H ${HIDDEN} https://example.test done`);
+        expect(redactSecrets("curl -H 'X: a -sH' https://example.test done")).toBe(`curl -H ${HIDDEN} https://example.test done`);
+        // (when the string is glued to more text the quotes may pair the other way round, and the flag in it is read)
+        expect(redactSecrets('curl -m "-H -H" -H "X-Api-Key: hunter2" https://x n')).not.toContain('hunter2');
+        // a host and a port in front of `?` or `#` are not a login, a password is (a dotted host with a port; the query holds the `@`)
+        for (const url of ['_https://example.test:8443?alice@example.test', 'https://example.test:8443#x@example.test', 'https://example.test:99999?a@example.test', 'https://example.test:80?a@example.test ok']) {
+            expect(redactSecrets(url), url).toBe(url);
+        }
+        expect(redactSecrets('https://user:pw@example.test ok')).toBe(`https://${HIDDEN}@example.test ok`);
+        expect(redactSecrets('https://john.smith:s3cret?x@host.test ok')).toBe(`https://${HIDDEN}@host.test ok`);
+        expect(redactSecrets('https://admin:1234?x@host.test ok')).toBe(`https://${HIDDEN}@host.test ok`);
+        // the check of a dotted host is read once (a long run of dots is no slower)
+        const long = Date.now();
+        redactSecrets(`https://${'a.'.repeat(40_000)}b ok`);
+        expect(Date.now() - long).toBeLessThan(1000);
+    }, 60_000);
+
     it('the header reader follows the shell: a flag before an operator takes nothing, a value may stand on the next line, a quote that opens inside a word hides to its end', () => {
         // `-H` and a command separator: the next word is another command's
         expect(redactSecrets('curl -H;echo K:v')).toBe('curl -H;echo K:v');
