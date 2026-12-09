@@ -29,6 +29,7 @@ import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import { takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
+import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
 import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
@@ -702,6 +703,15 @@ export class AIService {
         });
         return new ToolGate(policy, access, {
             canManageBotTools: (botId, identifier) => this.adminApiService.canManageBotTools(botId, identifier),
+            // What a GitHub change would do to workflows, asked of Orbit before the one card (GitHubWorkflowCheck.ts)
+            checkGitHubWorkflows: (call) =>
+                checkGitHubWorkflows(this.adminApiUrl && process.env.BOT_SERVICE_TOKEN ? { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN } : null, {
+                    botId: call.botId,
+                    serverId: call.serverId,
+                    requesterKey: call.person.signedIn ? call.person.identifier : null,
+                    toolName: call.toolName,
+                    args: call.args,
+                }),
         });
     }
 

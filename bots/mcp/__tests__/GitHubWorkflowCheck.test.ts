@@ -1,0 +1,55 @@
+/**
+ * Asking Orbit what a GitHub change would do to workflows (consensus 9 Dec 2026): the check message, Orbit's answer read strictly, and
+ * anything else is "can't say" (the gate then lets nothing through).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const post = vi.fn();
+vi.mock('axios', () => ({ default: { post: (...args: unknown[]) => post(...args) } }));
+
+import { checkGitHubWorkflows, readWorkflowCheck, WORKFLOW_CHECK_META } from '../GitHubWorkflowCheck';
+
+const ORBIT = { adminApiUrl: 'https://orbit.example/', serviceToken: 'svc' };
+const CALL = { botId: 'b1', serverId: 's1', requesterKey: 'sara', toolName: 'github_write_files', args: { repo: 'acme/tools' } };
+const answer = (meta: unknown, status = 200) => ({ status, data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify({ jsonrpc: '2.0', id: 'workflow-check', result: { content: [], _meta: { [WORKFLOW_CHECK_META]: meta } } }) } });
+
+beforeEach(() => {
+    post.mockReset();
+});
+
+describe("Orbit's check of a GitHub change", () => {
+    it('sends the call as a check (never a run) with the person who asked, and reads the answer', async () => {
+        post.mockResolvedValue(answer({ ask: true }));
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toEqual({ ask: true });
+        const [url, body, options] = post.mock.calls[0];
+        expect(url).toBe('https://orbit.example/api/ready-made/link');
+        expect(body).toEqual({ botId: 'b1', serverId: 's1', requesterKey: 'sara', message: { jsonrpc: '2.0', id: 'workflow-check', method: 'tools/call', params: { name: 'github_write_files', arguments: { repo: 'acme/tools' } } }, check: true });
+        expect(options.headers.Authorization).toBe('Bearer svc');
+        expect(options.maxRedirects).toBe(0);
+    });
+
+    it('passes on the words when nothing may run', async () => {
+        post.mockResolvedValue(answer({ ask: false, stop: 'Changing workflow files is off for Builder in GitHub. Nothing was changed.' }));
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toEqual({ ask: false, stop: 'Changing workflow files is off for Builder in GitHub. Nothing was changed.' });
+    });
+
+    it('says not GitHub when Orbit takes no check for that server, and can’t say for anything else', async () => {
+        post.mockResolvedValue({ status: 400, data: { code: 'refused' } });
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBe('not_github');
+        post.mockResolvedValue({ status: 502, data: { code: 'unavailable' } });
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
+        post.mockResolvedValue(answer({ ask: 'yes' }));
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
+        post.mockRejectedValue(new Error('down'));
+        expect(await checkGitHubWorkflows(ORBIT, CALL)).toBeNull();
+        expect(await checkGitHubWorkflows(null, CALL)).toBeNull();
+        expect(await checkGitHubWorkflows(ORBIT, { ...CALL, args: undefined })).toBeNull();
+    });
+
+    it('reads only a well-formed answer', () => {
+        expect(readWorkflowCheck({ ask: false })).toEqual({ ask: false });
+        expect(readWorkflowCheck({ ask: false, stop: '' })).toBeNull();
+        expect(readWorkflowCheck({ ask: false, stop: 'x'.repeat(501) })).toBeNull();
+        expect(readWorkflowCheck(null)).toBeNull();
+    });
+});

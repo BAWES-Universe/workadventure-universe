@@ -20,6 +20,8 @@ import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
+import { WORKFLOW_CARD_LINE } from './GitHubWorkflowCheck';
+import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
@@ -213,6 +215,19 @@ export const TASK_ALWAYS_ASK: readonly ToolHeading[] = ['makesNew', 'deletesOrSe
 
 const NO_CARD_RESULT = { error: "The card asking for the person's OK could not be shown, so this was not done. Tell them to try again in a moment." };
 
+/** The game shows at most this many lines on a card (ApprovalCard LINES_MAX). */
+const CARD_LINES_MAX = 20;
+
+/**
+ * A card that also asks about changing a GitHub Actions workflow ends with that line, always shown: when the call's own lines fill the card,
+ * the last of them makes room for it.
+ */
+export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean): AskLine[] {
+    if (!coversWorkflows) return lines;
+    const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
+    return [...kept, { text: WORKFLOW_CARD_LINE }];
+}
+
 export class ToolApprovals {
     private readonly cards = new Map<string, Card>();
     private readonly dispatching = new Set<string>();
@@ -262,7 +277,8 @@ export class ToolApprovals {
      */
     async remembered(input: Pick<ProposeInput, 'botId' | 'roomId' | 'person' | 'toolName' | 'entry' | 'args' | 'decision'>): Promise<boolean> {
         const { decision } = input;
-        if (decision.notReviewed || decision.heading === 'deletesOrSends') return false;
+        // A workflow change is asked about every time: no "allow more" covers it
+        if (decision.notReviewed || decision.heading === 'deletesOrSends' || decision.coversWorkflows) return false;
         try {
             const nearby = input.person.playerId !== undefined;
             const grant = await this.deps.orbit.findGrant(input.botId, {
@@ -296,6 +312,7 @@ export class ToolApprovals {
             toolFingerprint: decision.fingerprint,
             policyRevision: decision.policyRevision,
             arguments: args,
+            ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
         };
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
@@ -304,11 +321,11 @@ export class ToolApprovals {
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
-            if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && decision.heading !== 'deletesOrSends') {
+            if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
                 const grant = await this.deps.orbit.findGrant(botId, base);
                 if (grant) return { kind: 'run' };
             }
-            const offer = input.batch || task ? null : rememberOffer(args, decision.heading, decision.notReviewed);
+            const offer = input.batch || task || decision.coversWorkflows ? null : rememberOffer(args, decision.heading, decision.notReviewed);
             const words = input.batch ? batchWords(input.batch) : null;
             let action: SavedAction;
             let wait: number;
@@ -334,7 +351,7 @@ export class ToolApprovals {
                 action,
                 title: words ? cardTitle(toolName, words.title) : said.title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: [...(words?.lines ?? []), ...said.lines],
+                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
@@ -477,6 +494,8 @@ export class ToolApprovals {
             // Another App's (or grant's) card is not this one, even for the same action
             if (action.connectionRef && action.connectionRef !== serverId) continue;
             if (action.toolName !== toolName || action.toolFingerprint !== decision.fingerprint || action.heading !== decision.heading || card.facts.notReviewed !== decision.notReviewed) continue;
+            // A card that did not ask about a workflow is not the card for a call that changes one (nor the other way round)
+            if ((action.coversWorkflows === true) !== (decision.coversWorkflows === true)) continue;
             if (!(Date.parse(action.reviewExpiresAt) > this.now())) continue;
             if (JSON.stringify(action.arguments) === wanted) return card;
         }
@@ -539,7 +558,7 @@ export class ToolApprovals {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: said.lines,
+            lines: withWorkflowLine(said.lines, action.coversWorkflows === true),
             ...(said.buttons ? { buttons: said.buttons } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
