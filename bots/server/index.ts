@@ -28,7 +28,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
+import { howItEndedNote, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
@@ -208,6 +208,12 @@ const approvals = new ToolApprovals({
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    // In a bubble the bot carries on too, for the person who tapped (#1658): without it the tool ran and its answer went nowhere
+    nearbyFollowUp: async (outcome) => {
+        const playerId = outcome.person.playerId;
+        if (playerId === undefined) return;
+        await botManager.getBot(outcome.botId)?.carryOnAfterApproval(outcome.roomId, playerId, howItEndedNote(outcome)).catch(() => false);
+    },
 });
 aiService.useApprovals(approvals);
 aiService.useNearbyAsks(nearbyAsks);

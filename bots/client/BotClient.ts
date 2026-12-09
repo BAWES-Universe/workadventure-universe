@@ -2661,6 +2661,26 @@ export class BotClient {
         return true;
     }
 
+    /**
+     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from how it ended, as a
+     * direct message's bot does. `note` is the system's line about it, never the person's words. False when the person is
+     * no longer in the bubble or may no longer chat with the bot: nothing more is said then.
+     */
+    async carryOnAfterApproval(spaceName: string, playerId: number, note: string): Promise<boolean> {
+        if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
+        if (this.isMeetingSpace(spaceName)) return false;
+        // The owner may have limited who can chat with the bot since the card was shown
+        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
+        // Asked again after the wait: they may have left meanwhile
+        if (!this.inBubble(playerId)) return false;
+        return this.behavior.carryOnAfterApproval(spaceName, playerId, note);
+    }
+
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(playerId: number): boolean {
+        return this.behavior?.answeringApprovalNote(playerId) ?? false;
+    }
+
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
     inBubble(playerId: number): boolean {
         return this.getBubbleUserIds(playerId) !== undefined;

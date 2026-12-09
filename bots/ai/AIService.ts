@@ -168,7 +168,7 @@ import {
     runInstantTool,
     stableJson,
 } from './InstantTools';
-import { brickFollowUpRules } from './brickRules';
+import { brickFollowUpRules, SYSTEM_NOTE_TURN } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
@@ -225,6 +225,8 @@ interface TurnOptions {
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
+    /** A turn made as a retry (no second ask of the model's own) that is still a reply of its own: the reply limit is asked (#1658). */
+    askAllowance?: boolean;
 }
 
 /**
@@ -1335,6 +1337,11 @@ export class AIService {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
+        // The system's note about an action the person approved on their card in a bubble (#1658), not something they said. The
+        // turn itself says so (the bot started it for the note), never the words: a person who types the same words is answered as ever.
+        const approvalNote = personSaid && !isRetry && channel === 'world' && playerId !== undefined && hearing?.botClient.answeringApprovalNote?.(playerId) === true;
+        // The model is told the newest line is the system's, as a direct message's note is
+        if (approvalNote) chatInstructions = `${chatInstructions}${SYSTEM_NOTE_TURN}`;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
         if (!isRetry) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
@@ -1356,8 +1363,21 @@ export class AIService {
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
-        if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
+        if (!approvalNote && personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
+            return;
+        }
+        // The card was theirs alone, and so is what the tool said: with other people here the bot goes on for them alone,
+        // with no tools, and everyone reads the fixed line (the line that it ran was said already)
+        if (approvalNote && others && hearing && playerId !== undefined) {
+            yield* this.answerPrivately(
+                { botId, playerId, message, chatInstructions, providerId, spaceName: hearing.spaceName, botClient: hearing.botClient, adminApiService, abortSignal, images, name },
+                { ledger: new UsageLedger(), hold: false },
+                '',
+                '',
+                // Its own turn, not a second answer to a message: the person's reply limit is asked as for any reply
+                true
+            );
             return;
         }
         let said = '';
@@ -1530,7 +1550,9 @@ export class AIService {
         /** What everyone already read of the first answer, before the marker. */
         saidBefore: string,
         /** The emotion block of the first answer, which was made without anything private. */
-        emotionBlock: string
+        emotionBlock: string,
+        /** This is the turn's only answer (the note about an approved action, #1658): the reply limit is asked for it. */
+        askAllowance = false
     ): AsyncGenerator<AIStreamChunk> {
         const { botId, playerId, spaceName, botClient } = ask;
         const startTime = Date.now();
@@ -1542,7 +1564,7 @@ export class AIService {
             botId, playerId, ask.message, ask.chatInstructions, ask.providerId, spaceName,
             this.conversationMemory.getConversationContext(botId, playerId), botClient, ask.adminApiService, ask.abortSignal, ask.images,
             'world', undefined, undefined, undefined, true, undefined, false,
-            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }
+            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage, ...(askAllowance ? { askAllowance: true } : {}) }
         )) {
             if (chunk.done) last = chunk;
             else if (chunk.reset) written = '';
@@ -1553,6 +1575,11 @@ export class AIService {
         botClient.releaseSpeech(spaceName, playerId);
         // Stopped by the person: whoever stopped it says so, and nothing is sent
         if (ask.abortSignal?.aborted) return;
+        // At their reply limit nothing was asked of the model: the caller shows the limit, as for any reply
+        if (last?.replyLimit) {
+            yield last;
+            return;
+        }
         const body = privateBodyOf(written);
         const nothingShown = (): AIStreamChunk => {
             console.warn(`[AIService] Bot ${botId} could not answer a person alone; nothing was shown`);
@@ -1728,7 +1755,7 @@ export class AIService {
             // Reply limits (#1159): asked before any AI call, once the bot knows who is talking and what the reply
             // would run on. At a limit nothing is called and nothing is tracked; the caller shows the fixed card. A retry
             // makes the same reply again, already allowed, so it is never asked twice.
-            if (talker.userId && !isRetry && !greeting) {
+            if (talker.userId && (!isRetry || options?.askAllowance) && !greeting) {
                 const allowance = await (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
                     userId: talker.userId,
                     ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
