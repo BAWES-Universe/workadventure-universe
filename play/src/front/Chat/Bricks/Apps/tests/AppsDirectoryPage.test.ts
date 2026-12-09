@@ -68,7 +68,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         askForApp: game.askForApp,
         connectAppWithKey: game.connectAppWithKey,
         askForAppName: game.askForAppName,
-        appLogoUrl: () => null,
+        appLogoUrl: (path: string) => `https://orbit.test${path}`,
         getMyApp: game.getMyApp,
         getMyAppUniverses: game.getMyAppUniverses,
         getUniverseApps: game.getUniverseApps,
@@ -876,6 +876,42 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 await click("appsListRow", 0);
                 expect(byId("appDirectoryPage")).toBeNull();
                 expect(game.getMyApp).toHaveBeenCalledWith("gh1");
+            });
+
+            it("shows GitHub's logo on its row under Your Apps when it is connected through Orbit's own GitHub App", async () => {
+                game.getAppCatalog.mockResolvedValue(ownGitHub("gh1"));
+                game.getMyApps.mockResolvedValue({
+                    apps: [
+                        {
+                            id: "gh1",
+                            name: "GitHub",
+                            authType: "oauth",
+                            source: "github",
+                            connected: true,
+                            reconnectRequired: false,
+                            signInLostAt: null,
+                            connectedAt: "2026-12-03T09:00:00.000Z",
+                            lendable: false,
+                            kind: "mcp",
+                            keyLast4: null,
+                            keyMode: null,
+                            bricks: [],
+                        },
+                    ],
+                    bricks: [],
+                });
+                game.getAppDirectory.mockResolvedValue({
+                    total: 1,
+                    apps: [githubRow({ logo: "/api/me/apps/logo/github" })],
+                    nextCursor: null,
+                });
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                const mine = allById("appsRow")[0];
+                expect(words(mine)).toContain("GitHub");
+                expect(mine?.querySelector("img")?.getAttribute("src")).toBe(
+                    "https://orbit.test/api/me/apps/logo/github"
+                );
             });
 
             it("waits for Orbit's list before Connect can be tapped", async () => {

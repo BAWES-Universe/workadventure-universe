@@ -207,13 +207,16 @@
     $: yoursOn = yours.filter((app) => !app.switchedOff);
     $: yoursOff = yours.filter((app) => app.switchedOff);
     $: standing = new Map(yours.map((app) => [app.id, standingOf(app)] as const));
-    // Logos of the person's own Apps come from the directory rows that carry their connection
-    $: logoOf = (() => {
+    // Logos of the person's own Apps come from the directory rows that carry their connection: the one made from the row, or the
+    // one made through Orbit's own list (GitHub through Universe's own GitHub App), so that GitHub shows its logo too
+    $: logoOf = ((list: readonly Connectable[] | undefined) => {
         const map = new Map<string, string>();
-        for (const row of [...$feed.apps, ...(groups?.popular ?? [])])
-            if (row.connectionId && row.logo) map.set(row.connectionId, row.logo);
+        for (const row of [...$feed.apps, ...(groups?.popular ?? [])]) {
+            const connectionId = connectionOfRow(row, list);
+            if (connectionId && row.logo) map.set(connectionId, row.logo);
+        }
         return map;
-    })();
+    })(catalogue);
     $: another = catalogue ? toConnectAnother(catalogue, mine) : [];
     $: shownAnother =
         group === "all" || searching ? another.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
