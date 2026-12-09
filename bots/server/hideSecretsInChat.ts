@@ -180,7 +180,8 @@ const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{
  * be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER.
  */
 const HEADER_FLAG_TEXT = String.raw`(?<![\p{L}\p{N}_-])["'“‘]?(?:-[A-Za-z]{0,6}H|--header)["'”’]?(?:[ \t]|\\\r?\n){0,40}=?(?:[ \t]|\\\r?\n){0,40}\$?`;
-const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\n]{1,64}`;
+// (a name begins with a character that is not a blank: the blanks before it are the pattern's own, and a name that could begin inside them would be read again from each of them)
+const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\s][^:"'“”‘’\n]{0,63}`;
 /** The pattern of a header whose value is in the quote `open`…`close` (`escapes`: a backslash in it escapes the next character). Groups: the text before the value, the name, the value. */
 function headerQuoted(open: string, close: string, escapes: boolean): RegExp {
     // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
@@ -346,14 +347,24 @@ class QuotedPasswordWatch {
     }
 }
 
-/** Where the quote that closes a header value opened with `quote` is, from `from` on (an escaped quote in a double-quoted value does not close it), or -1 when it has not come yet. */
-function closingOfHeaderValue(text: string, from: number, quote: string): number {
+/**
+ * Where the quote that closes a header value opened with `quote` is, from `from` on (an escaped quote in a double-quoted value does not close it), or -1 when it has not come yet. `next` is where
+ * a later read goes on, and `escaped` says that the text ended right after a backslash (the character that comes next is escaped): a read that goes on never takes that character for a quote.
+ */
+function closingOfHeaderValue(text: string, from: number, quote: string, escapedIn = false): { closing: number; next: number; escaped: boolean } {
     const close = HEADER_CLOSE[quote];
-    for (let at = from; at < text.length; at++) {
-        if (text[at] === '\\' && quote === '"') at++;
-        else if (text[at] === close) return at;
+    let at = from;
+    if (escapedIn) {
+        if (from >= text.length) return { closing: -1, next: from, escaped: true };
+        at++;
     }
-    return -1;
+    for (; at < text.length; at++) {
+        if (text[at] === '\\' && quote === '"') {
+            if (at + 1 >= text.length) return { closing: -1, next: text.length, escaped: true };
+            at++;
+        } else if (text[at] === close) return { closing: at, next: at + 1, escaped: false };
+    }
+    return { closing: -1, next: Math.max(from, text.length), escaped: false };
 }
 
 /**
@@ -365,34 +376,39 @@ class HeaderValueWatch {
     private openAt = -1;
     private quote = '';
     private lookedTo = 0;
+    /** The text read so far ended right after a backslash. */
+    private escaped = false;
     /** The text of the flag and the name up to the value, for a next piece of a long text. */
     label = '';
 
     update(text: string): number {
         if (this.openAt >= 0) {
-            const closing = closingOfHeaderValue(text, this.lookedTo, this.quote);
-            if (closing < 0) {
-                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
+            const read = closingOfHeaderValue(text, this.lookedTo, this.quote, this.escaped);
+            if (read.closing < 0) {
+                this.lookedTo = read.next;
+                this.escaped = read.escaped;
                 return this.openAt;
             }
             this.openAt = -1;
             this.label = '';
-            this.searchFrom = closing + 1;
+            this.escaped = false;
+            this.searchFrom = read.closing + 1;
         }
         const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
         open.lastIndex = this.searchFrom;
         for (let found = open.exec(text); found !== null; found = open.exec(text)) {
             const opened = found.index + found[0].length;
-            const closing = closingOfHeaderValue(text, opened, found[1]);
-            if (closing < 0) {
+            const read = closingOfHeaderValue(text, opened, found[1]);
+            if (read.closing < 0) {
                 this.openAt = found.index;
                 this.quote = found[1];
                 this.label = found[0];
-                this.lookedTo = Math.max(opened, text.length - 2);
+                this.lookedTo = read.next;
+                this.escaped = read.escaped;
                 return this.openAt;
             }
-            open.lastIndex = closing + 1;
-            this.searchFrom = closing + 1;
+            open.lastIndex = read.closing + 1;
+            this.searchFrom = read.closing + 1;
         }
         // (a flag, a name or a quote may still be arriving at the end of the text)
         this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));

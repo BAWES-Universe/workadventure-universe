@@ -269,6 +269,24 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(streamedAt(`${'word '.repeat(700)}curl -H "X-T: ${'ab12 '.repeat(800)}${S}`, 50)).not.toContain('ab12');
     });
 
+    it('a streamed long reply whose header value holds escaped quotes keeps holding it back at every piece size (Opus L19 on d2dd47301)', () => {
+        const S = 'zq7hunterTWO';
+        const text = `${'word '.repeat(700)}curl -H "X-Meta: {\\"id\\": \\"x\\", \\"data\\": \\"${'ab12 '.repeat(160)}${S}\\"}" https://example.test done`;
+        expect(text.length).toBeGreaterThan(3_000);
+        for (const size of [1, 2, 3, 5, 7, 20, 64, 333]) {
+            const out = streamedAt(text, size);
+            expect(out, `size ${size}`).not.toContain('zq7');
+            expect(out, `size ${size}`).not.toContain('TWO');
+            expect(out, `size ${size}`).not.toContain('ab12 ab12');
+            expect(out.endsWith('" https://example.test done'), `size ${size}`).toBe(true);
+        }
+        // a piece that ends right after a backslash: the next character is escaped, whatever it is
+        const cut = `${'word '.repeat(700)}curl -H "X-Meta: abc\\`;
+        const hider = new StreamHider();
+        const shown = hider.push(cut) + hider.push(`" more ${S}" done`) + hider.finish();
+        expect(shown).not.toContain('zq7');
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);
