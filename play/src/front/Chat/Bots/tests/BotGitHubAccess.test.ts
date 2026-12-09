@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+    ACCESS_BACKOFF_MS,
+    AccessPacer,
     BOT_GITHUB_ACCESS_KEY,
     cardWords,
     closeGitHubAccess,
@@ -166,5 +168,38 @@ describe("what the card sends the Brick", () => {
             expect(words).not.toMatch(/universe-ux|BAWES-Universe/i);
             expect(words.startsWith("Nora, ")).toBe(true);
         }
+    });
+});
+
+describe("how often the card asks Orbit", () => {
+    it("keeps every ask apart, whatever starts it", () => {
+        const pacer = new AccessPacer();
+        expect(pacer.take(0, 0)).toBe(true);
+        expect(pacer.take(1000, 5000)).toBe(false);
+        expect(pacer.take(4999, 5000)).toBe(false);
+        expect(pacer.take(5000, 5000)).toBe(true);
+    });
+
+    it("asks nothing for a minute after Orbit says too many, then goes on", () => {
+        const pacer = new AccessPacer();
+        expect(pacer.take(0, 0)).toBe(true);
+        pacer.failed({ status: 429 }, 100);
+        for (const at of [5_000, 30_000, 60_099]) expect(pacer.take(at, 5000)).toBe(false);
+        expect(pacer.take(100 + ACCESS_BACKOFF_MS, 5000)).toBe(true);
+    });
+
+    it("does not pause on other failures", () => {
+        const pacer = new AccessPacer();
+        expect(pacer.take(0, 0)).toBe(true);
+        pacer.failed({ status: 502 }, 0);
+        pacer.failed(new Error("offline"), 0);
+        expect(pacer.take(5000, 5000)).toBe(true);
+    });
+
+    it("stays under 30 asks a minute however often the tab is switched", () => {
+        const pacer = new AccessPacer();
+        let asked = 0;
+        for (let at = 0; at < 60_000; at += 250) if (pacer.take(at, 4500)) asked += 1;
+        expect(asked).toBeLessThanOrEqual(14);
     });
 });

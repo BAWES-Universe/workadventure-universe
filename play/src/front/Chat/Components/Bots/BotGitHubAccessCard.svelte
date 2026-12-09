@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import type { BotGitHubAccess, RepoKeyProblem } from "../../Bots/BotGitHubAccess";
-    import { cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
+    import { AccessPacer, cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
     import { cleanKey, parseGitHubAccess, type GitHubAccessLook } from "../../Bricks/Apps/GitHub";
     import LL from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -34,6 +34,7 @@
     /** Changes when the chat moves on (a new message): the card asks Orbit again. */
     export let refresh: unknown = undefined;
 
+    /** The least time between two asks, whatever starts them (a new message, coming back to the tab, the watch) */
     const RECHECK_EVERY_MS = 5000;
     /** While the person is on GitHub after a tap: asked this often, for this long */
     const WATCH_EVERY_MS = 5000;
@@ -62,17 +63,20 @@
 
     let destroyed = false;
     let asking = false;
-    let askedAt = 0;
+    const pacer = new AccessPacer();
     let watchTimer: ReturnType<typeof setInterval> | undefined;
     let watchUntil = 0;
 
-    async function recheck(): Promise<void> {
-        if (asking || saved) return;
+    async function recheck(minGap = RECHECK_EVERY_MS): Promise<void> {
+        if (asking || saved || !pacer.take(Date.now(), minGap)) return;
         /* eslint-disable require-atomic-updates, svelte/infinite-reactive-loop */
         asking = true;
-        askedAt = Date.now();
         try {
-            const answer = await botApiService.getGitHubAccess(access.repo).catch(() => null);
+            const answer = await botApiService.getGitHubAccess(access.repo).catch((error: unknown) => {
+                // A "too many" from Orbit pauses asking for a minute
+                pacer.failed(error, Date.now());
+                return null;
+            });
             if (destroyed) return;
             // A look that fails after one worked (Orbit busy, too many looks) keeps what was shown: the card does not flip to "can't tell"
             const next = answer === null ? null : parseGitHubAccess(answer, access.repo) ?? null;
@@ -95,16 +99,17 @@
                 watchTimer = undefined;
                 return;
             }
-            void recheck();
+            // The timer's own beat may land a little early: a small slack keeps it from skipping every other beat
+            void recheck(WATCH_EVERY_MS - 500);
         }, WATCH_EVERY_MS);
     }
 
     function onFocus(): void {
-        if (document.visibilityState === "visible" && Date.now() - askedAt >= 1000) void recheck();
+        if (document.visibilityState === "visible") void recheck();
     }
 
     onMount(() => {
-        void recheck();
+        void recheck(0);
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onFocus);
     });
@@ -119,7 +124,7 @@
     $: if (refresh !== lastRefresh) {
         lastRefresh = refresh;
         // eslint-disable-next-line svelte/infinite-reactive-loop
-        if (look !== undefined && Date.now() - askedAt >= RECHECK_EVERY_MS) void recheck();
+        if (look !== undefined) void recheck();
     }
 
     function wentToGitHub(): void {

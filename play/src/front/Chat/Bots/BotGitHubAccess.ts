@@ -136,6 +136,30 @@ export function repoKeyProblem(error: unknown): RepoKeyProblem {
     return typeof code === "string" && PROBLEMS.includes(code) ? (code as RepoKeyProblem) : "failed";
 }
 
+/**
+ * How often the card asks Orbit where the repository stands: every ask, whatever started it (the card opening, the person coming
+ * back to the tab, a new message, the watch after a tap), keeps `minGap` from the last one, and after Orbit says "too many" (429)
+ * nothing is asked for a minute. That keeps the card well under Orbit's 30 looks a minute, however often the person switches tabs.
+ */
+export const ACCESS_BACKOFF_MS = 60_000;
+
+export class AccessPacer {
+    private lastAt = Number.NEGATIVE_INFINITY;
+    private pausedUntil = 0;
+
+    /** Whether an ask may go out now, at least `minGap` after the last one and not while paused. Counts it when it may. */
+    take(now: number, minGap: number): boolean {
+        if (now < this.pausedUntil || now - this.lastAt < minGap) return false;
+        this.lastAt = now;
+        return true;
+    }
+
+    /** An ask failed: a "too many" from Orbit pauses asking for a minute. */
+    failed(error: unknown, now: number): void {
+        if ((error as { status?: unknown } | undefined)?.status === 429) this.pausedUntil = now + ACCESS_BACKOFF_MS;
+    }
+}
+
 /** Cards a person closed with the X, by message, for as long as the page is open. */
 const closedGitHubAccess = new Set<string>();
 
