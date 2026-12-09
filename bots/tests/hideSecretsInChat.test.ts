@@ -287,6 +287,24 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(shown).not.toContain('zq7');
     });
 
+    it('the last words of a long header value, held back by another rule, are hidden in a long streamed reply (Opus L20 on 2ede54627)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        const tails = [`"id": "tok12345"}' https://e.test done`, `\\"id\\": \\"tok12345\\"}' https://e.test done`, `k:tok12345}' https://e.test done`, `}tok12345}' https://e.test done`];
+        for (const tail of tails) {
+            const text = `${'prose '.repeat(570)}curl -H 'X-Meta: {"a": "${words}", ${tail}`;
+            expect(text.length).toBeGreaterThan(3_000);
+            for (const size of [1, 2, 3, 5, 7, 20, 64]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('tok12345');
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('word89x');
+            }
+            expect(hideSecrets(text)).not.toContain('tok12345');
+        }
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);

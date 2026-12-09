@@ -380,6 +380,9 @@ class HeaderValueWatch {
     private escaped = false;
     /** The text of the flag and the name up to the value, for a next piece of a long text. */
     label = '';
+    /** Where the flag of the last value that was closed begins, and where its closing quote is (-1 when none): a live show whose window begins inside it is read from the flag. */
+    lastFlag = -1;
+    lastClose = -1;
 
     update(text: string): number {
         if (this.openAt >= 0) {
@@ -389,6 +392,8 @@ class HeaderValueWatch {
                 this.escaped = read.escaped;
                 return this.openAt;
             }
+            this.lastFlag = this.openAt;
+            this.lastClose = read.closing;
             this.openAt = -1;
             this.label = '';
             this.escaped = false;
@@ -407,6 +412,8 @@ class HeaderValueWatch {
                 this.escaped = read.escaped;
                 return this.openAt;
             }
+            this.lastFlag = found.index;
+            this.lastClose = read.closing;
             open.lastIndex = read.closing + 1;
             this.searchFrom = read.closing + 1;
         }
@@ -850,6 +857,8 @@ export class StreamHider {
                 const blankIn = Math.max(back.lastIndexOf(' '), back.lastIndexOf('\n'));
                 if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
             }
+            // What was shown ends inside a header's value (its last words were held by another rule): the value is read from its flag, however long it is, so its end is hidden as its start was
+            if (this.header.lastFlag >= 0 && this.header.lastFlag < start && this.shownRaw <= this.header.lastClose + 1) start = this.header.lastFlag;
             // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
             const lead = this.listLabel;
             // (the window of such a list begins at its first code, not inside its label, which would be no label)
