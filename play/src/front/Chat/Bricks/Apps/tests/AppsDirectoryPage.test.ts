@@ -694,8 +694,37 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 );
             });
 
+            it("stops being for the Brick when the open page is asked to open again for no Brick", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                expect(byId("appsForBrick")).not.toBeNull();
+                appsForBrickStart.set(null);
+                await settle();
+                expect(byId("appsForBrick")).toBeNull();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.letBrickUseApp).not.toHaveBeenCalled();
+            });
+
+            it("clears the could-not-add note once a later add goes through", async () => {
+                game.letBrickUseApp.mockRejectedValueOnce(new Error("Maximum of 5 apps per bot reached"));
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                byId("appPage")?.querySelector("button")?.click();
+                await settle();
+                expect(byId("appsForBrickFailed")).not.toBeNull();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.letBrickUseApp).toHaveBeenCalledTimes(2);
+                byId("appPage")?.querySelector("button")?.click();
+                await settle();
+                expect(byId("appsForBrickFailed")).toBeNull();
+            });
+
             it("is not kept for a later opening that names no Brick", async () => {
-                appsForBrickStart.set(undefined);
+                appsForBrickStart.set(null);
                 page = new AppsPage({ target, props: { onBack: () => {} } });
                 await settle();
                 expect(byId("appsForBrick")).toBeNull();

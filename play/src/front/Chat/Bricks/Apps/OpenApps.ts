@@ -30,7 +30,7 @@ export function takeAppsPageRequest(): void {
  */
 export function openAppsPage(options: { search?: string; brick?: AppBrickTarget; forBrick?: AppsForBrick } = {}): void {
     appsSearchStart.set(options.search?.trim() || undefined);
-    appsForBrickStart.set(options.forBrick);
+    appsForBrickStart.set(options.forBrick ?? null);
     // A request without a Brick replaces one still waiting: the page opens as asked, not on an earlier card's Brick
     if (options.brick) requestAppBrick(options.brick);
     else takeAppBrickStart();

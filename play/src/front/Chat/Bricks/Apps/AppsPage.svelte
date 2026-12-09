@@ -120,7 +120,8 @@
     let forBrick: AppsForBrick | undefined;
     let forBrickFailed = false;
     $: if ($appsForBrickStart !== undefined) {
-        forBrick = $appsForBrickStart;
+        // Every request decides, one for no Brick too: a page still open for a Brick is not kept for it
+        forBrick = $appsForBrickStart ?? undefined;
         forBrickFailed = false;
         appsForBrickStart.set(undefined);
     }
@@ -136,6 +137,8 @@
             return;
         try {
             await botApiService.letBrickUseApp(appId, botId);
+            // A note left by an earlier add that failed is about that one: this one went through
+            forBrickFailed = false;
             await loadMyApps(true);
         } catch (error) {
             console.warn("Could not add the Brick to the App it was connected for", error);

@@ -9,5 +9,8 @@ export interface AppsForBrick {
     botName: string;
 }
 
-/** The Brick the Apps page opens for, if any. The page clears it once read. */
-export const appsForBrickStart = writable<AppsForBrick | undefined>(undefined);
+/**
+ * The Brick the Apps page is asked to open for: a Brick, or null when it is opened for no Brick (so a page still open for a Brick
+ * stops being for it). Undefined while there is no request; the page clears it once read.
+ */
+export const appsForBrickStart = writable<AppsForBrick | null | undefined>(undefined);
