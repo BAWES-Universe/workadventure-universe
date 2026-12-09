@@ -329,6 +329,13 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             }
             expect(hideSecrets(text)).not.toContain('tok12345');
         }
+        // CodeRabbit's own pushes: a later closed header must not make the held tail of the first one show
+        const hider = new StreamHider();
+        let shown = hider.push(`${'prose '.repeat(570)}curl -H 'X-Meta: ${'alpha '.repeat(200)}`);
+        shown += hider.push("token tailword' -H 'X-T: ok' done ");
+        shown += hider.push('finished and more '.repeat(60));
+        shown += hider.finish();
+        expect(shown).not.toContain('tailword');
         // the single-quoted JSON form followed by another header
         const json = `${'prose '.repeat(570)}curl -H 'X-Meta: {"a": "${words}", "id": "tok12345"}' -H 'X-B: q' https://e.test done`;
         for (const size of [1, 3, 20, 333]) {
@@ -365,6 +372,19 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             expect(out, text).toMatch(/\[hidden\]/);
             expect(out.length, text).toBeGreaterThan(text.length - 8);
         }
+    });
+
+    it('hides a header value that begins on the line after its name inside the quote (CodeRabbit on 12437ef1c)', () => {
+        for (const text of ['curl -H "X-T:\nhuntertwo" done', 'curl -H "X-T:\r\n   huntertwo two" done', "curl -H 'X-T: \n\nhuntertwo' done", 'curl -H “X-T:\nhuntertwo” done']) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 1), text).not.toMatch(/hunter|two/);
+        }
+        const started = Date.now();
+        hideSecrets('-H "a:\n'.repeat(20_000));
+        hideSecrets(`-H "a:${'\n'.repeat(60_000)}`);
+        expect(Date.now() - started).toBeLessThan(8_000);
     });
 
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {

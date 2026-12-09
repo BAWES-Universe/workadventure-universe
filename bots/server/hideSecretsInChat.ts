@@ -192,7 +192,7 @@ const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\s][^:"'“”‘’\n]{0,6
 function headerQuoted(open: string, close: string, escapes: boolean, flag = HEADER_FLAG_TEXT): RegExp {
     // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
     const inValue = escapes ? String.raw`(?:\\[\s\S]|\\$|[^\\${close}])` : `[^${close}]`;
-    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
+    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t\\r\\n]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
 }
 /** The patterns for a header whose name is in the quote, with the quote that closes each (ANSI-C quoting before the plain single quote, whose read it would end at a `\'`). */
 const HEADER_QUOTED: Array<[RegExp, string]> = [
