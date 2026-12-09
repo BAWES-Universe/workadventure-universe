@@ -944,6 +944,17 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
             expect(out, text).not.toContain('ter2');
             expect(out.endsWith(' n'), text).toBe(true);
         }
+        // a joined value is found after every spelling of the flag, empty quotes in front of it included (CodeRabbit on d3e27165b)
+        const spellings = ['""-H', "''-H", '\\-H', "$'-H'", '-"H"', '""\\-H', '$""-H', '-sH', '""-sH'];
+        for (const flag of spellings) {
+            for (const value of ["X-Key:'a b'hunter2", 'X-Key:"a b"hunter2', "$NAME:$'K: hunter2'"]) {
+                const text = `curl ${flag}${value} n`;
+                const out = redactSecrets(text);
+                expect(out, text).not.toContain('hunter2');
+                expect(out, text).not.toContain('ter2');
+                expect(out.endsWith(' n'), text).toBe(true);
+            }
+        }
         // a word that only holds a flag in a quote stays
         expect(redactSecrets('echo x"-H a" b')).toBe('echo x"-H a" b');
         const started = Date.now();

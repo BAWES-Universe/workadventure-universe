@@ -66,12 +66,12 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/g;
 // stand in front: unbounded where the pattern is anchored to a blank (it is read once from there), bounded where it is tried from every position (a run of empty quotes read from every position
 // would take the square of its length; `headerGluedSpans` looks at what stands in front of the whole run). The pairs after the flag are read only where a flag was found, so they need no bound.
 const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
-const headerFlag = (first: number, before: string): string => {
+const headerFlag = (first: number, before: string, after = `(?:""|'')*`): string => {
     // An empty piece is `""`, `''`, `$""` or `$''` (the shell reads each as nothing). After the pieces, one separator that is itself nothing in front of the flag: a backslash before `-`
     // (`\-H` is `-H`) or a `$` before a quote (`$'-H'` is `-H`); a `$` before `-` (`$-` is a parameter) or a backslash before a quote (`\"` is a quote) is not. The pieces have different first
     // characters (`$` or a quote), so a run splits into them in one way
     const pieces = `(?:\\$?(?:""|''))${before}`;
-    return `${pieces}(?:\\\\(?=-)|\\$(?=['"]))?(?:(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)(?:""|'')*`;
+    return `${pieces}(?:\\\\(?=-)|\\$(?=['"]))?(?:(['"]?)(?:-${CURL_FLAGS}*H|--header)\\${first}|-(['"])${CURL_FLAGS}*H\\${first + 1}|(['"])-\\${first + 2}${CURL_FLAGS}*H)${after}`;
 };
 // A header's value as the shell reads it: `'…'`, `"…"`, `$'…'` (a backslash escapes a quote in it), `$"…"`, or a word (`K:\ v`)
 const SINGLE_VALUE = `'[^']*'`;
@@ -89,7 +89,7 @@ const HEADER_GLUED_START = new RegExp(`(${headerFlag(2, '{0,8}')})(?:\\s+|=|(?=\
  * A header whose flag and value are one word (the flag and its value are said to the shell as one argument): the flag opens a quoted word (`"-HX-Api-Key: …"`, `'-sH …'`, `$"-H …"`), or is
  * joined to a value that holds a quote or more (`-HX-Key:'a b'c`). The value is what the rest of that shell word holds, read by `headerWordSpans`.
  */
-const HEADER_WORD_START = new RegExp(`(^|\\s)(?:\\$?(['"])(-${CURL_FLAGS}*H|--header)(?!\\2)(?=[\\s\\S])|(-${CURL_FLAGS}*H|--header)(?=[^\\s:]+:))`, 'g');
+const HEADER_WORD_START = new RegExp(`(^|\\s)(?:\\$?(['"])(-${CURL_FLAGS}*H|--header)(?!\\2)(?=[\\s\\S])|(${headerFlag(5, '*', '')})(?=[^\\s:]+:))`, 'g');
 
 /**
  * A URL with credentials in it: `https://user:pass@host`, `https://token@host`. Read from where `urlCredentialSpans` says a scheme begins (it is not found by trying every letter: every letter of a long run
