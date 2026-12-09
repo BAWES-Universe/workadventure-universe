@@ -224,6 +224,51 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('hides the shapes the first rule missed: escaped quotes, many blanks or a continuation, odd names, a quoted flag, curly quotes, a value over several lines, a value over 600 characters (Opus L18)', () => {
+        const S = 'zq7hunterTWO';
+        const texts = [
+            `curl -H "X-Meta: {\\"id\\":\\"${S}\\"}" https://example.test done`,
+            `curl -H "X-T: \\"${S}\\"" done`,
+            `curl -H      "X-T: ${S}" done`,
+            `curl -H \\\n"X-T: ${S}" done`,
+            `curl -H "X.T: ${S}" done`,
+            `curl -H "X T: ${S}" done`,
+            `curl -H "1X: ${S}" done`,
+            `curl -H "_x: ${S}" done`,
+            `curl "-H" "X-T: ${S}" done`,
+            `curl -H “X-T: ${S}” done`,
+            `curl -H ‘X-T: ${S}’ done`,
+            `curl -H "X-T: line one\n${S}" done`,
+            `curl -H "X-T: ${'ab12'.repeat(200)}${S}" done`,
+            `curl -H 'X-T: ${'ab12'.repeat(200)}${S}' done`,
+            `curl -H X.T:${S} done`,
+        ];
+        for (const text of texts) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 64), streamedAt(text, 1000)]) {
+                expect(out, text.slice(0, 40)).not.toContain('zq7');
+                expect(out, text.slice(0, 40)).not.toContain('hunter');
+                expect(out, text.slice(0, 40)).not.toContain('TWO');
+                expect(out, text.slice(0, 40)).not.toContain('ab12ab12');
+            }
+            // what follows the closed value stays
+            expect(hideSecrets(text).endsWith(' done'), text.slice(0, 40)).toBe(true);
+        }
+    });
+
+    it('hides a header value that runs past a piece of a long text, and one cut off inside its quote', () => {
+        const S = 'zq7hunterTWO';
+        for (const lead of ['', 'word '.repeat(7000)]) {
+            const text = `${lead}curl -H "X-T: ${'ab12 '.repeat(8000)}${S}" done and more words`;
+            const out = hideSecrets(text);
+            expect(out).not.toContain('zq7');
+            expect(out).not.toContain('ab12');
+            expect(out.endsWith('" done and more words')).toBe(true);
+        }
+        const cut = `${'word '.repeat(7000)}curl -H "X-T: ${'ab12 '.repeat(8000)}${S}`;
+        expect(hideSecrets(cut)).not.toContain('ab12');
+        expect(streamedAt(`${'word '.repeat(700)}curl -H "X-T: ${'ab12 '.repeat(800)}${S}`, 50)).not.toContain('ab12');
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);
@@ -236,6 +281,9 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         hideSecrets('-H "a:'.repeat(20_000));
         hideSecrets('-H a:b '.repeat(20_000));
         hideSecrets(`curl -H "X: ${'x'.repeat(100_000)}`);
+        hideSecrets(`${'-H "a:x '.repeat(20_000)}\\`);
+        hideSecrets(`${'-H “a:x '.repeat(20_000)}`);
+        hideSecrets(`${'-H \'a:x '.repeat(20_000)}`);
         const hider = new StreamHider();
         for (let i = 0; i < 4000; i++) hider.push('-H "a: b" ');
         hider.finish();

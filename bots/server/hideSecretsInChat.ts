@@ -175,13 +175,24 @@ const LONG_CODE_QUERY = /([?&;#]code=)[A-Za-z0-9._~%-]{20,}/gi;
 const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
 
 /**
- * A header given to a command: `curl -H "X-Api-Key: …"`, `--header 'X-Token: …'`, `-HX-Key:…`. The name stays, the value goes, whatever the name is (a custom header is a key as often as not), and a quote that
- * is not closed hides the rest of the line (the text may be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER. The value is
- * bounded at 600 characters (a technical bound, not a policy), the same bound the stream holds a reply for after the flag (HEADER_REACH).
+ * A header given to a command: `curl -H "X-Api-Key: …"`, `--header 'X-Token: …'`, `-HX-Key:…`, `"-H" "X-T: …"`, `-H “X-T: …”`. The name stays, the value goes, whatever the name is (a custom header is a key as often
+ * as not): the whole value, to the quote that closes it (`\"` in a double-quoted value does not close it, a value may span lines, and a quote that is never closed hides the rest of the text, which may
+ * be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER.
  */
-const HEADER_QUOTED = /(?<![\p{L}\p{N}_-])((?:-[A-Za-z]{0,6}H|--header)(?:[ \t]{1,3}|=|(?<=H))\$?(["'])[ \t]{0,3}([A-Za-z][A-Za-z0-9_-]{0,63})[ \t]{0,2}:[ \t]{0,3})([^\n]{1,600}?)(?=\2|\n|$)/gu;
-const HEADER_BARE = /(?<![\p{L}\p{N}_-])((?:-[A-Za-z]{0,6}H|--header)(?:[ \t]{1,3}|=|(?<=H))([A-Za-z][A-Za-z0-9_-]{0,63})[ \t]{0,2}:[ \t]{0,3})([^\s"']{1,600})/gu;
-const HARMLESS_HEADER = /^(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)$/i;
+const HEADER_FLAG_TEXT = String.raw`(?<![\p{L}\p{N}_-])["'“‘]?(?:-[A-Za-z]{0,6}H|--header)["'”’]?(?:[ \t]|\\\r?\n){0,40}=?(?:[ \t]|\\\r?\n){0,40}\$?`;
+const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\n]{1,64}`;
+/** The pattern of a header whose value is in the quote `open`…`close` (`escapes`: a backslash in it escapes the next character). Groups: the text before the value, the name, the value. */
+function headerQuoted(open: string, close: string, escapes: boolean): RegExp {
+    // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
+    const inValue = escapes ? String.raw`(?:\\[\s\S]|\\$|[^\\${close}])` : `[^${close}]`;
+    return new RegExp(`(${HEADER_FLAG_TEXT}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
+}
+const HEADER_QUOTED = [headerQuoted('"', '"', true), headerQuoted("'", "'", false), headerQuoted('“', '”', false), headerQuoted('‘', '’', false)];
+const HEADER_BARE = new RegExp(`(${HEADER_FLAG_TEXT}([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)([^\\s"'“”‘’]+)`, 'gu');
+/** The start of a header value in a quote, to find one that has been opened and not closed. Groups: the quote. */
+const HEADER_OPEN = new RegExp(`${HEADER_FLAG_TEXT}(["'“‘])[ \\t]{0,40}${HEADER_NAME_TEXT}[ \\t]{0,2}:[ \\t]{0,3}`, 'gu');
+const HEADER_CLOSE: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
+const HARMLESS_HEADER = /^\s*(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)\s*$/i;
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
@@ -335,6 +346,66 @@ class QuotedPasswordWatch {
     }
 }
 
+/** Where the quote that closes a header value opened with `quote` is, from `from` on (an escaped quote in a double-quoted value does not close it), or -1 when it has not come yet. */
+function closingOfHeaderValue(text: string, from: number, quote: string): number {
+    const close = HEADER_CLOSE[quote];
+    for (let at = from; at < text.length; at++) {
+        if (text[at] === '\\' && quote === '"') at++;
+        else if (text[at] === close) return at;
+    }
+    return -1;
+}
+
+/**
+ * Finds a header's quoted value that has been opened and not closed yet, in a text that grows: where its flag begins (-1 when there is none). A cut or a live show must not
+ * fall inside such a value, or its end would be shown with no flag in sight. Each part of the text is read once however it comes.
+ */
+class HeaderValueWatch {
+    private searchFrom = 0;
+    private openAt = -1;
+    private quote = '';
+    private lookedTo = 0;
+    /** The text of the flag and the name up to the value, for a next piece of a long text. */
+    label = '';
+
+    update(text: string): number {
+        if (this.openAt >= 0) {
+            const closing = closingOfHeaderValue(text, this.lookedTo, this.quote);
+            if (closing < 0) {
+                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
+                return this.openAt;
+            }
+            this.openAt = -1;
+            this.label = '';
+            this.searchFrom = closing + 1;
+        }
+        const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
+        open.lastIndex = this.searchFrom;
+        for (let found = open.exec(text); found !== null; found = open.exec(text)) {
+            const opened = found.index + found[0].length;
+            const closing = closingOfHeaderValue(text, opened, found[1]);
+            if (closing < 0) {
+                this.openAt = found.index;
+                this.quote = found[1];
+                this.label = found[0];
+                this.lookedTo = Math.max(opened, text.length - 2);
+                return this.openAt;
+            }
+            open.lastIndex = closing + 1;
+            this.searchFrom = closing + 1;
+        }
+        // (a flag, a name or a quote may still be arriving at the end of the text)
+        this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));
+        return -1;
+    }
+}
+
+/** What the next piece of a long text needs in front of it when this one ends inside a header's quoted value: the flag and the name up to the value (empty when no header value is open at the end). */
+function openHeaderCarry(read: string): string {
+    const watch = new HeaderValueWatch();
+    return watch.update(read) >= 0 ? `${watch.label}` : '';
+}
+
 /**
  * What the next piece of a long text needs in front of it when this one ends inside a password's quoted value: the label up to its opening quote, and a run of digits
  * so the value counts as a password whatever its own words are. Empty when no quoted value is open at the end (`read` ends with the first character of the next piece).
@@ -422,7 +493,7 @@ function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
-    out = replaceAll(out, HEADER_QUOTED, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[3]) && g[4] !== HIDDEN);
+    for (const pattern of HEADER_QUOTED) out = replaceAll(out, pattern, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[2]) && g[3] !== HIDDEN);
     out = replaceAll(out, HEADER_BARE, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[2]) && g[3] !== HIDDEN);
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
@@ -504,6 +575,9 @@ export function hideSecrets(text: string): string {
             // (the character after the cut is read with the piece: a quote that ends the piece is closed or not by what follows it)
             const open = new QuotedPasswordWatch().update(whole.slice(from, to + 1));
             if (open > 0) to = from + open;
+            // Nor inside a header's quoted value: the same, back to its flag
+            const headerOpen = new HeaderValueWatch().update(whole.slice(from, to + 1));
+            if (headerOpen > 0) to = from + headerOpen;
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
@@ -526,7 +600,7 @@ export function hideSecrets(text: string): string {
         const both = carry ? hidePiece(read) : hidePiece(piece);
         hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
         // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
-        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
+        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || openHeaderCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
     return hidden === plain ? text : hidden;
@@ -673,6 +747,8 @@ export class StreamHider {
     private wordStart = 0;
     /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
     private quoted = new QuotedPasswordWatch();
+    /** Finds a header's quoted value that is still open: its text is held from its flag until the quote that ends it comes. */
+    private header = new HeaderValueWatch();
     /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
     private listLabel = '';
 
@@ -694,6 +770,8 @@ export class StreamHider {
         let cut = holdFrom(this.raw, this.wordStart);
         const open = this.quoted.update(this.raw);
         if (open >= 0 && open < cut) cut = open;
+        const headerOpen = this.header.update(this.raw);
+        if (headerOpen >= 0 && headerOpen < cut) cut = headerOpen;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
     }
 
@@ -720,6 +798,7 @@ export class StreamHider {
         this.begins = [];
         this.wordStart = 0;
         this.quoted = new QuotedPasswordWatch();
+        this.header = new HeaderValueWatch();
         this.listLabel = '';
         this.listCodesAt = 0;
     }
