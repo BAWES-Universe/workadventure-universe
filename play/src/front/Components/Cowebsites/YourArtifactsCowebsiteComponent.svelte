@@ -46,6 +46,14 @@
         return all;
     }, []);
 
+    // Coming back to this tab: what was published, shared or changed in the meantime is read again from the top (the rows on
+    // show stay until the new ones arrive)
+    let wasVisible = visible;
+    $: if (visible !== wasVisible) {
+        wasVisible = visible;
+        if (visible && $list.loaded && !$list.loading) list.refresh().catch((error) => console.error(error));
+    }
+
     function more() {
         list.loadMore().catch((error) => console.error(error));
     }

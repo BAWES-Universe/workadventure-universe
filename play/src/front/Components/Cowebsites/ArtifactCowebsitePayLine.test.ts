@@ -90,10 +90,12 @@ describe("the line under a paying page in the artifact window (the approved mock
         vi.clearAllMocks();
     });
 
+    // A page people open by its link shows them what its owner published: one that is not published has no receipt link to give
+    const PUBLISHED = { version: 3, at: "2026-11-20T09:12:00Z" };
     async function mount(
         owner = false,
         openScope = "link",
-        published: { version: number; at: string } | null = null,
+        published: { version: number; at: string } | null = PUBLISHED,
         media = false
     ) {
         vi.useFakeTimers();
@@ -208,6 +210,18 @@ describe("the line under a paying page in the artifact window (the approved mock
         await settle();
         expect(never.target.querySelector('[data-testid="artifactPay-copy"]')).toBeNull();
         never.view.$destroy();
+        document.body.innerHTML = "";
+
+        // Shared by link and never published is the same: the link opens nothing outside the chat
+        api.payOnArtifact
+            .mockResolvedValueOnce({ orderId: "o3", checkoutUrl: "https://checkout.examplepay.com/c3", app: "Example" })
+            .mockResolvedValue({ status: "paid", testPayment: false });
+        const linkNever = await mount(false, "link", null);
+        await linkNever.say({ universe: "use-app", app: "examplepay", request: "r3", session: "s3" });
+        await vi.advanceTimersByTimeAsync(3_000);
+        await settle();
+        expect(linkNever.target.querySelector('[data-testid="artifactPay-copy"]')).toBeNull();
+        linkNever.view.$destroy();
     });
 
     it("shows the receipt link to copy by hand when the browser would not copy it", async () => {
@@ -486,7 +500,7 @@ describe("the line under a paying page in the artifact window (the approved mock
         api.payOnArtifact.mockRejectedValue(new ArtifactRequestError(409, "not_published"));
 
         // A page with songs is opened again at a new address before its address stops: the same frame, the same version
-        const { target, frame, view } = await mount(false, "link", null, true);
+        const { target, frame, view } = await mount(false, "link", PUBLISHED, true);
         renewedAt("https://files.test/3b");
         await vi.advanceTimersByTimeAsync(299_000);
         await settle();
