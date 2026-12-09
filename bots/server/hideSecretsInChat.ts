@@ -179,19 +179,33 @@ const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{
  * as not): the whole value, to the quote that closes it (`\"` in a double-quoted value does not close it, a value may span lines, and a quote that is never closed hides the rest of the text, which may
  * be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER.
  */
-const HEADER_FLAG_TEXT = String.raw`(?<![\p{L}\p{N}_-])["'“‘]?(?:-[A-Za-z]{0,6}H|--header)["'”’]?(?:[ \t]|\\\r?\n){0,40}=?(?:[ \t]|\\\r?\n){0,40}\$?`;
+/** Zero-width characters may sit anywhere in a flag, a name or the blanks between them: the text is read without those next to a letter, a digit or a mark (`readable`), and a stream is read as it comes, so they are allowed here. */
+const ZW = String.raw`[\u200B-\u200D\u2060\uFEFF]*`;
+const spread = (word: string): string => word.split('').join(ZW);
+const HEADER_FLAG_CORE = String.raw`(?<![\p{L}\p{N}_-])["'“‘]?${ZW}(?:-${ZW}(?:[A-Za-z]${ZW}){0,6}H|-${ZW}-${ZW}${spread('header')})${ZW}["'”’]?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}=?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}`;
+const HEADER_FLAG_TEXT = String.raw`${HEADER_FLAG_CORE}\$?`;
+/** The same with the `$` that makes a single-quoted value ANSI-C quoted (`$'X-T: a\'b'`: a backslash escapes the next character). */
+const HEADER_FLAG_ANSI = String.raw`${HEADER_FLAG_CORE}\$`;
 // (a name begins with a character that is not a blank: the blanks before it are the pattern's own, and a name that could begin inside them would be read again from each of them)
 const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\s][^:"'“”‘’\n]{0,63}`;
 /** The pattern of a header whose value is in the quote `open`…`close` (`escapes`: a backslash in it escapes the next character). Groups: the text before the value, the name, the value. */
-function headerQuoted(open: string, close: string, escapes: boolean): RegExp {
+function headerQuoted(open: string, close: string, escapes: boolean, flag = HEADER_FLAG_TEXT): RegExp {
     // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
     const inValue = escapes ? String.raw`(?:\\[\s\S]|\\$|[^\\${close}])` : `[^${close}]`;
-    return new RegExp(`(${HEADER_FLAG_TEXT}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
+    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t]*)(?=\\S)(${inValue}+)(?=[${close}]|$)`, 'gu');
 }
-const HEADER_QUOTED = [headerQuoted('"', '"', true), headerQuoted("'", "'", false), headerQuoted('“', '”', false), headerQuoted('‘', '’', false)];
-const HEADER_BARE = new RegExp(`(${HEADER_FLAG_TEXT}([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)([^\\s"'“”‘’]+)`, 'gu');
-/** The start of a header value in a quote, to find one that has been opened and not closed. Groups: the quote. */
-const HEADER_OPEN = new RegExp(`${HEADER_FLAG_TEXT}(["'“‘])[ \\t]{0,40}${HEADER_NAME_TEXT}[ \\t]{0,2}:[ \\t]{0,3}`, 'gu');
+/** The patterns for a header whose name is in the quote, with the quote that closes each (ANSI-C quoting before the plain single quote, whose read it would end at a `\'`). */
+const HEADER_QUOTED: Array<[RegExp, string]> = [
+    [headerQuoted('"', '"', true), '"'],
+    [headerQuoted("'", "'", true, HEADER_FLAG_ANSI), "'"],
+    [headerQuoted("'", "'", false), "'"],
+    [headerQuoted('“', '”', false), '”'],
+    [headerQuoted('‘', '’', false), '’'],
+];
+/** A header whose name is not quoted: `-H X-T: value`, `-H X-T:'value'`; its value is the whole shell word that follows (see shellWordEnd). Groups: the text before the value, the name. */
+const HEADER_BARE_START = new RegExp(`(${HEADER_FLAG_TEXT}([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)(?=\\S)`, 'gu');
+/** The start of a header value, to find one that has been opened and not closed. Group 1: the quote of a value in a quote that holds the name too (none for a bare name, whose value is a shell word). */
+const HEADER_OPEN = new RegExp(`${HEADER_FLAG_CORE}(?:(\\$?["'“‘])[ \\t]{0,40}${HEADER_NAME_TEXT}[ \\t]{0,2}:[ \\t]{0,3}|\\$?[A-Za-z0-9_.-]{1,64}[ \\t]{0,2}:[ \\t]*)`, 'gu');
 const HEADER_CLOSE: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
 const HARMLESS_HEADER = /^\s*(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)\s*$/i;
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
@@ -352,14 +366,17 @@ class QuotedPasswordWatch {
  * a later read goes on, and `escaped` says that the text ended right after a backslash (the character that comes next is escaped): a read that goes on never takes that character for a quote.
  */
 function closingOfHeaderValue(text: string, from: number, quote: string, escapedIn = false): { closing: number; next: number; escaped: boolean } {
-    const close = HEADER_CLOSE[quote];
+    // (`$'` and `$"` are the quotes of a value read with escapes, as ANSI-C quoting does: a backslash escapes the next character in `$'…'` too)
+    const base = quote.slice(-1);
+    const close = HEADER_CLOSE[base];
+    const escapes = base === '"' || quote === "$'";
     let at = from;
     if (escapedIn) {
         if (from >= text.length) return { closing: -1, next: from, escaped: true };
         at++;
     }
     for (; at < text.length; at++) {
-        if (text[at] === '\\' && quote === '"') {
+        if (text[at] === '\\' && escapes) {
             if (at + 1 >= text.length) return { closing: -1, next: text.length, escaped: true };
             at++;
         } else if (text[at] === close) return { closing: at, next: at + 1, escaped: false };
@@ -368,29 +385,34 @@ function closingOfHeaderValue(text: string, from: number, quote: string, escaped
 }
 
 /**
- * Finds a header's quoted value that has been opened and not closed yet, in a text that grows: where its flag begins (-1 when there is none). A cut or a live show must not
- * fall inside such a value, or its end would be shown with no flag in sight. Each part of the text is read once however it comes.
+ * Finds a header's value that has been opened and not ended yet, in a text that grows: where its flag begins (-1 when there is none). A cut or a live show must not fall inside such a value, or its
+ * end would be shown with no flag in sight. A value ends where its quote closes and the shell word it belongs to ends (what is glued to the closing quote is part of it); the value of a header whose
+ * name is not quoted is the shell word after the name. Each part of the text is read once however it comes.
  */
 class HeaderValueWatch {
     private searchFrom = 0;
+    /** Where the flag of the header being read begins (-1 when none is). */
     private openAt = -1;
+    private phase: 'search' | 'value' | 'tail' = 'search';
     private quote = '';
     private lookedTo = 0;
     /** The text read so far ended right after a backslash. */
     private escaped = false;
+    /** Where the read of the shell word after the closing quote goes on, the quote it is inside (empty when none), and whether the text ended right after a backslash in it. */
+    private tailAt = 0;
+    private tailQuote = '';
+    private tailEscaped = false;
+    /** The value of a header whose name is not quoted may begin after blanks that have not all come yet: they are skipped before the word is read. */
+    private leading = false;
     /** The text of the flag and the name up to the value, for a next piece of a long text. */
     label = '';
-    /** Where the flag of each value that was closed begins, and where its closing quote is (the latest few): a live show whose window begins inside one is read from its flag. */
+    /** Where the flag of each header value that was read begins, and where its word ends (the latest few; an open one has no end yet): a live show whose window begins inside one is read from its flag. */
     private closed: Array<{ flag: number; close: number }> = [];
-
-    private noteClosed(flag: number, close: number): void {
-        this.closed.push({ flag, close });
-        if (this.closed.length > 16) this.closed.shift();
-    }
+    private entry: { flag: number; close: number } | null = null;
 
     /**
-     * Where a live show must begin so a closed header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start`
-     * (-1 when none). A value is forgotten once what was shown is well past its closing quote.
+     * Where a live show must begin so a header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start` (-1 when none).
+     * A value is forgotten once what was shown is well past its end.
      */
     flagFor(start: number, shownRaw: number): number {
         this.closed = this.closed.filter((entry) => shownRaw <= entry.close + 1);
@@ -399,40 +421,95 @@ class HeaderValueWatch {
         return found;
     }
 
+    private beginWord(at: number, leading = false): void {
+        this.leading = leading;
+        this.entry = { flag: this.openAt, close: Number.MAX_SAFE_INTEGER };
+        this.closed.push(this.entry);
+        if (this.closed.length > 16) this.closed.shift();
+        this.phase = 'tail';
+        this.tailAt = at;
+        this.tailQuote = '';
+        this.tailEscaped = false;
+    }
+
+    /** Reads on to the end of the shell word the value belongs to: its end (a blank outside every quote), or -1 when the text ends first (the word may go on). */
+    private readWord(text: string): number {
+        for (;;) {
+            if (this.tailQuote) {
+                const read = closingOfHeaderValue(text, this.tailAt, this.tailQuote, this.tailEscaped);
+                if (read.closing < 0) {
+                    this.tailAt = read.next;
+                    this.tailEscaped = read.escaped;
+                    return -1;
+                }
+                this.tailQuote = '';
+                this.tailEscaped = false;
+                this.tailAt = read.closing + 1;
+                continue;
+            }
+            if (this.leading) {
+                while (this.tailAt < text.length && (text[this.tailAt] === ' ' || text[this.tailAt] === '\t')) this.tailAt++;
+                if (this.tailAt >= text.length) return -1;
+                this.leading = false;
+            }
+            if (this.tailAt >= text.length) return -1;
+            const ch = text[this.tailAt];
+            if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return this.tailAt;
+            if (ch === '\\') {
+                if (this.tailAt + 1 >= text.length) return -1;
+                this.tailAt += 2;
+            } else if (ch === '$' && (text[this.tailAt + 1] === "'" || text[this.tailAt + 1] === '"')) {
+                this.tailQuote = '$' + text[this.tailAt + 1];
+                this.tailAt += 2;
+            } else if (ch === '$' && this.tailAt + 1 >= text.length) {
+                return -1;
+            } else if (HEADER_CLOSE[ch] !== undefined) {
+                this.tailQuote = ch;
+                this.tailAt++;
+            } else this.tailAt++;
+        }
+    }
+
     update(text: string): number {
-        if (this.openAt >= 0) {
-            const read = closingOfHeaderValue(text, this.lookedTo, this.quote, this.escaped);
-            if (read.closing < 0) {
-                this.lookedTo = read.next;
-                this.escaped = read.escaped;
-                return this.openAt;
+        for (;;) {
+            if (this.phase === 'value') {
+                const read = closingOfHeaderValue(text, this.lookedTo, this.quote, this.escaped);
+                if (read.closing < 0) {
+                    this.lookedTo = read.next;
+                    this.escaped = read.escaped;
+                    return this.openAt;
+                }
+                this.beginWord(read.closing + 1);
             }
-            this.noteClosed(this.openAt, read.closing);
-            this.openAt = -1;
-            this.label = '';
-            this.escaped = false;
-            this.searchFrom = read.closing + 1;
-        }
-        const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
-        open.lastIndex = this.searchFrom;
-        for (let found = open.exec(text); found !== null; found = open.exec(text)) {
+            if (this.phase === 'tail') {
+                const end = this.readWord(text);
+                if (end < 0) return this.openAt;
+                if (this.entry) this.entry.close = end;
+                this.entry = null;
+                this.phase = 'search';
+                this.openAt = -1;
+                this.label = '';
+                this.escaped = false;
+                this.searchFrom = end;
+            }
+            const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
+            open.lastIndex = this.searchFrom;
+            const found = open.exec(text);
+            if (found === null) {
+                // (a flag, a name or a quote may still be arriving at the end of the text)
+                this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));
+                return -1;
+            }
             const opened = found.index + found[0].length;
-            const read = closingOfHeaderValue(text, opened, found[1]);
-            if (read.closing < 0) {
-                this.openAt = found.index;
+            this.openAt = found.index;
+            this.label = found[0];
+            if (found[1] !== undefined) {
+                this.phase = 'value';
                 this.quote = found[1];
-                this.label = found[0];
-                this.lookedTo = read.next;
-                this.escaped = read.escaped;
-                return this.openAt;
-            }
-            this.noteClosed(found.index, read.closing);
-            open.lastIndex = read.closing + 1;
-            this.searchFrom = read.closing + 1;
+                this.lookedTo = opened;
+                this.escaped = false;
+            } else this.beginWord(opened, true);
         }
-        // (a flag, a name or a quote may still be arriving at the end of the text)
-        this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));
-        return -1;
     }
 }
 
@@ -524,13 +601,90 @@ function hideJwts(text: string): string {
     return out + text.slice(at);
 }
 
+const CURLY_CLOSE: Record<string, string> = { '“': '”', '‘': '’' };
+/**
+ * Where the shell word that begins at `from` ends: at the first blank that is not inside a quote and not escaped. Quotes of any kind are read to the quote that closes them (a backslash escapes the next
+ * character in a double quote and in an ANSI-C `$'…'`), so what is glued to a closing quote is part of the word. A quote that is never closed ends at the end of the text (hide the rest when unsure).
+ */
+function shellWordEnd(text: string, from: number): number {
+    let at = from;
+    while (at < text.length) {
+        const ch = text[at];
+        if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') break;
+        if (ch === '\\') {
+            at += text[at + 1] === '\r' && text[at + 2] === '\n' ? 3 : 2;
+            continue;
+        }
+        let quote = ch;
+        let escapes = ch === '"';
+        if (ch === '$' && (text[at + 1] === "'" || text[at + 1] === '"')) {
+            quote = text[at + 1];
+            escapes = true;
+            at++;
+        }
+        const close = quote === '"' || quote === "'" ? quote : CURLY_CLOSE[quote];
+        if (close) {
+            at++;
+            while (at < text.length && text[at] !== close) at += escapes && text[at] === '\\' ? 2 : 1;
+            at++;
+            continue;
+        }
+        at++;
+    }
+    return Math.min(at, text.length);
+}
+/** What may follow the closing quote of a header value with no harm: marks that end a sentence or close a span (`"X-T: a".`, `"X-T: a")`, a Markdown mark). */
+const AFTER_HEADER_VALUE = /^[.,;:!?)\]}>`*_]+$/;
+
+/**
+ * Hides the values of the headers whose name is in a quote (`-H "X-T: …"`), to the quote that closes them, and what is glued to that quote (`"X-T: a"'b'` is one word to the shell: the
+ * value is `a` and `b`). `close` is the quote that ends the value; a mark that only ends a sentence after it stays.
+ */
+function hideQuotedHeaders(text: string, pattern: RegExp, close: string): string {
+    const own = new RegExp(pattern.source, pattern.flags);
+    let out = '';
+    let last = 0;
+    for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+        if (HARMLESS_HEADER.test(found[2]) || found[3] === HIDDEN) continue;
+        const valueEnd = found.index + found[0].length;
+        let end = valueEnd;
+        if (text[valueEnd] === close) {
+            const tailEnd = shellWordEnd(text, valueEnd + 1);
+            if (tailEnd > valueEnd + 1 && !AFTER_HEADER_VALUE.test(text.slice(valueEnd + 1, tailEnd))) end = tailEnd;
+        }
+        out += text.slice(last, found.index) + found[1] + HIDDEN;
+        hiddenSoFar++;
+        last = end;
+        own.lastIndex = end;
+    }
+    return last === 0 && out === '' ? text : out + text.slice(last);
+}
+
+/** Hides the values of the headers whose name is not in a quote (`-H X-T: a`, `-H X-T:'a b'`): the whole shell word that follows the name. */
+function hideBareHeaders(text: string): string {
+    const own = new RegExp(HEADER_BARE_START.source, HEADER_BARE_START.flags);
+    let out = '';
+    let last = 0;
+    for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+        if (HARMLESS_HEADER.test(found[2])) continue;
+        const valueStart = found.index + found[0].length;
+        const end = shellWordEnd(text, valueStart);
+        if (text.slice(valueStart, end) === HIDDEN) continue;
+        out += text.slice(last, found.index) + found[1] + HIDDEN;
+        hiddenSoFar++;
+        last = end;
+        own.lastIndex = end;
+    }
+    return last === 0 && out === '' ? text : out + text.slice(last);
+}
+
 /** One piece of text with every credential hidden. */
 function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
-    for (const pattern of HEADER_QUOTED) out = replaceAll(out, pattern, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[2]) && g[3] !== HIDDEN);
-    out = replaceAll(out, HEADER_BARE, (g) => g[1], (g) => !HARMLESS_HEADER.test(g[2]) && g[3] !== HIDDEN);
+    for (const [pattern, close] of HEADER_QUOTED) out = hideQuotedHeaders(out, pattern, close);
+    out = hideBareHeaders(out);
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
@@ -707,7 +861,7 @@ const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'e
 const TRIGGER =
     /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|passwort|contrase[ñn]as?|mot de passe|senha|wachtwoord|credentials?|bearer|basic|authorization|otp|codes?|pin|c[oó]digo)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:pass|pw)(?=\s{0,3}[:=])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
 /** The flag of a header given to a command (`-H`, `-sSH`, `--header`): what follows it may be a secret for as long as HEADER_REACH (the capital H only: `ls -lh` holds nothing). */
-const HEADER_FLAG = /(?<![\p{L}\p{N}_-])(?:--header|-[A-Za-z]{0,6}H)/gu;
+const HEADER_FLAG = new RegExp(String.raw`(?<![\p{L}\p{N}_-])(?:-${ZW}-${ZW}${spread('header')}|-${ZW}(?:[A-Za-z]${ZW}){0,6}H)`, 'gu');
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
 /** A link's login may run 200 characters before its `@` (URL_LOGIN): its text is held that long. */

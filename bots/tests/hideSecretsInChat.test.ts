@@ -340,6 +340,94 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('hides what is glued to the closing quote of a header value: it is one word to the shell (CodeRabbit on 12437ef1c)', () => {
+        const hidden = [
+            `curl -H "X-T: abc"'huntertwo' done`,
+            `curl -H "X-T: abc"huntertwo done`,
+            `curl -H "X-T: abc"'hunter two' done`,
+            `curl -H "X-T: abc"$'huntertwo' done`,
+            `curl -H "X-T: abc""huntertwo" done`,
+            `curl -H 'X-T: abc'"hunter two" done`,
+            `curl -H "X-T: abc"'huntertwo`,
+            `curl -H "X-T: abc"\\ huntertwo done`,
+            `curl -H “X-T: abc”'huntertwo' done`,
+        ];
+        for (const text of hidden) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/abc|hunter|two/);
+            expect(streamedAt(text, 3), text).not.toMatch(/abc|hunter|two/);
+        }
+        expect(hideSecrets(`curl -H "X-T: abc"'huntertwo' done`)).toMatch(/ done$/);
+        // marks that only end a sentence or close a span after the quote stay
+        for (const text of ['run curl -H "X-T: abc".', 'run (curl -H "X-T: abc") now', 'run `curl -H "X-T: abc"` now', 'run **curl -H "X-T: abc"** now']) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toContain('abc');
+            expect(out, text).toMatch(/\[hidden\]/);
+            expect(out.length, text).toBeGreaterThan(text.length - 8);
+        }
+    });
+
+    it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
+        for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
+            expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
+            expect(streamedAt(text, 1), text).not.toMatch(/abc|hunter|two|more/);
+        }
+        expect(hideSecrets(`curl -H $'X-T: abc\\'huntertwo' done`)).toMatch(/ done$/);
+        // an ordinary single quote has no escapes: its value ends at the next quote
+        expect(hideSecrets(`curl -H 'X-T: abc' https://e.test done`)).toBe(`curl -H 'X-T: [hidden]' https://e.test done`);
+    });
+
+    it('hides a quoted value after a header name that is not quoted (CodeRabbit on 12437ef1c)', () => {
+        for (const text of [`curl -H X-T:'huntertwo' done`, `curl -H X-T: 'hunter two' done`, `curl -H X-T:"hunter two" done`, `curl -H X-T:$'hunter\\'two' done`, `curl -H X-T:abc'hunter two'more done`, `curl -H X-T:“hunter two” done`]) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two|abc|more/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 2), text).not.toMatch(/hunter|two|abc|more/);
+        }
+        // the headers every request carries stay, quoted value or not
+        for (const text of [`curl -H Accept:'text/plain' done`, `curl -H Content-Type: "application/json" done`]) expect(hideSecrets(text), text).toBe(text);
+    });
+
+    it('a long reply keeps a header value hidden to its end whatever its flag is spelled like or quoted like (CodeRabbit on 12437ef1c)', () => {
+        const words = 'alpha '.repeat(500);
+        const zw = '\u200B';
+        const heads = [`curl -H${zw} "X-T: `, `curl -${zw}H "X-T: `, `curl -H "X${zw}-T: `, `curl --head${zw}er "X-T: `, `curl -H X-T:'`, `curl -H X-T: '`, `curl -H $'X-T: `];
+        const closes = [`" https://e.test done`, `" https://e.test done`, `" https://e.test done`, `" https://e.test done`, `' https://e.test done`, `' https://e.test done`, `' https://e.test done`];
+        heads.forEach((head, n) => {
+            const text = `${'prose '.repeat(570)}${head}${words}tok12345${closes[n]}`;
+            for (const size of [1, 3, 20, 333]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${head} size ${size}`).not.toContain('tok12345');
+                expect(shown, `${head} size ${size}`).not.toContain('alpha alpha alpha alpha');
+            }
+            expect(hideSecrets(text), head).not.toContain('tok12345');
+        });
+        // a glued quoted tail with blanks in it, after a value that was held by another rule
+        const glued = `${'prose '.repeat(570)}curl -H "X-A: ${words}k:tok12345"'tail one tok67890 tail two' https://e.test done`;
+        for (const size of [1, 3, 20, 333]) {
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < glued.length; i += size) shown += hider.push(glued.slice(i, i + size));
+            shown += hider.finish();
+            expect(shown, `glued size ${size}`).not.toMatch(/tok12345|tok67890|tail one/);
+        }
+        expect(hideSecrets(glued)).not.toMatch(/tok12345|tok67890|tail one/);
+    });
+
+    it('reads glued tails and bare names in straight-line time (CodeRabbit on 12437ef1c)', () => {
+        const started = Date.now();
+        hideSecrets('-H "a: b"\''.repeat(20_000));
+        hideSecrets('-H a:\'b '.repeat(20_000));
+        hideSecrets('-H "a: b"x'.repeat(20_000));
+        hideSecrets(`-H "a: b"${"'x ".repeat(30_000)}`);
+        hideSecrets('-H $\'a: b\\\''.repeat(15_000));
+        hideSecrets(`-H${'\u200B'.repeat(50_000)}"a: b`);
+        expect(Date.now() - started).toBeLessThan(15_000);
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);
