@@ -162,6 +162,8 @@
     /** The safe choice of the question that is open (Unpublish, Restore): keyboard focus goes there when it opens, and back to Share when it closes. */
     let confirmCancel: HTMLButtonElement | undefined;
     let confirmWasOpen = false;
+    let confirmDialog: HTMLElement | undefined;
+    let confirmReturnTo: HTMLElement | null = null;
     /** How tall the list may be, so it ends above the chat where the chat covers the window. */
     let menuRoom: number | undefined;
     /** The window was asked for room once while the list is open; it is not asked again until the list opens again. */
@@ -375,17 +377,53 @@
         }
         return about ? `${by} · ${about}` : by;
     })();
+    // The question (Unpublish, Restore) takes keyboard focus when it opens, and gives it back to where it was when it closes
+    // (Share if that is gone). Focus is only given back when it was in the question: a question that closes while the person is
+    // elsewhere does not pull it into the window.
+    $: if (!!confirm !== confirmWasOpen) {
+        confirmWasOpen = !!confirm;
+        if (confirm) {
+            // (Nothing focused means the page itself holds it: there is nothing to go back to but Share)
+            const was = document.activeElement;
+            confirmReturnTo = was instanceof HTMLElement && was !== document.body ? was : null;
+            void tick().then(() => {
+                if (!destroyed && confirm) confirmCancel?.focus();
+            });
+        } else {
+            const hadFocus = !!confirmDialog && confirmDialog.contains(document.activeElement);
+            const back = confirmReturnTo;
+            confirmReturnTo = null;
+            void tick().then(() => {
+                if (destroyed || !hadFocus) return;
+                (back?.isConnected ? back : shareButton)?.focus();
+            });
+        }
+    }
+
+    /** Escape closes the question, and Tab stays between its buttons: the page behind it is not reached while it is open. */
+    function confirmKeydown(event: KeyboardEvent) {
+        if (event.key === "Escape") {
+            event.stopPropagation();
+            confirm = undefined;
+            return;
+        }
+        if (event.key !== "Tab" || !confirmDialog) return;
+        const buttons = [...confirmDialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+        if (buttons.length === 0) return;
+        const active = document.activeElement;
+        const outside = !confirmDialog.contains(active);
+        if (event.shiftKey && (outside || active === buttons[0])) {
+            event.preventDefault();
+            buttons[buttons.length - 1].focus();
+        } else if (!event.shiftKey && (outside || active === buttons[buttons.length - 1])) {
+            event.preventDefault();
+            buttons[0].focus();
+        }
+    }
+
     // What was just published is told only while it is the page on show: when a newer version came in meanwhile (a preview opened
     // on one, and published it), the page on show has changes that wait, and its bar says so instead of "it is out now"
     // (and while the link still opens something: switched to "Just you" it is not out any more)
-    $: if (!!confirm !== confirmWasOpen) {
-        confirmWasOpen = !!confirm;
-        void tick().then(() => {
-            if (destroyed) return;
-            if (confirm) confirmCancel?.focus();
-            else shareButton?.focus();
-        });
-    }
     $: receiptHolds = !!receipt && !unpublishedChanges && linkOpens;
     // The owner's bars (one at a time): the page is viewed as it is now, and either was just published, or has changes that wait, or is not out yet
     $: showPublishBar =
@@ -925,6 +963,8 @@
                     previewReviewed = undefined;
                     versionStore.set(latest);
                 }
+                // A copy that failed earlier (in Share) is not this publish's: only "Publish and copy link" makes a copy now
+                copied = "no";
                 if (copyAfter) copyLink();
             },
             (error) => {
@@ -1960,11 +2000,15 @@
 
     {#if confirm && opened}
         <div class="scrim" role="presentation" on:click={() => (confirm = undefined)} />
+        <!-- The dialog keeps Tab inside and closes on Esc, as a modal dialog should. -->
+        <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
         <div
             class="menu dialog wide"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="artifact-confirm-title-{id}"
+            bind:this={confirmDialog}
+            on:keydown={confirmKeydown}
             data-testid={confirm === "restore" ? "artifactRestoreConfirm" : "artifactUnpublishConfirm"}
         >
             {#if confirm === "restore"}
