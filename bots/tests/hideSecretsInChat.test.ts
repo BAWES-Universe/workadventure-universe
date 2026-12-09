@@ -492,6 +492,49 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('an escaped quote or a joined quote does not end a password value (Opus read of 5638fd032)', () => {
+        const cases: Array<[string, string]> = [
+            [`{"password":"abc12\\" pwtail","u":"bob"}`, `{"password":"[hidden]","u":"bob"}`],
+            [`{"password":"abc12\\\\","u":"bobtail"}`, `{"password":"[hidden]","u":"bobtail"}`],
+            [`echo password: 'it''s9 pwtail' done`, `echo password: '[hidden]' done`],
+            [`echo password: "it""s9 pwtail" done`, `echo password: "[hidden]" done`],
+            [`pw: 'ab\\' x9 pwtail' done`, `pw: '[hidden]' done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail/);
+        }
+        // a value with no digit or mark is still not a password, and a closed quote with a field after it still ends the value
+        expect(hideSecrets(`{"msg":"is required","id":9}`)).toBe(`{"msg":"is required","id":9}`);
+        expect(hideSecrets(`password: "x9abcd" and "b9" stay`)).toBe(`password: "[hidden]" and "b9" stay`);
+    });
+
+    it('an escaped or a joined quote in a long password value does not end it at the cut of a long text (Opus read of 5638fd032)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `{"password":"x9 ${words}\\" pwtail","u":"bob"}`,
+            `{"password":"x9 ${words}${words}\\" pwtail","u":"bob"}`,
+            `echo password: 'it''s9 ${words}'' pwtail' done`,
+            `echo password: "x9 ${words}\\\\\\" pwtail" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 30)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 30)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+        // a backslash near the cut of a run with no blank: the quote it escapes is read with it
+        for (let at = 31_990; at < 32_006; at++) {
+            const text = `pw:"x9${'ü'.repeat(at - 6)}\\" pwtail more" done`;
+            expect(hideSecrets(text), `backslash at ${at}`).not.toMatch(/pwtail/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

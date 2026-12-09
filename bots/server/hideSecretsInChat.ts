@@ -135,8 +135,16 @@ function isCredentialRun(run: string): boolean {
 
 /** The quote that ends a value opened with each quote: its own (a quote of another kind inside the value is a plain character; an opening quote never closed hides the rest of its line). */
 const OWN_CLOSERS: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’', '`': '`' };
+// (a quote that is part of the value: escaped by a backslash, as in `"abc12\" pwtail"` (a pair of backslashes is no escape); doubled, as in `'it''s9 pwtail'` (a shell joins the words, a CSV or a SQL string doubles the quote); or
+// followed by a character that goes on. A parse with one way to read each run, so a failed match never tries them again)
 const QUOTED_BODIES = Object.entries(OWN_CLOSERS)
-    .map(([open, closers]) => `(?<=${open})(?=[^${closers}\\n]{0,100}[\\d@#$%^&*!])(?:[^${closers}\\n]|[${closers}](?=[^\\s,}\\]):;.!?]|[.!?][^\\s${closers}])){5,}`)
+    .map(([open, closers]) => {
+        const inner = String.raw`\\\\|\\[${closers}]|[^${closers}\\\n]|\\(?![\\${closers}])|[${closers}]{2}|[${closers}](?![${closers}])(?=[^\s,}\]):;.!?])`;
+        return (
+            String.raw`(?<=${open})(?=(?:${inner}){0,100}[\d@#$%^&*!])` +
+            String.raw`(?:${inner}|[${closers}](?![${closers}])(?=[.!?][^\s${closers}])){5,}`
+        );
+    })
     .join('|');
 /**
  * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it; a quote followed by `.`, `!` or `?` and then a blank ends it, as the end of a sentence does), so the
@@ -312,19 +320,34 @@ const QUOTE_CHARS = '"\'”’`';
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
 const SENTENCE_MARKS = '.!?';
 
-/** Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it). */
-function closingOfQuotedValue(text: string, from: number, closers: string): number {
-    // (only the quote that opened the value ends it: a quote of another kind inside it is part of the value)
+/**
+ * Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it), and where a later read of a longer text
+ * goes on. A quote escaped by a backslash, and a quote doubled with another of its kind (`'it''s9 pwtail'`), are part of the value.
+ */
+function scanQuotedValue(text: string, from: number, closers: string): { closing: number; resume: number } {
     for (let at = from; at < text.length; at++) {
         const one = text[at];
-        if (one === '\n') return at;
-        if (!closers.includes(one) || at + 1 >= text.length || !AFTER_CLOSING_QUOTE.test(text[at + 1])) continue;
-        if (!SENTENCE_MARKS.includes(text[at + 1])) return at;
+        if (one === '\n') return { closing: at, resume: at };
+        if (one === '\\') {
+            // (what a backslash escapes is part of the value: it may be the next piece of text, which has not come yet)
+            if (at + 1 >= text.length) return { closing: -1, resume: at };
+            if (text[at + 1] !== '\n') at++;
+            continue;
+        }
+        if (!closers.includes(one)) continue;
+        if (at + 1 >= text.length) return { closing: -1, resume: at };
+        const next = text[at + 1];
+        if (closers.includes(next)) {
+            at++;
+            continue;
+        }
+        if (!AFTER_CLOSING_QUOTE.test(next)) continue;
+        if (!SENTENCE_MARKS.includes(next)) return { closing: at, resume: at };
         // a quote and a sentence mark end the value only when a blank, a quote or the end of the text comes next (`"x7 a".b` goes on, as the password pattern reads it); a mark last in the text waits
-        if (at + 2 >= text.length) return -1;
-        if (/[\s"'”’`]/.test(text[at + 2])) return at;
+        if (at + 2 >= text.length) return { closing: -1, resume: at };
+        if (/[\s"'”’`]/.test(text[at + 2])) return { closing: at, resume: at };
     }
-    return -1;
+    return { closing: -1, resume: text.length };
 }
 
 /**
@@ -362,9 +385,9 @@ class QuotedPasswordWatch {
 
     update(text: string): number {
         if (this.openAt >= 0) {
-            const closing = closingOfQuotedValue(text, this.lookedTo, this.closers);
+            const { closing, resume } = scanQuotedValue(text, this.lookedTo, this.closers);
             if (closing < 0) {
-                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
+                this.lookedTo = Math.max(this.lookedTo, resume);
                 return this.openAt;
             }
             this.note(this.openAt, closing);
@@ -376,11 +399,11 @@ class QuotedPasswordWatch {
         for (let found = label.exec(text); found !== null; found = label.exec(text)) {
             const opened = found.index + found[0].length;
             const closers = OWN_CLOSERS[text[opened - 1]] ?? QUOTE_CHARS;
-            const closing = closingOfQuotedValue(text, opened, closers);
+            const { closing, resume } = scanQuotedValue(text, opened, closers);
             if (closing < 0) {
                 this.openAt = found.index;
                 this.closers = closers;
-                this.lookedTo = Math.max(opened, text.length - 2);
+                this.lookedTo = Math.max(opened, resume);
                 return this.openAt;
             }
             this.note(found.index, closing);
@@ -600,8 +623,9 @@ function openQuoteCarry(read: string): string {
     // The value counts as a password by its own first hundred characters (a digit or a mark): a value that has shown none is ordinary words, and carrying a run of digits would
     // make them one in the next piece; a value whose first hundred characters are not all here yet is carried as a password
     const value = read.slice(open + found[0].length);
-    const qualifies = /^[^"'”’`\n]{0,100}[\d@#$%^&*!]/.test(value);
-    const undecided = /^[^"'”’`\n]{0,99}$/.test(value);
+    // (the value is open, so a quote in it is part of it: the first hundred characters are read as they are)
+    const qualifies = /^[^\n]{0,100}[\d@#$%^&*!]/.test(value);
+    const undecided = /^[^\n]{0,99}$/.test(value);
     if (!qualifies && !undecided) return '';
     const carry = `${found[0]}0000000`;
     // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
