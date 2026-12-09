@@ -183,7 +183,7 @@ describe('AIService – a reply keeps its own steps', () => {
         expect(seen[2].steps[0].results[0].content).toMatch(/\n\[Only the first [\d,]+ of [\d,]+ characters fit/);
         expect(said(chunks)).toContain('I am by the door.');
         await vi.waitFor(() => expect(admin.reportAiHealth).toHaveBeenCalled());
-        expect(admin.reportAiHealth).toHaveBeenLastCalledWith('bot-1', { ok: true });
+        expect(admin.reportAiHealth).toHaveBeenLastCalledWith('bot-1', { ok: true }, { providerId: expect.any(String), model: expect.any(String) });
     });
 
     it('cuts by how far over the error says it went, so one more call fits', async () => {

@@ -661,7 +661,8 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementation(answer);
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true });
+            // It names the key and model the reply went out on, so Orbit can drop a report that arrives after the Brick moved
+            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true }, { providerId: expect.any(String), model: expect.any(String) });
         });
 
         it("tells Orbit a reply failed, and that the key was rejected when the provider said 401 or 403", async () => {
