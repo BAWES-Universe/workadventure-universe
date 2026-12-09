@@ -1210,10 +1210,23 @@ export class StreamHider {
         this.header.shown = this.shownRaw;
         const headerOpen = this.header.update(this.raw);
         if (headerOpen >= 0 && headerOpen < cut) cut = headerOpen;
+        const labelHeld = this.heldLabelOfBlanks();
+        if (labelHeld >= 0 && labelHeld < cut) cut = labelHeld;
         // The line never falls inside a password's quoted value, closed or not (a header inside it, or a word held back, would put it there): it moves back to the label, which the next read must have in sight
         const label = this.quoted.labelAround(cut);
         if (label >= 0 && label < cut) cut = label;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
+    }
+
+    /**
+     * Where the label in front of a long run of blanks begins, while its value may still come: the hold after a credential word is TRIGGER_REACH long, and a run of blanks (a line end after it, then the value)
+     * must not use it up. The hold lasts until TRIGGER_REACH characters have come after the run (-1 when there is nothing to hold).
+     */
+    private heldLabelOfBlanks(): number {
+        if (this.blankFrom < 0 || this.raw.length - this.blankTo > TRIGGER_REACH) return -1;
+        let at = -1;
+        for (const found of this.blankLabel.matchAll(TRIGGER)) at = found.index ?? 0;
+        return at < 0 ? -1 : this.blankFrom - this.blankLabel.length + at;
     }
 
     /** Keeps the place of a long run of blanks (the label in front of it is out of sight of a window that begins inside it): one pass over each piece. */

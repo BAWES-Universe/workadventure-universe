@@ -750,6 +750,30 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         expect(hideSecrets(`the token:${' '.repeat(50)}is here today`)).toContain('is here today');
     }, 120_000);
 
+    it('a stream never shows the start of a value that comes after a label, any number of blanks and a line end, and lets the text go once the value is past (Opus on d0cd56eef, L29)', () => {
+        const live = (text: string, size: number): string => {
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < text.length; i += size) shown += stream.push(text.slice(i, i + size));
+            return shown;
+        };
+        const after = ` done and more words follow after the value so that it releases ${'x '.repeat(80)}`;
+        for (const [lead, label, gap, lineEnd] of [
+            ['hello  ', 'password:', 300, '\n'],
+            ['hello  ', 'password:', 3500, '\n'],
+            ['', 'the key is', 300, '\r\n'],
+            ['', 'pw =', 80, '\n'],
+        ] as const) {
+            const text = `${lead}${label}${' '.repeat(gap)}${lineEnd}"Zsecret99x"${after}`;
+            for (const size of [1, 3, 7]) {
+                const shown = live(text, size);
+                expect(shown, `${label} ${gap} stream ${size}`).not.toContain('Zsecr');
+                // (what is held is let out when the value is past)
+                expect(shown, `${label} ${gap} stream ${size} released`).toContain('x x x x');
+            }
+        }
+    }, 60_000);
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
