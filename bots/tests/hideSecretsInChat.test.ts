@@ -436,6 +436,22 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a password nested in a long header value keeps the header open across the cut (CodeRabbit on eb27b2295)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `curl -H 'X-T: ${words}password: "x9 ${words}" tailsecret more' done`,
+            `curl -H 'X-T: ${words}password: "x9 ${words}${words}" tailsecret more' done`,
+            `curl -H "X-T: ${words}pw: 'x9 ${words}' tailsecret more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 40)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            expect(hideSecrets(shape), shape.slice(0, 40)).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
             expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);

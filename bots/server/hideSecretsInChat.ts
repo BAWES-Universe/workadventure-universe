@@ -831,7 +831,12 @@ export function hideSecrets(text: string): string {
         const both = carry ? hidePiece(read) : hidePiece(piece);
         hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
         // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
-        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || openHeaderCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
+        // (a password nested in a header's quoted value: the header's flag and name come first, then the password's label, so neither context is lost at the cut)
+        if (to < whole.length) {
+            const quoteCarry = openQuoteCarry(`${read}${whole[to]}`);
+            const headerCarry = openHeaderCarry(`${read}${whole[to]}`);
+            carry = quoteCarry && headerCarry ? `${headerCarry}${quoteCarry}` : quoteCarry || headerCarry || contextAtEnd(read, !/\s/.test(whole[to]));
+        } else carry = '';
         from = to;
     }
     return hidden === plain ? text : hidden;
