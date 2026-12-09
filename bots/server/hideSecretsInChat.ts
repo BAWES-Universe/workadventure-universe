@@ -554,6 +554,11 @@ class HeaderValueWatch {
         return `-H a:x${text.slice(this.tailAt)}`;
     }
 
+    /** The text read so far ended inside the quote of a header's value. */
+    inValue(): boolean {
+        return this.phase === 'value';
+    }
+
     update(text: string): number {
         for (;;) {
             if (this.phase === 'value') {
@@ -602,10 +607,10 @@ class HeaderValueWatch {
 }
 
 /** What the next piece of a long text needs in front of it when this one ends inside a header's quoted value: the flag and the name up to the value (empty when no header value is open at the end). */
-function openHeaderCarry(read: string): { at: number; carry: string } | null {
+function openHeaderCarry(read: string): { at: number; carry: string; inValue: boolean } | null {
     const watch = new HeaderValueWatch();
     const at = watch.update(read);
-    return at >= 0 ? { at, carry: watch.carry(read) } : null;
+    return at >= 0 ? { at, carry: watch.carry(read), inValue: watch.inValue() } : null;
 }
 
 /**
@@ -802,12 +807,21 @@ const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'
 /** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value). */
 function passwordSpans(text: string): Array<[number, number]> {
     const spans: Array<[number, number]> = [];
+    // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too; the work is bounded
+    // by a few times the length of the text, and a text that needs more is hidden from there to its end)
+    let budget = 4 * text.length + 1000;
     for (const rule of [PASSWORD_VALUE, PASSWORD_SHORT]) {
         const own = new RegExp(rule.source, rule.flags);
         for (let found = own.exec(text); found !== null; found = own.exec(text)) {
             const groups = found as unknown as string[];
-            if (isFilePath(groups[2])) continue;
             const from = found.index + groups[1].length;
+            own.lastIndex = Math.max(found.index + 1, from);
+            budget -= found[0].length + 1;
+            if (budget < 0) {
+                spans.push([from, text.length]);
+                return spans;
+            }
+            if (isFilePath(groups[2])) continue;
             const to = found.index + found[0].length - closingMarks(groups).length;
             if (to > from) spans.push([from, to]);
         }
@@ -821,11 +835,19 @@ function passwordSpans(text: string): Array<[number, number]> {
  */
 function extendOverPasswords(text: string, spans: Array<[number, number]>): Array<[number, number]> {
     if (spans.length === 0) return spans;
-    const passwords = passwordSpans(text);
+    const passwords = passwordSpans(text).sort((a, b) => a[0] - b[0]);
     if (passwords.length === 0) return spans;
     return spans.map(([from, to]): [number, number] => {
+        // (the passwords in order of where they begin: one pass is enough, a longer end only lets in the ones that begin later)
+        let low = 0;
+        let high = passwords.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (passwords[middle][0] < from) low = middle + 1;
+            else high = middle;
+        }
         let end = to;
-        for (const [passwordFrom, passwordTo] of passwords) if (passwordFrom >= from && passwordFrom < end && passwordTo > end) end = passwordTo;
+        for (let k = low; k < passwords.length && passwords[k][0] < end; k++) if (passwords[k][1] > end) end = passwords[k][1];
         return [from, end];
     });
 }
@@ -863,8 +885,8 @@ function hidePiece(text: string): string {
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
-    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);
-    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), closingMarks);
+    // (as spans on the text as it stands, the union of the values that overlap: a second password that begins inside the first one's value and goes on past its end is hidden whole too)
+    out = applySpans(out, passwordSpans(out));
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_LIST, (g) => g[1]);
@@ -945,7 +967,9 @@ export function hideSecrets(text: string): string {
         // (a password nested in a header's quoted value, or a header in a password's: both open at the cut, the one that began first is the outer, so the carry is its label and then the inner's, and neither context is lost)
         if (to < whole.length) {
             const quote = openQuoteCarry(`${read}${whole[to]}`);
-            const header = openHeaderCarry(`${read}${whole[to]}`);
+            // (a header value that is still open where this piece ends is carried with its own label, whatever the next character is: that character may be its closing quote)
+            const headerHere = openHeaderCarry(read);
+            const header = headerHere?.inValue ? headerHere : openHeaderCarry(`${read}${whole[to]}`);
             if (quote && header) carry = quote.at < header.at ? `${quote.carry}${header.carry}` : `${header.carry}${quote.carry}`;
             else carry = quote?.carry || header?.carry || contextAtEnd(read, !/\s/.test(whole[to]));
         } else carry = '';

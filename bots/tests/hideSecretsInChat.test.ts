@@ -570,8 +570,8 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             for (let pad = 0; pad < 14; pad++) {
                 const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
                 expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
-                // (what comes after the closing quote stays, except where the cut falls right at the header's own closing quote inside the password: there the rest of the line is hidden, when in doubt)
-                if (!shape.startsWith("password: 'abc12")) expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
+                // (what comes after the closing quote stays, wherever the cut falls: also right at the header's own closing quote inside the password; Opus on b3e1b1276)
+                expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
             }
             const stream = new StreamHider();
             let shown = '';
@@ -624,6 +624,23 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         // a header and a password that do not overlap are hidden as before
         expect(hideSecrets(`curl -H "X-T: abc" -d 'password: "x9abcd" and more' done`)).toMatch(/-H "X-T: \[hidden\]" -d/);
     });
+
+    it('a second password of another quote type that begins inside the first one and goes on past it is hidden whole (Opus on b3e1b1276)', () => {
+        const cases = [
+            `curl -H "X-T: pw: 'x9abc" password: \u201cabc12 qq' secrettail more\u201d done`,
+            `password: 'x9abc passwd: \u201cabc12 q' secrettail more\u201d done`,
+            `curl -H 'X-T: pw: "x9abc' password: 'abc12 qq" secrettail more' done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text).not.toMatch(/secrettail|abc12/);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/secrettail|abc12/);
+        }
+        // the search from each value's start stays linear on many labels in one value that is never closed
+        const many = `password: 'x9abc ${'pw: "y8 '.repeat(20_000)}`;
+        const began = Date.now();
+        hideSecrets(many);
+        expect(Date.now() - began).toBeLessThan(5_000);
+    }, 60_000);
 
     it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
         for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
