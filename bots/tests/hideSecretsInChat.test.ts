@@ -305,6 +305,41 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
         }
     });
 
+    it('a second header that closes right after a long value does not make the long value show its held tail (Opus L20b on 12437ef1c)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        const longValue = `${words} k:tok12345`;
+        const after = [
+            ' -H "X-B: z" https://e.test done',
+            ' -H"X-B:z" https://e.test done',
+            ' -H "Accept: */*" https://e.test done',
+            ' -H "X-B: z" -H "X-C: y" -H "X-D: x" https://e.test done',
+            ' "-H "X-B: z" https://e.test done',
+            ` -H "X-B: z" ${'later prose '.repeat(120)}done`,
+            ' -H bare:z https://e.test done',
+        ];
+        for (const tail of after) {
+            const text = `${'prose '.repeat(570)}curl -H "X-A: ${longValue}"${tail}`;
+            expect(text.length).toBeGreaterThan(3_000);
+            for (const size of [1, 2, 3, 5, 7, 20, 64, 333]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('tok12345');
+            }
+            expect(hideSecrets(text)).not.toContain('tok12345');
+        }
+        // the single-quoted JSON form followed by another header
+        const json = `${'prose '.repeat(570)}curl -H 'X-Meta: {"a": "${words}", "id": "tok12345"}' -H 'X-B: q' https://e.test done`;
+        for (const size of [1, 3, 20, 333]) {
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < json.length; i += size) shown += hider.push(json.slice(i, i + size));
+            shown += hider.finish();
+            expect(shown, `json size ${size}`).not.toContain('tok12345');
+        }
+    });
+
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
             expect(hideSecrets(text), text).toBe(text);

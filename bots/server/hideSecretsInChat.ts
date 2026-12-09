@@ -380,9 +380,24 @@ class HeaderValueWatch {
     private escaped = false;
     /** The text of the flag and the name up to the value, for a next piece of a long text. */
     label = '';
-    /** Where the flag of the last value that was closed begins, and where its closing quote is (-1 when none): a live show whose window begins inside it is read from the flag. */
-    lastFlag = -1;
-    lastClose = -1;
+    /** Where the flag of each value that was closed begins, and where its closing quote is (the latest few): a live show whose window begins inside one is read from its flag. */
+    private closed: Array<{ flag: number; close: number }> = [];
+
+    private noteClosed(flag: number, close: number): void {
+        this.closed.push({ flag, close });
+        if (this.closed.length > 16) this.closed.shift();
+    }
+
+    /**
+     * Where a live show must begin so a closed header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start`
+     * (-1 when none). A value is forgotten once what was shown is well past its closing quote.
+     */
+    flagFor(start: number, shownRaw: number): number {
+        this.closed = this.closed.filter((entry) => shownRaw <= entry.close + 1);
+        let found = -1;
+        for (const entry of this.closed) if (entry.flag < start && (found < 0 || entry.flag < found)) found = entry.flag;
+        return found;
+    }
 
     update(text: string): number {
         if (this.openAt >= 0) {
@@ -392,8 +407,7 @@ class HeaderValueWatch {
                 this.escaped = read.escaped;
                 return this.openAt;
             }
-            this.lastFlag = this.openAt;
-            this.lastClose = read.closing;
+            this.noteClosed(this.openAt, read.closing);
             this.openAt = -1;
             this.label = '';
             this.escaped = false;
@@ -412,8 +426,7 @@ class HeaderValueWatch {
                 this.escaped = read.escaped;
                 return this.openAt;
             }
-            this.lastFlag = found.index;
-            this.lastClose = read.closing;
+            this.noteClosed(found.index, read.closing);
             open.lastIndex = read.closing + 1;
             this.searchFrom = read.closing + 1;
         }
@@ -858,7 +871,8 @@ export class StreamHider {
                 if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
             }
             // What was shown ends inside a header's value (its last words were held by another rule): the value is read from its flag, however long it is, so its end is hidden as its start was
-            if (this.header.lastFlag >= 0 && this.header.lastFlag < start && this.shownRaw <= this.header.lastClose + 1) start = this.header.lastFlag;
+            const heldFlag = this.header.flagFor(start, this.shownRaw);
+            if (heldFlag >= 0) start = heldFlag;
             // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
             const lead = this.listLabel;
             // (the window of such a list begins at its first code, not inside its label, which would be no label)
