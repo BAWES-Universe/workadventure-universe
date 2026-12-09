@@ -69,8 +69,9 @@ const CURL_FLAGS = "[#0-9aBfgGiIjJklLMnNOpqRsSvVZh]";
  * of `a.a.a.` or `sk-sk-` would start a try that read the whole run before it found no `://`, a quadratic read of about a second for 64K characters).
  */
 // The login ends at `/`, `?` or `#` when no `:` came before it (`https://host.test?alice@example.test` has no login); a login with a `:` (user:password) may hold `?` and `#`, for a password that holds them is still a password
-// A dotted host and a port in front of a `?` or `#` (`https://example.test:8443?alice@example.test`) are no login: the query holds the `@`, and the host stays. (A dotted user name with a password of up to five digits and then a raw `?` or `#` reads as a port: such a password is not a legal one in a URL, and the choice is made so a host and port are never hidden.)
-const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?![^\s/?#@'":.]*\.[^\s/?#@'":]*:\d{1,5}[?#])(?:[^\s/?#@'":]*:[^\s/@'"]*|[^\s/?#@'":]+)@/y;
+// A dotted host and a port in front of a `?` that is followed by a `key=` before the `@` (`https://10.0.0.5:8080?email=alice@example.test`) are no login: the query holds the `@`, and the host stays.
+// Anything else with a `:` is a login, a password that begins with digits and holds a raw `?` or `#` included (`postgres://app.user:1234?x@host`, `smtp://user.name:12345#abc@mail.test`).
+const URL_CREDENTIALS_AT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)(?![^\s/?#@'":.]*\.[^\s/?#@'":]*:\d{1,5}\?[^\s/?#@'"=]*=)(?:[^\s/?#@'":]*:[^\s/@'"]*|[^\s/?#@'":]+)@/y;
 /** A run of the characters a scheme is made of that is followed by `://`, found once from its first character (a start inside a run is never tried). */
 const SCHEME_RUN = /(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+(?=:\/\/)/g;
 
@@ -626,14 +627,10 @@ function headerSpans(text: string): Span[] {
         }
         // The header ends with its first quoted string (what is glued to it is a part of its own)
         let valueEnd = wordEnd;
-        let quotedValue = false;
         if (from === flagEnd || rest === '') {
             QUOTED_STRING.lastIndex = from;
             const quoted = QUOTED_STRING.exec(logical);
-            if (quoted !== null) {
-                valueEnd = Math.min(wordEnd, from + quoted[0].length);
-                quotedValue = true;
-            }
+            if (quoted !== null) valueEnd = Math.min(wordEnd, from + quoted[0].length);
         }
         const begin = at[i];
         const say = written ? `${text.slice(begin, at[flagEnd])} ${HIDDEN}` : `${flag[0]} ${HIDDEN}`;
@@ -641,11 +638,10 @@ function headerSpans(text: string): Span[] {
         // (a quoted string ends with its closing quote, not where the next character stands after a line continuation)
         spans.push({ start: begin, end: valueEnd < wordEnd ? at[valueEnd - 1] + 1 : at[wordEnd], text: say, ...keepEnd });
         if (wordEnd > valueEnd) spans.push({ start: begin, end: at[wordEnd], text: say, ...keepEnd });
-        // The empty quotes in front of the flag were read with it: a word that begins inside them reads the same header, and is not read again. A flag-like word inside the quoted string
-        // that is the header's value, when the string ends the word (a blank or the end follows it), is a part of the value and not another header: read as a header, its quote would
-        // open a string to the end of the text. (When the string is glued to more text, the quotes may pair the other way round: a flag in it may be the real one, and is read.)
-        const valueEndsWord = quotedValue && (valueEnd >= logical.length || /\s/.test(logical[valueEnd]));
-        i = Math.max(i, word.first - 1, valueEndsWord ? valueEnd - 1 : i);
+        // The empty quotes in front of the flag were read with it: a word that begins inside them reads the same header, and is not read again. (A word that begins inside the quoted
+        // value is read: the reader starts a word at every blank, in a quote or not, and a flag that is a part of the value for one reading may be a real header for the other. A value
+        // that ends in a flag-like word, `-H "X: a -H" https://x`, hides what follows it: a quote that opens in a word hides to its end.)
+        i = Math.max(i, word.first - 1);
         if (wordEnd >= logical.length) break;
     }
     return spans;

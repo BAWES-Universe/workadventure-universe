@@ -1058,7 +1058,7 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
         expect(Date.now() - started).toBeLessThan(4000);
     }, 60_000);
 
-    it('empty quotes in front of a matched header are read once, a flag-like word at the end of a quoted header value is part of it, a host and port before a query are no login (CodeRabbit on 141af5174)', () => {
+    it('empty quotes in front of a matched header are read once, a flag-like word at the end of a quoted header value never lets a real header show, a host and port before a query with a key are no login (CodeRabbit on 141af5174, Opus M5, L17 on 9561e1062)', () => {
         // N pairs of empty quotes and continuations in front of a real header: one read, not one per pair
         const started = Date.now();
         for (const unit of ['""\\\n', "''\\\n", '$""', '""']) {
@@ -1067,14 +1067,29 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
             expect(out.endsWith(' done')).toBe(true);
         }
         expect(Date.now() - started).toBeLessThan(3000);
-        // a header value that ends in `-H`: the header goes, what follows it stays
-        expect(redactSecrets('curl -H "X: a -H" https://example.test done')).toBe(`curl -H ${HIDDEN} https://example.test done`);
-        expect(redactSecrets("curl -H 'X: a -sH' https://example.test done")).toBe(`curl -H ${HIDDEN} https://example.test done`);
-        // (when the string is glued to more text the quotes may pair the other way round, and the flag in it is read)
-        expect(redactSecrets('curl -m "-H -H" -H "X-Api-Key: hunter2" https://x n')).not.toContain('hunter2');
-        // a host and a port in front of `?` or `#` are not a login, a password is (a dotted host with a port; the query holds the `@`)
-        for (const url of ['_https://example.test:8443?alice@example.test', 'https://example.test:8443#x@example.test', 'https://example.test:99999?a@example.test', 'https://example.test:80?a@example.test ok']) {
-            expect(redactSecrets(url), url).toBe(url);
+        // a header value that ends in a flag-like word hides what follows it (a quote that opens in a word hides to its end): safe, and the key never shows
+        for (const text of ['curl -H "X: a -H" https://example.test done', "curl -H 'X: a -sH' https://example.test done"]) expect(redactSecrets(text), text).toMatch(/^curl .*\[hidden\]/);
+        // a fake flag at the end of a quoted argument, then a real header whose value starts with a blank or holds a quote and a blank (Opus M5 on 9561e1062)
+        for (const text of [
+            'curl -d "use -H" -H " X-Api-Key: hunter2" n',
+            `curl -d "pass -H" --header='X-Meta: 5" hunter2' n`,
+            'curl -H -H "-H" "X-Api-Key: hunter2" n',
+            "curl -H -H '-H' \"X-Api-Key: hunter2\" n",
+            'curl -H -H "-H" X-Api-Key:hunter2 n',
+            'curl -m "x -H "a -H " X-Api-Key: hunter2" n',
+            "curl -m 'x -H 'a -H ' X-Api-Key: hunter2' n",
+            'curl -m "x -H "a -H "\tX-Api-Key: hunter2" n',
+            `curl -d "y -H "a -H 'X-Api-Key: abc" def-hunter2' n`,
+        ]) {
+            expect(redactSecrets(text), text).not.toContain('hunter2');
+            expect(redactSecrets(text), text).not.toContain('def-hunter2');
+        }
+        // a host and a port in front of a query with a `key=` are no login (the `@` is in the query); every other login with a `:` hides, a password that begins with digits and holds a raw `?` or `#` too (Opus L17)
+        for (const url of ['https://10.0.0.5:8080?email=alice@example.test', 'https://example.test:8443?x=1&mail=a@example.test ok']) expect(redactSecrets(url).startsWith(url.slice(0, url.indexOf('?') + 1)), url).toBe(true);
+        for (const url of ['smtp://user.name:12345#abc@mail.example.com', 'mysql://db.admin:2024#Pass@db.example.com:3306/app', 'ftp://first.last:007#!xyz@host.test', 'postgres://alice%40corp.com:31337#k@host.test', 'git clone https://first.last:4096#@github.com/x.git', 'redis://default.user:99?x@host.test', '_https://example.test:8443?alice@example.test']) {
+            const out = redactSecrets(url);
+            expect(out, url).toContain(HIDDEN);
+            expect(out, url).not.toMatch(/2024|abc|Pass|xyz|alice|31337|12345|1234\?|4096|007|99\?x/);
         }
         expect(redactSecrets('https://user:pw@example.test ok')).toBe(`https://${HIDDEN}@example.test ok`);
         expect(redactSecrets('https://john.smith:s3cret?x@host.test ok')).toBe(`https://${HIDDEN}@host.test ok`);
