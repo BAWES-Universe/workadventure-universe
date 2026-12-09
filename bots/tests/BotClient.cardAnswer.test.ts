@@ -16,16 +16,17 @@ function setup(verdict: { allowed: boolean; kind: string; line?: string }, optio
         characterTextureIds: [],
     });
     const onChatMessage = vi.fn(async () => undefined);
+    const carryOnAfterApproval = vi.fn(() => true);
     const check = vi.fn(async () => verdict);
     const sendChatMessage = vi.fn();
     const internals = bot as unknown as Record<string, any>;
-    internals.behavior = { onChatMessage, getPersonForAccess: () => ({ signedIn: true, identifier: 'u1' }) };
+    internals.behavior = { onChatMessage, carryOnAfterApproval, getPersonForAccess: () => ({ signedIn: true, identifier: 'u1' }) };
     internals.spaces = new Map([['space-1', 'room_9']]);
     internals.accessGate = { check };
     internals.inBubble = () => options.inBubble ?? true;
     internals.isMeetingSpace = () => options.meeting ?? false;
     internals.sendChatMessage = sendChatMessage;
-    return { bot, onChatMessage, check, sendChatMessage };
+    return { bot, onChatMessage, carryOnAfterApproval, check, sendChatMessage };
 }
 
 describe('answerFromCard', () => {
@@ -58,5 +59,23 @@ describe('answerFromCard', () => {
         expect(await meeting.bot.answerFromCard('space-1', 7, 'x')).toBe(false);
         expect(left.onChatMessage).not.toHaveBeenCalled();
         expect(meeting.onChatMessage).not.toHaveBeenCalled();
+    });
+});
+
+describe('carryOnAfterApproval (#1658)', () => {
+    const NOTE = '[The person approved "Fetch Web Content" on the card.] It ran.';
+
+    it('hands the note to the bot as the system\'s line, never as something the person said', async () => {
+        const s = setup({ allowed: true, kind: 'allowed' });
+        expect(await s.bot.carryOnAfterApproval('space-1', 7, NOTE)).toBe(true);
+        expect(s.carryOnAfterApproval).toHaveBeenCalledWith('space-1', 7, NOTE);
+        expect(s.onChatMessage).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for a person who left the bubble, in a meeting room, or who may no longer chat with the bot', async () => {
+        for (const s of [setup({ allowed: true, kind: 'allowed' }, { inBubble: false }), setup({ allowed: true, kind: 'allowed' }, { meeting: true }), setup({ allowed: false, kind: 'refused', line: 'Only members can chat with Echo.' })]) {
+            expect(await s.bot.carryOnAfterApproval('space-1', 7, NOTE)).toBe(false);
+            expect(s.carryOnAfterApproval).not.toHaveBeenCalled();
+        }
     });
 });

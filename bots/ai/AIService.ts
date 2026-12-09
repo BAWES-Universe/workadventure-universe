@@ -281,6 +281,9 @@ export function sharedLineOf(toolResults: ReadonlyArray<{ result?: unknown }>): 
 }
 /** Telling a yes from anything else is one short word from the bot's own AI; a slow one counts as not a yes. */
 const CONFIRM_TIMEOUT_MS = 4000;
+/** How long the note about an approved action in a bubble waits for its turn (#1658), and how many such notes are kept at once. */
+const APPROVAL_NOTE_WAIT_MS = 60_000;
+const APPROVAL_NOTES_KEPT = 500;
 const NEARBY_ASK_RULE =
     'Other people can read this chat. Some tools ask the person for an OK on a card only they see before they change, delete or send something. ' +
     'Before you call a tool, write nothing first. Never repeat what is on a card (names, subjects, amounts, wording) in your reply or later to anyone else. ' +
@@ -387,6 +390,8 @@ export class AIService {
     private ownerNotes?: (botId: string, note: OwnerNote) => Promise<void>;
     /** The replies only one person saw, where other people were (#1993). */
     private readonly privateAnswers = new PrivateAnswers();
+    /** The note about an approved action in a bubble that the next turn for each person answers (#1658), by bot and person. */
+    private readonly approvalNotes = new Map<string, { note: string; at: number }>();
     /** Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). */
     private readonly appActionSorter = new AppActionSorter(() => {
         const serviceToken = process.env.BOT_SERVICE_TOKEN;
@@ -444,6 +449,28 @@ export class AIService {
 
     useApprovals(approvals: ToolApprovals): void {
         this.approvals = approvals;
+    }
+
+    /**
+     * The next turn for this person answers this note about an action they approved on their card in a bubble (#1658),
+     * not something they said: it never answers or closes their cards, and with other people there it goes to them alone.
+     * Only these exact words count, and only for a short while, so a person who types the same words is answered as ever.
+     */
+    expectApprovalNote(botId: string, playerId: number, note: string): void {
+        const key = `${botId}|${playerId}`;
+        this.approvalNotes.delete(key);
+        this.approvalNotes.set(key, { note, at: Date.now() });
+        // A safety limit: a note whose turn never came leaves its entry here, so the oldest go
+        while (this.approvalNotes.size > APPROVAL_NOTES_KEPT) this.approvalNotes.delete(this.approvalNotes.keys().next().value as string);
+    }
+
+    /** Whether this turn answers the note expected for this person, used up once asked. */
+    private takeApprovalNote(botId: string, playerId: number, message: string): boolean {
+        const key = `${botId}|${playerId}`;
+        const expected = this.approvalNotes.get(key);
+        if (!expected) return false;
+        this.approvalNotes.delete(key);
+        return expected.note === message && Date.now() - expected.at <= APPROVAL_NOTE_WAIT_MS;
     }
 
     /** Where the check before every use of an App on a connection is asked (#2001). */
@@ -1355,9 +1382,22 @@ export class AIService {
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+        // The system's note about an action the person approved on their card in a bubble (#1658), not something they said
+        const approvalNote = personSaid && !isRetry && channel === 'world' && playerId !== undefined && this.takeApprovalNote(botId, playerId, message);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
-        if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
+        if (!approvalNote && personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
+            return;
+        }
+        // The card was theirs alone, and so is what the tool said: with other people here the bot goes on for them alone,
+        // with no tools, and everyone reads the fixed line (the line that it ran was said already)
+        if (approvalNote && others && hearing && playerId !== undefined) {
+            yield* this.answerPrivately(
+                { botId, playerId, message, chatInstructions, providerId, spaceName: hearing.spaceName, botClient: hearing.botClient, adminApiService, abortSignal, images, name },
+                { ledger: new UsageLedger(), hold: false },
+                '',
+                ''
+            );
             return;
         }
         let said = '';

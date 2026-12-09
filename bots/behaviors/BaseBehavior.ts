@@ -186,6 +186,29 @@ export abstract class BaseBehavior {
         return state?.isGenerating ? state.heardAt : undefined;
     }
 
+    /**
+     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from it, as a direct
+     * message's bot does. The note is the system's line, never the person's words: nothing is learned about them from it,
+     * and it is kept as heard by nobody else, so what the tool said never reaches a reply other people read. While the bot
+     * is answering them (they wrote again after the tap) the note is only kept: that answer goes on, and the next one knows
+     * how it ended. Answers whether the bot took it.
+     */
+    carryOnAfterApproval(spaceName: string, playerId: number, note: string): boolean {
+        const bot = this.bot;
+        const botId = bot?.getBotId();
+        if (!bot || !botId || !this.aiService) return false;
+        this.conversationMemory?.startConversation(botId, playerId);
+        this.conversationMemory?.addMessage(botId, playerId, note, 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
+        if (this.isBusyWith(playerId)) return true;
+        // Told before the turn starts: only this very note is answered as the system's line (a person typing the same words is not)
+        this.aiService.expectApprovalNote(botId, playerId, note);
+        bot.startTyping(spaceName);
+        void this.safeGenerateResponse(spaceName, playerId, note, note, botId, (signal, images) => this.generateAIResponseStream(spaceName, playerId, note, botId, signal, images)).catch((error) => {
+            console.error(`[${this.constructor.name}] Could not carry on after an approved action: ${error?.name ?? 'Error'}`);
+        });
+        return true;
+    }
+
     /** Whether the bot is answering this person right now, or has a line of theirs waiting for its turn. */
     isBusyWith(userId: number): boolean {
         const state = this.activeConversations.get(userId);
