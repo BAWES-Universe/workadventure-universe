@@ -228,6 +228,7 @@ export { default as IconPhoneCall } from "~icons/tabler/phone-call";
 export { default as IconBrandGmail } from "~icons/tabler/brand-gmail";
 export { default as IconCalendarEvent } from "~icons/tabler/calendar-event";
 export { default as IconBrandGithub } from "~icons/tabler/brand-github";
+export { default as IconGitFork } from "~icons/tabler/git-fork";
 export { default as IconBrandNotion } from "~icons/tabler/brand-notion";
 export { default as IconBrandSlack } from "~icons/tabler/brand-slack";
 export { default as IconBrandGoogleDrive } from "~icons/tabler/brand-google-drive";

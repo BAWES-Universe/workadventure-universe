@@ -11,6 +11,7 @@ import { replyCardsOn } from "../../Bots/ReplyCards/replyCardsSwitch";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -84,6 +85,7 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
     toolSignIn: BotToolSignIn | undefined;
+    githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
     /** A Brick's message in a direct chat (reply cards, F9): drawn without anything that asks an outside site for a picture. */
     readonly brickDirect: boolean;
@@ -129,6 +131,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.replyCards = cards.replyCards;
         this.replyLimit = cards.replyLimit;
         this.toolSignIn = cards.toolSignIn;
+        this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
@@ -285,6 +288,7 @@ export class MatrixChatMessage implements ChatMessage {
             replyCards: replyCardsOn() ? this.readReplyCards(sender, content) : undefined,
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
@@ -323,6 +327,7 @@ export class MatrixChatMessage implements ChatMessage {
             replyCards: this.replyCards,
             replyLimit: this.replyLimit,
             toolSignIn: this.toolSignIn,
+            githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,

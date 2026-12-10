@@ -78,7 +78,8 @@ const room = {
 } as unknown as Room;
 
 const setSwitch = (on: boolean | undefined) => {
-    (window as unknown as { env?: unknown }).env = on === undefined ? undefined : { REPLY_CARDS_ENABLED: on };
+    (window as unknown as { env?: unknown }).env =
+        on === undefined ? undefined : { REPLY_CARDS_ENABLED: on, MATRIX_DOMAIN: "matrix.test" };
 };
 afterEach(() => setSwitch(undefined));
 

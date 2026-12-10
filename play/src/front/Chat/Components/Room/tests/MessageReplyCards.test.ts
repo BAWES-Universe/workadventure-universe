@@ -116,7 +116,7 @@ function messageWith(options: { body?: string; cards?: boolean; deleted?: boolea
 }
 
 const setSwitch = (on: boolean) => {
-    (window as unknown as { env?: unknown }).env = { REPLY_CARDS_ENABLED: on };
+    (window as unknown as { env?: unknown }).env = { REPLY_CARDS_ENABLED: on, MATRIX_DOMAIN: "matrix.test" };
 };
 
 describe("a Brick's reply with cards, in a message", () => {
