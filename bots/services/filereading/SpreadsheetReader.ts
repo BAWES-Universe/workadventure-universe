@@ -50,6 +50,8 @@ interface Tab {
     stoppedAtRow?: number;
     /** What the text limit did to it: nothing, cut part way, or never reached. */
     fate?: 'shown' | 'cut' | 'notReached';
+    /** For a section that is cut: false once the cut leaves none of its rows' text (only the heading), which the index must not call "the first part of them shown". Only ever goes from unknown to false. */
+    rowsShown?: boolean;
     lines?: string[];
 }
 
@@ -213,7 +215,9 @@ function tabIndexLine(tab: Tab): string {
             const rows = tab.more
                 ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
                 : tab.fate === 'cut'
-                  ? `all ${tab.shownRows} rows with data read, only the first part of them shown`
+                  ? tab.rowsShown === false
+                      ? `all ${tab.shownRows} rows with data read, none of their text fits in the text limit (only the tab's name is shown)`
+                      : `all ${tab.shownRows} rows with data read, only the first part of them shown`
                   : tab.fate === 'notReached'
                     ? `all ${tab.shownRows} rows with data read, none of them shown`
                     : `all ${tab.shownRows} rows with data shown`;
@@ -336,7 +340,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         const rank = { shown: 0, cut: 1, notReached: 2 } as const;
         // A fate only ever gets worse (shown, then cut, then not reached), so this ends; each round lays the text out again until the
         // index and the text agree
-        for (let round = 0; round < tabs.length * 2 + 4; round++) {
+        for (let round = 0; round < tabs.length * 3 + 4; round++) {
             const { text: laid, starts, listed: namesListed } = layout(tabs, maxChars);
             text = laid;
             listed = namesListed;
@@ -358,6 +362,11 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                 }
                 if (rank[fate ?? 'shown'] > rank[tab.fate ?? 'shown']) {
                     tab.fate = fate;
+                    changed = true;
+                }
+                // A cut that falls in or right after the heading shows none of the rows: the index says so (and only ever worsens, so the rounds end)
+                if (tab.fate === 'cut' && start !== undefined && tab.rowsShown !== false && start + `=== Sheet: ${tab.name} ===\n`.length >= maxChars) {
+                    tab.rowsShown = false;
                     changed = true;
                 }
             }

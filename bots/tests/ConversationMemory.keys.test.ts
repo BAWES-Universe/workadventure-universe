@@ -26,4 +26,14 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         expect(kept[0]).toBe('Done, the file is ready');
         expect(kept[1]).toContain(KEY);
     });
+    it('hides a password whose only digit is in a tool marker the cleaning takes out (CodeRabbit on #2216)', () => {
+        for (const said of ['password: "mango [get_2] lemon river" ok', 'The password is "[get_2]mango lemon river" ok']) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toContain('lemon');
+            expect(kept, said).not.toContain('mango');
+            expect(kept).toContain('ok');
+        }
+    });
 });

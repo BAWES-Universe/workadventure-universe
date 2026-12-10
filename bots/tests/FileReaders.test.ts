@@ -328,6 +328,23 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(out.text).not.toMatch(/Wide — empty/);
     });
 
+    it('never says the first part of the rows is shown when the text limit leaves only the tab\'s heading (CodeRabbit on #2216)', async () => {
+        const bytes = workbook([{ name: 'A', rows: [['x'.repeat(500)]] }]);
+        let claimed = 0;
+        for (let maxChars = 300; maxChars <= 520; maxChars++) {
+            const out = await readDocument(job('spreadsheet', { maxChars }), bytes);
+            const text = out.text!;
+            if (/only the first part of them shown/.test(text)) {
+                claimed++;
+                expect(text, `maxChars ${maxChars}`).toMatch(/=== Sheet: A ===\nR/);
+            }
+            // a tab named in the text with no row after its heading is never counted as one with data shown
+            if (/=== Sheet: A ===\n?$/.test(text)) expect(text, `maxChars ${maxChars}`).not.toMatch(/1 with data shown/);
+        }
+        // (the wording is kept where some of the rows do show)
+        expect(claimed).toBeGreaterThan(0);
+    });
+
     it('says a workbook of very many empty tabs was cut, and keeps the notice about the tabs left out', async () => {
         const wb = XLSX.utils.book_new();
         for (let i = 1; i <= 320; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), `Empty tab number ${i}`);

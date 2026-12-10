@@ -37,4 +37,14 @@ describe('a question card hides a code before it clips the words', () => {
         expect(read.asked.choices[0]).toMatchObject({ label: 'Yes, send', line: 'It goes out at once' });
         expect(read.asked.choices[1].label.length).toBe(60);
     });
+    it('a password whose words are spread over lines is hidden whole in a label, a line and the question (CodeRabbit on #2216)', () => {
+        const said = 'password: "x7 mango\nlemon\triver" ok';
+        const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'Other way' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) {
+            expect(text).not.toMatch(/mango|lemon|river|x7/);
+            expect(text).toContain('ok');
+        }
+    });
 });

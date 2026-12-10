@@ -231,6 +231,13 @@ export function formatHistoryTime(timestamp: number): string {
     return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}, ${hh}:${mm}`;
 }
 
+/** What the cleaning of a bot message takes out (a think block, a tool marker): the hider reads the message with these stood in for by JOINER_OPEN + the marker's digits + JOINER_CLOSE (zero-width, which the hider reads through). */
+const THINK_BLOCK = /<think>[\s\S]*?<\/think>/gi;
+const TOOL_MARKERS = /\[END_TOOL_REQUEST\]|\[END_TOOL_RESPONSE\]|\[get_\w+\]|\[People on map:.*?\]/g;
+const JOINER_OPEN = '\u200b';
+const JOINER_CLOSE = '\u200c';
+const JOINER_RUN = /\u200b\d*\u200c/g;
+
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
@@ -351,10 +358,12 @@ export class ConversationMemory {
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {
-            cleanedMessage = this.cleanBotMessage(message);
             // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
-            // Read AFTER the cleaning: taking out a tool marker joins the two halves of a key that a read before it sees apart
-            cleanedMessage = hideSecrets(cleanedMessage);
+            // It is read BEFORE the cleaning, with each tool marker stood in for by a zero-width joiner that keeps the digits of the marker (`[get_2]`): taking a marker out takes a digit out of a password's words,
+            // and the rest of them no longer read as one, while a key whose halves a marker holds apart is still read as one key through the joiner (the private-reply path has no earlier read).
+            // And AFTER it: taking the markers out joins what a read before it sees apart
+            const joined = message.replace(THINK_BLOCK, `${JOINER_OPEN}${JOINER_CLOSE}`).replace(TOOL_MARKERS, (marker) => `${JOINER_OPEN}${/^\[get_/.test(marker) ? marker.replace(/\D/g, '') : ''}${JOINER_CLOSE}`);
+            cleanedMessage = hideSecrets(this.cleanBotMessage(hideSecrets(joined).replace(JOINER_RUN, '')));
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
