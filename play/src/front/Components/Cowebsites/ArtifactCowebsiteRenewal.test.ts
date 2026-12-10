@@ -61,7 +61,7 @@ const opened = (number: number, url: string) => ({
         urlLifeMs: 300_000,
         urlHasMedia: true,
     },
-    you: { owner: false, change: false, manage: false, copy: false },
+    you: { owner: true, change: false, manage: false, copy: false },
 });
 
 const settle = async () => {

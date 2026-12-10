@@ -152,6 +152,9 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
     let sentButtons = 0;
     // Where what was kept for the ask that is out ends (-1: nothing was asked after it)
     let cutAt = -1;
+    // Whether a pointer event came after the cut yet: the first one is also compared with the released state (the stretch before the cut is handed back, with its
+    // buttons let go, before the next ask is answered), so a press typed for the next ask is never taken for a move of the button the earlier one left down
+    let pointerAfterCut = false;
     let buffer = Buffer.alloc(0);
     // version (12 bytes), then the security type the viewer picks (1 byte, none only), then the hello (1 byte), then messages
     let phase: 'version' | 'security' | 'hello' | 'messages' = 'version';
@@ -167,6 +170,7 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
         },
         // What is dropped here never reached the machine: the buttons go back to what it was last sent
         takeHeld() {
+            pointerAfterCut = false;
             const out = held;
             held = [];
             heldButtons = sentButtons;
@@ -174,16 +178,21 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             return out;
         },
         cut() {
-            if (cutAt < 0) cutAt = held.length;
+            if (cutAt < 0) {
+                cutAt = held.length;
+                pointerAfterCut = false;
+            }
         },
         dropAfterCut() {
             if (cutAt < 0) return;
+            pointerAfterCut = false;
             held = held.slice(0, cutAt);
             // The buttons are those of the last pointer event that is still kept, or else the last one sent (what was dropped must not leave its state behind)
             heldButtons = sentButtons;
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         discardHeldBeforeCut() {
+            pointerAfterCut = false;
             held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
             // Nothing of it reached the machine: the buttons are the last sent, then those of what is still kept
@@ -197,6 +206,7 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
             for (const part of held) if (part[0] === 5) heldButtons = part[1];
         },
         takeHeldBeforeCut() {
+            pointerAfterCut = false;
             const out = cutAt < 0 ? held : held.slice(0, cutAt);
             held = cutAt < 0 ? [] : held.slice(cutAt);
             cutAt = -1;
@@ -276,7 +286,9 @@ export function createInputFilter(initial: ScreenMode): InputFilter {
                     // Hold: keys and pointer events wait for Orbit's answer (clipboard and size changes are never kept)
                     else if (mode === 'hold' && (type === 4 || type === 5 || type === 255)) {
                         // A key down (4: byte 1; QEMU form 255: the flag in bytes 2 and 3) or a pointer move with the same buttons is what may be dropped past the limit
-                        const letsGo = type === 5 ? message[1] !== heldButtons : type === 4 ? message[1] === 0 : message.readUInt16BE(2) === 0;
+                        const firstAfterCut = type === 5 && cutAt >= 0 && !pointerAfterCut;
+                        const letsGo = type === 5 ? message[1] !== heldButtons || (firstAfterCut && message[1] !== 0) : type === 4 ? message[1] === 0 : message.readUInt16BE(2) === 0;
+                        if (type === 5 && cutAt >= 0) pointerAfterCut = true;
                         if (type === 5) {
                             if (held.length < HOLD_MAX || letsGo) heldButtons = message[1];
                         }
@@ -392,7 +404,13 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             options.orbit.release(held.ticket, held.id).catch((error: unknown) => log.warn('[ComputerScreen] Could not tell Orbit an input socket is closed:', error instanceof Error ? error.message : 'unknown'));
         };
         let over = false;
-        // The machine's connection closed through the close handshake: it read everything sent before (kept for a stretch that was being proved closed at that moment)
+        // This gateway sent the machine its Close frame (the machine's socket was open when it did). `over` alone is not that: it is also set when the machine had begun the close first
+        let beganClose = false;
+        // The ping sent just before the gateway's Close, and whether the machine answered it. A pong that comes before the machine's own Close proves it read everything sent before the
+        // ping; a machine that had begun the close first (its Close crossing ours on the wire) sends no pong after its Close, so a close code alone is never the proof (CodeRabbit on #2209)
+        let endToken: Buffer | null = null;
+        let endPonged = false;
+        // The machine's connection closed through a close handshake this gateway began, after its last input and a pong for it: it read everything sent before (kept for a stretch that was being proved closed at that moment)
         let cleanClose = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
         let limit: ReturnType<typeof setTimeout> | null = null;
@@ -409,11 +427,26 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             over = true;
             // Nothing the viewer still sends goes on from here, and a lease that was not released stays for Orbit to run out (or for the machine's clean close below to end)
             filter.setMode('watch');
+            // A key or button still pressed (the person closed the page while holding Ctrl, a mouse button...) is let go on the machine before its connection closes, so it cannot stay down there
+            try {
+                releaseAllPressed();
+            } catch {
+                /* nothing was pressed, or the machine is gone */
+            }
             if (timer) clearTimeout(timer);
             if (limit) clearTimeout(limit);
             if (yesDeadline) clearTimeout(yesDeadline);
+            if (machine.readyState === WebSocket.OPEN) {
+                try {
+                    endToken = randomBytes(8);
+                    machine.ping(endToken, undefined, () => undefined);
+                } catch {
+                    endToken = null;
+                }
+            }
             for (const socket of [viewer, machine]) {
                 try {
+                    if (socket === machine && socket.readyState === WebSocket.OPEN) beganClose = true;
                     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(code, why);
                     // A socket that does not close in a moment is cut
                     setTimeout(() => socket.terminate(), 2000).unref();
@@ -626,7 +659,9 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
                 // (only what was typed before the viewer's later ask, if there was one: the rest is for that ask and waits for its own yes)
                 for (const part of filter.takeHeldBeforeCut()) sendToMachine(part);
                 grantedAt(asked);
-                schedule(everyFor('input'));
+                // The first check of this stretch counts from when the switch was asked for, as an opened input socket's does: a yes that took most of the time
+                // an input stretch may wait must still be confirmed before the deadline that began with the ask
+                schedule(Math.max(0, asked + everyFor('input') - Date.now()));
             } catch {
                 filter.takeHeld();
                 end(1011, 'The keyboard could not be taken');
@@ -680,9 +715,15 @@ export function createScreenGateway(options: ScreenGatewayOptions): ScreenGatewa
             viewer.send(data, { binary: true });
         });
         viewer.on('close', () => end(1000, 'Closed'));
+        machine.on('pong', (data: Buffer) => {
+            if (endToken && Buffer.from(data).equals(endToken)) endPonged = true;
+        });
         machine.on('close', (code: number) => {
-            // A connection that closed through the close handshake read everything sent before it: an input stretch that was still open is over, and Orbit is told. A cut one proves nothing
-            if (code !== 1006) {
+            // Only a close THIS gateway began is proof: it sent its Close after the last input on the same connection, so the machine read everything before it. A close the
+            // machine began proves nothing (its Close frame can pass input still on the way, and a machine that has sent Close need not read it): the stretch stays open for
+            // the ping's proof, or for its lease to run out. A cut connection proves nothing either. Our Close went after the last input AND after a ping the machine answered
+            // before it closed: only then did it read everything (a Close of its own that crossed ours brings no pong)
+            if (beganClose && endPonged && code !== 1006) {
                 cleanClose = true;
                 tellClosed();
             }

@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { ComponentType } from "svelte";
     import { createEventDispatcher, getContext, hasContext, setContext } from "svelte";
-    import { derived, readable } from "svelte/store";
+    import { derived, get, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import type { PictureStore } from "../../../Stores/PictureStore";
     import { PERSON_COLOUR_CONTEXT, WOKA_BY_CHAT_ID_CONTEXT, personPicture } from "../../Stores/ChatUserWokaStore";
@@ -25,6 +25,7 @@
     import MessageAudioFile from "./Message/MessageAudioFile.svelte";
     import MessageVideoFile from "./Message/MessageVideoFile.svelte";
     import MessageGallery from "./Message/MessageGallery.svelte";
+    import MessageForwarded from "./Message/MessageForwarded.svelte";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./Message/messageSenderContext";
     import MessageEdition from "./MessageEdition.svelte";
     import MessageReactions from "./MessageReactions.svelte";
@@ -53,13 +54,31 @@
     let barRef: HTMLDivElement | undefined;
     /** "side": next to the bubble, in the empty space toward the middle of the chat. "above": over its inner top corner. */
     let barPlacement: "side" | "above" = "side";
+    /**
+     * Forward's arrow is in the bar only where the bar still has room for it (as wide as the bar was without it). Where it has not, Forward is the first
+     * row of "More" instead, so the bar is never wider than it was and never reaches past the row.
+     */
+    let forwardInBar = true;
+    const actions = availableActions(message);
+    /** One bar button and the gap before it. */
+    const BAR_BUTTON_WIDTH = 31;
 
     function placeBar() {
         if (!barRef || !bubbleRef || !messageRef) return;
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
         const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
-        barPlacement = room >= barRef.offsetWidth + 12 ? "side" : "above";
+        // The width of the bar with neither Forward's arrow nor "More" in it, whichever of them are showing now, so the answer does not change with what is shown
+        const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
+        const more = barRef.querySelector<HTMLElement>('[data-testid="messageMoreButton"]');
+        const base = barRef.offsetWidth - (arrow ? BAR_BUTTON_WIDTH : 0) - (more ? BAR_BUTTON_WIDTH : 0);
+        // "More" is there for the other actions, or for Forward when its arrow has no room: the same width either way
+        const { forward, copyText, pin, edit, delete: remove } = get(actions);
+        const moreWithoutForward = copyText !== undefined || pin !== undefined || edit || remove;
+        const compact = base + (moreWithoutForward || forward ? BAR_BUTTON_WIDTH : 0);
+        const full = base + (forward ? BAR_BUTTON_WIDTH : 0) + (moreWithoutForward ? BAR_BUTTON_WIDTH : 0);
+        barPlacement = room >= compact + 12 ? "side" : "above";
+        forwardInBar = barPlacement === "side" && room >= full + 12;
     }
     let swipeProgress = 0;
 
@@ -143,7 +162,6 @@
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
 
-    const actions = availableActions(message);
     $: actionable =
         !plain &&
         !isSteps &&
@@ -307,6 +325,9 @@
                 {#if isSteps}
                     <BotStepsLine {steps} />
                 {:else if !notSent}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="label" />
+                    {/if}
                     {#if artifactCard}
                         <ArtifactCardView card={artifactCard} makerName={sender?.username} />
                     {:else if !hasLinkCard}
@@ -329,6 +350,9 @@
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
                         />
+                    {/if}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
@@ -378,7 +402,7 @@
                 class:mine={isMyMessage}
                 data-testid="messageHoverBar"
             >
-                <MessageOptions {message} {messageRef} bind:open={barOpen} />
+                <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
             </div>
         {/if}
     </div>
