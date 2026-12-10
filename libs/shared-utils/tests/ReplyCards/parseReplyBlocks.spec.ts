@@ -354,6 +354,20 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "WWW.tracker.example",
             "Lamp (www.shop.example)",
             "javascript://x",
+            // Other spellings a chat turns into a link
+            "Lamp tracker.com/p.png",
+            "Lamp tracker.co.uk/p.jpg",
+            "Lamp tracker.com:443/p.png",
+            "Lamp tracker.com:8080",
+            "Lamp https：／／tracker.com/p.png",
+            "Lamp ｈｔｔｐｓ：／／tracker.com",
+            "Lamp ｗｗｗ．tracker.com",
+            "Lamp www．tracker．com",
+            "Lamp tracker．com/p.png",
+            "Lamp tracker。com/p.png",
+            "Lamp xn--80ak6aa92e.com",
+            "Lamp XN--e1afmkfd.example",
+            "Shop.example/lamp",
         ]) {
             expect(() => readText(bad, MAX_TITLE_CHARS), bad).toThrow("bad_text");
         }
@@ -365,6 +379,15 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "Wwwood desk",
             "KWD 12.500",
             "Ask: which one?",
+            "amazon.com",
+            "Sold at amazon.co.uk",
+            "4.5/5",
+            "KWD 12.500/month",
+            "and/or",
+            "20 x 30/40 cm",
+            "Model v2.0",
+            "Size 16:9",
+            "Lumo Lamp, 2.5 kg",
         ]) {
             expect(() => readText(good, MAX_TITLE_CHARS), good).not.toThrow();
         }
@@ -412,9 +435,9 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
 
     it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {
         const splits: Array<[string, string, string]> = [
-            ["[lumo-store.example", "x](//evil.example/x)", "a link labelled with the shop, going to another site"],
-            ["<img src=//t.example/p.png alt=", "x>", "a picture an older app loads from outside"],
-            ["![", "x](//t.example/p.png)", "a markdown picture"],
+            ["[lumo-store.example", "x](//evil.example)", "a link labelled with the shop, going to another site"],
+            ["<img src=//t.example alt=", "x>", "a picture an older app loads from outside"],
+            ["![", "x](//t.example)", "a markdown picture"],
             ["Lamp <b", "bold>", "an HTML tag"],
         ];
         for (const [title, source] of splits) {
@@ -435,7 +458,7 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
     it("markup split across two LINES (two items) is refused too, however far apart", () => {
         const card = withChange((entry) => {
             firstItem(entry).title = "Lamp [";
-            (entry.items as Record<string, unknown>[])[1].title = "x](//evil.example/x)";
+            (entry.items as Record<string, unknown>[])[1].title = "x](//evil.example)";
         });
         const { body, blocks } = reply(card);
         const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
