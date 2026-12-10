@@ -89,6 +89,11 @@ describe('the words about a file the person brought', () => {
         const odd = bringFailureWhy('a\nb' + String.fromCharCode(0x2028) + 'c' + 'x'.repeat(200), 'download');
         expect(odd).not.toMatch(new RegExp('[\\n' + String.fromCharCode(0x2028) + ']'));
         expect(odd.length).toBeLessThan(160);
+        // direction marks cannot turn the line around
+        const marks = bringFailureWhy('a' + String.fromCharCode(0x202e) + 'b' + String.fromCharCode(0x200f) + 'c' + String.fromCharCode(0x2066) + 'd', 'gone');
+        expect(marks).not.toMatch(new RegExp('[' + String.fromCharCode(0x202e, 0x200f, 0x2066) + ']'));
+        // a job that had begun was stopped, it is never said that it did not start
+        expect(bringFailureWhy('a.xlsx', 'gone', true)).toBe('a.xlsx was removed before the job could start. The job was stopped.');
     });
 });
 
@@ -124,10 +129,80 @@ describe('a job started with a file the person brought', () => {
         expect(seen.turns[0]).not.toContain('Inputs/');
     });
 
-    it('does not ask again once the agent has had its first turn (it was told where the file is)', async () => {
-        const { orbit, seen } = orbitWith([]);
+    it('looks again, copies nothing, once the agent has had its first turn (it was told where the file is)', async () => {
+        const { orbit, seen } = orbitWith([COPIED]);
+        const link = vi.fn(async () => 'https://x.example.test/a');
+        await run(orbit, { ...FILE_JOB, hasTurn: true }, link);
+        // one look without links, never a link made
+        expect(seen.brings).toEqual([undefined]);
+        expect(link).not.toHaveBeenCalled();
+        expect(finishes(seen)).not.toMatchObject([{ outcome: 'failed' }]);
+    });
+
+    it('stops a job that already had a turn when its copy is gone from the computer: nothing is copied, and it is not said that it did not start', async () => {
+        const { orbit, seen } = orbitWith([PENDING]);
+        const link = vi.fn(async () => 'https://x.example.test/a');
+        await run(orbit, { ...FILE_JOB, hasTurn: true }, link);
+        expect(link).not.toHaveBeenCalled();
+        expect(seen.brings).toEqual([undefined]);
+        expect(seen.turns).toEqual([]);
+        const [end] = finishes(seen);
+        expect(end).toMatchObject({ outcome: 'failed', cause: 'ours' });
+        expect(String(end.why)).toContain('The job was stopped.');
+        expect(String(end.why)).not.toContain("didn't start");
+    });
+
+    it('stops a job that already had a turn when Orbit finds the file removed', async () => {
+        const { orbit, seen } = orbitWith([{ ok: false, reason: 'file_failed', file: 'Budget 2019.xlsx', why: 'gone' }]);
         await run(orbit, { ...FILE_JOB, hasTurn: true });
-        expect(seen.brings).toEqual([]);
+        expect(seen.turns).toEqual([]);
+        expect(String(finishes(seen)[0].why)).toBe('Budget 2019.xlsx was removed before the job could start. The job was stopped.');
+    });
+
+    it('waits for a copy that is running (asks without links) and never makes a second copy', async () => {
+        const COPYING: BringAnswer = { ok: true, ready: [], pending: [], copying: ['Budget 2019.xlsx'] };
+        const { orbit, seen } = orbitWith([PENDING, COPYING, COPYING, COPIED]);
+        const link = vi.fn(async () => 'https://x.example.test/a');
+        await run(orbit, FILE_JOB, link);
+        // the first ask lists the file; the ask with the link answers "copying"; the two after carry no links
+        expect(seen.brings).toEqual([undefined, { row1: 'https://x.example.test/a' }, undefined, undefined]);
+        expect(link).toHaveBeenCalledTimes(1);
+        expect(seen.turns[0]).toContain(PATH);
+    });
+
+    it('does not send the links again when the answer to the ask with them is lost: it asks how the copy went', async () => {
+        const { orbit, seen } = orbitWith([PENDING, new Error('timed out'), COPIED]);
+        const link = vi.fn(async () => 'https://x.example.test/a');
+        await run(orbit, FILE_JOB, link);
+        expect(seen.brings).toEqual([undefined, { row1: 'https://x.example.test/a' }, undefined]);
+        expect(link).toHaveBeenCalledTimes(1);
+        expect(seen.turns[0]).toContain(PATH);
+    });
+
+    it('ends the job before it starts when the copy is still not on the computer after the one ask with links', async () => {
+        const { orbit, seen } = orbitWith([PENDING, new Error('timed out'), PENDING]);
+        await run(orbit, FILE_JOB, async () => 'https://x.example.test/a');
+        expect(seen.brings.filter((links) => links)).toHaveLength(1);
+        expect(seen.turns).toEqual([]);
+        expect(String(finishes(seen)[0].why)).toContain("I couldn't put Budget 2019.xlsx on the computer");
+    });
+
+    it('ends the job before it starts when a copy keeps running past the time Orbit gives it', async () => {
+        const COPYING: BringAnswer = { ok: true, ready: [], pending: [], copying: ['Budget 2019.xlsx'] };
+        const many = Array.from({ length: 50 }, () => COPYING);
+        const { orbit, seen } = orbitWith(many);
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0, 0], prepareMs: [0, 0], bringPollMs: 0, bringWaitMs: 5 } });
+        orbit.running = async () => [FILE_JOB];
+        await runner.tick();
+        await runner.idle();
+        expect(seen.turns).toEqual([]);
+        expect(String(finishes(seen)[0].why)).toContain("I couldn't put Budget 2019.xlsx on the computer");
+    });
+
+    it('names the file the job was started with when Orbit cannot be reached at all', async () => {
+        const { orbit, seen } = orbitWith([new Error('down'), new Error('down'), new Error('down')]);
+        await run(orbit, FILE_JOB, async () => 'https://x.example.test/a');
+        expect(String(finishes(seen)[0].why)).toContain("I couldn't put Budget 2019.xlsx on the computer");
     });
 
     it('ends the job BEFORE it starts when no link can be made, naming the file; no turn is sent', async () => {
@@ -203,8 +278,16 @@ describe('the bot server’s call to Orbit for a file', () => {
     it('reads the list of files still to copy and the ones already there', async () => {
         const admin = adminWith(200, { ok: true, ready: [{ name: 'a', path: 'Inputs/j/a' }, { nope: 1 }], pending: [{ id: 'r', name: 'b', bytes: 5, store: { bucket: 'x', fileId: 'y' } }, { id: 'q', name: 'c', bytes: 6, store: { url: 'https://h/z' } }, { id: 3 }] });
         const answer = await runnerOrbitFor(admin as never).bring!('j', { epoch: 2, links: { r: 'https://l' } });
-        expect(admin.computerBroker).toHaveBeenCalledWith('j', 'bring', { epoch: 2, links: { r: 'https://l' } });
-        expect(answer).toEqual({ ok: true, ready: [{ name: 'a', path: 'Inputs/j/a' }], pending: [{ id: 'r', name: 'b', bytes: 5, store: { bucket: 'x', fileId: 'y' } }, { id: 'q', name: 'c', bytes: 6, store: { url: 'https://h/z' } }] });
+        // the call that carries links waits for Orbit's copy (long limit); one without links has the usual one
+        expect(admin.computerBroker).toHaveBeenCalledWith('j', 'bring', { epoch: 2, links: { r: 'https://l' } }, 270_000);
+        expect(answer).toEqual({ ok: true, ready: [{ name: 'a', path: 'Inputs/j/a' }], copying: [], pending: [{ id: 'r', name: 'b', bytes: 5, store: { bucket: 'x', fileId: 'y' } }, { id: 'q', name: 'c', bytes: 6, store: { url: 'https://h/z' } }] });
+    });
+
+    it('reads the files being copied, and asks without links with the usual wait', async () => {
+        const admin = adminWith(200, { ok: true, ready: [], pending: [], copying: ['a.xlsx', 7] });
+        const answer = await runnerOrbitFor(admin as never).bring!('j', { epoch: 2 });
+        expect(admin.computerBroker).toHaveBeenCalledWith('j', 'bring', { epoch: 2 }, undefined);
+        expect(answer).toEqual({ ok: true, ready: [], pending: [], copying: ['a.xlsx'] });
     });
 
     it('reads a failed copy as an answer, and another worker’s claim as superseded', async () => {

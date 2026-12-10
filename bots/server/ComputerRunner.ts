@@ -122,7 +122,7 @@ export interface RunnerOrbit {
 
 /** What Orbit answered to `bring`. */
 export type BringAnswer =
-    | { ok: true; ready: JobCopy[]; pending: Array<{ id: string; name: string; bytes: number; store: FileStoreLike | null }> }
+    | { ok: true; ready: JobCopy[]; pending: Array<{ id: string; name: string; bytes: number; store: FileStoreLike | null }>; /** Files whose copy is running right now (one request copies a file; asking again without links tells how it is going). */ copying?: string[] }
     | { ok: false; reason: string; file?: string; why?: string };
 
 /** Where a chat file is kept (the same two shapes `linkOfStore` reads). */
@@ -153,7 +153,13 @@ export interface RunnerTiming {
     sharedWaitMs?: number;
     /** How long a handover may keep being answered `browser_shared` before the job is ended as ours (nothing charged). */
     sharedGiveUpMs?: number;
+    /** File reading, step 5: how often a copy that is running is looked at (default 3 s), and how long it is waited for in all (default 4.5 minutes: Orbit's copy limit and a margin). */
+    bringPollMs?: number;
+    bringWaitMs?: number;
 }
+
+/** How long the call that brings a file waits for Orbit: its copy limit (240 s) and a margin. */
+const BRING_WITH_LINKS_MS = 270_000;
 
 export const RUNNER_TIMING: RunnerTiming = { waitMs: 5000, progressMs: 4000, reconnectMs: [1000, 3000, 8000, 20_000], prepareMs: [2000, 6000], poolCheckMs: 5000, poolGiveUpMs: 90_000, cleanupMs: 10_000, beatMs: 30_000, leaseMs: 90_000, heldRecheckMs: 15_000, sharedWaitMs: 30_000, sharedGiveUpMs: 10 * 60_000 };
 
@@ -395,8 +401,9 @@ export const RELAY_UNREACHABLE_WHY = "We couldn't reach our own service, you wer
  * The one line said to the person when a file they brought could not be put on the computer (the job ends before it starts, nothing was taken). The name is Orbit's own safe name, kept to one short
  * line; the codes are Orbit's (`CopyFailure`): the file was removed, is no longer theirs, changed while it was copied, or the copy did not work.
  */
-export function bringFailureWhy(file: string, code: string): string {
-    const name = file.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim().slice(0, 60) || 'the file';
+export function bringFailureWhy(file: string, code: string, started = false): string {
+    // No control character, line separator or direction mark in a name that goes into a line the person reads
+    const name = file.replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 60) || 'the file';
     const what =
         code === 'gone'
             ? `${name} was removed before the job could start.`
@@ -405,7 +412,8 @@ export function bringFailureWhy(file: string, code: string): string {
               : code === 'size'
                 ? `${name} changed while it was being copied.`
                 : `I couldn't put ${name} on the computer.`;
-    return `${what} The job didn't start, you weren't charged.`;
+    // A job that had already begun was stopped (the time it used stays on its receipt): it is never said that it did not start
+    return started ? `${what} The job was stopped.` : `${what} The job didn't start, you weren't charged.`;
 }
 
 /** What the person was to be handed the computer for, as the ending line says it (`answer` is never refused for a shared computer, so it has no line of its own). */
@@ -866,16 +874,27 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
      * File reading, step 5: before the first words of a job that was started with a chat file, the file is on the computer. Orbit says which files are still to copy, a fresh link is made for each
      * here (the bot server holds the file store's key, Orbit does not), and Orbit has the computer download them (it checks the person, the file and its size again first). A copy that fails ends
      * the job BEFORE it starts, with the file named: the person is never charged and the agent never works without a file the person brought.
+     *
+     * The copy is slow work (Orbit gives it up to four minutes), so: the call that carries the links has the time Orbit gives the copy, and is NEVER sent again after it was lost (a second copy of the
+     * same file would only race the first): what is asked after that is without links, and says how the copy is going (`copying`) until it is on the computer or has failed. One link is made for one ask.
+     * `check`: the job has already had a turn (it was paused and carries on, or another worker took it up): nothing is copied, Orbit only looks again that every copy is still the person's own file and
+     * still on the computer; a copy that is missing then stops the job.
      */
-    async function brought(job: RunnableJob, epoch: number | undefined, signal: AbortSignal): Promise<{ kind: 'ready'; copies: JobCopy[] } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
+    async function brought(job: RunnableJob, epoch: number | undefined, signal: AbortSignal, mode: 'start' | 'check' = 'start'): Promise<{ kind: 'ready'; copies: JobCopy[] } | { kind: 'look' | 'stopped' | 'superseded' } | { kind: 'failed'; why: string }> {
         const held = epoch === undefined ? {} : { epoch };
-        const failed = (file: string, code: string): { kind: 'failed'; why: string } => ({ kind: 'failed', why: bringFailureWhy(file, code) });
-        // Orbit not answering is tried again as a failed prepare is, then the job ends before it starts
-        const ask = async (links?: Record<string, string>): Promise<BringAnswer | 'stopped'> => {
+        const named = job.files?.[0] ?? 'the file';
+        const failed = (file: string, code: string): { kind: 'failed'; why: string } => ({ kind: 'failed', why: bringFailureWhy(file, code, mode === 'check') });
+        const pollMs = timing.bringPollMs ?? 3000;
+        const waitMs = timing.bringWaitMs ?? 270_000;
+        const call = (links?: Record<string, string>): Promise<BringAnswer | 'lost'> =>
+            (orbit.bring ? orbit.bring(job.jobId, { ...held, ...(links ? { links } : {}) }) : Promise.resolve({ ok: false as const, reason: 'file_failed', file: named, why: 'machine' })).catch(() => 'lost' as const);
+        // Orbit not answering is tried again as a failed prepare is, then the job ends before it starts. Only an ask WITHOUT links is tried again: it changes nothing on the computer
+        const ask = async (): Promise<BringAnswer | 'stopped'> => {
             let last: BringAnswer = { ok: false, reason: 'failed' };
             for (let attempt = 0; ; attempt++) {
                 if (signal.aborted) return 'stopped';
-                last = await (orbit.bring ? orbit.bring(job.jobId, { ...held, ...(links ? { links } : {}) }) : Promise.resolve({ ok: false as const, reason: 'file_failed', file: job.files?.[0] ?? 'the file', why: 'machine' })).catch(() => ({ ok: false as const, reason: 'failed' }));
+                const answer = await call();
+                last = answer === 'lost' ? { ok: false, reason: 'failed' } : answer;
                 if (signal.aborted) return 'stopped';
                 if (!('reason' in last) || last.reason !== 'failed' || attempt >= timing.prepareMs.length) return last;
                 await sleep(timing.prepareMs[attempt], signal);
@@ -884,16 +903,38 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const outcome = (answer: BringAnswer): { kind: 'look' | 'superseded' } | { kind: 'failed'; why: string } | null => {
             if (!('reason' in answer)) return null;
             if (answer.reason === 'superseded') return { kind: 'superseded' };
-            if (answer.reason === 'file_failed') return failed(answer.file ?? 'the file', answer.why ?? 'machine');
+            if (answer.reason === 'file_failed') return failed(answer.file ?? named, answer.why ?? 'machine');
             // Not Brick's to work on now (taken over, over): looked at again, nothing is ended
-            return answer.reason === 'failed' ? failed('the file', 'machine') : { kind: 'look' };
+            return answer.reason === 'failed' ? failed(named, 'machine') : { kind: 'look' };
         };
-        const first = await ask();
+        // A copy that is running is waited for (asked about without links), not copied again: until it is on the computer, it failed, or the time Orbit gives a copy has passed
+        const settle = async (answer: BringAnswer): Promise<BringAnswer | 'stopped'> => {
+            const until = Date.now() + waitMs;
+            let now = answer;
+            while ('ok' in now && now.ok === true && (now.copying?.length ?? 0) > 0 && Date.now() < until) {
+                await sleep(pollMs, signal);
+                if (signal.aborted) return 'stopped';
+                const next = await ask();
+                if (next === 'stopped') return 'stopped';
+                now = next;
+            }
+            return now;
+        };
+        const first0 = await ask();
+        if (first0 === 'stopped') return { kind: 'stopped' };
+        const stop0 = outcome(first0);
+        if (stop0) return stop0;
+        if ('reason' in first0) return { kind: 'look' };
+        const first = await settle(first0);
         if (first === 'stopped') return { kind: 'stopped' };
         const stop = outcome(first);
         if (stop) return stop;
         if ('reason' in first) return { kind: 'look' };
+        // A copy still running when the time ran out is a copy that did not finish
+        if ((first.copying?.length ?? 0) > 0) return failed(first.copying![0], 'machine');
         if (first.pending.length === 0) return { kind: 'ready', copies: first.ready };
+        // A job that already had a turn finds its copy gone (the computer was restored, the folder removed): nothing is copied for it now
+        if (mode === 'check') return failed(first.pending[0].name, 'machine');
         // A link for each file still to copy, made now (they run out)
         const links: Record<string, string> = {};
         for (const one of first.pending) {
@@ -902,11 +943,23 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             if (!link) return failed(one.name, 'link');
             links[one.id] = link;
         }
-        const second = await ask(links);
+        // The ask with the links is made ONCE. If its answer is lost (the wait ended, the connection broke) the copy may still be running on the computer: the links are never sent again, and what is
+        // asked next, without links, says how it went
+        const sent = await call(links);
+        if (signal.aborted) return { kind: 'stopped' };
+        const second = sent === 'lost' ? await ask() : sent;
         if (second === 'stopped') return { kind: 'stopped' };
         const end = outcome(second);
         if (end) return end;
-        return 'reason' in second ? { kind: 'look' } : { kind: 'ready', copies: second.ready };
+        if ('reason' in second) return { kind: 'look' };
+        const done = await settle(second);
+        if (done === 'stopped') return { kind: 'stopped' };
+        const last = outcome(done);
+        if (last) return last;
+        if ('reason' in done) return { kind: 'look' };
+        // Still to copy, or still copying, after the one ask with links: it did not work (the runner never makes a second copy of the same file)
+        if (done.pending.length > 0 || (done.copying?.length ?? 0) > 0) return failed(done.pending[0]?.name ?? done.copying![0], 'machine');
+        return { kind: 'ready', copies: done.ready };
     }
 
     /** When a job's room is next asked to be renewed. Each renewal holds more room, so it is by the clock across turns, never once per turn. */
@@ -1509,6 +1562,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         let copies: JobCopy[] | null = null;
         let firstWords: (copied: JobCopy[]) => string = (copied) => (job.continuesJobId ? continuePrompt({ ...job, continuesJobId: job.continuesJobId, copies: copied }) : jobPrompt({ ...job, copies: copied }));
         let pending: string | null = job.hasTurn ? null : firstWords([]);
+        // Whether this run has looked again at the files a job that already had a turn holds on the computer (once)
+        let filesChecked = false;
         let input: string | null = pending;
         const follow = (prompt: string) => pending ?? prompt;
         // Whether this worker has read that the job was paused before (its first words are then the resumed ones), so it is read once
@@ -1760,6 +1815,33 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 const rebuilt = firstWords(copies);
                 if (input === pending) input = rebuilt;
                 pending = rebuilt;
+            }
+
+            // A job that already had a turn (paused and carried on, or taken up by another worker) still has the person's own file on the computer? Orbit looks again before the agent goes on: a file
+            // removed or no longer theirs is taken off, and the job stops with the file named. Once for this run; nothing is copied
+            if (copies === null && pending === null && !filesChecked && (job.files?.length ?? 0) > 0) {
+                filesChecked = true;
+                const looked = await brought(job, epoch, signal, 'check');
+                if (looked.kind === 'stopped') return;
+                if (looked.kind === 'superseded') {
+                    superseded.add(run);
+                    return;
+                }
+                if (looked.kind === 'look') {
+                    filesChecked = false;
+                    turns--;
+                    await sleep(timing.waitMs, signal);
+                    continue;
+                }
+                if (looked.kind === 'failed') {
+                    say('A job was stopped: a file the person brought is no longer on the computer.');
+                    if ((await finish(job, 'failed', { signal, cause: 'ours', generation, run, ...held(), why: looked.why })) === 'stale') {
+                        await readAgain();
+                        continue;
+                    }
+                    return;
+                }
+                copies = (looked as { kind: 'ready'; copies: JobCopy[] }).copies;
             }
 
             // A turn is numbered when it begins, and keeps its number while it is read again after a reconnect: the relay stamps the rows of the calls
@@ -2177,7 +2259,8 @@ export function runnerOrbitFor(admin: Pick<AdminApiService, 'computerRunningJobs
             return { ok: false, reason: answer.status >= 500 || typeof answer.data.reason !== 'string' ? 'failed' : answer.data.reason };
         },
         bring: async (jobId, extra) => {
-            const answer = await admin.computerBroker(jobId, 'bring', { ...(extra?.epoch === undefined ? {} : { epoch: extra.epoch }), ...(extra?.links ? { links: extra.links } : {}) });
+            // The call that carries links waits for the copy (Orbit gives it up to four minutes): the usual few seconds would end it while the computer is still downloading
+            const answer = await admin.computerBroker(jobId, 'bring', { ...(extra?.epoch === undefined ? {} : { epoch: extra.epoch }), ...(extra?.links ? { links: extra.links } : {}) }, extra?.links ? BRING_WITH_LINKS_MS : undefined);
             const data = answer.data;
             if (answer.status === 200 && data.ok === true) {
                 const ready = (Array.isArray(data.ready) ? data.ready : []).flatMap((one: unknown) => {
@@ -2192,7 +2275,8 @@ export function runnerOrbitFor(admin: Pick<AdminApiService, 'computerRunningJobs
                         store && typeof store.bucket === 'string' && typeof store.fileId === 'string' ? { bucket: store.bucket, fileId: store.fileId } : store && typeof store.url === 'string' ? { url: store.url } : null;
                     return [{ id: row.id, name: row.name, bytes: row.bytes, store: kept }];
                 });
-                return { ok: true, ready, pending };
+                const copying = (Array.isArray(data.copying) ? data.copying : []).filter((name: unknown): name is string => typeof name === 'string');
+                return { ok: true, ready, pending, copying };
             }
             if (answer.status === 200 && data.reason === 'file_failed') {
                 return { ok: false, reason: 'file_failed', file: typeof data.file === 'string' ? data.file : 'the file', why: typeof data.why === 'string' ? data.why : 'machine' };

@@ -287,7 +287,12 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: (store) => linkOfStore(store) });
+    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
+            const link = await linkOfStore(store);
+            // Orbit copies over https only: say which kind of store gave a plain http link (never the link itself, it carries its key)
+            if (link && !/^https:\/\//i.test(link)) console.warn(`[BotServer] A chat file's link for a computer is not https (store kind: ${'url' in store ? 'kept link' : 'bucket'}); Orbit will refuse it.`);
+            return link;
+        } });
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 

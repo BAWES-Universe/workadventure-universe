@@ -2603,8 +2603,8 @@ export class AdminApiService {
     }
 
     /** One call to a computer's broker route in Orbit that answers with JSON (prepare, cancel): the status is passed on, never thrown for a 4xx or 5xx. */
-    async computerBroker(jobId: string, step: 'prepare' | 'cancel' | 'bring', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
-        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`, body).catch((error: unknown) => {
+    async computerBroker(jobId: string, step: 'prepare' | 'cancel' | 'bring', body: Record<string, unknown>, timeoutMs?: number): Promise<{ status: number; data: Record<string, unknown> }> {
+        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`, body, undefined, timeoutMs).catch((error: unknown) => {
             if (axios.isAxiosError(error) && error.response) return error.response as AxiosResponse<Record<string, unknown>>;
             throw error;
         });
