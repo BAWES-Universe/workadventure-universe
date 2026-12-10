@@ -188,4 +188,28 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         own.addMessage('bot-1', 1, 'Done [get_3] and the old one was [hidden].', 'bot', 'space');
         expect(own.getConversationHistory('bot-1', 1)[0].message).toBe('Done  and the old one was [hidden].');
     });
+    it('hides a key the bot\'s own "[hidden]" holds apart, with and without a numbered marker or a rewrite in the same message (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok', ['6d5e', 'c99']],
+            ['AKIAIOSFODNN7[hidden]EXAMPLE ok', ['EXAMPLE']],
+            ['sk-ant-api03-[hidden]AAAAbbbbCCCCdddd1111eeee ok', ['AAAAbbbb']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['password: "mango [get_2] lemon river" and key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 zw\u200bx ok', ['6d5e']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok [hidden] and key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99', ['6d5e']],
+            [`${'filler words go here '.repeat(3100)}key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok`, ['6d5e']],
+        ];
+        for (const [said, leaks] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of leaks) expect(kept, `${said.slice(-90)} -> ${leak}`).not.toContain(leak);
+            expect(kept, said.slice(-90)).not.toMatch(/\[get_|[\ue000-\ue002]/);
+            expect(kept, said.slice(-90)).toContain('ok');
+        }
+        // nothing to hide: the bot's own "[hidden]" and the text around it stay as they were
+        const calm = new ConversationMemory();
+        calm.addMessage('bot-1', 1, 'It was [hidden], the file[hidden]name stays [get_4]', 'bot', 'space');
+        expect(calm.getConversationHistory('bot-1', 1)[0].message).toBe('It was [hidden], the file[hidden]name stays');
+    });
 });
