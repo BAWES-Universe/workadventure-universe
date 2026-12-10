@@ -2666,9 +2666,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
             // pictures are looked for after the words went out and added by one quiet edit of this same message (addCardPictures)
             const cardsField = reply.text && reply.cards ? this.cardsField(reply.text, reply.cards) : {};
-            // Checked right before the words go (no wait between, so AFTER the pictures above): a third person who joined while the reply was made, or
-            // while its pictures were stored, must never get a note's take-back key or the person's draft words. Then the notes go without them and
-            // are not confirmed, so Orbit withdraws them
+            // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
+            // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The picture update that follows
+            // carries only the words and the cards, never a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             if (reply.roomLink && reply.text) {

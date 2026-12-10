@@ -14,12 +14,22 @@ vi.mock('axios', () => ({
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
+vi.mock('../services/CardPictures', () => ({
+    CardPictureFinder: class {
+        async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>) {
+            for (let index = 0; index < items.length; index++) {
+                await onResult(index, index === 0 ? { thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } } : { miss: 'no_image' });
+            }
+        }
+    },
+}));
 
 import { AdminApiService } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { REPORT_TOOL, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
 
@@ -635,16 +645,18 @@ describe('A note in a Brick\'s direct message', () => {
         expect(reportsDelivered).not.toHaveBeenCalled();
     });
 
-    it('a third person who joined while the pictures of its cards were stored never gets the note\'s key or draft words either', async () => {
+    it('a third person who joined while the pictures of its cards were stored never gets the note\'s key or draft words in the picture update', async () => {
         const { bridge, client, deps } = makeBridge();
-        const reportsDelivered = vi.fn(async () => undefined);
         const BOB = '@bob:matrix.test';
-        const text = 'Here are two lamps. Sent to the Universe team: Failed: read_page.';
-        const blocks = {
-            v: 1,
-            segments: [{ text: 'Here are two lamps. ' }, { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini' }] } }, { text: 'Sent to the Universe team: Failed: read_page.' }],
-        };
-        // Only Bob is not there when the reply is made; he joins while the first picture is being stored
+        const built = buildReplyBlocks([
+            { text: 'Here are two lamps. ' },
+            { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini', link: 'https://mush.example/mini' }] } },
+            { text: 'Sent to the Universe team: Failed: read_page.' },
+        ]);
+        if (!built.ok) throw new Error('fixture does not build');
+        const text = built.reply.body;
+        const blocks = built.reply.blocks;
+        // The words go first; Bob joins while the first picture is being stored, and the one edit that follows must carry no note fields
         client.uploadMedia = vi.fn(async () => {
             await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
             return 'mxc://matrix.test/pic';
@@ -653,16 +665,19 @@ describe('A note in a Brick\'s direct message', () => {
             text,
             media: [],
             bricks: [note],
-            reportsDelivered,
-            cards: { lookupMs: 100, blocks, pictures: [{ segment: 1, item: 0, thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } }] },
+            reportsDelivered: vi.fn(async () => undefined),
+            cards: { blocks, wanted: [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }] },
         });
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Show me lamps and tell the team'));
-        expect(client.uploadMedia).toHaveBeenCalled();
-        const sent = JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls]);
-        expect(sent).not.toContain('key-1');
-        expect(sent).not.toContain('Links inside pages do not open');
-        expect(reportsDelivered).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const edits = [...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'));
+        for (const edit of edits) {
+            const sent = JSON.stringify(edit);
+            expect(sent).not.toContain('key-1');
+            expect(sent).not.toContain('Links inside pages do not open');
+        }
     });
 
     it('an answer with no note sends plain words, as before', async () => {
