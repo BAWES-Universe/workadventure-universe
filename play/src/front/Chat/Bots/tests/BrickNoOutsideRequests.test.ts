@@ -10,8 +10,12 @@
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type { ChatMessage } from "../../Connection/ChatConnection";
 import { writable } from "svelte/store";
 
+// The tests run Svelte's server build, where onMount does nothing: the client build is what makes the chat's Shared > Links rows ask for a preview
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: {
         applications: [],
@@ -69,14 +73,18 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                     openOn: text("Open on"),
                 },
                 messageActions: { save: text("Save") },
+                details: { sentBy: text("Sent by someone"), you: text("You") },
+                session: { proximityTag: text("Nearby") },
             },
         }),
+        locale: readable("en"),
     };
 });
 
 import { fetchWebPreview, fetchYoutubePreview } from "../../LinkPreview/LinkPreviewFetcher";
 import type { ChatMessageContent } from "../../Connection/ChatConnection";
 import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
+import LinkRow from "../../Components/Room/Details/LinkRow.svelte";
 import MessageText from "../../Components/Room/Message/MessageText.svelte";
 import { MESSAGE_SENDER_CONTEXT } from "../../Components/Room/Message/messageSenderContext";
 
@@ -124,6 +132,16 @@ async function drawn(brick: boolean): Promise<string> {
             page.appendChild(holder);
             parts.push(new LinkPreview({ target: holder, props: { body: link, alone, brick } }));
         }
+        // The chat's Shared > Links tab lists every link of the chat, a Brick's too
+        const holder = document.createElement("div");
+        page.appendChild(holder);
+        const message = {
+            id: "$m",
+            date: new Date(0),
+            sender: { chatId: "@x:matrix.test", username: "X" },
+            brickDirect: brick,
+        } as unknown as ChatMessage;
+        parts.push(new LinkRow({ target: holder, props: { url: link, message } }));
     }
     // The previews' answers arrive, and the cards draw what they have
     await tick();
@@ -180,6 +198,8 @@ describe("a Brick's direct message, drawn", () => {
         expect(html).toContain('data-testid="youtubeLinkPreview"');
         // Another site's page is not looked up for a card either: the card is drawn from the address alone (no title or picture of the page)
         expect(html).toContain('data-testid="webLinkPreview"');
+        // The chat's Shared > Links rows are in the page too, with no page asked for and no picture
+        expect(html).toContain('data-testid="sharedLink"');
         expect(html).not.toContain("About it");
         // Only the Universe's own icons may load: data and blob addresses, or a root-relative path (one slash: "//host/x" is an outside host)
         const outside = autoLoads(html).filter((entry) => !/=(?:data:|blob:|\/(?!\/))/.test(entry));
@@ -212,6 +232,10 @@ describe("a Brick's direct message, drawn", () => {
         expect(hosts).toContain("https://pictures.example/og.png");
         expect(hosts).toContain("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
         expect(hosts).toContain("https://pictures.example/cat.png");
+        // A person's links in the Shared > Links tab do load their page's picture (so the empty answer for a Brick means something)
+        const rows = document.createElement("template");
+        rows.innerHTML = html;
+        expect(rows.content.querySelectorAll('[data-testid="sharedLink"] img').length).toBeGreaterThan(0);
     });
 });
 
