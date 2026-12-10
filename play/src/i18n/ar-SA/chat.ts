@@ -161,6 +161,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "إعادة الإرسال",
     delete: "حذف",
     messageDeleted: "تم حذف الرسالة",
+    deleting: "جارٍ الحذف…",
+    deletingFiles: "جارٍ الحذف… {done} من {total}",
+    deleteFailed: "تعذّر الحذف. لا تزال في المحادثة.",
+    deleteFailedFiles: "تعذّر حذف {failed} من {total} من الملفات. لا تزال في المحادثة.",
+    deleteRetry: "حاول مرة أخرى",
     emoji: {
         icon: "رمز لفتح أو إغلاق نافذة اختيار الرموز التعبيرية",
         search: "ابحث عن الرموز التعبيرية...",

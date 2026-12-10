@@ -80,6 +80,7 @@ import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
 import { changingMatrixAvatarStore } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
+import { setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
 
@@ -311,10 +312,20 @@ export class MatrixChatRoom
             .getPendingEvents()
             .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT)
             .forEach((event) => {
-                this.matrixRoom.client.resendEvent(event, this.matrixRoom).catch((error) => {
-                    this.matrixRoom.client.cancelPendingEvent(event);
-                    console.error(error);
-                });
+                // A deletion left unsent (the page was closed before it went): it says so while it is sent again, and when that
+                // fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now
+                const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
+                if (deleted !== undefined) setDeleteState(deleted, { kind: "deleting", done: 0, total: 1 });
+                this.matrixRoom.client
+                    .resendEvent(event, this.matrixRoom)
+                    .then(() => {
+                        if (deleted !== undefined) setDeleteState(deleted, undefined);
+                    })
+                    .catch((error) => {
+                        if (deleted !== undefined) setDeleteState(deleted, { kind: "failed", failed: 1, total: 1 });
+                        this.matrixRoom.client.cancelPendingEvent(event);
+                        console.error(error);
+                    });
             });
     }
 

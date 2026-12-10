@@ -118,6 +118,8 @@ export class MediaGroupAssembler {
             // The send was shown already (a file came late): it goes inside, so it never stands alone next to its own gallery.
             if (lead.joinLateFile(message)) {
                 this.memberOf.set(message.id, lead);
+                // Deleted on the way in (the person deleted this send): if the chat server refuses, it is shown again like the others
+                if (lead.isGone) this.removed.add(message.id);
                 return undefined;
             }
             return message;
@@ -171,6 +173,7 @@ export class MediaGroupAssembler {
      * then builds the file again from its event and hands it to `addLive`.
      */
     undoForget(messageId: string): boolean {
+        this.memberOf.delete(messageId);
         return this.removed.delete(messageId);
     }
 

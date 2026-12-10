@@ -1,6 +1,6 @@
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
-import type { Writable } from "svelte/store";
+import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
@@ -28,7 +28,14 @@ import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifac
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
-import type { ChatMessage, ChatMessageContent, ChatMessageType, ChatUser, SharedFileInfo } from "../ChatConnection";
+import type {
+    ChatMessage,
+    ChatMessageContent,
+    ChatMessageType,
+    ChatUser,
+    DeleteState,
+    SharedFileInfo,
+} from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { chatUserFactory } from "./MatrixChatUser";
@@ -37,6 +44,7 @@ import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
+import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -117,6 +125,8 @@ export class MatrixChatMessage implements ChatMessage {
     quotedMessage: ChatMessage | undefined;
     type: ChatMessageType;
     isDeleted: Writable<boolean>;
+    /** "Deleting…" while a delete of this message is on its way, "Couldn't delete" (with Try again) when it did not go through. */
+    readonly deleteState: Readable<DeleteState | undefined>;
     isModified: Writable<boolean>;
     reactions: MapStore<string, MatrixChatMessageReaction>;
     relations: MatrixChatRelation | undefined;
@@ -194,6 +204,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
+        this.deleteState = deleteStateOf(this.id);
         this.isModified = writable(this.getIsModified());
         this.reactions = new MapStore<string, MatrixChatMessageReaction>();
 
@@ -714,11 +725,69 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     remove() {
-        // A gallery is deleted whole: every file of the send goes, not only the first
-        const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
+        // One delete at a time: a second tap while it is on its way would send every deletion again
+        if (currentDeleteState(this.id)?.kind === "deleting") return;
+        // A gallery is deleted whole: every file of the send goes, not only the first. The first file is sent last: the chat server's
+        // queue gives up on all that wait behind a deletion it gave up on, so when some do not go, the first file is among them, and the
+        // files that stayed come back inside the gallery, under one line (not each alone beside a deleted tile).
+        const ids = this.groupMembers
+            ? [...get(this.groupMembers).filter((member) => member !== this), this].map((member) => member.id)
+            : [this.id];
         if (this.groupMembers) this.deletedByThisSession = true;
-        for (const id of ids) {
-            this.room.client.redactEvent(this.room.roomId, id).catch((error) => console.error(error));
+        this.deleteAll(ids).catch((error) => console.error(error));
+    }
+
+    /**
+     * Sends the deletion of each message and says how it goes: "Deleting…" (a gallery counts the files that went) until the chat
+     * server has answered for all of them. A deletion the server refused, or that never reached it, is taken back at once (see
+     * `giveUpDeleting`) and the message comes back with "Couldn't delete" and Try again.
+     */
+    private async deleteAll(ids: string[]): Promise<void> {
+        const total = ids.length;
+        const failedIds = new Set<string>();
+        let done = 0;
+        // A new try starts clean: a line left by an earlier try is not shown beside the new one
+        for (const id of ids) setDeleteState(id, undefined);
+        setDeleteState(this.id, { kind: "deleting", done, total });
+        // Every deletion is sent now, in the order of the files (the chat server takes them one after another)
+        await Promise.all(
+            ids.map(async (id) => {
+                try {
+                    await this.room.client.redactEvent(this.room.roomId, id);
+                    done++;
+                    setDeleteState(this.id, { kind: "deleting", done, total });
+                } catch (error) {
+                    console.error(error);
+                    failedIds.add(id);
+                }
+            })
+        );
+        if (failedIds.size === 0) {
+            setDeleteState(this.id, undefined);
+            return;
+        }
+        this.giveUpDeleting(failedIds, total);
+    }
+
+    /**
+     * The deletion of some files did not go through. Each is taken back from the SDK's queue at once, which shows its message again
+     * (see `RoomEvent.RedactionCancelled` in the room). A deletion left in the queue as "not sent" would also hold back everything the
+     * person sends after it, and show the message as deleted until the chat is loaded again.
+     * The failed line is on the gallery when its first file is one of them (the others come back inside it); otherwise the first file
+     * is gone, and each file that is back stands alone with its own line.
+     */
+    private giveUpDeleting(failedIds: ReadonlySet<string>, total: number) {
+        if (failedIds.has(this.id)) {
+            setDeleteState(this.id, { kind: "failed", failed: failedIds.size, total });
+        } else {
+            setDeleteState(this.id, undefined);
+            for (const id of failedIds) setDeleteState(id, { kind: "failed", failed: 1, total: 1 });
+        }
+        // A copy: taking an event back removes it from the room's own list, which would skip the one after it
+        for (const event of [...this.room.getPendingEvents()]) {
+            if (event.status !== EventStatus.NOT_SENT || !event.isRedaction()) continue;
+            const target = event.getAssociatedId();
+            if (target !== undefined && failedIds.has(target)) this.room.client.cancelPendingEvent(event);
         }
     }
 

@@ -214,7 +214,7 @@ describe("a gallery joined from the messages of files sent together", () => {
         expect(files[0].sharedFile?.name).toBe("beach-1.jpg");
     });
 
-    it("deleting the gallery deletes every file of the send", () => {
+    it("deleting the gallery deletes every file of the send, the first file last", () => {
         redactEvent.mockClear();
         const members = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
         members[0].joinGroup(members);
@@ -222,9 +222,9 @@ describe("a gallery joined from the messages of files sent together", () => {
         members[0].remove();
 
         expect(redactEvent.mock.calls.map((call) => (call as unknown as string[])[1])).toEqual([
-            "$g1-0",
             "$g1-1",
             "$g1-2",
+            "$g1-0",
         ]);
     });
 

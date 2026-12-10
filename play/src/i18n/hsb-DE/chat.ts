@@ -126,6 +126,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "wróćosyć",
     delete: "hašeć",
     messageDeleted: "Tuta powěsć bu hašena wot ",
+    deleting: "Hasa so…",
+    deletingFiles: "Hasa so… {done} z {total}",
+    deleteFailed: "Hašenje njeje so poradźiło. Je hišće w chaće.",
+    deleteFailedFiles: "{failed} z {total} datajow njeda so zhašeć. Su hišće w chaće.",
+    deleteRetry: "Hišće raz spytać",
     emoji: {
         icon: "Symbol k wočinjenju abo zawrjenju wuzwoleneho emoji-popupa",
         search: "Emojije pytać...",

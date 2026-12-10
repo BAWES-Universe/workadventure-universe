@@ -126,6 +126,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Slědk pósłaś",
     delete: "Wulašowaś",
     messageDeleted: "Tu powěsć jo wulašował ",
+    deleting: "Lašujo se…",
+    deletingFiles: "Lašujo se… {done} z {total}",
+    deleteFailed: "Lašowanje njejo se raźiło. Hyšći jo w chaśe.",
+    deleteFailedFiles: "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći su w chaśe.",
+    deleteRetry: "Hyšći raz wopytaś",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
         search: "Emoje pytaś...",
