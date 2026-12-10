@@ -182,6 +182,11 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             } else if (request.url === '/broken-gzip') {
                 response.writeHead(200, { 'content-encoding': 'gzip' });
                 response.end(Buffer.from('this is not gzip at all, not even close'));
+            } else if (request.url === '/empty-members') {
+                // About 100 KB on the wire that unpacks to nothing: many empty gzip members one after another
+                const empty = zlib.gzipSync(Buffer.alloc(0));
+                response.writeHead(200, { 'content-encoding': 'gzip' });
+                response.end(Buffer.concat(Array.from({ length: Math.ceil((100 * 1024) / empty.length) }, () => empty)));
             } else if (request.url === '/gzip-bomb') {
                 response.writeHead(200, { 'content-encoding': 'gzip' });
                 response.end(zlib.gzipSync(Buffer.alloc(5 * 1024 * 1024, 0)));
@@ -272,6 +277,10 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             await expect(ourFetch.read(at('/deflate'), {}, deps)).resolves.toMatchObject({ data: Buffer.from('real picture bytes') });
             await expect(pinnedFetch(at('/br'), {}, deps)).rejects.toThrow(/Unsupported content coding/);
             await expect(ourFetch.read(at('/broken-gzip'), {}, deps)).rejects.toBeTruthy();
+            // Lots on the wire, nothing decoded: refused by size (the packed cap is the cap plus 64 KB), not left to the clock
+            const started = Date.now();
+            await expect(ourFetch.read(at('/empty-members'), { maxBytes: 1000, timeoutMs: 20_000 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+            expect(Date.now() - started).toBeLessThan(5000);
             // Small on the wire, 5 MB decoded: the cap sees the 5 MB
             await expect(ourFetch.read(at('/gzip-bomb'), { maxBytes: 1024 * 1024 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
         });
