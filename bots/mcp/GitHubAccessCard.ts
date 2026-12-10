@@ -8,6 +8,9 @@
  * takes every address it opens from Orbit, never from the card.
  */
 
+import { isBatchTool } from './AppActions';
+import { batchCalls } from './AppBatch';
+
 export const GITHUB_ACCESS_META = 'universe/github_access';
 export const GITHUB_ACCESS_KEY = 'universe.github_access';
 
@@ -22,6 +25,25 @@ export interface GitHubAccessCard {
     yours: boolean;
     /** Universe is on the account already, without this repository ticked */
     partly: boolean;
+}
+
+/**
+ * Whether a round of calls asked GitHub anything through Universe's own GitHub tools (`github_…`) or an App batch with a GitHub action:
+ * only such a round can say GitHub's earlier "no" no longer stands. Arguments that can't be read are not taken for GitHub.
+ */
+export function callsGitHub(calls: ReadonlyArray<{ name: string; arguments?: string }>): boolean {
+    return calls.some((call) => {
+        const name = call.name.trim().toLowerCase();
+        if (name.startsWith('github_')) return true;
+        if (!isBatchTool(call.name)) return false;
+        let args: unknown;
+        try {
+            args = JSON.parse(call.arguments ?? '');
+        } catch {
+            return false;
+        }
+        return (batchCalls(args) ?? []).some((part) => part.slug.trim().toUpperCase().startsWith('GITHUB_'));
+    });
 }
 
 let lastRevision = 0;

@@ -168,10 +168,10 @@ export interface AIStreamChunk {
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**
-     * A reply written again (a retry) ran a round of tools: sent once the round ran, after its GitHub card if any. A round the step limit
-     * dropped never sends it, so a reset alone never says tools ran.
+     * A reply written again (a retry) ran a round that asked GitHub (callsGitHub): sent once the round ran, after its GitHub card if any.
+     * A round the step limit dropped, or one of other tools only, never sends it, so neither a reset nor another tool clears a card.
      */
-    toolsRan?: boolean;
+    gitHubRan?: boolean;
     content: string; // Token content (empty string if done)
     done: boolean; // Whether this is the final chunk
     /** Set on the only chunk of a reply stopped by a reply limit (#1159). */

@@ -1907,9 +1907,10 @@ export abstract class BaseBehavior {
                         toolsRan = true;
                         continue;
                     }
-                    if (chunk.toolsRan) {
-                        // A round of this retry ran: what it found replaces an earlier retry's card (or the first reply's); this retry's own
-                        // refusal stays through its later rounds. A reset only asks for tools (the step limit may drop them), so it says nothing
+                    if (chunk.gitHubRan) {
+                        // A round of this retry asked GitHub and ran: what it found replaces an earlier retry's card (or the first reply's); this
+                        // retry's own refusal stays through its later rounds. A reset only asks for tools (the step limit may drop them), and a
+                        // round of other tools says nothing about GitHub, so neither changes the card
                         githubAccess = attemptCard;
                         toolsRan = true;
                         continue;

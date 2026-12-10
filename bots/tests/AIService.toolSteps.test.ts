@@ -186,7 +186,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
     });
 
-    it("says a retry's round ran only once its tools ran: never for a reset whose calls the step limit dropped, never outside a retry", async () => {
+    it("never says a retry's round asked GitHub when it ran other tools only, or when the step limit dropped its calls", async () => {
         for (const isRetry of [true, false]) {
             const { admin, memory } = buildMocks();
             admin.getBotAiCredentials.mockResolvedValue({ ...provider, limits: { steps: 1 } });
@@ -199,15 +199,37 @@ describe("AIService – the steps a reply shows (#1545)", () => {
                 .mockImplementation(says("Here is the first one."));
             const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
             const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "make me a song", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, isRetry));
-            // Two resets (c1 ran, c2 was dropped by the step limit), one round that ran
+            // Two resets (c1 ran, c2 was dropped by the step limit), and neither round asked GitHub
             expect(chunks.filter((chunk) => chunk.reset && chunk.toolSteps).length).toBe(2);
-            const ran = chunks.filter((chunk) => chunk.toolsRan);
+            expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
+            // No word that a round ran at all: only a round that asked GitHub may clear an older card (Opus L1 on 7925c33f)
+            expect(chunks.filter((chunk) => chunk.gitHubRan || chunk.toolsRan)).toEqual([]);
+        }
+    });
+
+    it("says a retry's round that asked GitHub ran, after it ran, and never outside a retry", async () => {
+        const { MCPConnector } = await import("../mcp/MCPConnector");
+        for (const isRetry of [true, false]) {
+            const { admin, memory } = buildMocks();
+            (MCPConnector.discoverToolsWithMapping as any).mockResolvedValueOnce({
+                tools: [{ type: "function", function: { name: "github_list_files", description: "Lists files", parameters: {} } }],
+                toolServerMap: new Map([["github_list_files", { serverId: "s1", serverUrl: "https://orbit.test/mcp", authType: "none", title: "GitHub" }]]),
+            });
+            mockExecuteToolCall.mockReset();
+            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "README.md" }] });
+            mockGenerateStream.mockReset();
+            mockGenerateStream
+                .mockImplementationOnce(calls({ id: "g1", name: "github_list_files", args: { repo: "acme/tools" } }))
+                .mockImplementation(says("It has a readme."));
+            const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+            const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "what is in it", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, isRetry));
+            const ran = chunks.filter((chunk) => chunk.gitHubRan);
+            expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
             expect(ran.length).toBe(isRetry ? 1 : 0);
             if (isRetry) {
-                // After the round's own results, before the dropped round's reset
-                const secondReset = chunks.filter((chunk) => chunk.reset && chunk.toolSteps)[1];
-                expect(chunks.indexOf(ran[0])).toBeLessThan(chunks.indexOf(secondReset));
-                expect(ran[0]).toEqual({ content: "", done: false, toolsRan: true });
+                expect(ran[0]).toEqual({ content: "", done: false, gitHubRan: true });
+                const reset = chunks.find((chunk) => chunk.reset && chunk.toolSteps);
+                expect(chunks.indexOf(ran[0])).toBeGreaterThan(chunks.indexOf(reset));
             }
         }
     });

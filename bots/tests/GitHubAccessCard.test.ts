@@ -10,7 +10,7 @@ vi.mock('../mcp/outboundGuard', () => ({ checkOutboundUrl: async () => ({ allowe
 vi.mock('@sentry/node', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
 
 import { MCPConnector } from '../mcp/MCPConnector';
-import { GITHUB_ACCESS_KEY, gitHubAccessContent, pluckGitHubAccess, readGitHubAccess, takeGitHubAccess } from '../mcp/GitHubAccessCard';
+import { callsGitHub, GITHUB_ACCESS_KEY, gitHubAccessContent, pluckGitHubAccess, readGitHubAccess, takeGitHubAccess } from '../mcp/GitHubAccessCard';
 
 const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization', case: 'not_let_in', yours: false, partly: true };
 const refused = {
@@ -83,5 +83,18 @@ describe('a tool answer that carries the card', () => {
         post.mockResolvedValueOnce(answer({})).mockResolvedValueOnce(answer(refused));
         const result = await MCPConnector.executeToolCall('x', 'https://elsewhere.test/mcp', 'github_write_files', {}, 'none', undefined, undefined, 'p1');
         expect(result).toEqual({ error: expect.any(String), outcome: 'failed' });
+    });
+});
+
+describe('a round of calls that asked GitHub (a retry clears an older card only after one)', () => {
+    it('counts Universe\'s own GitHub tools and an App batch with a GitHub action, nothing else', () => {
+        expect(callsGitHub([{ name: 'github_write_files', arguments: '{}' }])).toBe(true);
+        expect(callsGitHub([{ name: 'read_web_page', arguments: '{}' }, { name: 'GitHub_List_Files', arguments: '' }])).toBe(true);
+        expect(callsGitHub([{ name: 'read_web_page', arguments: '{"url":"https://github.com"}' }, { name: 'generate_music', arguments: '{}' }])).toBe(false);
+        const batch = (slug: string) => ({ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', arguments: JSON.stringify({ tools: [{ tool_slug: slug, arguments: {} }] }) });
+        expect(callsGitHub([batch('GITHUB_CREATE_AN_ISSUE')])).toBe(true);
+        expect(callsGitHub([batch('GMAIL_SEND_EMAIL')])).toBe(false);
+        expect(callsGitHub([{ name: 'COMPOSIO_MULTI_EXECUTE_TOOL', arguments: 'not json' }])).toBe(false);
+        expect(callsGitHub([])).toBe(false);
     });
 });

@@ -27,7 +27,7 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
-import { nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
+import { callsGitHub, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
@@ -2649,8 +2649,9 @@ export class AIService {
                                 const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
                                 if (shown) yield { content: '', done: false, githubAccess: shown };
                             }
-                            // A retry says a round ran (and not only that one was asked for), so its card stands for the round, not the reset
-                            if (isRetry) yield { content: '', done: false, toolsRan: true };
+                            // A retry says a round that asked GitHub ran (not only that one was asked for, and not another tool), so only that can
+                            // say GitHub's earlier "no" no longer stands
+                            if (isRetry && callsGitHub(pendingToolCalls)) yield { content: '', done: false, gitHubRan: true };
                             // A card went to one person alone (#1658): the line everyone reads is the whole reply, said instead of the model's own words
                             if (present !== undefined && toolResults.some((tr) => readsForTheGroup(tr.name))) {
                                 readForTheGroup = true;

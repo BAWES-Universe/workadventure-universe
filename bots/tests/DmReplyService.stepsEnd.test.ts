@@ -227,8 +227,8 @@ describe('GitHub saying no while a repeated reply is written again (permission c
                     return;
                 }
                 yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
-                // The round ran (AIService says so for a retry once its tools ran)
-                yield { content: '', done: false, toolsRan: true };
+                // The round asked GitHub and ran (AIService says so for a retry once such a round ran)
+                yield { content: '', done: false, gitHubRan: true };
                 yield { content: 'Done, it went in.', done: true };
             },
             { responseProcessor: repeatThenFresh() }
@@ -252,11 +252,34 @@ describe('GitHub saying no while a repeated reply is written again (permission c
                 }
                 yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
                 yield { content: '', done: false, githubAccess: CARD };
-                yield { content: '', done: false, toolsRan: true };
+                yield { content: '', done: false, gitHubRan: true };
                 // The model then reads something else: a new bubble, a round that ran, no refusal
                 yield { content: '', done: false, reset: true, toolNames: ['github_list_files'] };
-                yield { content: '', done: false, toolsRan: true };
+                yield { content: '', done: false, gitHubRan: true };
                 yield { content: 'GitHub would not let me in.', done: true };
+            },
+            { responseProcessor: repeatThenFresh() }
+        );
+        (dm as any).aiService.isRestingLine = () => false;
+        (dm as any).trackActiveResponseId = () => undefined;
+        const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+        expect(reply.githubAccess).toEqual(CARD);
+    });
+
+    it("keeps the first try's card when the retry's round ran only other tools (GitHub was not asked again)", async () => {
+        let round = 0;
+        const dm = await service(
+            async function* () {
+                round += 1;
+                if (round === 1) {
+                    yield { content: '', done: false, githubAccess: CARD };
+                    yield answer;
+                    return;
+                }
+                // A web read ran: AIService sends no gitHubRan for a round that asked GitHub nothing
+                yield { content: '', done: false, reset: true, toolNames: ['read_web_page'] };
+                yield { content: '', done: false, toolStepResults: [{ id: 'r1', ok: true }] };
+                yield { content: 'A fresh answer.', done: true };
             },
             { responseProcessor: repeatThenFresh() }
         );
