@@ -113,7 +113,9 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
 /** The names of the files the job was started with: plain words only, at most a few (the bar says how many, never what is inside). */
 function filesOf(value: unknown): { files: string[] } | Record<string, never> {
     if (!Array.isArray(value)) return {};
-    const names = value.flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim().slice(0, 255)] : [])).slice(0, 4);
+    const names = value
+        .flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim().slice(0, 255)] : []))
+        .slice(0, 4);
     return names.length > 0 ? { files: names } : {};
 }
 
