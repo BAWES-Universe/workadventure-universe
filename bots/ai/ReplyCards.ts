@@ -12,54 +12,52 @@
  * when its own switch is on too; a game with it off (or an older game) shows the body, which says everything.
  */
 import {
-  MAX_CARDS_PER_REPLY,
-  MAX_ITEMS_PER_CARD,
-  MIN_SHORTLIST_ITEMS,
-  parseReplyBlocks,
-  MAX_PICTURES_PER_REPLY,
-  buildReplyBlocks,
-  onlyAddsPictures,
-  validateCard,
-  CardRejected,
-  type ReplyBlocks,
-  type ReplyCard,
-  type ReplyPiece,
-} from "../../libs/shared-utils/src/ReplyCards";
-import { CardPictureFinder, type PictureMiss } from "../services/CardPictures";
-import type { Thumbnail } from "../services/ImageThumbnail";
+    MAX_CARDS_PER_REPLY,
+    MAX_ITEMS_PER_CARD,
+    MIN_SHORTLIST_ITEMS,
+    parseReplyBlocks,
+    MAX_PICTURES_PER_REPLY,
+    buildReplyBlocks,
+    onlyAddsPictures,
+    validateCard,
+    CardRejected,
+    type ReplyBlocks,
+    type ReplyCard,
+    type ReplyPiece,
+} from '../../libs/shared-utils/src/ReplyCards';
+import { CardPictureFinder, type PictureMiss } from '../services/CardPictures';
+import type { Thumbnail } from '../services/ImageThumbnail';
 
 /**
  * The built-in tool's name. It is namespaced (`universe_`) on purpose: an App's own tool called `show_cards` is a different tool and stays
  * reachable beside it, so the two can never be mistaken for each other (agreed rules D11, step 4).
  */
-export const SHOW_CARDS_TOOL = "universe_show_cards";
+export const SHOW_CARDS_TOOL = 'universe_show_cards';
 
-export function replyCardsEnabled(
-  env: Record<string, string | undefined> = process.env
-): boolean {
-  return env.BOT_REPLY_CARDS_ENABLED === "true";
+export function replyCardsEnabled(env: Record<string, string | undefined> = process.env): boolean {
+    return env.BOT_REPLY_CARDS_ENABLED === 'true';
 }
 
 export function isShowCardsTool(name: string): boolean {
-  return name === SHOW_CARDS_TOOL;
+    return name === SHOW_CARDS_TOOL;
 }
 
 /** The kinds the game can draw today. A kind is offered here only once the game draws it. */
-export const OFFERED_CARD_KINDS: readonly string[] = ["shortlist"];
+export const OFFERED_CARD_KINDS: readonly string[] = ['shortlist'];
 
 /** A picture found for an item of a card, waiting to be stored in the chat. `segment` and `item` say where it goes. */
 export interface CardPicture {
-  segment: number;
-  item: number;
-  thumbnail: Thumbnail;
+    segment: number;
+    item: number;
+    thumbnail: Thumbnail;
 }
 
 /** An item whose own page is looked at for its picture, after the words are sent. */
 export interface WantedPicture {
-  segment: number;
-  item: number;
-  title: string;
-  link: string;
+    segment: number;
+    item: number;
+    title: string;
+    link: string;
 }
 
 /**
@@ -70,365 +68,225 @@ export interface WantedPicture {
  */
 export const CARD_PICTURES_BUDGET_MS = 4_000;
 export const STORE_RESERVE_MS = 1_000;
-export const PICTURE_LOOKUP_BUDGET_MS =
-  CARD_PICTURES_BUDGET_MS - STORE_RESERVE_MS;
+export const PICTURE_LOOKUP_BUDGET_MS = CARD_PICTURES_BUDGET_MS - STORE_RESERVE_MS;
 
 /** How long storing the pictures may take: what finding them (`lookupMs`) left of the one budget. Nothing left means nothing is stored. */
 export function storeBudgetMs(lookupMs: number): number {
-  return Math.max(0, CARD_PICTURES_BUDGET_MS - Math.max(0, lookupMs));
+    return Math.max(0, CARD_PICTURES_BUDGET_MS - Math.max(0, lookupMs));
 }
 
 /**
  * Runs the store and gives its answer, or null when it takes longer than `ms`, fails, or answers with no reference. When time runs out the
  * store is told to stop (its signal is aborted), so a request that is no longer wanted does not go on in the chat's media store. No timer is left behind.
  */
-export async function storeWithin(
-  store: (signal: AbortSignal) => Promise<unknown>,
-  ms: number
-): Promise<string | null> {
-  if (ms <= 0) return null;
-  const stop = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const answer = await Promise.race([
-      store(stop.signal),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          stop.abort();
-          resolve(null);
-        }, ms);
-      }),
-    ]);
-    return typeof answer === "string" && answer ? answer : null;
-  } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+export async function storeWithin(store: (signal: AbortSignal) => Promise<unknown>, ms: number): Promise<string | null> {
+    if (ms <= 0) return null;
+    const stop = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        const answer = await Promise.race([
+            store(stop.signal),
+            new Promise<null>((resolve) => {
+                timer = setTimeout(() => {
+                    stop.abort();
+                    resolve(null);
+                }, ms);
+            }),
+        ]);
+        return typeof answer === 'string' && answer ? answer : null;
+    } catch {
+        return null;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
 }
 
 /** What a turn that used the cards tool keeps until its reply is sent. Runtime only: never saved. */
 export interface PendingCards {
-  body: string;
-  blocks: ReplyBlocks;
-  /** The items to look up a picture for once the words are sent (at most `MAX_PICTURES_PER_REPLY`). */
-  wanted: WantedPicture[];
-  /** Items with no page of their own: counted in the report, nothing to look up. */
-  withoutLink: number;
+    body: string;
+    blocks: ReplyBlocks;
+    /** The items to look up a picture for once the words are sent (at most `MAX_PICTURES_PER_REPLY`). */
+    wanted: WantedPicture[];
+    /** Items with no page of their own: counted in the report, nothing to look up. */
+    withoutLink: number;
 }
 
-export function showCardsDefinition(): {
-  type: "function";
-  function: {
-    name: string;
-    description: string;
-    parameters: Record<string, unknown>;
-  };
-} {
-  const item = {
-    type: "object",
-    properties: {
-      title: {
-        type: "string",
-        description: "The name of the thing, one line, 150 characters at most.",
-      },
-      source: {
-        type: "string",
-        description:
-          "The shop or site that sells or shows it, 72 characters at most.",
-      },
-      price: {
-        type: "string",
-        description:
-          'With its currency, as written on the page ("KWD 14.500"). Leave out when the page has none.',
-      },
-      rating: {
-        type: "number",
-        description: "From 0 to 5, only when the page really shows one.",
-      },
-      caption: {
-        type: "string",
-        description: "One short line about it, 72 characters at most.",
-      },
-      link: {
-        type: "string",
-        description:
-          "The page of this exact thing, starting with https://. Leave out when you have none.",
-      },
-    },
-    required: ["title"],
-    additionalProperties: false,
-  };
-  return {
-    type: "function",
-    function: {
-      name: SHOW_CARDS_TOOL,
-      description:
-        `Answer with your words and a card in this chat. Use it only for a short list to choose from: ${MIN_SHORTLIST_ITEMS} to ${MAX_ITEMS_PER_CARD} real things, each with its own page. For an open question offer about three well-chosen options, each with a reason tied to what the person asked: ${MAX_ITEMS_PER_CARD} is a ceiling, not a target. ` +
-        'Give the pieces in the order they are read: your own words as {"text": ...} and the card as {"card": ...}. ' +
-        "The card repeats nothing you need to say: your words must be complete without it. " +
-        "Never use it for small talk or for one plain answer. Call it alone, as your last step: it is your whole reply, so write nothing after it.",
-      parameters: {
-        type: "object",
+export function showCardsDefinition(): { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } } {
+    const item = {
+        type: 'object',
         properties: {
-          pieces: {
-            type: "array",
-            minItems: 1,
-            maxItems: MAX_CARDS_PER_REPLY * 2 + 1,
-            description: "Your reply in order: words, a card, words.",
-            items: {
-              type: "object",
-              properties: {
-                text: {
-                  type: "string",
-                  description: "Your words, in the person's language.",
-                },
-                card: {
-                  type: "object",
-                  properties: {
-                    kind: { type: "string", enum: [...OFFERED_CARD_KINDS] },
-                    title: {
-                      type: "string",
-                      description:
-                        'One line above the list, e.g. "3 desk lamps".',
-                    },
-                    items: {
-                      type: "array",
-                      minItems: MIN_SHORTLIST_ITEMS,
-                      maxItems: MAX_ITEMS_PER_CARD,
-                      items: item,
-                    },
-                    compare: {
-                      type: "boolean",
-                      description:
-                        "True to offer a button under the list that asks you to compare these items.",
-                    },
-                  },
-                  required: ["kind", "items"],
-                  additionalProperties: false,
-                },
-              },
-              additionalProperties: false,
-            },
-          },
+            title: { type: 'string', description: 'The name of the thing, one line, 150 characters at most.' },
+            source: { type: 'string', description: 'The shop or site that sells or shows it, 72 characters at most.' },
+            price: { type: 'string', description: 'With its currency, as written on the page ("KWD 14.500"). Leave out when the page has none.' },
+            rating: { type: 'number', description: 'From 0 to 5, only when the page really shows one.' },
+            caption: { type: 'string', description: 'One short line about it, 72 characters at most.' },
+            link: { type: 'string', description: 'The page of this exact thing, starting with https://. Leave out when you have none.' },
         },
-        required: ["pieces"],
-      },
-    },
-  };
+        required: ['title'],
+        additionalProperties: false,
+    };
+    return {
+        type: 'function',
+        function: {
+            name: SHOW_CARDS_TOOL,
+            description:
+                `Answer with your words and a card in this chat. Use it only for a short list to choose from: ${MIN_SHORTLIST_ITEMS} to ${MAX_ITEMS_PER_CARD} real things, each with its own page. For an open question offer about three well-chosen options, each with a reason tied to what the person asked: ${MAX_ITEMS_PER_CARD} is a ceiling, not a target. ` +
+                'Give the pieces in the order they are read: your own words as {"text": ...} and the card as {"card": ...}. ' +
+                'The card repeats nothing you need to say: your words must be complete without it. ' +
+                'Never use it for small talk or for one plain answer. Call it alone, as your last step: it is your whole reply, so write nothing after it.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    pieces: {
+                        type: 'array',
+                        minItems: 1,
+                        maxItems: MAX_CARDS_PER_REPLY * 2 + 1,
+                        description: 'Your reply in order: words, a card, words.',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                text: { type: 'string', description: 'Your words, in the person\'s language.' },
+                                card: {
+                                    type: 'object',
+                                    properties: {
+                                        kind: { type: 'string', enum: [...OFFERED_CARD_KINDS] },
+                                        title: { type: 'string', description: 'One line above the list, e.g. "3 desk lamps".' },
+                                        items: { type: 'array', minItems: MIN_SHORTLIST_ITEMS, maxItems: MAX_ITEMS_PER_CARD, items: item },
+                                        compare: { type: 'boolean', description: 'True to offer a button under the list that asks you to compare these items.' },
+                                    },
+                                    required: ['kind', 'items'],
+                                    additionalProperties: false,
+                                },
+                            },
+                            additionalProperties: false,
+                        },
+                    },
+                },
+                required: ['pieces'],
+            },
+        },
+    };
 }
 
-type Failure = {
-  ok: false;
-  error: string;
-  /** A reason code for the one log line (never a word). */ reason?: string;
-};
+type Failure = { ok: false; error: string; /** A reason code for the one log line (never a word). */ reason?: string };
 
 /** The pieces the model gave, or why they are not usable (said to the model, so it answers in words instead). */
-export function readPieces(
-  args: Record<string, unknown>
-): { ok: true; pieces: ReplyPiece[] } | Failure {
-  const raw = args.pieces;
-  if (
-    !Array.isArray(raw) ||
-    raw.length === 0 ||
-    raw.length > MAX_CARDS_PER_REPLY * 2 + 1
-  ) {
-    return {
-      ok: false,
-      error: "Give your reply as a list of pieces: words and cards, in order.",
-    };
-  }
-  const pieces: ReplyPiece[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry))
-      return {
-        ok: false,
-        error: 'Each piece is either {"text": ...} or {"card": ...}.',
-      };
-    const keys = Object.keys(entry);
-    if (keys.length !== 1)
-      return {
-        ok: false,
-        error: 'Each piece is either {"text": ...} or {"card": ...}, not both.',
-      };
-    const piece = entry as Record<string, unknown>;
-    if (keys[0] === "text" && typeof piece.text === "string")
-      pieces.push({ text: piece.text });
-    else if (
-      keys[0] === "card" &&
-      piece.card &&
-      typeof piece.card === "object" &&
-      !Array.isArray(piece.card)
-    ) {
-      const card = piece.card as Record<string, unknown>;
-      if (
-        typeof card.kind !== "string" ||
-        !OFFERED_CARD_KINDS.includes(card.kind)
-      ) {
-        return {
-          ok: false,
-          error: `A card is one of: ${OFFERED_CARD_KINDS.join(", ")}.`,
-        };
-      }
-      if (JSON.stringify(card).includes('"picture"')) {
-        return {
-          ok: false,
-          error:
-            "Never give a picture: the right one is added for you, or none.",
-        };
-      }
-      // The shared validator reads the card before anything is written from it (`items: null` and the like are refused here, in a sentence)
-      try {
-        pieces.push({ card: validateCard(card) });
-      } catch (error) {
-        return {
-          ok: false,
-          error:
-            "A card could not be read. Answer in words instead, with every link in your words.",
-          reason: `card_dropped:${
-            error instanceof CardRejected ? error.reason : "bad_card"
-          }`,
-        };
-      }
-    } else
-      return {
-        ok: false,
-        error: 'Each piece is either {"text": ...} or {"card": ...}.',
-      };
-  }
-  return { ok: true, pieces };
+export function readPieces(args: Record<string, unknown>): { ok: true; pieces: ReplyPiece[] } | Failure {
+    const raw = args.pieces;
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CARDS_PER_REPLY * 2 + 1) {
+        return { ok: false, error: 'Give your reply as a list of pieces: words and cards, in order.' };
+    }
+    const pieces: ReplyPiece[] = [];
+    for (const entry of raw) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { ok: false, error: 'Each piece is either {"text": ...} or {"card": ...}.' };
+        const keys = Object.keys(entry);
+        if (keys.length !== 1) return { ok: false, error: 'Each piece is either {"text": ...} or {"card": ...}, not both.' };
+        const piece = entry as Record<string, unknown>;
+        if (keys[0] === 'text' && typeof piece.text === 'string') pieces.push({ text: piece.text });
+        else if (keys[0] === 'card' && piece.card && typeof piece.card === 'object' && !Array.isArray(piece.card)) {
+            const card = piece.card as Record<string, unknown>;
+            if (typeof card.kind !== 'string' || !OFFERED_CARD_KINDS.includes(card.kind)) {
+                return { ok: false, error: `A card is one of: ${OFFERED_CARD_KINDS.join(', ')}.` };
+            }
+            if (JSON.stringify(card).includes('"picture"')) {
+                return { ok: false, error: 'Never give a picture: the right one is added for you, or none.' };
+            }
+            // The shared validator reads the card before anything is written from it (`items: null` and the like are refused here, in a sentence)
+            try {
+                pieces.push({ card: validateCard(card) });
+            } catch (error) {
+                return {
+                    ok: false,
+                    error: 'A card could not be read. Answer in words instead, with every link in your words.',
+                    reason: `card_dropped:${error instanceof CardRejected ? error.reason : 'bad_card'}`,
+                };
+            }
+        } else return { ok: false, error: 'Each piece is either {"text": ...} or {"card": ...}.' };
+    }
+    return { ok: true, pieces };
 }
 
 export interface ShowCardsOutcome {
-  /** What the model is told. `sharedLine` is the reply itself: said as it is, with no model call after it. */
-  result: Record<string, unknown>;
-  cards?: PendingCards;
-  /** Counts and reason codes for the one log line: never a word, an address or a picture. */
-  report: {
-    cards: number;
-    items: number;
-    pictures: number;
-    misses: Record<string, number>;
-    ms: number;
-  };
+    /** What the model is told. `sharedLine` is the reply itself: said as it is, with no model call after it. */
+    result: Record<string, unknown>;
+    cards?: PendingCards;
+    /** Counts and reason codes for the one log line: never a word, an address or a picture. */
+    report: { cards: number; items: number; pictures: number; misses: Record<string, number>; ms: number };
 }
 
 /**
  * Checks and builds the reply. Never throws, and never waits for a picture: it only says which items to look up later. A reply that
  * cannot be built is not sent as cards: the model is told, in one plain sentence, and answers in words.
  */
-export async function runShowCards(
-  args: Record<string, unknown>
-): Promise<ShowCardsOutcome> {
-  const started = Date.now();
-  const empty = {
-    cards: 0,
-    items: 0,
-    pictures: 0,
-    misses: {} as Record<string, number>,
-    ms: 0,
-  };
-  const pieces = readPieces(args);
-  if (!pieces.ok) {
-    const failure = pieces as Failure;
-    return {
-      result: { success: false, error: failure.error },
-      report: {
-        ...empty,
-        misses: failure.reason ? { [failure.reason]: 1 } : {},
-        ms: Date.now() - started,
-      },
-    };
-  }
-  let built: ReturnType<typeof buildReplyBlocks>;
-  try {
-    built = buildReplyBlocks(pieces.pieces);
-  } catch {
-    built = { ok: false, reasons: ["card_dropped:build_failed"] };
-  }
-  if (!built.ok) {
-    const misses: Record<string, number> = {};
-    for (const reason of (built as { reasons: string[] }).reasons)
-      misses[reason] = (misses[reason] ?? 0) + 1;
-    return {
-      result: {
-        success: false,
-        error:
-          "The cards could not be shown. Nothing was sent. Answer in words instead, with every link in your words.",
-      },
-      report: { ...empty, misses, ms: Date.now() - started },
-    };
-  }
-  const { body, blocks } = (
-    built as { reply: { body: string; blocks: ReplyBlocks } }
-  ).reply;
-  // Every item with a page, in order, up to the most pictures a reply may carry. The lookup happens AFTER the words are sent (`addPictures`),
-  // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
-  const wanted: WantedPicture[] = [];
-  let withoutLink = 0;
-  blocks.segments.forEach((segment, index) => {
-    if (segment.card?.kind === "shortlist") {
-      segment.card.items.forEach((entry, item) => {
-        if (!entry.link) withoutLink++;
-        else if (wanted.length < MAX_PICTURES_PER_REPLY)
-          wanted.push({
-            segment: index,
-            item,
-            title: entry.title,
-            link: entry.link,
-          });
-      });
+export async function runShowCards(args: Record<string, unknown>): Promise<ShowCardsOutcome> {
+    const started = Date.now();
+    const empty = { cards: 0, items: 0, pictures: 0, misses: {} as Record<string, number>, ms: 0 };
+    const pieces = readPieces(args);
+    if (!pieces.ok) {
+        const failure = pieces as Failure;
+        return {
+            result: { success: false, error: failure.error },
+            report: { ...empty, misses: failure.reason ? { [failure.reason]: 1 } : {}, ms: Date.now() - started },
+        };
     }
-  });
-  return {
-    result: { success: true, sharedLine: body },
-    cards: { body, blocks, wanted, withoutLink },
-    report: {
-      cards: blocks.segments.filter((segment) => segment.card).length,
-      items: wanted.length + withoutLink,
-      pictures: 0,
-      misses: {},
-      ms: Date.now() - started,
-    },
-  };
+    let built: ReturnType<typeof buildReplyBlocks>;
+    try {
+        built = buildReplyBlocks(pieces.pieces);
+    } catch {
+        built = { ok: false, reasons: ['card_dropped:build_failed'] };
+    }
+    if (!built.ok) {
+        const misses: Record<string, number> = {};
+        for (const reason of (built as { reasons: string[] }).reasons) misses[reason] = (misses[reason] ?? 0) + 1;
+        return {
+            result: { success: false, error: 'The cards could not be shown. Nothing was sent. Answer in words instead, with every link in your words.' },
+            report: { ...empty, misses, ms: Date.now() - started },
+        };
+    }
+    const { body, blocks } = (built as { reply: { body: string; blocks: ReplyBlocks } }).reply;
+    // Every item with a page, in order, up to the most pictures a reply may carry. The lookup happens AFTER the words are sent (`addPictures`),
+    // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
+    const wanted: WantedPicture[] = [];
+    let withoutLink = 0;
+    blocks.segments.forEach((segment, index) => {
+        if (segment.card?.kind === 'shortlist') {
+            segment.card.items.forEach((entry, item) => {
+                if (!entry.link) withoutLink++;
+                else if (wanted.length < MAX_PICTURES_PER_REPLY) wanted.push({ segment: index, item, title: entry.title, link: entry.link });
+            });
+        }
+    });
+    return {
+        result: { success: true, sharedLine: body },
+        cards: { body, blocks, wanted, withoutLink },
+        report: {
+            cards: blocks.segments.filter((segment) => segment.card).length,
+            items: wanted.length + withoutLink,
+            pictures: 0,
+            misses: {},
+            ms: Date.now() - started,
+        },
+    };
 }
 
 /** A latency in the buckets the log uses: never an exact time. */
 export function latencyBucket(ms: number): string {
-  return ms < 500
-    ? "<0.5s"
-    : ms < 1000
-    ? "<1s"
-    : ms < 2000
-    ? "<2s"
-    : ms < 4000
-    ? "<4s"
-    : ">=4s";
+    return ms < 500 ? '<0.5s' : ms < 1000 ? '<1s' : ms < 2000 ? '<2s' : ms < 4000 ? '<4s' : '>=4s';
 }
 
 /** The one line a reply's cards log: reason codes and counts only. */
-export function reportLine(report: ShowCardsOutcome["report"]): string {
-  const misses = Object.entries(report.misses)
-    .map(
-      ([reason, count]) =>
-        `${
-          reason.startsWith("card_dropped:")
-            ? reason
-            : `picture_refused:${reason}`
-        }=${count}`
-    )
-    .join(" ");
-  return `[ReplyCards] cards=${report.cards} items=${report.items} pictures=${
-    report.pictures
-  }${misses ? ` ${misses}` : ""} latency=${latencyBucket(report.ms)}`;
+export function reportLine(report: ShowCardsOutcome['report']): string {
+    const misses = Object.entries(report.misses)
+        .map(([reason, count]) => `${reason.startsWith('card_dropped:') ? reason : `picture_refused:${reason}`}=${count}`)
+        .join(' ');
+    return `[ReplyCards] cards=${report.cards} items=${report.items} pictures=${report.pictures}${misses ? ` ${misses}` : ''} latency=${latencyBucket(report.ms)}`;
 }
 
 export type { PictureMiss };
 
 /** Marks where a card stands while the words around it are checked: private-use characters nobody writes. */
-const CARD_OPEN = "\uE000";
-const CARD_CLOSE = "\uE001";
+const CARD_OPEN = '\uE000';
+const CARD_CLOSE = '\uE001';
 
 /**
  * The reply goes through the answer checks (the clean-up of leaked prompt text, repeat detection) before it is sent. Those checks are
@@ -437,20 +295,20 @@ const CARD_CLOSE = "\uE001";
  * go back in afterwards, unchanged, with whatever the checks did to the words around them.
  */
 export interface CardShield {
-  /** What goes through the checks: the words, and a marker where each card stands. */
-  text: string;
-  /** Puts the cards back into what came out. `pending` is the cards' record to keep (undefined: none go with this reply, or leave it as it is). */
-  restore(checked: string): { text: string; pending?: PendingCards | null };
+    /** What goes through the checks: the words, and a marker where each card stands. */
+    text: string;
+    /** Puts the cards back into what came out. `pending` is the cards' record to keep (undefined: none go with this reply, or leave it as it is). */
+    restore(checked: string): { text: string; pending?: PendingCards | null };
 }
 
 /** A short number made from one word of a card. */
 function fingerprint(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let at = 0; at < text.length; at++) {
-    hash ^= text.charCodeAt(at);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(36);
+    let hash = 0x811c9dc5;
+    for (let at = 0; at < text.length; at++) {
+        hash ^= text.charCodeAt(at);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(36);
 }
 
 /**
@@ -461,145 +319,106 @@ function fingerprint(text: string): string {
  * would be. None of the tokens is a word of ours or of the model's, so no check ever finds "RULES" in a title.
  */
 function markerOf(n: number, card: ReplyCard): string {
-  const words = JSON.stringify(card)
-    .split(/\s+/)
-    .filter((word) => word !== "");
-  return words
-    .map(
-      (word, at) =>
-        `${CARD_OPEN}${at === 0 ? `${n}:` : ""}${fingerprint(
-          word
-        )}${CARD_CLOSE}`
-    )
-    .join(" ");
+    const words = JSON.stringify(card).split(/\s+/).filter((word) => word !== '');
+    return words.map((word, at) => `${CARD_OPEN}${at === 0 ? `${n}:` : ''}${fingerprint(word)}${CARD_CLOSE}`).join(' ');
 }
 
-export function shieldCards(
-  pending: PendingCards | undefined,
-  text: string
-): CardShield {
-  const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
-  if (!pending || text !== pending.body) return plain;
-  const cardAt: number[] = [];
-  const marked = pending.blocks.segments
-    .map((segment, index) => {
-      if (!segment.card) return segment.text;
-      cardAt.push(index);
-      return markerOf(cardAt.length - 1, segment.card);
-    })
-    .join("");
-  if (cardAt.length === 0) return plain;
-  const marker = (n: number) =>
-    markerOf(n, pending.blocks.segments[cardAt[n]].card as ReplyCard);
-  return {
-    text: marked,
-    restore(checked) {
-      const found = cardAt.map((_, n) => checked.split(marker(n)).length - 1);
-      // None left: the words were written again (a new attempt has its own cards), so there is nothing to put back
-      if (found.every((count) => count === 0)) return { text: checked };
-      const everyOnce = found.every((count) => count === 1);
-      let ordered = true;
-      let last = -1;
-      for (let n = 0; n < cardAt.length; n++) {
-        const at = checked.indexOf(marker(n));
-        if (at < last) ordered = false;
-        last = at;
-      }
-      if (everyOnce && ordered) {
-        const segments: ReplyBlocks["segments"] = [];
-        // Where each card stands once the words around it were cleaned: its pictures go with it
-        const restoredAt: number[] = [];
-        let rest = checked;
-        cardAt.forEach((segmentIndex, n) => {
-          const [before, ...after] = rest.split(marker(n));
-          if (before !== "") segments.push({ text: before });
-          restoredAt.push(segments.length);
-          segments.push(pending.blocks.segments[segmentIndex]);
-          rest = after.join(marker(n));
-        });
-        if (rest !== "") segments.push({ text: rest });
-        const text = segments.map((segment) => segment.text).join("");
-        const wanted = pending.wanted.flatMap((entry) => {
-          const n = cardAt.indexOf(entry.segment);
-          return n >= 0 ? [{ ...entry, segment: restoredAt[n] }] : [];
-        });
-        return {
-          text,
-          pending: {
-            ...pending,
-            body: text,
-            blocks: { v: 1 as const, segments },
-            wanted,
-          },
-        };
-      }
-      // A card was lost, doubled or moved by the checks: the cards' own words go back in place, and no card goes with the reply
-      let text = checked;
-      cardAt.forEach((segmentIndex, n) => {
-        text = text
-          .split(marker(n))
-          .join(pending.blocks.segments[segmentIndex].text);
-      });
-      return {
-        text: text.split(CARD_OPEN).join("").split(CARD_CLOSE).join(""),
-        pending: null,
-      };
-    },
-  };
+export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
+    const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
+    if (!pending || text !== pending.body) return plain;
+    const cardAt: number[] = [];
+    const marked = pending.blocks.segments
+        .map((segment, index) => {
+            if (!segment.card) return segment.text;
+            cardAt.push(index);
+            return markerOf(cardAt.length - 1, segment.card);
+        })
+        .join('');
+    if (cardAt.length === 0) return plain;
+    const marker = (n: number) => markerOf(n, pending.blocks.segments[cardAt[n]].card as ReplyCard);
+    return {
+        text: marked,
+        restore(checked) {
+            const found = cardAt.map((_, n) => checked.split(marker(n)).length - 1);
+            // None left: the words were written again (a new attempt has its own cards), so there is nothing to put back
+            if (found.every((count) => count === 0)) return { text: checked };
+            const everyOnce = found.every((count) => count === 1);
+            let ordered = true;
+            let last = -1;
+            for (let n = 0; n < cardAt.length; n++) {
+                const at = checked.indexOf(marker(n));
+                if (at < last) ordered = false;
+                last = at;
+            }
+            if (everyOnce && ordered) {
+                const segments: ReplyBlocks['segments'] = [];
+                // Where each card stands once the words around it were cleaned: its pictures go with it
+                const restoredAt: number[] = [];
+                let rest = checked;
+                cardAt.forEach((segmentIndex, n) => {
+                    const [before, ...after] = rest.split(marker(n));
+                    if (before !== '') segments.push({ text: before });
+                    restoredAt.push(segments.length);
+                    segments.push(pending.blocks.segments[segmentIndex]);
+                    rest = after.join(marker(n));
+                });
+                if (rest !== '') segments.push({ text: rest });
+                const text = segments.map((segment) => segment.text).join('');
+                const wanted = pending.wanted.flatMap((entry) => {
+                    const n = cardAt.indexOf(entry.segment);
+                    return n >= 0 ? [{ ...entry, segment: restoredAt[n] }] : [];
+                });
+                return { text, pending: { ...pending, body: text, blocks: { v: 1 as const, segments }, wanted } };
+            }
+            // A card was lost, doubled or moved by the checks: the cards' own words go back in place, and no card goes with the reply
+            let text = checked;
+            cardAt.forEach((segmentIndex, n) => {
+                text = text.split(marker(n)).join(pending.blocks.segments[segmentIndex].text);
+            });
+            return { text: text.split(CARD_OPEN).join('').split(CARD_CLOSE).join(''), pending: null };
+        },
+    };
 }
 
 export interface ReplyCardsToSend {
-  /** The field, with the words after the cards when the reply grew past the body. */
-  blocks: ReplyBlocks;
-  /** The items to look up a picture for after the words are sent. */
-  wanted: WantedPicture[];
+    /** The field, with the words after the cards when the reply grew past the body. */
+    blocks: ReplyBlocks;
+    /** The items to look up a picture for after the words are sent. */
+    wanted: WantedPicture[];
 }
 
 /**
  * The cards that go with the words that are really sent. The words of a reply can grow after the tool ran (a computer job's status line is added
  * at the end); anything but the body followed by more words, or a body that no longer reads back as cards, and the reply goes as words alone.
  */
-export function cardsForReply(
-  pending: PendingCards | undefined,
-  sentText: string
-): { cards?: ReplyCardsToSend; reason?: string } {
-  if (!pending) return {};
-  if (!replyCardsEnabled()) return { reason: "switch_off" };
-  let blocks = pending.blocks;
-  if (sentText !== pending.body) {
-    if (!sentText.startsWith(pending.body)) return { reason: "text_changed" };
-    blocks = {
-      v: 1,
-      segments: [
-        ...pending.blocks.segments,
-        { text: sentText.slice(pending.body.length) },
-      ],
-    };
-  }
-  const read = parseReplyBlocks(sentText, blocks);
-  if (!read.hasCards || read.dropped.length > 0)
-    return { reason: read.dropped[0] ?? "no_cards" };
-  return { cards: { blocks, wanted: pending.wanted } };
+export function cardsForReply(pending: PendingCards | undefined, sentText: string): { cards?: ReplyCardsToSend; reason?: string } {
+    if (!pending) return {};
+    if (!replyCardsEnabled()) return { reason: 'switch_off' };
+    let blocks = pending.blocks;
+    if (sentText !== pending.body) {
+        if (!sentText.startsWith(pending.body)) return { reason: 'text_changed' };
+        blocks = { v: 1, segments: [...pending.blocks.segments, { text: sentText.slice(pending.body.length) }] };
+    }
+    const read = parseReplyBlocks(sentText, blocks);
+    if (!read.hasCards || read.dropped.length > 0) return { reason: read.dropped[0] ?? 'no_cards' };
+    return { cards: { blocks, wanted: pending.wanted } };
 }
+
 
 /** What the quiet picture update did, as counts and reason codes only (never a word, an address or a picture). */
 export interface PictureUpdateReport {
-  wanted: number;
-  found: number;
-  stored: number;
-  misses: Record<string, number>;
-  ms: number;
+    wanted: number;
+    found: number;
+    stored: number;
+    misses: Record<string, number>;
+    ms: number;
 }
 
 export function pictureReportLine(report: PictureUpdateReport): string {
-  const misses = Object.entries(report.misses)
-    .map(([reason, count]) => `picture_refused:${reason}=${count}`)
-    .join(" ");
-  return `[ReplyCards] pictures wanted=${report.wanted} found=${
-    report.found
-  } stored=${report.stored}${
-    misses ? ` ${misses}` : ""
-  } latency=${latencyBucket(report.ms)}`;
+    const misses = Object.entries(report.misses)
+        .map(([reason, count]) => `picture_refused:${reason}=${count}`)
+        .join(' ');
+    return `[ReplyCards] pictures wanted=${report.wanted} found=${report.found} stored=${report.stored}${misses ? ` ${misses}` : ''} latency=${latencyBucket(report.ms)}`;
 }
 
 /**
@@ -614,112 +433,86 @@ export function pictureReportLine(report: PictureUpdateReport): string {
  * the budget is spent.
  */
 export async function addPictures(
-  sent: { body: string; blocks: ReplyBlocks },
-  wanted: WantedPicture[],
-  deps: {
-    finder?: CardPictureFinder;
-    store: (
-      picture: CardPicture,
-      signal: AbortSignal
-    ) => Promise<string | null | undefined>;
-    budgetMs?: number;
-  }
+    sent: { body: string; blocks: ReplyBlocks },
+    wanted: WantedPicture[],
+    deps: {
+        finder?: CardPictureFinder;
+        store: (picture: CardPicture, signal: AbortSignal) => Promise<string | null | undefined>;
+        budgetMs?: number;
+    }
 ): Promise<{ blocks?: ReplyBlocks; report: PictureUpdateReport }> {
-  const started = Date.now();
-  const budget = deps.budgetMs ?? CARD_PICTURES_BUDGET_MS;
-  const report: PictureUpdateReport = {
-    wanted: wanted.length,
-    found: 0,
-    stored: 0,
-    misses: {},
-    ms: 0,
-  };
-  const miss = (reason: string) => {
-    report.misses[reason] = (report.misses[reason] ?? 0) + 1;
-  };
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), budget);
-  try {
-    if (wanted.length === 0) return { report };
-    const finder = deps.finder ?? new CardPictureFinder();
-    // Finding gets all the budget but the share kept for storing; a picture found is stored while the others are still being looked for
-    const deadline = started + budget;
-    const stored: { segment: number; item: number; mxc: string }[] = [];
-    const lookups = finder.findEach(
-      wanted,
-      Math.max(0, budget - STORE_RESERVE_MS),
-      async (index, answer) => {
-        if (!("thumbnail" in answer)) {
-          miss(answer.miss);
-          return;
+    const started = Date.now();
+    const budget = deps.budgetMs ?? CARD_PICTURES_BUDGET_MS;
+    const report: PictureUpdateReport = { wanted: wanted.length, found: 0, stored: 0, misses: {}, ms: 0 };
+    const miss = (reason: string) => {
+        report.misses[reason] = (report.misses[reason] ?? 0) + 1;
+    };
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), budget);
+    try {
+        if (wanted.length === 0) return { report };
+        const finder = deps.finder ?? new CardPictureFinder();
+        // Finding gets all the budget but the share kept for storing; a picture found is stored while the others are still being looked for
+        const deadline = started + budget;
+        const stored: { segment: number; item: number; mxc: string }[] = [];
+        const lookups = finder.findEach(
+            wanted,
+            Math.max(0, budget - STORE_RESERVE_MS),
+            async (index, answer) => {
+                if (!('thumbnail' in answer)) {
+                    miss(answer.miss);
+                    return;
+                }
+                report.found++;
+                const left = deadline - Date.now();
+                if (left <= 0 || stop.signal.aborted) {
+                    miss('not_stored');
+                    return;
+                }
+                const picture: CardPicture = { segment: wanted[index].segment, item: wanted[index].item, thumbnail: answer.thumbnail };
+                const mxc = await storeWithin((signal) => {
+                    return deps.store(picture, anyOf(signal, stop.signal));
+                }, left);
+                if (mxc) stored.push({ segment: picture.segment, item: picture.item, mxc });
+                else miss('not_stored');
+            },
+            stop.signal
+        );
+        await Promise.race([lookups, new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+        report.stored = stored.length;
+        if (stored.length === 0) return { report };
+        const blocks = JSON.parse(JSON.stringify(sent.blocks)) as ReplyBlocks;
+        for (const entry of stored) {
+            const card = blocks.segments[entry.segment]?.card;
+            const item = card && card.kind === 'shortlist' ? card.items[entry.item] : undefined;
+            if (item && !item.picture) item.picture = { source: 'page', media: entry.mxc };
         }
-        report.found++;
-        const left = deadline - Date.now();
-        if (left <= 0 || stop.signal.aborted) {
-          miss("not_stored");
-          return;
+        // Read back with the game's own parser: the update may only add pictures to items that had none, or it is not sent
+        const before = parseReplyBlocks(sent.body, sent.blocks);
+        const after = parseReplyBlocks(sent.body, blocks);
+        if (after.dropped.length > 0 || !onlyAddsPictures(before, after)) {
+            miss('reference');
+            return { report };
         }
-        const picture: CardPicture = {
-          segment: wanted[index].segment,
-          item: wanted[index].item,
-          thumbnail: answer.thumbnail,
-        };
-        const mxc = await storeWithin((signal) => {
-          return deps.store(picture, anyOf(signal, stop.signal));
-        }, left);
-        if (mxc)
-          stored.push({ segment: picture.segment, item: picture.item, mxc });
-        else miss("not_stored");
-      },
-      stop.signal
-    );
-    await Promise.race([
-      lookups,
-      new Promise<void>((resolve) =>
-        stop.signal.addEventListener("abort", () => resolve(), { once: true })
-      ),
-    ]);
-    report.stored = stored.length;
-    if (stored.length === 0) return { report };
-    const blocks = JSON.parse(JSON.stringify(sent.blocks)) as ReplyBlocks;
-    for (const entry of stored) {
-      const card = blocks.segments[entry.segment]?.card;
-      const item =
-        card && card.kind === "shortlist" ? card.items[entry.item] : undefined;
-      if (item && !item.picture)
-        item.picture = { source: "page", media: entry.mxc };
+        return { blocks, report };
+    } catch {
+        miss('build_failed');
+        return { report };
+    } finally {
+        clearTimeout(timer);
+        stop.abort();
+        report.ms = Date.now() - started;
     }
-    // Read back with the game's own parser: the update may only add pictures to items that had none, or it is not sent
-    const before = parseReplyBlocks(sent.body, sent.blocks);
-    const after = parseReplyBlocks(sent.body, blocks);
-    if (after.dropped.length > 0 || !onlyAddsPictures(before, after)) {
-      miss("reference");
-      return { report };
-    }
-    return { blocks, report };
-  } catch {
-    miss("build_failed");
-    return { report };
-  } finally {
-    clearTimeout(timer);
-    stop.abort();
-    report.ms = Date.now() - started;
-  }
 }
 
 /** A signal that is aborted when any of the given ones is. */
 function anyOf(...signals: AbortSignal[]): AbortSignal {
-  const any = (
-    AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal }
-  ).any;
-  if (any) return any(signals);
-  const controller = new AbortController();
-  for (const signal of signals) {
-    if (signal.aborted) controller.abort();
-    else
-      signal.addEventListener("abort", () => controller.abort(), {
-        once: true,
-      });
-  }
-  return controller.signal;
+    const any = (AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal }).any;
+    if (any) return any(signals);
+    const controller = new AbortController();
+    for (const signal of signals) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+    return controller.signal;
 }

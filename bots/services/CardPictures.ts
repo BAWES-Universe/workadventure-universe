@@ -14,25 +14,14 @@
  *
  * Nothing here logs an address, a title or a picture: callers get reason codes and counts.
  */
-import * as Sentry from "@sentry/node";
-import { parseHTML } from "linkedom";
-import { isIP } from "node:net";
-import {
-  SafeFetchError,
-  SafeFetcher,
-  type SafeFetchOptions,
-  type SafeFetchResult,
-} from "./SafeFetch";
-import {
-  PictureRefused,
-  makeThumbnail,
-  type Thumbnail,
-} from "./ImageThumbnail";
+import * as Sentry from '@sentry/node';
+import { parseHTML } from 'linkedom';
+import { isIP } from 'node:net';
+import { SafeFetchError, SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from './SafeFetch';
+import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
 
 /** The Public Suffix List reader (`psl`). Required with its own small type: the package's types are not found by every project that compiles this file. */
-const { parse: parseHost } = require("psl") as {
-  parse: (host: string) => { domain?: string | null };
-};
+const { parse: parseHost } = require('psl') as { parse: (host: string) => { domain?: string | null } };
 
 /** Engineering limits (not product choices). */
 export const PAGE_MAX_BYTES = 1_000_000;
@@ -45,17 +34,17 @@ export const PICTURES_BUDGET_MS = 4_000;
 export const PICTURE_CONCURRENCY = 4;
 
 export type PictureMiss =
-  | "no_link"
-  | "private_link"
-  | "not_product_page"
-  | "title_mismatch"
-  | "no_image"
-  | "logo_or_banner"
-  | "other_site"
-  | "budget"
-  | `page_${string}`
-  | `fetch_${string}`
-  | `picture_${string}`;
+    | 'no_link'
+    | 'private_link'
+    | 'not_product_page'
+    | 'title_mismatch'
+    | 'no_image'
+    | 'logo_or_banner'
+    | 'other_site'
+    | 'budget'
+    | `page_${string}`
+    | `fetch_${string}`
+    | `picture_${string}`;
 
 export type PictureResult = { thumbnail: Thumbnail } | { miss: PictureMiss };
 
@@ -65,49 +54,42 @@ export type PictureResult = { thumbnail: Thumbnail } | { miss: PictureMiss };
  * not listed: such a link always has its `sig`, which is.)
  */
 const SECRET_PARAMETER =
-  /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
+    /^(?:token|access[-_]?token|id[-_]?token|auth|authorization|sig|signature|key|api[-_]?key|secret|password|passwd|pwd|otp|nonce|code|session|sessionid|sid|jwt|hmac|expires|expiry|x-amz-[a-z-]+|x-goog-[a-z-]+|sas|ticket|magic|invite|share|unsubscribe|confirm|verify|reset|email|e-mail|mail|uid|user[-_]?id)$/i;
 /** Path words of pages that act on whoever opens them (confirm, unsubscribe, sign in...) or belong to one person. */
 const PERSONAL_PATH = new RegExp(
-  // Words that mean a personal page whether or not something follows them after a dash (`/reset-password`, `/confirm_email`)
-  "(?:^|/)(?:unsubscribe|optout|opt-out|confirm|verify|activate|reset|invite|magic|oauth|login|log-in|signin|sign-in|signup|auth|account)(?:[/._-]|$)" +
-    // Words that are also the start of a product's name (`/track-pants`, `/s-pen`, `/share-bag`, `/r-lamp`): only on their own or before a dot
-    "|(?:^|/)(?:download|share|s|u|track|click|redirect|r)(?:[/.]|$)",
-  "i"
+    // Words that mean a personal page whether or not something follows them after a dash (`/reset-password`, `/confirm_email`)
+    '(?:^|/)(?:unsubscribe|optout|opt-out|confirm|verify|activate|reset|invite|magic|oauth|login|log-in|signin|sign-in|signup|auth|account)(?:[/._-]|$)' +
+        // Words that are also the start of a product's name (`/track-pants`, `/s-pen`, `/share-bag`, `/r-lamp`): only on their own or before a dot
+        '|(?:^|/)(?:download|share|s|u|track|click|redirect|r)(?:[/.]|$)',
+    'i'
 );
 /** Sites whose links are mostly private shares or personal pages, not product pages. */
 const PRIVATE_SITES = new Set([
-  "google.com",
-  "dropbox.com",
-  "box.com",
-  "wetransfer.com",
-  "we.tl",
-  "1drv.ms",
-  "live.com",
-  "sharepoint.com",
-  "icloud.com",
-  "zoom.us",
-  "slack.com",
-  "notion.so",
-  "airtable.com",
-  "calendly.com",
-  "docusign.net",
-  "bit.ly",
-  "t.co",
+    'google.com',
+    'dropbox.com',
+    'box.com',
+    'wetransfer.com',
+    'we.tl',
+    '1drv.ms',
+    'live.com',
+    'sharepoint.com',
+    'icloud.com',
+    'zoom.us',
+    'slack.com',
+    'notion.so',
+    'airtable.com',
+    'calendly.com',
+    'docusign.net',
+    'bit.ly',
+    't.co',
 ]);
 
 /** A long mix of letters and numbers that no one would write as words: an identifier or a key. */
 function opaque(value: string, length: number): boolean {
-  if (
-    value.length < length ||
-    !/^[A-Za-z0-9+/=_-]+$/.test(value) ||
-    !/\d/.test(value) ||
-    !/[a-z]/.test(value) ||
-    !/[A-Z]/.test(value)
-  )
-    return false;
-  // A page name written as words ("Soundcore-Liberty-4-Wireless-Earbuds-Black") has short parts between its hyphens; a key does not
-  const parts = value.split(/[-_]/);
-  return !(parts.length > 1 && value.length / parts.length <= 10);
+    if (value.length < length || !/^[A-Za-z0-9+/=_-]+$/.test(value) || !/\d/.test(value) || !/[a-z]/.test(value) || !/[A-Z]/.test(value)) return false;
+    // A page name written as words ("Soundcore-Liberty-4-Wireless-Earbuds-Black") has short parts between its hyphens; a key does not
+    const parts = value.split(/[-_]/);
+    return !(parts.length > 1 && value.length / parts.length <= 10);
 }
 
 /**
@@ -115,50 +97,42 @@ function opaque(value: string, length: number): boolean {
  * opaque identifier. The server fetches product pages only, so these are skipped (never fetched, not even to look).
  */
 export function looksPrivate(address: string, asPicture = false): boolean {
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    return true;
-  }
-  if (url.username || url.password || url.port) return true;
-  if (PRIVATE_SITES.has(siteOf(url.hostname))) return true;
-  for (const [name, value] of url.searchParams) {
-    if (SECRET_PARAMETER.test(name) || opaque(value, 24)) return true;
-  }
-  // A key in the fragment (`#access_token=...`) is a key too
-  if (
-    url.hash.length > 1 &&
-    /(?:token|key|sig|code|session|secret)=/i.test(url.hash)
-  )
-    return true;
-  // A very long query is an identifier of someone, not of a product
-  if (url.search.length > 200) return true;
-  // The path as the shop's server reads it: `%75nsubscribe` is `unsubscribe`. A path that does not decode is refused.
-  const path = decodedPath(url.pathname);
-  if (path === undefined) return true;
-  if (path.split("/").some((part) => opaque(part, 28))) return true;
-  // A picture's address has the folders of a shop's image host in it (`/s/files/...`): the one-letter folders are not personal there
-  return PERSONAL_PATH.test(
-    asPicture ? path.replace(/(?:^|\/)[sur](?=\/)/gi, "/x") : path
-  );
+    let url: URL;
+    try {
+        url = new URL(address);
+    } catch {
+        return true;
+    }
+    if (url.username || url.password || url.port) return true;
+    if (PRIVATE_SITES.has(siteOf(url.hostname))) return true;
+    for (const [name, value] of url.searchParams) {
+        if (SECRET_PARAMETER.test(name) || opaque(value, 24)) return true;
+    }
+    // A key in the fragment (`#access_token=...`) is a key too
+    if (url.hash.length > 1 && /(?:token|key|sig|code|session|secret)=/i.test(url.hash)) return true;
+    // A very long query is an identifier of someone, not of a product
+    if (url.search.length > 200) return true;
+    // The path as the shop's server reads it: `%75nsubscribe` is `unsubscribe`. A path that does not decode is refused.
+    const path = decodedPath(url.pathname);
+    if (path === undefined) return true;
+    if (path.split('/').some((part) => opaque(part, 28))) return true;
+    // A picture's address has the folders of a shop's image host in it (`/s/files/...`): the one-letter folders are not personal there
+    return PERSONAL_PATH.test(asPicture ? path.replace(/(?:^|\/)[sur](?=\/)/gi, '/x') : path);
 }
 
 /** A path with its percent-encoded parts decoded (up to three times, for an address encoded twice), or undefined when it does not decode. */
 function decodedPath(pathname: string): string | undefined {
-  let path = pathname;
-  try {
-    for (let pass = 0; pass < 3 && /%[0-9a-f]{2}/i.test(path); pass++)
-      path = decodeURIComponent(path);
-  } catch {
-    return undefined;
-  }
-  return path;
+    let path = pathname;
+    try {
+        for (let pass = 0; pass < 3 && /%[0-9a-f]{2}/i.test(path); pass++) path = decodeURIComponent(path);
+    } catch {
+        return undefined;
+    }
+    return path;
 }
 
 /** Names that mean "not this item's photo". A product can be called `hero` or `pixel` (a phone): those count only as a spacer or a tracking pixel would be named. */
-const NOT_A_PHOTO =
-  /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|social[-_]?share|og[-_]?default|blank\.(?:gif|png|jpe?g|webp)|spacer|(?:tracking[-_]?|1x1[-_]?)pixel|pixel\.(?:gif|png))(?:[/_.-]|$)/i;
+const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|social[-_]?share|og[-_]?default|blank\.(?:gif|png|jpe?g|webp)|spacer|(?:tracking[-_]?|1x1[-_]?)pixel|pixel\.(?:gif|png))(?:[/_.-]|$)/i;
 
 /**
  * The part of a host that is one site's, by the Public Suffix List (its private part too): `shop.lumo-store.example` and
@@ -166,373 +140,276 @@ const NOT_A_PHOTO =
  * place (an address written as numbers, a bare name) is its own site.
  */
 export function siteOf(host: string): string {
-  const name = host
-    .toLowerCase()
-    .replace(/\.$/, "")
-    .replace(/^\[|\]$/g, "");
-  // An address written as numbers is its own site: the list would take "1.2.3.4" and "9.9.3.4" for two hosts of the site "3.4"
-  if (isIP(name) !== 0) return name;
-  const parsed = parseHost(name);
-  return typeof parsed.domain === "string" && parsed.domain
-    ? parsed.domain
-    : name;
+    const name = host.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+    // An address written as numbers is its own site: the list would take "1.2.3.4" and "9.9.3.4" for two hosts of the site "3.4"
+    if (isIP(name) !== 0) return name;
+    const parsed = parseHost(name);
+    return typeof parsed.domain === 'string' && parsed.domain ? parsed.domain : name;
 }
 
 /** The words of a title that can tell two things apart: letters and numbers, three or more, lower case. */
 export function wordsOf(title: string): string[] {
-  return [
-    ...new Set(
-      (
-        title
-          .normalize("NFKC")
-          .toLowerCase()
-          .match(/[\p{L}\p{N}]{3,}/gu) ?? []
-      ).slice(0, 40)
-    ),
-  ];
+    return [...new Set((title.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).slice(0, 40))];
 }
 
 /** Whether a page is about the item: at least half of the item's words (and at least one) are in ONE of the page's titles (matches are never added up across titles). */
 export function titleIsAbout(itemTitle: string, pageTitles: string[]): boolean {
-  const wanted = wordsOf(itemTitle);
-  if (wanted.length === 0) return false;
-  return pageTitles.some((title) => {
-    const have = new Set(wordsOf(title));
-    const shared = wanted.filter((word) => have.has(word)).length;
-    return shared >= 1 && shared >= wanted.length / 2;
-  });
+    const wanted = wordsOf(itemTitle);
+    if (wanted.length === 0) return false;
+    return pageTitles.some((title) => {
+        const have = new Set(wordsOf(title));
+        const shared = wanted.filter((word) => have.has(word)).length;
+        return shared >= 1 && shared >= wanted.length / 2;
+    });
 }
 
 interface PageFacts {
-  isProduct: boolean;
-  titles: string[];
-  ogImage?: string;
-  /** The pictures the page's schema.org Product names (all of the Products' together). */
-  productImages: string[];
-  /** Each schema.org Product with its own name and pictures, kept together. */
-  products: { name?: string; images: string[] }[];
+    isProduct: boolean;
+    titles: string[];
+    ogImage?: string;
+    /** The pictures the page's schema.org Product names (all of the Products' together). */
+    productImages: string[];
+    /** Each schema.org Product with its own name and pictures, kept together. */
+    products: { name?: string; images: string[] }[];
 }
 
 function textOf(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
 function imagesOf(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap(imagesOf);
-  if (value && typeof value === "object")
-    return imagesOf((value as { url?: unknown }).url);
-  return [];
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(imagesOf);
+    if (value && typeof value === 'object') return imagesOf((value as { url?: unknown }).url);
+    return [];
 }
 
 /** The Product nodes of a schema.org block, wherever they sit (a list, a `@graph`). */
-function productsIn(
-  node: unknown,
-  found: Record<string, unknown>[] = [],
-  depth = 0
-): Record<string, unknown>[] {
-  if (depth > 6 || !node || typeof node !== "object") return found;
-  if (Array.isArray(node)) {
-    for (const entry of node.slice(0, 50)) productsIn(entry, found, depth + 1);
+function productsIn(node: unknown, found: Record<string, unknown>[] = [], depth = 0): Record<string, unknown>[] {
+    if (depth > 6 || !node || typeof node !== 'object') return found;
+    if (Array.isArray(node)) {
+        for (const entry of node.slice(0, 50)) productsIn(entry, found, depth + 1);
+        return found;
+    }
+    const record = node as Record<string, unknown>;
+    const type = record['@type'];
+    const types = Array.isArray(type) ? type : [type];
+    if (types.some((entry) => typeof entry === 'string' && /^(?:https?:\/\/schema\.org\/)?Product(?:Group)?$/i.test(entry))) found.push(record);
+    if (record['@graph']) productsIn(record['@graph'], found, depth + 1);
     return found;
-  }
-  const record = node as Record<string, unknown>;
-  const type = record["@type"];
-  const types = Array.isArray(type) ? type : [type];
-  if (
-    types.some(
-      (entry) =>
-        typeof entry === "string" &&
-        /^(?:https?:\/\/schema\.org\/)?Product(?:Group)?$/i.test(entry)
-    )
-  )
-    found.push(record);
-  if (record["@graph"]) productsIn(record["@graph"], found, depth + 1);
-  return found;
 }
 
 /** What a page's own tags say, read without running anything in it. */
 export function readPageFacts(html: string): PageFacts {
-  const { document } = parseHTML(html);
-  const meta = (key: string): string | undefined =>
-    textOf(
-      document
-        .querySelector(`meta[property="${key}"], meta[name="${key}"]`)
-        ?.getAttribute("content")
-    );
-  const titles: string[] = [];
-  const push = (title: string | undefined) => title && titles.push(title);
-  push(meta("og:title"));
-  push(meta("twitter:title"));
-  push(textOf(document.querySelector("title")?.textContent));
-  const productImages: string[] = [];
-  const products: { name?: string; images: string[] }[] = [];
-  let isProduct = /^(?:og:)?product(?:\.|$)/i.test(meta("og:type") ?? "");
-  if (!isProduct) {
-    isProduct = Array.from(
-      document.querySelectorAll("meta[property], meta[name]")
-    ).some((tag: any) =>
-      /^(?:product:|og:price|og:product)/i.test(
-        tag.getAttribute("property") ?? tag.getAttribute("name") ?? ""
-      )
-    );
-  }
-  for (const script of Array.from(
-    document.querySelectorAll('script[type="application/ld+json"]')
-  ).slice(0, 10) as any[]) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(script.textContent ?? "");
-    } catch {
-      continue;
+    const { document } = parseHTML(html);
+    const meta = (key: string): string | undefined =>
+        textOf(document.querySelector(`meta[property="${key}"], meta[name="${key}"]`)?.getAttribute('content'));
+    const titles: string[] = [];
+    const push = (title: string | undefined) => title && titles.push(title);
+    push(meta('og:title'));
+    push(meta('twitter:title'));
+    push(textOf(document.querySelector('title')?.textContent));
+    const productImages: string[] = [];
+    const products: { name?: string; images: string[] }[] = [];
+    let isProduct = /^(?:og:)?product(?:\.|$)/i.test(meta('og:type') ?? '');
+    if (!isProduct) {
+        isProduct = Array.from(document.querySelectorAll('meta[property], meta[name]')).some((tag: any) =>
+            /^(?:product:|og:price|og:product)/i.test(tag.getAttribute('property') ?? tag.getAttribute('name') ?? '')
+        );
     }
-    for (const product of productsIn(parsed)) {
-      isProduct = true;
-      push(textOf(product.name));
-      const images = imagesOf(product.image);
-      productImages.push(...images);
-      products.push({ name: textOf(product.name), images });
+    for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0, 10) as any[]) {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(script.textContent ?? '');
+        } catch {
+            continue;
+        }
+        for (const product of productsIn(parsed)) {
+            isProduct = true;
+            push(textOf(product.name));
+            const images = imagesOf(product.image);
+            productImages.push(...images);
+            products.push({ name: textOf(product.name), images });
+        }
     }
-  }
-  return {
-    isProduct,
-    titles,
-    ogImage: meta("og:image:secure_url") ?? meta("og:image"),
-    productImages,
-    products,
-  };
+    return { isProduct, titles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages, products };
 }
 
 export class CardPictureFinder {
-  constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
+    constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
 
-  /** One item's picture from its own page, or why there is none. Never throws. */
-  async find(
-    item: { title: string; link?: string },
-    deadline: number,
-    run: FetchRun = this.directRun()
-  ): Promise<PictureResult> {
-    if (!item.link) return { miss: "no_link" };
-    if (looksPrivate(item.link)) return { miss: "private_link" };
-    try {
-      // No tracing span or breadcrumb for these requests: their addresses are what a person was shown
-      return await Sentry.suppressTracing(() =>
-        this.lookUp(item.title, item.link as string, deadline, run)
-      );
-    } catch (error) {
-      if (error instanceof SafeFetchError)
-        return { miss: `fetch_${error.reason}` };
-      if (error instanceof PictureRefused)
-        return { miss: `picture_${error.reason}` };
-      return { miss: "fetch_network" };
-    }
-  }
-
-  private async lookUp(
-    title: string,
-    link: string,
-    deadline: number,
-    run: FetchRun
-  ): Promise<PictureResult> {
-    // No stage starts once the time is spent (and a stage never gets more than what is left)
-    const remaining = () => deadline - Date.now();
-    const left = () => Math.min(FETCH_TIMEOUT_MS, remaining());
-    if (remaining() <= 0) return { miss: "budget" };
-    let page;
-    try {
-      page = await run.fetch(link, {
-        maxBytes: PAGE_MAX_BYTES,
-        timeoutMs: left(),
-        accept: ["text/html", "application/xhtml+xml"],
-        truncate: true,
-        // Every address is judged before it is requested, a redirect's destination too: a product link that sends
-        // on to someone's confirm or sign-in page is never opened (R5)
-        allowUrl: (address) => !looksPrivate(address),
-      });
-    } catch (error) {
-      if (error instanceof SafeFetchError)
-        return { miss: `page_${error.reason}` };
-      throw error;
-    }
-    const facts = readPageFacts(page.body.toString("utf8"));
-    if (!facts.isProduct) return { miss: "not_product_page" };
-    if (!titleIsAbout(title, facts.titles)) return { miss: "title_mismatch" };
-    if (!facts.ogImage) return { miss: "no_image" };
-    let image: URL;
-    try {
-      image = new URL(facts.ogImage, page.finalUrl);
-    } catch {
-      return { miss: "no_image" };
-    }
-    if (image.protocol !== "https:" || image.username || image.password)
-      return { miss: "no_image" };
-    // The evidence rule, for the address named on the page and again for the address the picture really came from.
-    // Another site's picture counts only when the page names it as the picture of a Product that is THIS item (a name and
-    // its pictures stay together: another product's picture on the same page proves nothing). A Product without a name
-    // counts only when it is the page's one Product.
-    const named = new Set<string>();
-    const matching = facts.products.filter((entry) =>
-      entry.name === undefined
-        ? facts.products.length === 1
-        : titleIsAbout(title, [entry.name])
-    );
-    for (const entry of matching.flatMap((own) => own.images)) {
-      try {
-        named.add(new URL(entry, page.finalUrl).href);
-      } catch {
-        // an address that is not one names nothing
-      }
-    }
-    const pageSite = siteOf(new URL(page.finalUrl).hostname);
-    const evidence = (address: URL): PictureMiss | undefined => {
-      if (NOT_A_PHOTO.test(address.pathname)) return "logo_or_banner";
-      // Another site's picture counts only when the page names it again as the product's own (schema.org)
-      if (siteOf(address.hostname) !== pageSite && !named.has(address.href))
-        return "other_site";
-      return undefined;
-    };
-    const refused = evidence(image);
-    if (refused) return { miss: refused };
-    if (remaining() <= 0) return { miss: "budget" };
-    const picture = await run.fetch(image.href, {
-      maxBytes: PICTURE_MAX_BYTES,
-      timeoutMs: left(),
-      accept: [
-        "image/png",
-        "image/jpeg",
-        "image/jpg",
-        "image/pjpeg",
-        "image/gif",
-        "image/webp",
-      ],
-      // The same rules as for the page, before the picture and each redirect is requested (R5): not a personal address,
-      // and not a site the page gives no evidence for (a hop is requested, even when its answer is thrown away)
-      allowUrl: (address) => {
-        if (looksPrivate(address, true)) return false;
+    /** One item's picture from its own page, or why there is none. Never throws. */
+    async find(item: { title: string; link?: string }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
+        if (!item.link) return { miss: 'no_link' };
+        if (looksPrivate(item.link)) return { miss: 'private_link' };
         try {
-          return evidence(new URL(address)) === undefined;
+            // No tracing span or breadcrumb for these requests: their addresses are what a person was shown
+            return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline, run));
+        } catch (error) {
+            if (error instanceof SafeFetchError) return { miss: `fetch_${error.reason}` };
+            if (error instanceof PictureRefused) return { miss: `picture_${error.reason}` };
+            return { miss: 'fetch_network' };
+        }
+    }
+
+    private async lookUp(title: string, link: string, deadline: number, run: FetchRun): Promise<PictureResult> {
+        // No stage starts once the time is spent (and a stage never gets more than what is left)
+        const remaining = () => deadline - Date.now();
+        const left = () => Math.min(FETCH_TIMEOUT_MS, remaining());
+        if (remaining() <= 0) return { miss: 'budget' };
+        let page;
+        try {
+            page = await run.fetch(link, {
+                maxBytes: PAGE_MAX_BYTES,
+                timeoutMs: left(),
+                accept: ['text/html', 'application/xhtml+xml'],
+                truncate: true,
+                // Every address is judged before it is requested, a redirect's destination too: a product link that sends
+                // on to someone's confirm or sign-in page is never opened (R5)
+                allowUrl: (address) => !looksPrivate(address),
+            });
+        } catch (error) {
+            if (error instanceof SafeFetchError) return { miss: `page_${error.reason}` };
+            throw error;
+        }
+        const facts = readPageFacts(page.body.toString('utf8'));
+        if (!facts.isProduct) return { miss: 'not_product_page' };
+        if (!titleIsAbout(title, facts.titles)) return { miss: 'title_mismatch' };
+        if (!facts.ogImage) return { miss: 'no_image' };
+        let image: URL;
+        try {
+            image = new URL(facts.ogImage, page.finalUrl);
         } catch {
-          return false;
+            return { miss: 'no_image' };
         }
-      },
-    });
-    // A picture that was sent on to another address (a redirect) is judged again at the address it came from
-    if (picture.finalUrl !== image.href) {
-      const arrived = evidence(new URL(picture.finalUrl));
-      if (arrived) return { miss: arrived };
-    }
-    if (remaining() <= 0) return { miss: "budget" };
-    // A decode that waited for a place and finds the time spent does not start (it gives the place back)
-    return {
-      thumbnail: await makeThumbnail(
-        picture.body,
-        picture.contentType,
-        deadline
-      ),
-    };
-  }
-
-  /** One lookup that has no shared work and no way to be cancelled from outside (a single item). */
-  private directRun(): FetchRun {
-    return { fetch: (url, options) => this.fetcher.fetch(url, options) };
-  }
-
-  /**
-   * Looks up the pictures of a list of items, a few at a time, inside ONE time budget, and hands each answer to `onResult` as soon as it
-   * is ready (so a picture can be stored while the others are still being looked for). A page or picture address that two items share is
-   * fetched once. When the budget is spent, or `signal` is aborted, every fetch still running is cancelled (its connection is closed) and
-   * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over. Never throws.
-   */
-  async findEach(
-    items: { title: string; link?: string }[],
-    budgetMs: number,
-    onResult: (index: number, result: PictureResult) => Promise<void> | void,
-    signal?: AbortSignal
-  ): Promise<void> {
-    const deadline = Date.now() + budgetMs;
-    const cancel = new AbortController();
-    const end = () => cancel.abort();
-    if (signal?.aborted) end();
-    else signal?.addEventListener("abort", end, { once: true });
-    const timer = setTimeout(end, Math.max(0, budgetMs));
-    const shared = new Map<string, Promise<SafeFetchResult>>();
-    const run: FetchRun = {
-      fetch: (url, options) => {
-        let answer = shared.get(url);
-        if (!answer) {
-          answer = this.fetcher.fetch(url, {
-            ...options,
-            signal: cancel.signal,
-          });
-          shared.set(url, answer);
-          // A cancelled fetch nobody waits for any more must not become an unhandled rejection
-          answer.catch(() => undefined);
+        if (image.protocol !== 'https:' || image.username || image.password) return { miss: 'no_image' };
+        // The evidence rule, for the address named on the page and again for the address the picture really came from.
+        // Another site's picture counts only when the page names it as the picture of a Product that is THIS item (a name and
+        // its pictures stay together: another product's picture on the same page proves nothing). A Product without a name
+        // counts only when it is the page's one Product.
+        const named = new Set<string>();
+        const matching = facts.products.filter((entry) =>
+            entry.name === undefined ? facts.products.length === 1 : titleIsAbout(title, [entry.name])
+        );
+        for (const entry of matching.flatMap((own) => own.images)) {
+            try {
+                named.add(new URL(entry, page.finalUrl).href);
+            } catch {
+                // an address that is not one names nothing
+            }
         }
-        return answer;
-      },
-    };
-    const answered = new Set<number>();
-    const handing: Promise<void>[] = [];
-    const hand = (index: number, result: PictureResult) => {
-      if (answered.has(index)) return;
-      answered.add(index);
-      handing.push(
-        Promise.resolve(onResult(index, result)).catch(() => undefined)
-      );
-    };
-    let next = 0;
-    const worker = async () => {
-      while (
-        next < items.length &&
-        !cancel.signal.aborted &&
-        Date.now() < deadline
-      ) {
-        const index = next++;
-        hand(index, await this.find(items[index], deadline, run));
-      }
-    };
-    try {
-      const workers = Array.from(
-        { length: Math.min(PICTURE_CONCURRENCY, items.length) },
-        worker
-      );
-      await Promise.race([
-        Promise.all(workers),
-        new Promise<void>((resolve) =>
-          cancel.signal.addEventListener("abort", () => resolve(), {
-            once: true,
-          })
-        ),
-      ]);
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", end);
-      // Whatever is still running is cancelled, and every item without an answer is a miss: the answers are as they stand at the end
-      cancel.abort();
+        const pageSite = siteOf(new URL(page.finalUrl).hostname);
+        const evidence = (address: URL): PictureMiss | undefined => {
+            if (NOT_A_PHOTO.test(address.pathname)) return 'logo_or_banner';
+            // Another site's picture counts only when the page names it again as the product's own (schema.org)
+            if (siteOf(address.hostname) !== pageSite && !named.has(address.href)) return 'other_site';
+            return undefined;
+        };
+        const refused = evidence(image);
+        if (refused) return { miss: refused };
+        if (remaining() <= 0) return { miss: 'budget' };
+        const picture = await run.fetch(image.href, {
+            maxBytes: PICTURE_MAX_BYTES,
+            timeoutMs: left(),
+            accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
+            // The same rules as for the page, before the picture and each redirect is requested (R5): not a personal address,
+            // and not a site the page gives no evidence for (a hop is requested, even when its answer is thrown away)
+            allowUrl: (address) => {
+                if (looksPrivate(address, true)) return false;
+                try {
+                    return evidence(new URL(address)) === undefined;
+                } catch {
+                    return false;
+                }
+            },
+        });
+        // A picture that was sent on to another address (a redirect) is judged again at the address it came from
+        if (picture.finalUrl !== image.href) {
+            const arrived = evidence(new URL(picture.finalUrl));
+            if (arrived) return { miss: arrived };
+        }
+        if (remaining() <= 0) return { miss: 'budget' };
+        // A decode that waited for a place and finds the time spent does not start (it gives the place back)
+        return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline) };
     }
-    items.forEach((_, index) => hand(index, { miss: "budget" }));
-    await Promise.all(handing);
-  }
 
-  /**
-   * The pictures for a list of items, together, inside one time budget. An item that is not ready when the budget is spent
-   * is `budget`. The answers are in the order of `items`.
-   */
-  async findAll(
-    items: { title: string; link?: string }[],
-    budgetMs = PICTURES_BUDGET_MS
-  ): Promise<PictureResult[]> {
-    const results: PictureResult[] = items.map(() => ({
-      miss: "budget" as const,
-    }));
-    await this.findEach(items, budgetMs, (index, result) => {
-      results[index] = result;
-    });
-    return results;
-  }
+    /** One lookup that has no shared work and no way to be cancelled from outside (a single item). */
+    private directRun(): FetchRun {
+        return { fetch: (url, options) => this.fetcher.fetch(url, options) };
+    }
+
+    /**
+     * Looks up the pictures of a list of items, a few at a time, inside ONE time budget, and hands each answer to `onResult` as soon as it
+     * is ready (so a picture can be stored while the others are still being looked for). A page or picture address that two items share is
+     * fetched once. When the budget is spent, or `signal` is aborted, every fetch still running is cancelled (its connection is closed) and
+     * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over. Never throws.
+     */
+    async findEach(
+        items: { title: string; link?: string }[],
+        budgetMs: number,
+        onResult: (index: number, result: PictureResult) => Promise<void> | void,
+        signal?: AbortSignal
+    ): Promise<void> {
+        const deadline = Date.now() + budgetMs;
+        const cancel = new AbortController();
+        const end = () => cancel.abort();
+        if (signal?.aborted) end();
+        else signal?.addEventListener('abort', end, { once: true });
+        const timer = setTimeout(end, Math.max(0, budgetMs));
+        const shared = new Map<string, Promise<SafeFetchResult>>();
+        const run: FetchRun = {
+            fetch: (url, options) => {
+                let answer = shared.get(url);
+                if (!answer) {
+                    answer = this.fetcher.fetch(url, { ...options, signal: cancel.signal });
+                    shared.set(url, answer);
+                    // A cancelled fetch nobody waits for any more must not become an unhandled rejection
+                    answer.catch(() => undefined);
+                }
+                return answer;
+            },
+        };
+        const answered = new Set<number>();
+        const handing: Promise<void>[] = [];
+        const hand = (index: number, result: PictureResult) => {
+            if (answered.has(index)) return;
+            answered.add(index);
+            handing.push(Promise.resolve(onResult(index, result)).catch(() => undefined));
+        };
+        let next = 0;
+        const worker = async () => {
+            while (next < items.length && !cancel.signal.aborted && Date.now() < deadline) {
+                const index = next++;
+                hand(index, await this.find(items[index], deadline, run));
+            }
+        };
+        try {
+            const workers = Array.from({ length: Math.min(PICTURE_CONCURRENCY, items.length) }, worker);
+            await Promise.race([Promise.all(workers), new Promise<void>((resolve) => cancel.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', end);
+            // Whatever is still running is cancelled, and every item without an answer is a miss: the answers are as they stand at the end
+            cancel.abort();
+        }
+        items.forEach((_, index) => hand(index, { miss: 'budget' }));
+        await Promise.all(handing);
+    }
+
+    /**
+     * The pictures for a list of items, together, inside one time budget. An item that is not ready when the budget is spent
+     * is `budget`. The answers are in the order of `items`.
+     */
+    async findAll(items: { title: string; link?: string }[], budgetMs = PICTURES_BUDGET_MS): Promise<PictureResult[]> {
+        const results: PictureResult[] = items.map(() => ({ miss: 'budget' as const }));
+        await this.findEach(items, budgetMs, (index, result) => {
+            results[index] = result;
+        });
+        return results;
+    }
 }
 
 /** How one item's lookup fetches: directly, or through a run that shares fetches between items and can be cancelled. */
 interface FetchRun {
-  fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult>;
+    fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult>;
 }
