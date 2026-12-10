@@ -253,6 +253,12 @@ describe("the words of a message that may be forwarded", () => {
         expect(getForwardableWords("text", content({ body }))).toBe("Use <b>bold</b> and &copy; in `a < b && c`");
     });
 
+    it("are the plain words of a reply, not its HTML form", () => {
+        expect(getForwardableWords("text", content({ body: "<em>See</em> you", plainBody: "*See* you" }))).toBe(
+            "*See* you"
+        );
+    });
+
     it("copy a forwarded note and words without reading either as markup a second time", () => {
         expect(getCopyableText("text", content({ body: "", forwarded: { note: "a &lt; b", words: "<b>c</b>" } }))).toBe(
             "a &lt; b\n\n<b>c</b>"

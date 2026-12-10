@@ -219,13 +219,20 @@
                 if (!destroyed) onClose();
                 return;
             }
-            // A chat that got only some of the files is not "nothing sent": it says so, and trying again sends the rest
-            const line =
-                outcome.sent.length > 0
-                    ? $LL.chat.forward.failedPartly({ sent: nameList(outcome.sent), failed: nameList(outcome.failed) })
-                    : outcome.partial.length > 0
-                    ? $LL.chat.forward.incomplete({ who: nameList(outcome.partial) })
-                    : $LL.chat.forward.failed();
+            // A chat that got only some of the files is not "nothing sent", and not "not sent to": it is said apart, and trying again sends the rest
+            const notAtAll = outcome.failed.filter((id) => !outcome.partial.includes(id));
+            const incomplete =
+                outcome.partial.length > 0 ? $LL.chat.forward.incomplete({ who: nameList(outcome.partial) }) : "";
+            let line: string = $LL.chat.forward.failed();
+            if (outcome.sent.length > 0) {
+                const first =
+                    notAtAll.length > 0
+                        ? $LL.chat.forward.failedPartly({ sent: nameList(outcome.sent), failed: nameList(notAtAll) })
+                        : $LL.chat.forward.sent({ who: nameList(outcome.sent) });
+                line = [first, incomplete].filter((part) => part !== "").join(" ");
+            } else if (incomplete !== "") {
+                line = incomplete;
+            }
             // The sheet was closed while it sent: the person still hears that it did not all go
             if (destroyed) {
                 showChatDoneToast(line);

@@ -335,6 +335,11 @@ export type ChatMessageContent = {
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
      */
     forwarded?: { note: string; words: string };
+    /**
+     * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
+     * the plain copy another app shows holds no tags.
+     */
+    plainBody?: string;
     /** What a bot heard in a voice message (shown inside the note's bubble), once it was asked to listen. */
     transcript?: NoteTranscript;
 };

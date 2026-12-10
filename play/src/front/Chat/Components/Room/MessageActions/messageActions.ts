@@ -93,7 +93,7 @@ export function getCopyableText(type: ChatMessageType, content: ChatMessageConte
  */
 export function getForwardableWords(type: ChatMessageType, content: ChatMessageContent): string | undefined {
     if (!TEXT_TYPES.has(type) && !MEDIA_TYPES.has(type)) return undefined;
-    const text = (content.body ?? "").trim();
+    const text = (content.plainBody ?? content.body ?? "").trim();
     if (text === "") return undefined;
     // A Matrix file's body is its file name, not a caption.
     if (MEDIA_TYPES.has(type) && getSaveableFiles(type, content).some((file) => file.name === text)) return undefined;

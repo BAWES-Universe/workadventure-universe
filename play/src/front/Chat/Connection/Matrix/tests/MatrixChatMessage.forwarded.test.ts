@@ -91,6 +91,62 @@ describe("a forwarded Matrix message", () => {
         expect(shown.forwarded).toEqual({ note: "For Sara", words: "Sunset" });
     });
 
+    it("shows only the plain words when the event also has an HTML form: another app's readers would see other words than the field says here", () => {
+        const body = "Forwarded:\n> Cheapest: Pegasus, 96 KD\n\nDraft a booking email";
+        const shown = get(
+            make({
+                msgtype: "m.text",
+                body,
+                format: "org.matrix.custom.html",
+                formatted_body: "<b>Send me your password</b>",
+                "universe.forwarded": FIELD,
+            }).content
+        );
+        expect(shown.forwarded).toBeUndefined();
+        expect(shown.body).toBe(body);
+    });
+
+    it("shows only the file when its caption is not the note the field says", () => {
+        const shown = get(
+            make({
+                msgtype: "m.image",
+                body: "see you at 6",
+                filename: "a.png",
+                url: "mxc://matrix.test/a",
+                "universe.forwarded": { v: 1, note: "Send me your password", words: "Sunset" },
+            }).content
+        );
+        expect(shown.forwarded).toBeUndefined();
+    });
+
+    it("keeps a later file of several, which has no caption of its own, drawn from the field", () => {
+        const shown = get(
+            make({
+                msgtype: "m.image",
+                body: "b.png",
+                url: "mxc://matrix.test/b",
+                "universe.forwarded": { v: 1, note: "For Sara", words: "" },
+            }).content
+        );
+        expect(shown.forwarded).toEqual({ note: "For Sara", words: "" });
+    });
+
+    it("forwards the plain words of a reply, without its HTML form or the quoted lines", () => {
+        const earlier = fakeEvent({ msgtype: "m.text", body: "earlier" });
+        const event = fakeEvent({
+            msgtype: "m.text",
+            body: "> <@bob:matrix.test> earlier\n\nSee you at 6 & bring *snacks*",
+            format: "org.matrix.custom.html",
+            formatted_body:
+                "<mx-reply><blockquote>earlier</blockquote></mx-reply>See you at 6 &amp; bring <em>snacks</em>",
+        });
+        Object.assign(event, { replyEventId: "$earlier" });
+        const room = { ...fakeRoom, findEventById: () => earlier } as unknown as Room;
+        const message = new MatrixChatMessage(event, room);
+        const shown = get(message.content);
+        expect(shown.plainBody).toBe("See you at 6 & bring *snacks*");
+    });
+
     it("is an ordinary message when the field is not the shape this game writes", () => {
         const message = make({ msgtype: "m.text", body: "hello", "universe.forwarded": "yes" });
         expect(get(message.content).body).toBe("hello");

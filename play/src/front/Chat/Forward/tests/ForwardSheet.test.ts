@@ -262,6 +262,23 @@ describe("the Forward sheet", () => {
         );
     });
 
+    it("says apart what went whole, what went in part and what did not go, when the three happen together", async () => {
+        const r = rooms();
+        r.sara.sendForwardOrThrow.mockRejectedValueOnce(new PartialForwardError(new Error("offline")));
+        r.trip.sendForwardOrThrow.mockRejectedValueOnce(new Error("offline"));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await show(words, [r.email, r.sara, r.trip]);
+        rowFor("Email Brick")?.click();
+        rowFor("Sara")?.click();
+        rowFor("Family trip")?.click();
+        await settle();
+        sendButton().click();
+        await settle();
+        expect(q("forwardFailed")?.textContent).toBe(
+            "Forwarded to Email Brick, but not to Family trip. Try again. Only part of it was forwarded to Sara. Try again to send the rest."
+        );
+    });
+
     it("sends the note as it was when Send was pressed, to every chat and on every try again", async () => {
         const r = rooms();
         let fail: (error: Error) => void = () => undefined;

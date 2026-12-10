@@ -323,7 +323,16 @@ export class MatrixChatMessage implements ChatMessage {
         if (!forwarded) return content;
         // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
         // something else, and then two people (one here, one in another app) would read different words from one event. Then only the plain words are shown.
-        if (this.type === "text" && original.body !== forwardFallbackBody(forwarded.note, forwarded.words, "")) {
+        if (this.type === "text") {
+            // Our own forwards carry no HTML form: another app's HTML form would show Element's readers other words than the field says here
+            if (
+                original.formatted_body !== undefined ||
+                original.body !== forwardFallbackBody(forwarded.note, forwarded.words, "")
+            ) {
+                return content;
+            }
+        } else if (typeof original.filename === "string" && original.body !== forwarded.note) {
+            // A file with a caption: the caption is the note, as it was written. (A file without one, a later file of several or a voice message, shows the note only from the field: its words are not in the Matrix event by design.)
             return content;
         }
         // The forwarded words and the sender's note are drawn from `forwarded`: the body holds none (a file keeps its name,
@@ -387,6 +396,8 @@ export class MatrixChatMessage implements ChatMessage {
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
                         : withoutReplyFallback(content.body) ?? "",
+                // What Forward sends on: the words without the quoted lines and without HTML
+                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.
