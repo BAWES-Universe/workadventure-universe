@@ -4857,6 +4857,31 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             expect(cardsSent()).toHaveLength(1);
         });
 
+        it('is not sent when an older leave is handled after the same person rejoined (their join already taken in)', async () => {
+            const carol = '@carol:matrix.test';
+            const leave = { type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: '$leave', content: { membership: 'leave' } } as any;
+            const rejoin = { type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: '$rejoin', content: { membership: 'join' } } as any;
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                // Both were taken in while Matrix answered (the leave first); only the older leave has had its turn yet
+                bridge.seen(leave);
+                bridge.seen(rejoin);
+                await (bridge as any).onMembership(leave);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+            // The rejoin's turn, then her real leave: the room is the two of them again and the card goes
+            await (bridge as any).onMembership(rejoin);
+            const left = { ...leave, event_id: '$left-again' };
+            bridge.seen(left);
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                await (bridge as any).onMembership(left);
+                return [ALICE, BOT_USER, carol];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+        });
+
         it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
             client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
             await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);

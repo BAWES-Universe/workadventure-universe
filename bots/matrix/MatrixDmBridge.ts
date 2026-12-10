@@ -291,6 +291,8 @@ const ACCESS_CACHE_MS = ACCESS_CACHE_TTL_MS;
 const ACCESS_CACHE_MAX = 5000;
 /** A note that repeats (resting, not ready, no access) shows at most this often in one chat. */
 const NOTE_REPEAT_MS = 10 * 60 * 1000;
+/** How long a join taken in is kept as waiting for its turn: the router closes an event that waited longer than a day. */
+const QUEUED_JOIN_KEPT_MS = 24 * 60 * 60 * 1000;
 /** A resting bot says its in-character "not now" at most this often in one chat: one short AI call. */
 const RESTING_LINE_REPEAT_MS = 6 * 60 * 60 * 1000;
 /** Most chats whose last note time is remembered; the oldest are dropped first. */
@@ -687,6 +689,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * answer read before them never undoes them (a third person who joined is still counted).
      */
     private memberLooks = new Map<string, Set<Map<string, boolean>>>();
+    /**
+     * Joins taken in (`seen`) whose own turn has not come yet, by room, member and event id, with when they were taken in. A leave of
+     * that member handled meanwhile is older than such a join (it was taken in first), so it never takes the member out of who is in
+     * the room (CodeRabbit on c24c7295). A join that never gets its turn (given back for good, or too old) is let go after a day, the
+     * longest an event waits before the router closes it.
+     */
+    private queuedJoins = new Map<string, Map<string, Map<string, number>>>();
     /** By bot and person: the room of their direct chat, so a line for it needs no message from them first (#1993). */
     private directRooms = new Map<string, string>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
@@ -1994,16 +2003,47 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
+        if (typeof event.event_id !== 'string') return;
+        let room = this.queuedJoins.get(event.room_id);
+        if (!room) this.queuedJoins.set(event.room_id, (room = new Map()));
+        let joins = room.get(event.state_key);
+        if (!joins) room.set(event.state_key, (joins = new Map()));
+        if (!joins.has(event.event_id)) joins.set(event.event_id, Date.now());
+    }
+
+    /** Whether a join of this member was taken in and still waits for its turn (newer than anything of theirs being handled now). */
+    private joinQueued(roomId: string, member: string): boolean {
+        const room = this.queuedJoins.get(roomId);
+        const joins = room?.get(member);
+        if (!room || !joins) return false;
+        const oldest = Date.now() - QUEUED_JOIN_KEPT_MS;
+        for (const [eventId, at] of joins) if (at < oldest) joins.delete(eventId);
+        if (joins.size === 0) room.delete(member);
+        if (room.size === 0) this.queuedJoins.delete(roomId);
+        return joins.size > 0;
+    }
+
+    /** A join's own turn came: it no longer waits. */
+    private joinHandled(event: MatrixEvent): void {
+        const room = this.queuedJoins.get(event.room_id);
+        const joins = room?.get(event.state_key!);
+        if (!room || !joins || typeof event.event_id !== 'string') return;
+        joins.delete(event.event_id);
+        if (joins.size === 0) room.delete(event.state_key!);
+        if (room.size === 0) this.queuedJoins.delete(event.room_id);
     }
 
     private async onMembership(event: MatrixEvent): Promise<void> {
         const membership = event.content?.membership;
         const botId = botIdFromMatrixId(this.config.domain, event.state_key!);
         const members = this.roomMembers.get(event.room_id);
+        if (membership === 'join') this.joinHandled(event);
+        // A leave older than a join of theirs already taken in leaves them in the room: that join is the newer word
+        const leaves = membership !== 'join' && membership !== 'invite' && !this.joinQueued(event.room_id, event.state_key!);
         if (members && membership === 'join') members.add(event.state_key!);
-        if (members && membership !== 'join' && membership !== 'invite') members.delete(event.state_key!);
+        if (members && leaves) members.delete(event.state_key!);
         // A look at who is in the room is waiting for the homeserver: it takes this change too
-        if (membership === 'join' || (membership !== 'invite' && membership !== undefined)) {
+        if (membership === 'join' || (leaves && membership !== undefined)) {
             for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key!, membership === 'join');
         }
 
