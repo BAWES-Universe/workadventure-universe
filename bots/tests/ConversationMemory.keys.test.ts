@@ -79,4 +79,30 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             expect(Date.now() - started).toBeLessThan(4000);
         }
     });
+    it('hides both a key split by a numbered tool marker and a password whose only digit is in another marker, in either order (Dev desk on #2228)', () => {
+        const key = 'sk-ant-api03-[get_4]AAAAbbbbCCCCddddEEEEffff';
+        const pass = 'password: "mango lemon[get_2] river" ok';
+        for (const said of [`${key} then ${pass}`, `${pass} then ${key}`, `${key}\n${pass}`, `${pass}\n${key}`]) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toContain('AAAA');
+            expect(kept, said).not.toContain('bbbb');
+            expect(kept, said).not.toContain('mango');
+            expect(kept, said).not.toContain('lemon');
+            expect(kept, said).not.toContain('river');
+            expect(kept, said).not.toMatch(/\[get_|[\ue000\ue001]/);
+            expect(kept, said).toContain('ok');
+        }
+    });
+    it('reads the union of both readings of a long message with many markers quickly', () => {
+        const said = `${'word [get_1] '.repeat(3000)}password: "mango lemon[get_2] river" ok sk-ant-api03-[get_4]AAAAbbbbCCCCddddEEEEffff`;
+        const mem = new ConversationMemory();
+        const started = Date.now();
+        mem.addMessage('bot-1', 1, said, 'bot', 'space');
+        expect(Date.now() - started).toBeLessThan(4000);
+        const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+        expect(kept).not.toContain('AAAA');
+        expect(kept).not.toContain('mango');
+    });
 });

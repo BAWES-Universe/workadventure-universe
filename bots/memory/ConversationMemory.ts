@@ -241,6 +241,75 @@ const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
 /** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
 const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
+/** The longest text the two readings of a bot message are laid over each other for (the work is a few passes over the text, each cut found with `indexOf`). */
+const UNION_MAX = 60_000;
+/**
+ * Where the hider may have hidden something in `text`, given what it returned (`out`: the text with each hidden stretch put as HIDDEN). `out` is cut at its HIDDEN marks into the pieces that stayed visible;
+ * the pieces are found in `text` in order, as early as they can be and as late as they can be: a character that is inside a piece wherever the pieces can lie stays visible, and every other one may be hidden
+ * (where the pieces can lie one way only, that is exact; where they could lie two ways, more is hidden, never less). Null when `out` is not `text` with stretches hidden (nothing is then assumed).
+ */
+function maybeHidden(text: string, out: string): Uint8Array | null {
+    const mask = new Uint8Array(text.length);
+    if (out === text) return mask;
+    if (text.includes(HIDDEN)) return null;
+    const pieces = out.split(HIDDEN);
+    if (pieces.length < 2) return null;
+    const last = pieces.length - 1;
+    const head = pieces[0];
+    const tail = pieces[last];
+    if (!text.startsWith(head) || !text.endsWith(tail) || head.length + tail.length >= text.length) return null;
+    const early: number[] = [];
+    const late: number[] = [];
+    let at = head.length;
+    for (let i = 1; i < last; i++) {
+        const found = text.indexOf(pieces[i], at + 1);
+        if (found < 0) return null;
+        early[i] = found;
+        at = found + pieces[i].length;
+    }
+    if (text.length - tail.length < at + 1) return null;
+    at = text.length - tail.length;
+    for (let i = last - 1; i >= 1; i--) {
+        const from = at - pieces[i].length - 1;
+        const found = from < 0 ? -1 : text.lastIndexOf(pieces[i], from);
+        if (found < 0) return null;
+        late[i] = found;
+        at = found;
+    }
+    if (at < head.length + 1) return null;
+    mask.fill(1);
+    mask.fill(0, 0, head.length);
+    mask.fill(0, text.length - tail.length);
+    for (let i = 1; i < last; i++) {
+        const from = late[i];
+        const to = early[i] + pieces[i].length;
+        if (to > from) mask.fill(0, from, to);
+    }
+    return mask;
+}
+/** The text with a stretch hidden where either reading may have hidden it (null when a reading cannot be laid over the text). */
+function hiddenByEither(text: string, outs: string[]): string | null {
+    if (text.length > UNION_MAX) return null;
+    const either = new Uint8Array(text.length);
+    for (const out of outs) {
+        const mask = maybeHidden(text, out);
+        if (!mask) return null;
+        for (let i = 0; i < mask.length; i++) if (mask[i]) either[i] = 1;
+    }
+    let result = '';
+    for (let i = 0; i < text.length; ) {
+        if (either[i]) {
+            while (i < text.length && either[i]) i++;
+            result += HIDDEN;
+        } else {
+            const from = i;
+            while (i < text.length && !either[i]) i++;
+            result += text.slice(from, i);
+        }
+    }
+    return result;
+}
+
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
@@ -318,16 +387,20 @@ export class ConversationMemory {
     /**
      * What a bot said, cleaned and with every key, token, password and login code hidden. The cleaning takes a tool marker out, and what it takes out can matter either way:
      * a key whose halves a marker holds apart is one key only once the marker is gone, and a password whose only digit is in a marker (`[get_2]`) is one only while the marker's number is still there
-     * (the private-reply path has no read before this). So the message is read both ways and the one that shows less is kept. A message with no numbered marker is read once, after the cleaning.
+     * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
      */
     private hiddenBotMessage(message: string): string {
         const marked = this.dropMarkers(message, true);
-        const plain = this.tidyBotMessage(marked.replace(STAND_RUN, ''));
+        const plain = marked.replace(STAND_RUN, '');
         const afterCleaning = hideSecrets(plain);
-        if (!marked.includes(STAND_OPEN)) return afterCleaning;
+        if (!marked.includes(STAND_OPEN)) return hideSecrets(this.tidyBotMessage(afterCleaning));
         // The marker's number counts for the read; it is taken out of what is kept, and what is left is read once more
-        const beforeCleaning = hideSecrets(this.tidyBotMessage(hideSecrets(marked).replace(STAND_RUN, '')));
-        return visibleLetters(beforeCleaning) < visibleLetters(afterCleaning) ? beforeCleaning : afterCleaning;
+        const beforeCleaning = hideSecrets(hideSecrets(marked).replace(STAND_RUN, ''));
+        if (afterCleaning === beforeCleaning) return hideSecrets(this.tidyBotMessage(afterCleaning));
+        // Each way hides what the other cannot (a key whose halves a marker holds apart; a password whose only digit is in a marker): a stretch is hidden if either way hides it
+        const either = hiddenByEither(plain, [afterCleaning, beforeCleaning]);
+        if (either !== null) return hideSecrets(this.tidyBotMessage(either));
+        return hideSecrets(this.tidyBotMessage(visibleLetters(beforeCleaning) < visibleLetters(afterCleaning) ? beforeCleaning : afterCleaning));
     }
 
     /** How many recent messages this bot's replies read ("Messages it remembers", Orbit #666); 20 until Orbit says. */
