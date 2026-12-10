@@ -1,0 +1,165 @@
+import type { MatrixChatMessage } from "./MatrixChatMessage";
+
+/**
+ * How long a gallery waits, live, with nothing new arriving, for the rest of its files. They are sent back to back, so this
+ * only matters when one is late or never comes (it did not go); after it the gallery is shown with what arrived.
+ */
+export const MEDIA_GROUP_QUIET_MS = 4000;
+/** The longest a gallery is held in all, however slowly its files keep arriving: a send never keeps the chat waiting longer than this. */
+export const MEDIA_GROUP_MAX_HOLD_MS = 20000;
+
+interface Held {
+    members: MatrixChatMessage[];
+    total: number;
+    isFresh: boolean;
+    quietTimer: ReturnType<typeof setTimeout> | undefined;
+    maxTimer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/**
+ * Joins the messages of one send (the same sender and the same `universe.send_group`) into one gallery message: the first of
+ * them stays in the list, the others are kept inside it, in the order they arrived (a send is posted in the order the files
+ * were picked). Only the same sender can join a send.
+ */
+export class MediaGroupAssembler {
+    private readonly held = new Map<string, Held>();
+    /** The ids of the messages held, waiting for the rest of their send. */
+    private readonly heldIds = new Set<string>();
+    /** The gallery each send became, by the send: a file that comes in late joins it, instead of standing alone. */
+    private readonly leads = new Map<string, MatrixChatMessage>();
+    /** The gallery a message is kept inside (the ids of those messages are not in the list, so a repeat of one is told by this). */
+    private readonly memberOf = new Map<string, MatrixChatMessage>();
+
+    /** `show` gets a gallery that was held while it waited for its last messages. */
+    constructor(
+        private readonly show: (lead: MatrixChatMessage, isFresh: boolean) => void,
+        private readonly quietMs = MEDIA_GROUP_QUIET_MS,
+        private readonly maxHoldMs = MEDIA_GROUP_MAX_HOLD_MS
+    ) {}
+
+    private static key(message: MatrixChatMessage): string | undefined {
+        const tag = message.groupTag;
+        return tag ? `${message.senderId ?? ""}|${tag.id}` : undefined;
+    }
+
+    /** Whether this message is already kept inside a gallery, or held for one (it came again, for instance after a sync). */
+    hasJoined(messageId: string): boolean {
+        return this.memberOf.has(messageId) || this.heldIds.has(messageId);
+    }
+
+    /** The gallery that keeps this message inside it, when it is not its first file. */
+    galleryOf(messageId: string): MatrixChatMessage | undefined {
+        return this.memberOf.get(messageId);
+    }
+
+    /** The list is built again: nothing held or joined before it applies. */
+    reset() {
+        this.dispose();
+        this.leads.clear();
+        this.memberOf.clear();
+    }
+
+    /**
+     * Messages read from the history, oldest first: whole sends are joined at once, nothing is held. A send of which only some files
+     * are in what was read (the rest are older or newer than this page) stays as plain messages: nothing is lost, it is only not tiled.
+     */
+    joinHistory(messages: MatrixChatMessage[]): MatrixChatMessage[] {
+        // The messages of each send, up to the number the send says it has (more is not believed).
+        const groups = new Map<string, MatrixChatMessage[]>();
+        for (const message of messages) {
+            const key = MediaGroupAssembler.key(message);
+            if (key === undefined) continue;
+            const members = groups.get(key) ?? [];
+            if (members.length < (message.groupTag?.total ?? 0)) members.push(message);
+            groups.set(key, members);
+        }
+        const list: MatrixChatMessage[] = [];
+        for (const message of messages) {
+            const key = MediaGroupAssembler.key(message);
+            const members = key === undefined ? undefined : groups.get(key);
+            const whole = members !== undefined && members.length === message.groupTag?.total;
+            if (key === undefined || members === undefined || !whole || !members.includes(message)) {
+                list.push(message);
+            } else if (members[0] === message) {
+                // The first file of a whole send stands for all of them; the others are kept inside it.
+                this.join(members);
+                list.push(message);
+            }
+        }
+        return list;
+    }
+
+    /**
+     * A message that just arrived. Returns what to add to the list now: the message itself, or a finished gallery. A message that is
+     * part of a send still waiting for its other files is held, and one that is a late file of a gallery already shown joins it
+     * (nothing is returned for either).
+     */
+    addLive(message: MatrixChatMessage, isFresh = true): MatrixChatMessage | undefined {
+        const key = MediaGroupAssembler.key(message);
+        const tag = message.groupTag;
+        if (key === undefined || tag === undefined) return message;
+        const lead = this.leads.get(key);
+        if (lead) {
+            // The send was shown already (a file came late): it goes inside, so it never stands alone next to its own gallery.
+            if (lead.joinLateFile(message)) {
+                this.memberOf.set(message.id, lead);
+                return undefined;
+            }
+            return message;
+        }
+        let held = this.held.get(key);
+        if (!held) {
+            held = { members: [], total: tag.total, isFresh, quietTimer: undefined, maxTimer: undefined };
+            this.held.set(key, held);
+            held.maxTimer = setTimeout(() => this.release(key), this.maxHoldMs);
+        }
+        held.members.push(message);
+        this.heldIds.add(message.id);
+        clearTimeout(held.quietTimer);
+        if (held.members.length >= held.total) return this.release(key, false);
+        held.quietTimer = setTimeout(() => this.release(key), this.quietMs);
+        return undefined;
+    }
+
+    /**
+     * A message of a gallery was deleted by someone else, or by its sender in another app: the gallery stops showing it.
+     * Returns that file when the message was one of the gallery's later files.
+     */
+    forget(messageId: string): MatrixChatMessage | undefined {
+        const lead = this.memberOf.get(messageId);
+        if (!lead) return undefined;
+        this.memberOf.delete(messageId);
+        return lead.dropFromGroup(messageId);
+    }
+
+    dispose() {
+        for (const held of this.held.values()) {
+            clearTimeout(held.quietTimer);
+            clearTimeout(held.maxTimer);
+            // They were never in the list, so nothing else lets go of them.
+            held.members.forEach((member) => member.destroy());
+        }
+        this.held.clear();
+        this.heldIds.clear();
+    }
+
+    private release(key: string, announce = true): MatrixChatMessage | undefined {
+        const held = this.held.get(key);
+        if (!held) return undefined;
+        clearTimeout(held.quietTimer);
+        clearTimeout(held.maxTimer);
+        this.held.delete(key);
+        held.members.forEach((member) => this.heldIds.delete(member.id));
+        this.join(held.members);
+        if (announce) this.show(held.members[0], held.isFresh);
+        return held.members[0];
+    }
+
+    private join(members: MatrixChatMessage[]) {
+        if (members.length < 2) return;
+        members[0].joinGroup(members);
+        const key = MediaGroupAssembler.key(members[0]);
+        if (key !== undefined) this.leads.set(key, members[0]);
+        members.slice(1).forEach((member) => this.memberOf.set(member.id, members[0]));
+    }
+}

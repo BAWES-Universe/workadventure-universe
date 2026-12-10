@@ -10,6 +10,11 @@
     import MessageAudioFile from "./MessageAudioFile.svelte";
 
     export let content: Readable<ChatMessageContent>;
+    /**
+     * Keeps the block about one picture wide, however wide the chat is (a chat that keeps one message per file: direct, group and Brick
+     * chats). Left off, as in nearby chat, the block takes the width its bubble has.
+     */
+    export let capped = false;
 
     let showLightbox = false;
     let lightboxIndex = 0;
@@ -127,7 +132,12 @@
             if (u) {
                 if (!seen.has(u)) {
                     seen.add(u);
-                    next.push({ url: u, type: inferMediaType(u), filename: names[nameIdx] ?? getFilename(u) });
+                    next.push({
+                        url: u,
+                        // A file kept by the chat server has an address with no ending: the content says what it is
+                        type: $content.itemTypes?.[nameIdx] ?? inferMediaType(u),
+                        filename: names[nameIdx] ?? getFilename(u),
+                    });
                 }
                 nameIdx++;
             }
@@ -169,7 +179,7 @@
     }
 </script>
 
-<div class="gallery-container">
+<div class="gallery-container" class:gallery-capped={capped}>
     <!-- IMAGE ZONE: images + videos in a grid -->
     {#if lightboxItems.length === 1}
         <!-- Single image/video: render like MessageImage -->
@@ -454,3 +464,11 @@
     on:next={() => (lightboxIndex = (lightboxIndex + 1) % lightboxItems.length)}
     on:jump={(e) => (lightboxIndex = e.detail)}
 />
+
+<style>
+    /* The width of one picture in a wide chat (the mock's 420px); on a phone the bubble is narrower and the block fills it. */
+    .gallery-capped {
+        width: 420px;
+        max-width: 100%;
+    }
+</style>

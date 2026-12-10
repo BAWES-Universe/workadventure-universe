@@ -74,6 +74,7 @@ vi.mock("../../../Connection/Matrix/MatrixChatUser", () => ({ chatUserFactory: (
 
 import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
 import type { MatrixChatMessage } from "../../../Connection/Matrix/MatrixChatMessage";
+import { MediaGroupAssembler } from "../../../Connection/Matrix/MatrixMediaGroupAssembler";
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../../i18n/i18n-svelte";
 import RoomTimeline from "../RoomTimeline.svelte";
@@ -145,6 +146,7 @@ describe("the timeline of a chat with a Brick whose message is decrypted after i
             currentRoomMember: writable({ permissionLevel: writable(0) }),
             messages: new SearchableArrayStore<string, MatrixChatMessage>((item) => item.id),
             members: writable([{ id: BRICK, membership: writable("join"), stoppedTyping: () => undefined }]),
+            mediaGroups: new MediaGroupAssembler(() => undefined),
             noteBubbles: new Map(),
             noteTranscripts: new Map(),
             addEventContentInMemory: () => undefined,

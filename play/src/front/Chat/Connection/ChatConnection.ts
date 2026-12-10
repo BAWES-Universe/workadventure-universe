@@ -284,6 +284,11 @@ export interface ChatMessage {
      * the chat's details can list everything shared without downloading it all.
      */
     readonly sharedFile?: SharedFileInfo;
+    /**
+     * A gallery made of the messages of one send (several files sent together in a chat that keeps one message per file): those messages,
+     * each a file with its own type, the first being this one. Nearby chat's galleries are one message and have none.
+     */
+    readonly galleryMessages?: readonly ChatMessage[];
 }
 
 export interface SharedFileInfo {
@@ -342,6 +347,11 @@ export type ChatMessageContent = {
     plainBody?: string;
     /** What a bot heard in a voice message (shown inside the note's bubble), once it was asked to listen. */
     transcript?: NoteTranscript;
+    /**
+     * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
+     * the chat server has none). Without it the gallery reads the kind from the end of each address.
+     */
+    itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;
 export type historyVisibility = (typeof historyVisibilityOptions)[number];

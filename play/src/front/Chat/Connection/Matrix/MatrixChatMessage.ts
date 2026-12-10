@@ -1,7 +1,7 @@
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Writable } from "svelte/store";
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
 import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
@@ -36,6 +36,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
+import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -60,6 +61,50 @@ function withoutReplyFallback(body: unknown): string | undefined {
     while (first < lines.length && lines[first].startsWith(">")) first++;
     if (lines[first] === "") first++;
     return lines.slice(first).join("\n");
+}
+
+/**
+ * What the gallery shows: the files of all its messages once each has its address (or failed), with the words of the
+ * first one under them.
+ */
+function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]): ChatMessageContent {
+    const items = kinds.map((type, i) => ({ type, content: contents[i] }));
+    const ready = items.filter((item) => item.content.url !== undefined);
+    const loading = items.some(
+        (item) => item.content.url === undefined && !item.content.mediaFailed && !item.content.mediaGone
+    );
+    const first = contents[0];
+    // The words of a Matrix file are its body when that is not its name (MSC2530).
+    const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
+    if (loading || ready.length === 0) {
+        return {
+            body,
+            url: undefined,
+            urls: undefined,
+            filename: undefined,
+            // What the gallery holds is known before its addresses are: a notification or a list line can say it.
+            fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
+            itemTypes: items.map((item) => galleryItemType(item.type)),
+            mediaFailed: !loading && ready.length === 0 ? true : undefined,
+            mediaGone:
+                !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
+            // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
+            forwarded: first.forwarded,
+        };
+    }
+    return {
+        body,
+        url: ready[0].content.url,
+        urls: ready.slice(1).map((item) => item.content.url as string),
+        filename: undefined,
+        fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
+        itemTypes: ready.map((item) => galleryItemType(item.type)),
+        forwarded: first.forwarded,
+    };
+}
+
+function galleryItemType(type: ChatMessageType): "image" | "video" | "audio" | "file" {
+    return type === "image" || type === "video" || type === "audio" ? type : "file";
 }
 
 export class MatrixChatMessage implements ChatMessage {
@@ -104,6 +149,14 @@ export class MatrixChatMessage implements ChatMessage {
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
+    /** Set when this message is one of several files sent together (see MatrixMediaGroup). */
+    readonly groupTag: MediaGroupTag | undefined;
+    /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
+    readonly senderId: string | undefined;
+    /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
+    private groupMembers: Writable<MatrixChatMessage[]> | undefined;
+    /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
+    private firstFile: MatrixChatMessage | undefined;
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
@@ -113,6 +166,8 @@ export class MatrixChatMessage implements ChatMessage {
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
         this.id = event.getId() ?? uuidv4();
+        this.groupTag = readMediaGroup(event.getOriginalContent());
+        this.senderId = event.getSender();
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         this.botStatus = cards.botStatus;
@@ -206,9 +261,75 @@ export class MatrixChatMessage implements ChatMessage {
         this.updateMessageContentOnDecryptedEvent();
     };
 
+    /**
+     * Makes this message the gallery of all the files of its send (it is the first of `members`). It is shown as the same
+     * gallery nearby chat uses, with the words of the first file under it; the other messages are kept inside it and not listed on
+     * their own. What the gallery holds follows its files: one that is deleted leaves it (`dropFromGroup`), and one that comes late
+     * joins it (`joinLateFile`).
+     */
+    joinGroup(members: MatrixChatMessage[]) {
+        if (members.length < 2 || members[0] !== this || this.groupMembers !== undefined) return;
+        const list = writable(members);
+        this.groupMembers = list;
+        const own = this.content;
+        // What this message is as a file, before it becomes the gallery
+        const ownType = this.type;
+        this.firstFile = Object.create(this, {
+            type: { value: ownType },
+            content: { value: own },
+        }) as MatrixChatMessage;
+        this.type = "gallery";
+        const gallery = derived(
+            list,
+            ($members, set) =>
+                derived([own, ...$members.slice(1).map((member) => member.content)], (contents) =>
+                    galleryContent(
+                        $members.map((member, index) => (index === 0 ? ownType : member.type)),
+                        contents
+                    )
+                ).subscribe(set),
+            // Replaced at once: the inner store sets the real content as soon as the gallery is listened to.
+            {
+                body: "",
+                url: undefined,
+                urls: undefined,
+                filename: undefined,
+                fileNames: undefined,
+            } as ChatMessageContent
+        );
+        // Edits and media loading still change the first file's own content.
+        this.content = { subscribe: gallery.subscribe, set: own.set, update: own.update };
+    }
+
+    /** A file of this gallery's send that arrived after the gallery was shown: it goes inside. False when it cannot (not this send, or the send is whole). */
+    joinLateFile(member: MatrixChatMessage): boolean {
+        const list = this.groupMembers;
+        if (!list || member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
+        if (get(list).length >= (this.groupTag?.total ?? 0)) return false;
+        list.update((members) => [...members, member]);
+        return true;
+    }
+
+    /** A later file of this gallery was deleted: the gallery stops showing it. Returns that file. */
+    dropFromGroup(messageId: string): MatrixChatMessage | undefined {
+        if (this.groupMembers === undefined || messageId === this.id) return undefined;
+        const file = get(this.groupMembers).find((member) => member.id === messageId);
+        this.groupMembers.update((members) => members.filter((member) => member.id !== messageId));
+        return file;
+    }
+
+    /** The messages of the gallery this one opens, this one first: each is a file with its own type. Undefined for any other message. */
+    get galleryMessages(): readonly MatrixChatMessage[] | undefined {
+        if (!this.groupMembers || !this.firstFile) return undefined;
+        return get(this.groupMembers).map((member, index) =>
+            index === 0 ? (this.firstFile as MatrixChatMessage) : member
+        );
+    }
+
     /** The list that held this message is built again: the event no longer calls it, and its media is let go. */
     destroy() {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
+        if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
         this.relations?.destroy();
     }
@@ -249,7 +370,7 @@ export class MatrixChatMessage implements ChatMessage {
 
     private updateMessageContentOnDecryptedEvent() {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
-        this.type = this.mapMatrixMessageTypeToChatMessage();
+        if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
         Object.assign(this, cards);
@@ -562,7 +683,11 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     remove() {
-        this.room.client.redactEvent(this.room.roomId, this.id).catch((error) => console.error(error));
+        // A gallery is deleted whole: every file of the send goes, not only the first
+        const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
+        for (const id of ids) {
+            this.room.client.redactEvent(this.room.roomId, id).catch((error) => console.error(error));
+        }
     }
 
     async edit(newContent: string): Promise<void> {
