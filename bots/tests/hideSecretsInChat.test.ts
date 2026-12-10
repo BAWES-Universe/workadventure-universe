@@ -2045,6 +2045,10 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             const out = hideSecrets(`${lead}${' '.repeat(end - lead.length)}abc12xyz9 ok`);
             expect(out, `run to ${end}`).toContain('abc12xyz9');
         }
+        // (a label with no colon reads only a few blanks: the same run after `token` leaves the value as a short run of ten blanks does)
+        const bare = 'Here it is: token';
+        expect(hideSecrets(`${bare}${' '.repeat(10)}abc12xyz9 ok`)).toContain('abc12xyz9');
+        for (const end of [31_998, 31_999, 32_000, 32_001, 32_002, 32_003, 32_004]) expect(hideSecrets(`${bare}${' '.repeat(end - bare.length)}abc12xyz9 ok`), `token, run to ${end}`).toContain('abc12xyz9');
         // (a line end in the run still lets the value after it qualify, as before)
         for (const end of [31_998, 32_000, 32_003, 40_000]) expect(hideSecrets(`${lead}${' '.repeat(end - lead.length)}\nabc12xyz9 ok`), `line end, run to ${end}`).not.toContain('abc12xyz9');
     });

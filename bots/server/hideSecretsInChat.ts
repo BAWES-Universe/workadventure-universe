@@ -1100,11 +1100,14 @@ function labelBeforeBlankRun(read: string, next: string | undefined): string {
     if (end === 0 || read.length - end < 4) return '';
     const label = contextAtEnd(`${read.slice(0, end)} `, true).trimEnd();
     if (!label) return '';
-    // What the dropped run was is kept in a few characters: a line end (with the blanks after it, as many as the rule reads) lets the value after it qualify, and a run on one line that was too long for the rule stays too long
+    // What the dropped run was is kept in a few characters. The run was at least four blanks long, which is more than a label without a colon reads (a few blanks), so a long run of blanks stands for it (more than any rule reads on one line);
+    // a line end in it lets a value after it qualify for the labels that read one (a colon, an equals sign), with the blanks after the line end as they were, up to as many as any rule reads
     const run = read.slice(end);
     const lineEnd = run.lastIndexOf('\n');
-    return lineEnd >= 0 ? `${label}\n${' '.repeat(Math.min(6, run.length - lineEnd - 1))}` : `${label}${' '.repeat(6)}`;
+    return `${label}${' '.repeat(CARRIED_BLANKS)}${lineEnd >= 0 ? `\n${' '.repeat(Math.min(CARRIED_BLANKS, run.length - lineEnd - 1))}` : ''}`;
 }
+/** More blanks than any rule of a label reads between the label and its value on one line (the longest takes about nine). */
+const CARRIED_BLANKS = 16;
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */
 function codeListEnd(text: string): number {
