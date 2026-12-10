@@ -4823,6 +4823,15 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             expect(cardsSent()[0]).toEqual([BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.notice', 'universe.github_access': CARD })]);
         });
 
+        it('is not sent when the Brick\'s purge begins while who is in the room is being read', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                (bridge as any).purgedBots.add(BOT);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+        });
+
         it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
             client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
             await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);

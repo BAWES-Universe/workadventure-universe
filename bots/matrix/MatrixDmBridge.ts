@@ -1536,6 +1536,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const config = await this.deps.getBotConfig(botId).catch(() => null);
             const notice = gitHubAccessContent(card, await this.botName(botId, config));
             if (this.saysNothing(botId) || (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) !== true) return;
+            // A purge that began during the member read: nothing goes (asked again here, as on the reply path; `say` refuses it too)
+            if (this.saysNothing(botId)) return;
             await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, notice));
         } catch (error) {
             console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error instanceof Error ? error.message : error);
