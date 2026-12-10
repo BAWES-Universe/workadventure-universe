@@ -1,4 +1,9 @@
-import { parseReplyBlocks, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import {
+    onlyAddsPictures,
+    parseReplyBlocks,
+    REPLY_BLOCKS_FIELD,
+    type ParsedReply,
+} from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /** What the game knows about the event besides its content: a card drawn from a changed or removed message is never safe. */
@@ -40,4 +45,27 @@ export function readReplyBlocks(
     if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
     const read = parseReplyBlocks(content.body, content[REPLY_BLOCKS_FIELD]);
     return read.hasCards ? read : undefined;
+}
+
+/**
+ * A Brick's quiet picture update: after its reply went out with letter tiles (the words never wait for pictures), the Brick edits the SAME
+ * message once, and the edit only adds pictures to items that had none. That edit is not a change of the words: the message shows no
+ * "edited" mark and its cards stay live. Anything else an edit does (a changed word, link or price, another order, a removed or replaced
+ * picture, a different body) is a real edit, and then the words win and no card is drawn.
+ *
+ * Returns the cards of the updated message, or undefined when the edit is not exactly that.
+ */
+export function readQuietPictureUpdate(
+    sender: string | null | undefined,
+    original: Record<string, unknown>,
+    replacement: Record<string, unknown>,
+    state: Omit<ReplyEventState, "edited">
+): ParsedReply | undefined {
+    const before = readReplyBlocks(sender, original, { ...state, edited: false });
+    if (!before) return undefined;
+    // The edit is read as a fresh message of the same sender, so every rule of a Brick's reply applies to it too
+    const after = readReplyBlocks(sender, replacement, { ...state, edited: false });
+    if (!after) return undefined;
+    if (original.body !== replacement.body) return undefined;
+    return onlyAddsPictures(before, after) ? after : undefined;
 }

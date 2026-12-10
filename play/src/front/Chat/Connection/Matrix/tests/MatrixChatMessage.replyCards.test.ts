@@ -13,11 +13,32 @@ import { MatrixChatMessage } from "../MatrixChatMessage";
 const BRICK = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test";
 const ALICE = "@alice:matrix.test";
 
-const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: lampShortlist }]);
+// The Brick's first send: the fixture without its pictures (they come later, in one quiet update)
+const bare = JSON.parse(JSON.stringify(lampShortlist)) as typeof lampShortlist;
+if (bare.kind === "shortlist") for (const item of bare.items) delete item.picture;
+const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: bare }]);
 if (!built.ok) throw new Error("fixture does not build");
 const reply = built.reply;
 
-function fakeEvent(sender: string, extra: { edited?: boolean; redacted?: boolean; body?: string } = {}): MatrixEvent {
+/** The Brick's picture update: the same reply with a picture added to its first item. */
+function withPicture(media = "mxc://matrix.test/abc123") {
+    const blocks = JSON.parse(JSON.stringify(reply.blocks)) as typeof reply.blocks;
+    const card = blocks.segments.find((segment) => segment.card)?.card;
+    if (card?.kind !== "shortlist") throw new Error("shortlist expected");
+    for (const item of card.items) delete item.picture;
+    card.items[0].picture = { source: "page", media };
+    return { msgtype: "m.text", body: reply.body, "universe.blocks": blocks };
+}
+
+function fakeEvent(
+    sender: string,
+    extra: {
+        edited?: boolean;
+        redacted?: boolean;
+        body?: string;
+        edit?: { sender: string; content: Record<string, unknown> };
+    } = {}
+): MatrixEvent {
     return {
         getId: () => "$event",
         getDate: () => new Date(0),
@@ -30,7 +51,15 @@ function fakeEvent(sender: string, extra: { edited?: boolean; redacted?: boolean
         getUnsigned: () => ({}),
         isDecryptionFailure: () => false,
         isRedacted: () => extra.redacted === true,
-        replacingEventId: () => (extra.edited ? "$edit" : undefined),
+        replacingEventId: () => (extra.edited || extra.edit ? "$edit" : undefined),
+        replacingEvent: () =>
+            extra.edit
+                ? {
+                      getSender: () => extra.edit?.sender,
+                      getOriginalContent: () => ({ "m.new_content": extra.edit?.content }),
+                      getTs: () => 1,
+                  }
+                : undefined,
         replyEventId: undefined,
         on: () => {},
     } as unknown as MatrixEvent;
@@ -83,5 +112,60 @@ describe("MatrixChatMessage replyCards", () => {
         expect(
             new MatrixChatMessage(fakeEvent(BRICK, { body: `${reply.body} (changed)` }), room, false, true).replyCards
         ).toBeUndefined();
+    });
+
+    it("keeps the cards and shows no edited mark after the Brick's quiet picture update (only pictures added)", () => {
+        setSwitch(true);
+        const message = new MatrixChatMessage(
+            fakeEvent(BRICK, { edit: { sender: BRICK, content: withPicture() } }),
+            room,
+            false,
+            true
+        );
+        expect(message.replyCards?.hasCards).toBe(true);
+        const card = message.replyCards?.segments.find((segment) => segment.card)?.card;
+        expect(card?.kind === "shortlist" && card.items[0].picture?.media).toBe("mxc://matrix.test/abc123");
+        let modified = true;
+        message.isModified.subscribe((value) => (modified = value))();
+        expect(modified).toBe(false);
+    });
+
+    it("treats any other edit as a real edit: no cards, marked edited", () => {
+        setSwitch(true);
+        const changed = withPicture();
+        changed.body = `${reply.body} (changed)`;
+        for (const edit of [
+            { sender: BRICK, content: changed },
+            // The same picture edit made by anyone else is not the Brick's update
+            { sender: ALICE, content: withPicture() },
+            // Not a picture edit: a link changed
+            {
+                sender: BRICK,
+                content: {
+                    ...withPicture(),
+                    body: reply.body.replace("lumo-store.example", "evil.example"),
+                },
+            },
+        ]) {
+            const message = new MatrixChatMessage(fakeEvent(BRICK, { edit }), room, false, true);
+            expect(message.replyCards).toBeUndefined();
+            let modified = false;
+            message.isModified.subscribe((value) => (modified = value))();
+            expect(modified).toBe(true);
+        }
+    });
+
+    it("takes the Brick's picture update as it arrives, and refuses anything else from anyone else", () => {
+        setSwitch(true);
+        const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
+        let changed = 0;
+        message.onCardsChanged = () => changed++;
+        expect(message.takeQuietPictureUpdate(ALICE, withPicture())).toBe(false);
+        expect(message.takeQuietPictureUpdate(BRICK, { ...withPicture(), body: "other words" })).toBe(false);
+        expect(changed).toBe(0);
+        expect(message.takeQuietPictureUpdate(BRICK, withPicture())).toBe(true);
+        expect(changed).toBe(1);
+        const card = message.replyCards?.segments.find((segment) => segment.card)?.card;
+        expect(card?.kind === "shortlist" && card.items[0].picture?.media).toBe("mxc://matrix.test/abc123");
     });
 });

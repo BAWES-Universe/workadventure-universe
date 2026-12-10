@@ -62,7 +62,6 @@ import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
 import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
-import { dropFailedSend } from "./dropFailedSend";
 import {
     FORWARDED_KEY,
     cleanNote,
@@ -73,6 +72,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
@@ -642,7 +642,10 @@ export class MatrixChatRoom
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
                 const newBody = newContent.body;
-                this.messages.get(event_id)?.modifyContent(newBody);
+                // A Brick's quiet picture update of its reply (only pictures added to its cards) changes no word and marks nothing as edited
+                const quiet =
+                    this.messages.get(event_id)?.takeQuietPictureUpdate(event.getSender(), newContent) ?? false;
+                if (!quiet) this.messages.get(event_id)?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -651,7 +654,14 @@ export class MatrixChatRoom
                 const heard = notice ? readNoteTranscript(event.getSender(), newContent) : undefined;
                 if (heard && event.getSender() === notice?.sender?.chatId) this.applyTranscript(heard);
                 // A pinned message loaded on its own, outside the loaded conversation, gets the edit too.
-                this.detachedMessages.get(event_id)?.modifyContent(newBody);
+                if (
+                    !(
+                        this.detachedMessages.get(event_id)?.takeQuietPictureUpdate(event.getSender(), newContent) ??
+                        false
+                    )
+                ) {
+                    this.detachedMessages.get(event_id)?.modifyContent(newBody);
+                }
             }
         }
     }

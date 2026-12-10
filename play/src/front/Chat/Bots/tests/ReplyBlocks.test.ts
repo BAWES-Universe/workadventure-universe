@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
-import { readReplyBlocks } from "../ReplyBlocks";
+import { readQuietPictureUpdate, readReplyBlocks } from "../ReplyBlocks";
 
 const BOT_CHAT_ID = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.bawes.net";
 const PERSON = "@alice:matrix.bawes.net";
@@ -73,6 +73,45 @@ describe("readReplyBlocks", () => {
         expect(readReplyBlocks(BOT_CHAT_ID, content({ "universe.blocks": "cards" }), FRESH)).toBeUndefined();
         expect(
             readReplyBlocks(BOT_CHAT_ID, content({ "universe.blocks": { v: 2, segments: [] } }), FRESH)
+        ).toBeUndefined();
+    });
+});
+
+describe("readQuietPictureUpdate", () => {
+    const bareCard = JSON.parse(JSON.stringify(lampShortlist)) as typeof lampShortlist;
+    if (bareCard.kind === "shortlist") for (const item of bareCard.items) delete item.picture;
+    const first = buildReplyBlocks([{ text: "Three warm lamps." }, { card: bareCard }]);
+    if (!first.ok) throw new Error("fixture does not build");
+    const firstReply = first.reply;
+    const original = { msgtype: "m.text", body: firstReply.body, "universe.blocks": firstReply.blocks };
+    const updated = (change: (blocks: typeof firstReply.blocks) => void = () => undefined, body = firstReply.body) => {
+        const blocks = JSON.parse(JSON.stringify(firstReply.blocks)) as typeof firstReply.blocks;
+        const card = blocks.segments.find((segment) => segment.card)?.card;
+        if (card?.kind !== "shortlist") throw new Error("shortlist expected");
+        card.items[0].picture = { source: "page", media: "mxc://matrix.test/abc" };
+        change(blocks);
+        return { msgtype: "m.text", body, "universe.blocks": blocks };
+    };
+    const state = { redacted: false, direct: true, homeserver: "matrix.bawes.net" };
+
+    it("accepts the Brick's own edit that only adds a picture", () => {
+        const read = readQuietPictureUpdate(BOT_CHAT_ID, original, updated(), state);
+        const card = read?.segments.find((segment) => segment.card)?.card;
+        expect(card?.kind === "shortlist" && card.items[0].picture?.media).toBe("mxc://matrix.test/abc");
+    });
+
+    it("refuses an edit of the words, a link or the body, a person's edit, and a message that is not a Brick's direct reply", () => {
+        const link = (blocks: ReturnType<typeof updated>["universe.blocks"]) => {
+            const card = blocks.segments.find((segment) => segment.card)?.card;
+            if (card?.kind === "shortlist") card.items[1].link = "https://evil.example/x";
+        };
+        expect(readQuietPictureUpdate(BOT_CHAT_ID, original, updated(link), state)).toBeUndefined();
+        expect(readQuietPictureUpdate(BOT_CHAT_ID, original, updated(undefined, "other words"), state)).toBeUndefined();
+        expect(readQuietPictureUpdate(PERSON, original, updated(), state)).toBeUndefined();
+        expect(readQuietPictureUpdate(BOT_CHAT_ID, original, updated(), { ...state, direct: false })).toBeUndefined();
+        expect(readQuietPictureUpdate(BOT_CHAT_ID, original, updated(), { ...state, redacted: true })).toBeUndefined();
+        expect(
+            readQuietPictureUpdate(BOT_CHAT_ID, original, { ...updated(), msgtype: "m.notice" }, state)
         ).toBeUndefined();
     });
 });
