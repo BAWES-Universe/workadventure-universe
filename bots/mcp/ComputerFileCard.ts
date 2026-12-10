@@ -106,7 +106,7 @@ const line = (label: string, text: string): AskLine => ({ label, text });
  * What goes to the computer is the same words (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
 // Every mark that looks like a quote (straight, curly, low, angle, full-width, prime, corner and ornament quotes) becomes a plain ', so the job's words can never close the card's own quotes or look like a second line
-const LOOK_ALIKE_QUOTES = /["'\u2018-\u201f\u2032-\u2036\u02ee\u00ab\u00bb\u2039\u203a\u275b-\u275e\u276e\u276f\u301d-\u301f\uff02\uff07`\u00b4]/g;
+const LOOK_ALIKE_QUOTES = /["'\u2018-\u201f\u2032-\u2036\u02ee\u00ab\u00bb\u2039\u203a\u275b-\u275e\u276e\u276f\u301d-\u301f\uff02\uff07`\u00b4\u3003\u02ba\u05f4\u02dd\u05f3\u02b9\u02bb\u02bc\u02bd\u02ca\u02cb\u2e42\uff40]/g;
 const quoted = (text: string): string => `"${text.replace(/\s+/g, ' ').replace(LOOK_ALIKE_QUOTES, "'").trim()}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
