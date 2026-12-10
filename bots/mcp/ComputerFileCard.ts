@@ -37,6 +37,9 @@ export const HANDOFF_MAX_BYTES = 25 * 1024 * 1024;
 
 export const isComputerFileTool = (name: string): boolean => name === COMPUTER_FILE_JOB_TOOL || name === COMPUTER_FILE_OFF_TOOL;
 
+/** The longest job text a card takes: the card shows all of it, and the same words are what the computer is given. */
+export const BRIEF_MAX = 1500;
+
 /** What the person is shown and what the tap runs. */
 export interface FileJobArgs {
     /** The file's short id, `f12`. */
@@ -80,7 +83,7 @@ export function fileJobArgsOf(value: unknown): FileJobArgs | null {
     const job = plain(row.job, 120);
     const room = plain(row.room, 255);
     const bytes = typeof row.bytes === 'number' && Number.isInteger(row.bytes) && row.bytes >= 1 && row.bytes <= HANDOFF_MAX_BYTES ? row.bytes : null;
-    const details = row.details === undefined || row.details === '' ? '' : plain(row.details, 4000, false);
+    const details = row.details === undefined || row.details === '' ? '' : plain(row.details, BRIEF_MAX, false);
     if (!file || !name || !job || !room || bytes === null || details === null) return null;
     if (typeof row.writes !== 'boolean' || typeof row.archive !== 'boolean') return null;
     const known = new Set(['file', 'name', 'bytes', 'job', 'details', 'writes', 'room', 'archive']);
@@ -98,19 +101,18 @@ export function sizeWords(bytes: number): string {
 
 const line = (label: string, text: string): AskLine => ({ label, text });
 
-/** How much of the job's own words the card shows: most of the text, and then how much more goes to the computer (all of it does). */
-export const BRIEF_SHOWN = 1500;
-function briefOf(details: string): string {
-    const quoted = `"${details.slice(0, BRIEF_SHOWN).trimEnd()}"`;
-    return details.length > BRIEF_SHOWN ? `${quoted} … and ${details.length - BRIEF_SHOWN} more characters. All of it goes to the computer.` : quoted;
-}
+/**
+ * The job's own words as the card shows them: ONE line in quotes, a quote inside it a plain one, so nothing in them can look like a line of the card ("Who pays: nothing") or end the quotation early.
+ * What goes to the computer is the same words (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
+ */
+const quoted = (text: string): string => `"${text.replace(/\s+/g, ' ').replace(/["\u201c\u201d\u201e\u00ab\u00bb]/g, "'").trim()}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
     if (!isComputerFileTool(toolName)) return null;
     const shown = fileJobArgsOf(args);
     // A call that is not exactly what the card is made of shows nothing of it: the tap would run nothing either (`startFileJob` reads the same way)
-    if (!shown) return { title: 'Use a file on the computer', lines: [line('File', 'It could not be read, so nothing will be done.')], buttons: { approve: 'Start on the computer', decline: 'Not now' } };
+    if (!shown) return { title: 'Use a file on the computer', lines: [line('File', 'It could not be read, so nothing will be done.')], buttons: { approve: 'Start on the computer', decline: 'Not now' }, unfolded: true };
     if (toolName === COMPUTER_FILE_OFF_TOOL) {
         return {
             title: "Brick's computer is off",
@@ -121,6 +123,7 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>): 
                 line('Where', 'Computer, on your Brick page.'),
             ],
             buttons: { approve: "It's on, ask me again", decline: 'Stay in chat' },
+            unfolded: true,
         };
     }
     return {
@@ -128,9 +131,9 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>): 
         lines: [
             line('File', `${shown.name} (${sizeWords(shown.bytes)}). ${shown.archive ? 'It is one zip, so the whole zip is copied; only what the job needs is opened.' : 'The whole file is copied.'}`),
             // The job's words were written by the Brick (from the chat, and maybe from the file): shown as its words, in quotes, never as this card's own promise
-            line('Job', `"${shown.job}"`),
-            ...(shown.details ? [line('What it will do', briefOf(shown.details))] : []),
-            line('May change things', shown.writes ? 'Yes. It may fill in, change or send things as the job says.' : 'No. It only looks, and changes nothing.'),
+            line('Job', quoted(shown.job)),
+            ...(shown.details ? [line('What it will do', quoted(shown.details))] : []),
+            line('May change things', shown.writes ? 'Yes. It may fill in, change or send things as the job says.' : 'No. The Brick is told to only look, and not to change or send anything.'),
             line('Where', "Brick's computer, in a folder for this job only. Nothing is run from it."),
             line('Who pays', 'Your computer time, only while it works.'),
             line('Kept', 'The copy is removed when the job ends. What the job makes is kept in its files.'),
@@ -138,6 +141,7 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>): 
             line('', 'Only for this job. Next time, Brick asks again.'),
         ],
         buttons: { approve: 'Start on the computer', decline: 'Not now' },
+        unfolded: true,
     };
 }
 
