@@ -1926,3 +1926,62 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         }
     });
 });
+
+describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut, nested labels, a colon at the end of a plain value, a long quoted value after a run', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it('A: a label followed by a run of blanks that the 32,000-character cut falls inside still hides its quoted value on the next line', () => {
+        // (the run begins a few characters in; its length puts its end just before, at, and after the cut)
+        for (const end of [31_990, 32_000, 32_001, 32_010, 40_000, 70_000]) {
+            const lead = 'Here it is: password:';
+            const text = `${lead}${' '.repeat(end - lead.length)}\n"Cafe2024 river lemon" thanks`;
+            const out = hideSecrets(text);
+            expect(out, `run to ${end}`).not.toMatch(/Cafe2024|river|lemon/);
+            expect(out.endsWith(' thanks'), `run to ${end}`).toBe(true);
+        }
+    });
+    it('A: the same with a tab in the run, and with the run long enough to be cut twice', () => {
+        for (const gap of [' ', ' \t']) {
+            for (const repeats of [4_000, 40_000]) {
+                const text = `password:${gap.repeat(repeats)}\n"Cafe2024 river lemon" thanks`;
+                const out = hideSecrets(text);
+                expect(out, `${JSON.stringify(gap)} x ${repeats}`).not.toMatch(/Cafe2024|river|lemon/);
+                expect(out.endsWith(' thanks'), `${JSON.stringify(gap)} x ${repeats}`).toBe(true);
+            }
+        }
+    });
+    it('A: plain text with a long run of blanks and no label is left as it is', () => {
+        const text = `Intro.${' '.repeat(40_000)}\n"Cafe2024 river lemon" thanks`;
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it('B: a password whose label is inside a header value and whose value comes after it is hidden', () => {
+        for (const text of [`curl -H 'X-T: password:' abc12xyz9 now`, `curl -H "X-T: password: " 'abc12xyz9' now`, `curl -H 'X-T: pw:' Cafe2024river now`, 'curl -H X-T:password: abc12xyz9 now', 'curl -H X-T: password: Cafe2024river now', "curl -H X-T:password: 'abc12 xyz9 pwtail' now", 'curl --header X-T:password:\n  abc12xyz9']) {
+            expect(hideSecrets(text), text).not.toMatch(/abc12xyz9|Cafe2024river|pwtail/);
+        }
+    });
+    it('C: a plain value that ends in a colon does not take the next line with it; an unclosed quoted value still does', () => {
+        expect(hideSecrets('password: abc12:\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\nDeployment succeeded.`);
+        expect(hideSecrets('password: abc12:\r\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\r\nDeployment succeeded.`);
+        expect(hideSecrets("password: 'x9 zz token:\nhunter2secret\nnext line")).toBe(`password: '${HIDDEN}\n${HIDDEN}\nnext line`);
+    });
+
+    it('D: a stream never shows the end of a long quoted password that comes after a label, a long run of blanks and a line end', () => {
+        const value = `Zq9${' lemon river mango'.repeat(40)} endword`;
+        for (const spaces of [100, 5000]) {
+            for (const before of ['', `${'Some words. '.repeat(400)}`]) {
+                const text = `${before}Here is the password:${' '.repeat(spaces)}\n"${value}" thanks for waiting`;
+                for (const size of [1, 3, 7]) {
+                    const live = streamedAt(text, size);
+                    expect(live, `${spaces} blanks, ${before.length} before, stream ${size}`).not.toMatch(/Zq9|lemon|river|mango|endword/);
+                }
+                expect(hideSecrets(text)).not.toMatch(/Zq9|lemon|river|mango|endword/);
+            }
+        }
+    });
+});

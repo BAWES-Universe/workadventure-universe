@@ -314,7 +314,7 @@ function readable(text: string): string {
  * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
  */
 const QUOTED_LABEL =
-    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?[^\n"'“‘`]{0,40}(?<![\p{L}\p{N}])["'“‘`]/giu;
+    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?(?:[^\n"'“‘`]{0,39}[^\s"'“‘`][ \t]*\r?\n\s{0,3}|[^\n"'“‘`]{0,40})(?<![\p{L}\p{N}])["'“‘`]/giu;
 const QUOTE_CHARS = '"\'”’`';
 /** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
@@ -383,7 +383,21 @@ class QuotedPasswordWatch {
         if (this.closed.length < 256) this.closed.push({ from, to });
     }
 
+    /** Where the run of blanks and line ends that ends the text read so far begins (-1 when it does not end in one), and how far the text was read for it (a text only grows between two reads). */
+    private trailFrom = -1;
+    private trailRead = 0;
+
     update(text: string): number {
+        if (text.length < this.trailRead) {
+            this.trailFrom = -1;
+            this.trailRead = 0;
+        }
+        for (let at = this.trailRead; at < text.length; at++) {
+            if (/\s/.test(text[at])) {
+                if (this.trailFrom < 0) this.trailFrom = at;
+            } else this.trailFrom = -1;
+        }
+        this.trailRead = text.length;
         if (this.openAt >= 0) {
             const { closing, resume } = scanQuotedValue(text, this.lookedTo, this.closers);
             if (closing < 0) {
@@ -394,24 +408,32 @@ class QuotedPasswordWatch {
             this.openAt = -1;
             this.searchFrom = closing + 1;
         }
+        // A text that ends in a run of blanks may be a label that waits for its value after them (a label, any number of blanks, a line end, then the quote): the quote that opens the value is not here yet, so only
+        // what stands before the run is read, and the search goes on from a little before the run, however long it grows
+        const trailing = this.trailFrom >= 0 ? this.trailFrom : -1;
+        const limit = trailing >= 0 ? Math.min(text.length, trailing + 1) : text.length;
+        const base = Math.max(0, this.searchFrom - 1);
+        const window = limit < text.length || base > 0 ? text.slice(base, limit) : text;
         const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags);
-        label.lastIndex = this.searchFrom;
-        for (let found = label.exec(text); found !== null; found = label.exec(text)) {
-            const opened = found.index + found[0].length;
+        label.lastIndex = this.searchFrom - base;
+        for (let found = label.exec(window); found !== null; found = label.exec(window)) {
+            const index = base + found.index;
+            const opened = index + found[0].length;
             const closers = OWN_CLOSERS[text[opened - 1]] ?? QUOTE_CHARS;
             const { closing, resume } = scanQuotedValue(text, opened, closers);
             if (closing < 0) {
-                this.openAt = found.index;
+                this.openAt = index;
                 this.closers = closers;
                 this.lookedTo = Math.max(opened, resume);
                 return this.openAt;
             }
-            this.note(found.index, closing);
-            label.lastIndex = closing + 1;
+            this.note(index, closing);
+            label.lastIndex = closing + 1 - base;
             this.searchFrom = closing + 1;
+            if (label.lastIndex > window.length) break;
         }
         // (a label or its quote may still be arriving at the end of the text)
-        this.searchFrom = Math.max(this.searchFrom, text.length - 60);
+        this.searchFrom = Math.max(this.searchFrom, trailing >= 0 ? trailing - 100 : text.length - 60);
         return -1;
     }
 }
@@ -634,7 +656,8 @@ function openQuoteCarry(read: string): { at: number; carry: string } | null {
     const undecided = new RegExp(`^(?:${units}){0,99}$`, 'u').test(value);
     if (!qualifies && !undecided) return null;
     // (a blank after the digits: a header flag that begins the next piece is still read as a flag, which needs a blank in front of it)
-    const carry = `${found[0]}0000000 `;
+    // (a long run of blanks in the label is carried as one: the next piece begins with the rest of it)
+    const carry = `${found[0].replace(/[ \t]{4,}/g, ' ')}0000000 `;
     // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
     return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? { at: open, carry } : null;
 }
@@ -833,9 +856,12 @@ function nextLineOfSwallowedLabel(text: string, valueFrom: number, lineBreak: nu
     return end > lineBreak + 1 ? [lineBreak + 1, end] : null;
 }
 
-/** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value). */
-function passwordSpans(text: string): Array<[number, number]> {
-    const spans: Array<[number, number]> = [];
+/** A password span: `[from, to)` of its value, and where its label begins. */
+type PasswordSpan = [number, number, number];
+
+/** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value), each with the start of its label as a third number. */
+function passwordSpans(text: string): PasswordSpan[] {
+    const spans: PasswordSpan[] = [];
     // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too. The work is bounded
     // per line of the VALUE (a label may end with a line end, so the value is on the next line), by a few times the length of the line: a line that needs more is hidden from the value to its end, the search
     // goes on from 256 characters before the last character of that line that is not a blank (a label that ends the line has its value on the next line), and the next line has its own bound)
@@ -845,11 +871,13 @@ function passwordSpans(text: string): Array<[number, number]> {
         let budget = 0;
         let resumeAt = 0;
         let swallowedAt = -1;
-        const swallowed = (valueFrom: number, lineBreak: number): void => {
+        const swallowed = (valueFrom: number, lineBreak: number, labelFrom: number): void => {
             if (lineBreak === swallowedAt) return;
-            const next = nextLineOfSwallowedLabel(text, valueFrom, lineBreak);
-            if (next) spans.push(next);
             swallowedAt = lineBreak;
+            // (only a QUOTED value that was never closed takes the next line with it: `password: abc12:` is a value that ends in a colon, and the line after it is a line of its own)
+            if (!/["'“‘`]/.test(text[valueFrom - 1] ?? '')) return;
+            const next = nextLineOfSwallowedLabel(text, valueFrom, lineBreak);
+            if (next) spans.push([next[0], next[1], labelFrom]);
         };
         for (let found = own.exec(text); found !== null; found = own.exec(text)) {
             const groups = found as unknown as string[];
@@ -864,21 +892,22 @@ function passwordSpans(text: string): Array<[number, number]> {
                 resumeAt = last - 256;
             }
             own.lastIndex = Math.max(found.index + 1, from);
-            budget -= found[0].length + 1;
+            // (what is counted is the value: the label and the blanks in front of it are read once, by the label alone, and a long run of blanks is no value)
+            budget -= found.index + found[0].length - from + 1;
             if (budget < 0) {
-                if (lineEnd > from) spans.push([from, lineEnd]);
-                if (lineEnd < text.length) swallowed(from, lineEnd);
+                if (lineEnd > from) spans.push([from, lineEnd, found.index]);
+                if (lineEnd < text.length) swallowed(from, lineEnd, found.index);
                 own.lastIndex = Math.max(own.lastIndex, resumeAt);
                 continue;
             }
             if (isFilePath(groups[2])) continue;
             const end = found.index + found[0].length;
             const to = end - closingMarks(groups).length;
-            if (to > from) spans.push([from, to]);
+            if (to > from) spans.push([from, to, found.index]);
             // (a value that runs to the end of its line, with nothing after it but blanks)
             let k = end;
             while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
-            if (text[k] === '\n' && closingMarks(groups) === '') swallowed(from, k);
+            if (text[k] === '\n' && closingMarks(groups) === '') swallowed(from, k, found.index);
         }
     }
     return spans;
@@ -890,21 +919,30 @@ function passwordSpans(text: string): Array<[number, number]> {
  */
 function extendOverPasswords(text: string, spans: Array<[number, number]>): Array<[number, number]> {
     if (spans.length === 0) return spans;
-    const passwords = passwordSpans(text).sort((a, b) => a[0] - b[0]);
-    if (passwords.length === 0) return spans;
-    return spans.map(([from, to]): [number, number] => {
-        // (the passwords in order of where they begin: one pass is enough, a longer end only lets in the ones that begin later)
+    const found = passwordSpans(text);
+    if (found.length === 0) return spans;
+    // (in order of where the value begins, and in order of where the label begins: one pass over each is enough, a longer end only lets in the ones that begin later)
+    const byValue = found.slice().sort((a, b) => a[0] - b[0]);
+    const byLabel = found.slice().sort((a, b) => a[2] - b[2]);
+    const firstAt = (list: PasswordSpan[], index: 0 | 2, from: number): number => {
         let low = 0;
-        let high = passwords.length;
+        let high = list.length;
         while (low < high) {
             const middle = (low + high) >> 1;
-            if (passwords[middle][0] < from) low = middle + 1;
+            if (list[middle][index] < from) low = middle + 1;
             else high = middle;
         }
+        return low;
+    };
+    const extra: Array<[number, number]> = [];
+    const extended = spans.map(([from, to]): [number, number] => {
         let end = to;
-        for (let k = low; k < passwords.length && passwords[k][0] < end; k++) if (passwords[k][1] > end) end = passwords[k][1];
+        for (let k = firstAt(byValue, 0, from); k < byValue.length && byValue[k][0] < end; k++) if (byValue[k][1] > end) end = byValue[k][1];
+        // (a password whose label is inside the span, and whose value begins after it: the header takes the label away, so the value is hidden as a span of its own)
+        for (let k = firstAt(byLabel, 2, from); k < byLabel.length && byLabel[k][2] < end; k++) if (byLabel[k][0] >= end) extra.push([byLabel[k][0], byLabel[k][1]]);
         return [from, end];
     });
+    return extra.length === 0 ? extended : extended.concat(extra);
 }
 
 /** One piece of text with every credential hidden. */
@@ -941,7 +979,7 @@ function hidePiece(text: string): string {
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
     // (as spans on the text as it stands, the union of the values that overlap: a second password that begins inside the first one's value and goes on past its end is hidden whole too)
-    out = applySpans(out, passwordSpans(out));
+    out = applySpans(out, passwordSpans(out).map(([from, to]): [number, number] => [from, to]));
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_LIST, (g) => g[1]);
@@ -1026,11 +1064,23 @@ export function hideSecrets(text: string): string {
             const headerHere = openHeaderCarry(read);
             const header = headerHere?.inValue ? headerHere : openHeaderCarry(`${read}${whole[to]}`);
             if (quote && header) carry = quote.at < header.at ? `${quote.carry}${header.carry}` : `${header.carry}${quote.carry}`;
-            else carry = quote?.carry || header?.carry || contextAtEnd(read, !/\s/.test(whole[to]));
+            else carry = quote?.carry || header?.carry || labelBeforeBlankRun(read, whole[to]) || contextAtEnd(read, !/\s/.test(whole[to]));
         } else carry = '';
         from = to;
     }
     return hidden === plain ? text : hidden;
+}
+
+/**
+ * A piece that ends inside a long run of blanks that follows a credential word (`password:`, 40,000 blanks, a line end, the value): the next piece is read with that label in front of it, and with none of the blanks
+ * (the run goes on in the next piece, and its value comes after it; the label would be 32,000 characters away otherwise). Empty when the piece does not end in such a run.
+ */
+function labelBeforeBlankRun(read: string, next: string | undefined): string {
+    if (next === undefined || !/[ \t\r\n]/.test(next)) return '';
+    let end = read.length;
+    while (end > 0 && /[ \t\r\n]/.test(read[end - 1])) end--;
+    if (end === 0 || read.length - end < 4) return '';
+    return contextAtEnd(`${read.slice(0, end)} `, true);
 }
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */
