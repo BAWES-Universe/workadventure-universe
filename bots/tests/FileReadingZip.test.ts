@@ -8,7 +8,7 @@ import { readDocument } from '../services/filereading/DocumentReaders';
 import { allocate } from '../services/filereading/ArchiveReader';
 import type { ReadJob } from '../services/filereading/types';
 import { makeDocx, makeZip, oleBytes, para } from './helpers/office';
-import { assertOneReading } from '../services/filereading/ZipInspector';
+import { ByteBudget, assertOneReading } from '../services/filereading/ZipInspector';
 import * as XLSX from 'xlsx';
 
 const job = (kind: ReadJob['kind'], over: Partial<ReadJob> = {}): ReadJob => ({ kind, mimeType: 'application/zip', maxChars: 50_000, timeLimitMs: 20_000, ...over });
@@ -238,6 +238,8 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
             const out = await readDocument(archive(maxChars), makeZip([{ name: 'a.txt', data: 'x'.repeat(100) + 'END' }]));
             const text = out.text ?? '';
             const place = /starts at character ([\d,]+)/.exec(text);
+            // At 1500 characters the list and the body both fit, so a place must be given; at the tight limits it may be left out, but never wrong
+            if (maxChars >= 1500) expect(place).not.toBeNull();
             if (!place) continue;
             const at = Number(place[1].replace(/,/g, ''));
             expect(text.slice(at, at + 3)).toBe('xxx');
@@ -315,5 +317,92 @@ describe('an Office file written with ZIP64 records is checked like any other', 
         expect(honest.text).toContain('Words');
         const lying = await readDocument(job('word', { mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), asZip64(docx, 1));
         expect(lying.outcome).toBe('invalid');
+    });
+});
+
+describe('ZIP archives: the review findings on #2207 (CodeRabbit, 7 Dec)', () => {
+    const archive = (maxChars = 50_000) => job('archive', { maxChars });
+
+    it('keeps a Word file whose first paragraph looks like an error, because only what a reader says about itself tells that it failed', async () => {
+        const zip = makeZip([{ name: 'log.docx', data: Buffer.from(makeDocx(para('[Failed to connect] to the server, then it worked.'))) }]);
+        const out = await readDocument(archive(), zip);
+        expect(out.text).toMatch(/\[1\] log\.docx — extracted \(Word/);
+        expect(out.text).toContain('[Failed to connect] to the server, then it worked.');
+    });
+
+    it('still reports a Word file with no text in it as having none', async () => {
+        const zip = makeZip([{ name: 'empty.docx', data: Buffer.from(makeDocx('')) }]);
+        const out = await readDocument(archive(), zip);
+        expect(out.text).toMatch(/\[1\] empty\.docx — not read: it has no text that could be extracted/);
+    });
+
+    it('gives bodies to the files whose heading fits when an equal share would not pay for one heading', async () => {
+        const name = (i: number) => `folder-${String(i).padStart(4, '0')}-${'n'.repeat(80)}.txt`;
+        const zip = makeZip(Array.from({ length: 1000 }, (_, i) => ({ name: name(i), data: 'x' })));
+        const out = await readDocument(archive(50_000), zip);
+        const bodies = (out.text ?? '').split('\n\n=== ').length - 1;
+        expect(bodies).toBeGreaterThan(50);
+        expect(out.text!.length).toBeLessThanOrEqual(50_000);
+        // the ones that did not fit say so
+        expect(out.text).toMatch(/none of it fits in the text limit|not listed here/);
+        // every "starts at character N" in the list is where that file's own text really begins: its heading just before, its body there
+        const text = out.text!;
+        const starts = [...text.matchAll(/\[(\d+)\] (folder-\d{4}-n+\.txt) — extracted .*starts at character ([\d,]+)/g)];
+        expect(starts.length).toBeGreaterThan(50);
+        for (const [, , fileName, at] of starts.slice(0, 60)) {
+            const offset = Number(at.replace(/,/g, ''));
+            expect(text.slice(Math.max(0, offset - 200), offset)).toMatch(new RegExp(`=== \\[\\d+/1000\\] ${fileName.replace('.', '\\.')} \\(text\\) ===\\n$`));
+            expect(text.slice(offset, offset + 1)).toBe('x');
+        }
+    });
+
+    it('goes past a file whose heading does not fit, so a later file with a short heading still gets text (CodeRabbit on #2209)', async () => {
+        const zip = makeZip([
+            { name: `${'long-folder-name-'.repeat(12)}.txt`, data: 'A'.repeat(1000) },
+            { name: 'b.txt', data: 'B'.repeat(1000) },
+        ]);
+        // At 1000 characters the first file's long heading and one character of its body do not fit, but the second file's short heading and some of its body do
+        const text = (await readDocument(archive(1000), zip)).text ?? '';
+        expect(text.length).toBeLessThanOrEqual(1000);
+        expect(text).toContain('=== [2/2] b.txt');
+        expect(text).toContain('BBBBB');
+        expect(text).not.toContain('=== [1/2]');
+        // the first one says plainly that none of it is in this text
+        expect(text).toContain('none of it fits in the text limit');
+    });
+
+    it('keeps the heading and first character of every file the gate admitted when the room is only a little over the minimum (CodeRabbit on #2209, pass 2)', async () => {
+        const longName = `${'folder-name-'.repeat(6)}a.txt`;
+        const zip = makeZip([
+            { name: longName, data: 'x' },
+            { name: 'c.txt', data: 'C'.repeat(1000) },
+        ]);
+        // Sharing the whole room by need would hand the first file less than its heading costs and drop it, though the gate had counted its heading and one character
+        for (const maxChars of [900, 910, 920, 930]) {
+            const text = (await readDocument(archive(maxChars), zip)).text ?? '';
+            expect(text.length, `limit ${maxChars}`).toBeLessThanOrEqual(maxChars);
+            expect(text, `limit ${maxChars}`).toContain('=== [1/2]');
+            expect(text, `limit ${maxChars}`).toContain('=== [2/2] c.txt');
+        }
+    });
+
+    it('tells the reader the character numbers belong to this text and to read the kept contents list before seeking', async () => {
+        const out = await readDocument(archive(), makeZip([{ name: 'a.txt', data: 'hello' }]));
+        expect(out.text).toMatch(/character numbers are for THIS text only/);
+    });
+
+    it('a byte budget inside a bigger one counts every byte in both, and the bigger one still counts what the smaller one refused', () => {
+        const archiveBudget = new ByteBudget(1000);
+        const officeBudget = new ByteBudget(100, archiveBudget);
+        officeBudget.charge(60);
+        expect(archiveBudget.remaining).toBe(940);
+        expect(officeBudget.remaining).toBe(40);
+        expect(() => officeBudget.charge(60)).toThrow(/more than is safe/);
+        expect(archiveBudget.remaining).toBe(880);
+        // the bigger one's own limit ends it too
+        const small = new ByteBudget(50);
+        const inner = new ByteBudget(100, small);
+        expect(inner.remaining).toBe(50);
+        expect(() => inner.charge(60)).toThrow(/more than is safe/);
     });
 });

@@ -29,7 +29,9 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
+import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
@@ -617,8 +619,10 @@ export class DmReplyService extends BaseBehavior {
             lastSaid.spaceName === DM_SPACE_NAME &&
             sameFiles;
         if (!alreadyKept) {
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note);
-            if (!hooks.note) memory.extractPersonalInfo(botId, playerId, text, DM_SPACE_NAME);
+            // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
+            const own = withoutForwardedMaterial(text);
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text);
+            if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before
@@ -671,6 +675,8 @@ export class DmReplyService extends BaseBehavior {
             steps.finish([{ id, ok: true }]);
             await showStepsNow();
         }
+        // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -682,7 +688,8 @@ export class DmReplyService extends BaseBehavior {
                 botId,
                 playerId,
                 augmented,
-                chatInstructions,
+                // A line the system wrote about a card the person tapped says so in these instructions, which the person cannot type into (their own words can look like it)
+                turnInstructions,
                 config.aiProviderRef,
                 DM_SPACE_NAME,
                 context,
@@ -776,7 +783,7 @@ export class DmReplyService extends BaseBehavior {
                     botId,
                     playerId,
                     playerMessage: augmented,
-                    chatInstructions,
+                    chatInstructions: turnInstructions,
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,

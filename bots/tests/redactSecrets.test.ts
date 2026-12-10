@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createComputerRunner, whyOf, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
 import { runnerEventOf } from '../server/ComputerTurnStream';
-import { HIDDEN, PLAIN_STEP, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
+import { HIDDEN, KNOWN_TOKENS, PLAIN_STEP, jwtRanges, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
 
 // The shapes seen on a real machine on dev: the job's own key in an assignment in front of the command, "+ N commands" after it
 const KEY = 'cjt_8f3kQ2mZp0Lx9RtYvB4nWc7HdSa1JeUg';
@@ -626,5 +626,104 @@ describe('a part of the original text that the replacement copies is never a sec
         expect(redactSecrets('authorization=Bearer hunter2')).toBe(`authorization: ${HIDDEN}`);
         expect(redactSecrets('curl -H "X-Key: abc" url')).toBe(`curl -H ${HIDDEN} url`);
         expect(redactSecrets('sent Bearer hunter2abc to the service')).toBe(`sent Bearer ${HIDDEN} to the service`);
+    });
+});
+
+describe('the sign-in token shape (eyJ…) is read in straight-line time and still hides a real token', () => {
+    const SIZE = 65_536;
+    const repeated = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+    // Every text below is made of `eyJ` starts, most of which never make a token: each start used to read to the end of the run before it found no dot (a quadratic read: 64K characters took about 1.6 s).
+    // `none` says that no token is in the text at all; the others hold some (a part of one run or another is a token, and is hidden)
+    const shapes: Array<[string, string, boolean]> = [
+        ['eyJ- over and over', repeated('eyJ-'), true],
+        ['eyJ with eight letters and a dash, over and over', repeated('eyJabcdefgh-'), true],
+        ['one header and a dot, then eyJ- over and over', `eyJabcdefgh.${repeated('eyJ-')}`, true],
+        ['two parts and a dot, then eyJ- over and over', `eyJabcdefgh.abcdefgh.${repeated('eyJ-')}`, false],
+        ['a header and a dot, then a long run of eyJ-, over and over', repeated(`eyJabcdefgh.${'eyJ-'.repeat(2000)}`), false],
+        ['a dot every 400 characters', repeated(`eyJ${'a'.repeat(400)}.`), false],
+        ['a dot every 7,000 characters', repeated(`eyJ${'a'.repeat(7000)}.`), false],
+        ['a dot every 20 characters', repeated(`eyJ${'a'.repeat(20)}.`), false],
+    ];
+
+    it.each(shapes)('is read in straight-line time: %s', (_name, text, none) => {
+        const began = Date.now();
+        const found = jwtRanges(text);
+        expect(text.match(KNOWN_TOKENS)).toBeNull();
+        // (a shared CI runner is several times slower than a laptop; the quadratic read was about ten times over this)
+        expect(Date.now() - began).toBeLessThan(300);
+        if (none) expect(found).toEqual([]);
+        const readBegan = Date.now();
+        redactSecrets(text);
+        expect(Date.now() - readBegan).toBeLessThan(1500);
+    });
+
+    it('hides a token whole whatever the size of its parts: a header that carries a certificate chain, and a signature as long as a key (CodeRabbit on #2208)', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        const jwt = (header: number, payload: number, signature: number) => `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+        for (const [header, payload, signature] of [[600, 300, 342], [4000, 300, 342], [20_000, 9000, 342], [37, 300, 2049], [37, 300, 2050], [37, 300, 20_000], [37, 20_000, 20_000]]) {
+            const token = jwt(header, payload, signature);
+            expect(redactSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+            expect(jwtRanges(`x ${token} y`), `${header}/${payload}/${signature}`).toEqual([[2, 2 + token.length]]);
+        }
+        // not even the last letters of a long signature are left
+        expect(redactSecrets(`eyJabcdefgh.abcdefgh.${'a'.repeat(2048)}bc`)).toBe(HIDDEN);
+    });
+
+    it('finds the same tokens the pattern with no top size found (a 20,000 character random text over the token alphabet)', () => {
+        const OLD = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+        let seed = 12345;
+        const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        const pieces = ['eyJ', 'eyJabcdefgh', '.', '.', '-', '_', 'abcdefgh', 'a', ' ', 'x', 'eyJ-', '1234'];
+        for (let round = 0; round < 300; round++) {
+            let text = '';
+            for (let i = 0; i < 60; i++) text += pieces[Math.floor(next() * pieces.length)];
+            const expected = [...text.matchAll(OLD)].map((found) => [found.index!, found.index! + found[0].length]);
+            expect(jwtRanges(text), text).toEqual(expected);
+        }
+    });
+
+    it('still hides a real token, with a header, a payload and a signature of the sizes real ones have', () => {
+        const part = (size: number) => 'Ab1_-'.repeat(Math.ceil(size / 5)).slice(0, size);
+        const jwt = (header: number, payload: number, signature: number) => `eyJ${part(header)}.${part(payload)}.${part(signature)}`;
+        expect(redactSecrets('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r')).toBe(HIDDEN);
+        for (const [header, payload, signature] of [[37, 300, 342], [100, 4000, 683], [400, 8000, 2000]]) {
+            const token = jwt(header, payload, signature);
+            expect(redactSecrets(`the token ${token} failed`), `${header}/${payload}/${signature}`).toBe(`the token ${HIDDEN} failed`);
+        }
+        // a token that follows a long run of starts that were never one is found too
+        expect(redactSecrets(`${'eyJ-'.repeat(5000)} then ${jwt(37, 300, 342)} end`)).toContain(' end');
+        expect(redactSecrets(`${'eyJ-'.repeat(5000)} then ${jwt(37, 300, 342)} end`)).not.toContain('Ab1_-Ab1_-');
+    });
+});
+
+describe('redactSecrets reads long texts in straight-line time (the same parts hidden as before)', () => {
+    const SIZE = 65_536;
+    const repeated = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+    // Each of these used to take from about 0.4 to 1.2 s for 64K characters (every letter of a run started a try that read the whole run; every assignment was set against every quoted part): the work grew with the square of the text
+    const units = ['a.', 'sk-', 'xoxb-', 'a://', 'a=b&', 'a=b;', 'a=b ', '?a=b&', 'eyJ-', 'eyJabcdefgh-', 'x://a:', 'https://a@', 'a="b" ', "a='b' c=d "];
+
+    it.each(units)('64K characters of %j', (unit) => {
+        const began = Date.now();
+        redactSecrets(repeated(unit));
+        // (a shared CI runner is several times slower than a laptop; the square-law read was several times over this)
+        expect(Date.now() - began).toBeLessThan(250);
+    });
+
+    it('an assignment inside a quoted header still ends with the header, among many assignments and many quoted parts', () => {
+        const many = "-H 'X: a=b' c=d ".repeat(2000);
+        // every header goes, and each one's assignment ends with it (what follows it is said as it was): the same as for one
+        expect(redactSecrets(many)).toBe(`-H ${HIDDEN} c=d `.repeat(2000));
+        expect(redactSecrets("-H 'X: a=b' c=d e")).toBe(`-H ${HIDDEN} c=d e`);
+    });
+
+    it('finds the login of a URL wherever its scheme begins, as before: after a dash, after digits, after a plus; a name with an underscore in front is unchanged', () => {
+        expect(redactSecrets('1.https://u:p@h.test/x')).toBe(`1.https://${HIDDEN}@h.test/x`);
+        expect(redactSecrets('x-https://u:p@h.test')).toBe(`x-https://${HIDDEN}@h.test`);
+        expect(redactSecrets('9-9+https://u:p@h')).toBe(`9-9+https://${HIDDEN}@h`);
+        expect(redactSecrets('a.a.a.https://u:p@h')).toBe(`a.a.a.https://${HIDDEN}@h`);
+        expect(redactSecrets('see https://u:p@h and ftp://a:b@c')).toBe(`see https://${HIDDEN}@h and ftp://${HIDDEN}@c`);
+        expect(redactSecrets('https://noauth.test/x')).toBe('https://noauth.test/x');
+        // a long run of scheme characters in front is read once, and the login after it is still hidden
+        expect(redactSecrets(`${'a.'.repeat(30_000)}https://u:p@h.test`)).toBe(`${'a.'.repeat(30_000)}https://${HIDDEN}@h.test`);
     });
 });

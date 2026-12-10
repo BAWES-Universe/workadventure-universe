@@ -199,6 +199,11 @@ async function searchFor(term: string): Promise<void> {
 const byId = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const allById = (id: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const words = (element: HTMLElement | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+/** A group's chip as a person using a screen reader finds it: a radio in the chip group, named by the group's name (its count follows the name). */
+const chipNamed = (name: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="appsChips"] [role="radio"]')].find((chip) =>
+        words(chip).startsWith(name)
+    );
 async function click(id: string, index = 0): Promise<void> {
     allById(id)[index]?.click();
     await settle();
@@ -371,10 +376,11 @@ describe("the Apps home and the page of an App that is not connected", () => {
         it("searches every App even when a group chip was picked before", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
-            const chat = allById("appsChip").find((chip) => words(chip).includes("Chat"));
+            const chat = chipNamed("Chat");
             expect(chat).toBeDefined();
             chat!.click();
             await settle();
+            expect(chipNamed("Chat")?.getAttribute("aria-checked")).toBe("true");
             game.getAppDirectory.mockClear();
             game.getAppDirectory.mockResolvedValue({
                 total: 1,
@@ -595,10 +601,9 @@ describe("the Apps home and the page of an App that is not connected", () => {
             it("keeps Don't see your App? before a group's list, without Your universes", async () => {
                 page = new AppsPage({ target, props: { onBack: () => {} } });
                 await settle();
-                allById("appsChip")
-                    .find((chip) => words(chip).includes("Chat"))
-                    ?.click();
+                chipNamed("Chat")?.click();
                 await settle();
+                expect(chipNamed("Chat")?.getAttribute("aria-checked")).toBe("true");
                 expect(words(byId("appsListTitle"))).toBe("Chat · 120 Apps");
                 expect(byId("appsUniverses")).toBeNull();
                 expect(before(byId("appsDontSee"), byId("appsListTitle"))).toBe(true);
