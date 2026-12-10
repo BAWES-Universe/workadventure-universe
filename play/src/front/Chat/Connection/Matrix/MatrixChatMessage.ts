@@ -4,10 +4,9 @@ import type { Writable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
-import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import { REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readQuietPictureUpdate, readReplyBlocks } from "../../Bots/ReplyBlocks";
-import { replyCardsOn } from "../../Bots/ReplyCards/replyCardsSwitch";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
@@ -94,7 +93,7 @@ export class MatrixChatMessage implements ChatMessage {
      * way to be wrong, so the mark on a person's message is only ever read as "draw it quietly".
      */
     brickDirect: boolean;
-    /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw or the game's switch is off. */
+    /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw. */
     replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -236,6 +235,8 @@ export class MatrixChatMessage implements ChatMessage {
      * draws no card.
      */
     private readReplyCards(sender: string | undefined, content: Record<string, unknown>) {
+        // Most messages carry no cards: nothing to read, and nothing to look up
+        if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
         const state = {
             redacted: this.event.isRedacted(),
             direct: this.isDirect,
@@ -269,7 +270,8 @@ export class MatrixChatMessage implements ChatMessage {
      * stays unmarked and live (returns true, nothing else changes); any other edit is left to the usual edit handling (returns false).
      */
     public takeQuietPictureUpdate(sender: string | undefined, newContent: Record<string, unknown>): boolean {
-        if (!replyCardsOn() || !sender || sender !== this.event.getSender()) return false;
+        if (!sender || sender !== this.event.getSender()) return false;
+        if (!Object.prototype.hasOwnProperty.call(this.event.getOriginalContent(), REPLY_BLOCKS_FIELD)) return false;
         // A message already changed by a real edit keeps its "edited" mark: a later picture-only edit never clears it
         if (get(this.isModified)) return false;
         const updated = readQuietPictureUpdate(sender, this.event.getOriginalContent(), newContent, {
@@ -305,7 +307,7 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
-            replyCards: replyCardsOn() ? this.readReplyCards(sender, content) : undefined,
+            replyCards: this.readReplyCards(sender, content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -603,10 +605,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private isQuietPictureUpdate(): boolean {
-        return replyCardsOn() &&
-            this.replyCards !== undefined &&
-            this.brickDirect &&
-            this.newestEdit().content !== undefined
+        return this.replyCards !== undefined && this.brickDirect && this.newestEdit().content !== undefined
             ? this.quietPictureUpdate(this.event.getSender(), this.event.getOriginalContent(), {
                   redacted: this.event.isRedacted(),
                   direct: this.isDirect,

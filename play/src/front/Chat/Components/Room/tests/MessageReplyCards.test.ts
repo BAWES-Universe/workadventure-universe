@@ -1,5 +1,5 @@
 /**
- * Message.svelte with a Brick's reply cards (reply cards, step 2c): flag off or on, the first link's preview, "Show as text",
+ * Message.svelte with a Brick's reply cards (reply cards, step 2c): the first link's preview, "Show as text",
  * and the cards giving way to plain words when the message is edited or deleted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -115,8 +115,8 @@ function messageWith(options: { body?: string; cards?: boolean; deleted?: boolea
     return { message, isDeleted, isModified, content };
 }
 
-const setSwitch = (on: boolean) => {
-    (window as unknown as { env?: unknown }).env = { REPLY_CARDS_ENABLED: on, MATRIX_DOMAIN: "matrix.test" };
+const setEnv = () => {
+    (window as unknown as { env?: unknown }).env = { MATRIX_DOMAIN: "matrix.test" };
 };
 
 describe("a Brick's reply with cards, in a message", () => {
@@ -140,18 +140,8 @@ describe("a Brick's reply with cards, in a message", () => {
     const card = () => target.querySelector('[data-testid="replyCardShortlist"]');
     const toggle = () => target.querySelector<HTMLButtonElement>(".show-as-text");
 
-    it("is plain words, exactly as before, while the game's switch is off", async () => {
-        setSwitch(false);
-        draw(messageWith().message);
-        await tick();
-        expect(card()).toBeNull();
-        expect(toggle()).toBeNull();
-        expect(target.textContent).toContain("Three warm lamps.");
-        expect(target.textContent).toContain("Lumo Fold Lamp");
-    });
-
-    it("draws the card between its words while the switch is on, with Show as text under it", async () => {
-        setSwitch(true);
+    it("draws the card between its words with Show as text under it", async () => {
+        setEnv();
         draw(messageWith().message);
         await tick();
         expect(card()).not.toBeNull();
@@ -159,14 +149,14 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("hides the link preview when the first link is a card's own", async () => {
-        setSwitch(true);
+        setEnv();
         draw(messageWith().message);
         await tick();
         expect(target.querySelector('[data-testid="linkPreviewProbe"]')).toBeNull();
     });
 
     it("keeps the link preview when the first link is in the words", async () => {
-        setSwitch(true);
+        setEnv();
         const guide = buildReplyBlocks([{ text: "Read https://guide.example/lamps first." }, { card: lampShortlist }]);
         if (!guide.ok) throw new Error("does not build");
         const { message } = messageWith({ body: guide.reply.body });
@@ -181,7 +171,7 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("keeps the link preview when the first link is a domain in the card's title (the title cannot be opened)", async () => {
-        setSwitch(true);
+        setEnv();
         const titled = buildReplyBlocks([
             { card: { ...(lampShortlist as ShortlistCard), title: "Lamps at shop.com" } },
         ]);
@@ -198,7 +188,7 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("offers no Show as text where the cards cannot be drawn (a quoted message, or one inside a reply)", async () => {
-        setSwitch(true);
+        setEnv();
         const quoted = messageWith().message;
         (quoted as unknown as { isQuotedMessage: boolean }).isQuotedMessage = true;
         draw(quoted);
@@ -213,7 +203,7 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("turns one reply into its words and back with Show as text / Show cards", async () => {
-        setSwitch(true);
+        setEnv();
         draw(messageWith().message);
         await tick();
         toggle()?.click();
@@ -227,7 +217,7 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("gives way to plain words when the message is edited or when its words are no longer the cards' words", async () => {
-        setSwitch(true);
+        setEnv();
         const { message, isModified, content } = messageWith();
         draw(message);
         await tick();
@@ -245,14 +235,14 @@ describe("a Brick's reply with cards, in a message", () => {
     });
 
     it("draws no card for a deleted message", async () => {
-        setSwitch(true);
+        setEnv();
         draw(messageWith({ deleted: true }).message);
         await tick();
         expect(card()).toBeNull();
     });
 
     it("draws no card for a message without cards", async () => {
-        setSwitch(true);
+        setEnv();
         draw(messageWith({ cards: false }).message);
         await tick();
         expect(card()).toBeNull();

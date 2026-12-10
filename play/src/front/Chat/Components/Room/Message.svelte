@@ -13,7 +13,6 @@
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
-    import { replyCardsOn } from "../../Bots/ReplyCards/replyCardsSwitch";
     import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
@@ -195,10 +194,10 @@
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
     $: contentType = $content ? message.type : type;
 
-    // A Brick's reply with cards (reply cards): drawn only while the game's switch is on, for a message that is neither edited nor deleted and
+    // A Brick's reply with cards (reply cards): drawn for a message that is neither edited nor deleted and
     // whose words are still the ones the cards were written for. "Show as text" turns this one reply back into its words, on this device only.
     let showAsText = false;
-    $: replyCards = replyCardsOn() ? message.replyCards : undefined;
+    $: replyCards = message.replyCards;
     $: cardsBody = replyCards ? replyCards.segments.map((segment) => segment.text).join("") : undefined;
     $: cardsDrawn =
         replyCards?.hasCards === true &&

@@ -86,29 +86,23 @@ const room = {
     getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
 } as unknown as Room;
 
-const setSwitch = (on: boolean | undefined) => {
-    (window as unknown as { env?: unknown }).env =
-        on === undefined ? undefined : { REPLY_CARDS_ENABLED: on, MATRIX_DOMAIN: "matrix.test" };
+const setEnv = () => {
+    (window as unknown as { env?: unknown }).env = { MATRIX_DOMAIN: "matrix.test" };
 };
-afterEach(() => setSwitch(undefined));
+afterEach(() => {
+    (window as unknown as { env?: unknown }).env = undefined;
+});
 
 describe("MatrixChatMessage replyCards", () => {
-    it("reads a Brick's cards in a direct chat when the game's switch is on", () => {
-        setSwitch(true);
+    it("reads a Brick's cards in a direct chat", () => {
+        setEnv();
         const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
         expect(message.replyCards?.hasCards).toBe(true);
         expect(message.replyCards?.segments.map((segment) => segment.text).join("")).toBe(reply.body);
     });
 
-    it("reads nothing while the game's switch is off or missing, so the reply is the words it always was", () => {
-        setSwitch(false);
-        expect(new MatrixChatMessage(fakeEvent(BRICK), room, false, true).replyCards).toBeUndefined();
-        setSwitch(undefined);
-        expect(new MatrixChatMessage(fakeEvent(BRICK), room, false, true).replyCards).toBeUndefined();
-    });
-
     it("draws nothing from a person who sends the field (a spoofed sender), outside a direct chat, or after an edit or removal", () => {
-        setSwitch(true);
+        setEnv();
         expect(new MatrixChatMessage(fakeEvent(ALICE), room, false, true).replyCards).toBeUndefined();
         expect(new MatrixChatMessage(fakeEvent(BRICK), room, false, false).replyCards).toBeUndefined();
         expect(new MatrixChatMessage(fakeEvent(BRICK, { edited: true }), room, false, true).replyCards).toBeUndefined();
@@ -118,14 +112,14 @@ describe("MatrixChatMessage replyCards", () => {
     });
 
     it("draws nothing when the body is not the one the cards were written for", () => {
-        setSwitch(true);
+        setEnv();
         expect(
             new MatrixChatMessage(fakeEvent(BRICK, { body: `${reply.body} (changed)` }), room, false, true).replyCards
         ).toBeUndefined();
     });
 
     it("keeps the cards and shows no edited mark after the Brick's quiet picture update (only pictures added)", () => {
-        setSwitch(true);
+        setEnv();
         const message = new MatrixChatMessage(
             fakeEvent(BRICK, { edit: { sender: BRICK, content: withPicture() } }),
             room,
@@ -141,7 +135,7 @@ describe("MatrixChatMessage replyCards", () => {
     });
 
     it("treats any other edit as a real edit: no cards, marked edited", () => {
-        setSwitch(true);
+        setEnv();
         const changed = withPicture();
         changed.body = `${reply.body} (changed)`;
         for (const edit of [
@@ -166,7 +160,7 @@ describe("MatrixChatMessage replyCards", () => {
     });
 
     it("takes the Brick's picture update as it arrives, and refuses anything else from anyone else", () => {
-        setSwitch(true);
+        setEnv();
         const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
         let changed = 0;
         message.onCardsChanged = () => changed++;
@@ -180,7 +174,7 @@ describe("MatrixChatMessage replyCards", () => {
     });
 
     it("checks the bundled edit too: one that says something else than the Brick's own edit event is another edit, and the words win", () => {
-        setSwitch(true);
+        setEnv();
         const edit = { sender: BRICK, content: withPicture() };
         const same = new MatrixChatMessage(fakeEvent(BRICK, { edit, bundle: withPicture() }), room, false, true);
         expect(same.replyCards?.hasCards).toBe(true);
@@ -198,7 +192,7 @@ describe("MatrixChatMessage replyCards", () => {
     });
 
     it("a picture-only edit after a real edit never clears the edited mark", () => {
-        setSwitch(true);
+        setEnv();
         const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
         message.modifyContent("changed words");
         expect(message.takeQuietPictureUpdate(BRICK, withPicture())).toBe(false);
