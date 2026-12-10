@@ -96,6 +96,11 @@
         if (!shown) return { usable: false, line: "" };
         const { artifact, you } = shown;
         const receiver = receiverOf(row.entry.room.type, row.entry.memberIds, myChatId, bricks);
+        // A "chat only" document opens for the people in the chat it was made in, which is where it is forwarded from: for any other chat its link would open for nobody there
+        // (only the person's own Brick reads it, whatever the scope)
+        if (artifact.openScope === "chat" && receiver !== "myBrick") {
+            return { usable: false, line: words.chat.forward.docChatOnly({ who: row.title }) };
+        }
         const choice = sendLinkChoice({
             openScope: artifact.openScope,
             owner: you.owner,

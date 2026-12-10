@@ -435,6 +435,24 @@ describe("the Forward sheet", () => {
             expect(r.sara.sendForwardOrThrow).not.toHaveBeenCalled();
         });
 
+        it("keeps a chat-only document to the chat it was made in: for any other chat it would open for nobody, but your own Brick still reads it", async () => {
+            const r = rooms();
+            artifacts.opened = opened("chat");
+            await show(document1, [r.email, r.sara, r.trip]);
+            for (const name of ["Sara", "Family trip"]) {
+                expect(rowFor(name)?.textContent).toContain(
+                    `Only people in the chat it was made in can open this document, so it would not open for ${name}.`
+                );
+                expect(rowFor(name)?.getAttribute("aria-disabled")).toBe("true");
+            }
+            rowFor("Sara")?.click();
+            await settle();
+            expect(sendButton().disabled).toBe(true);
+            rowFor("Email Brick")?.click();
+            await settle();
+            expect(sendButton().disabled).toBe(false);
+        });
+
         it("opens for the receiver what the owner published, and not for someone else's document with nothing published", async () => {
             const r = rooms();
             artifacts.opened = opened("link", true, { version: 2, at: "2026-12-01T00:00:00Z" });

@@ -2566,6 +2566,7 @@ const chat: BaseTranslation = {
         checking: "Checking who can open this document…",
         docUnavailable: "You can't forward this document from here.",
         docJustYou: "Only you can open this document, so it would not open for {who:string}.",
+        docChatOnly: "Only people in the chat it was made in can open this document, so it would not open for {who:string}.",
         docNothing: "Nothing is published yet, so it would open for nobody else.",
     },
     artifacts: {

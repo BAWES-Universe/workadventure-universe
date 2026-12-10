@@ -262,6 +262,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "Comprovant qui pot obrir aquest document…",
         docUnavailable: "No pots reenviar aquest document des d'aquí.",
         docJustYou: "Només tu pots obrir aquest document, així que no s'obriria per a {who}.",
+        docChatOnly: "Aquest document només l'obren les persones del xat on es va fer, així que no s'obriria per a {who}.",
         docNothing: "Encara no hi ha res publicat, així que no s'obriria per a ningú més.",
     },
     artifacts: {

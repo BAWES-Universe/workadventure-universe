@@ -122,6 +122,13 @@ interface ForwardProgress {
     sent: number;
 }
 /** Forwards that have not gone through, by what was forwarded and the chat: tried again, they carry on from there and send nothing twice. */
+/**
+ * When a later file of a several-file forward fails to go while an earlier one is already in the chat, it is tried again at once, after these waits (milliseconds),
+ * before the sheet is told. A Brick that is awake answers a send once, when its last file has come, and answers what came after 90 seconds: so the rest of the send
+ * is sent well inside that wait and not left for the person to press Try again.
+ */
+export const FORWARD_KEEP_TOGETHER_RETRIES_MS: number[] = [2_000, 6_000, 15_000];
+
 const forwardsInProgress = new WeakMap<ForwardMaterial, Map<string, ForwardProgress>>();
 /** How many files the send has (the ones that uploaded): written on each file beside the send mark, so a Brick answers once, when the last has come. */
 const SEND_TOTAL_KEY = "universe.send_total";
@@ -1199,9 +1206,10 @@ export class MatrixChatRoom
             try {
                 // The messages must go one after the other, in the order they were in
                 // eslint-disable-next-line no-await-in-loop
-                await this.sendForwardEvent(
+                await this.sendForwardEventKeepingTogether(
                     progress.contents[progress.sent] as unknown as RoomMessageEventContent,
-                    progress.transactionIds[progress.sent]
+                    progress.transactionIds[progress.sent],
+                    progress.sent > 0
                 );
             } catch (error) {
                 // Some of it is in the chat: the sheet says so, and sending again carries on with the rest
@@ -1211,6 +1219,29 @@ export class MatrixChatRoom
             progress.sent += 1;
         }
         inRooms.delete(roomId);
+    }
+
+    /** Sends one event; when part of its send is already in the chat (`started`), a failure is tried again a few times first, so the send stays whole for a Brick. */
+    private async sendForwardEventKeepingTogether(
+        content: RoomMessageEventContent,
+        transactionId: string,
+        started: boolean
+    ): Promise<void> {
+        for (let attempt = 0; ; attempt += 1) {
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                await this.sendForwardEvent(content, transactionId);
+                return;
+            } catch (error) {
+                const wait = started ? FORWARD_KEEP_TOGETHER_RETRIES_MS[attempt] : undefined;
+                if (wait === undefined) throw error;
+                console.warn("A file of a forward did not go; trying again", error);
+                // eslint-disable-next-line no-await-in-loop
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, wait);
+                });
+            }
+        }
     }
 
     /**
@@ -1270,8 +1301,8 @@ export class MatrixChatRoom
             Object.assign(content, { filename: file.name });
         }
         if (voice) {
-            // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
-            content.body = VOICE_NOTE_NAME;
+            // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape). A caption (a forward's note) stays the body.
+            content.body = caption ?? VOICE_NOTE_NAME;
             delete content.formatted_body;
             Object.assign(content, {
                 info: {

@@ -734,6 +734,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "이 문서를 열 수 있는 사람을 확인하는 중…",
         docUnavailable: "여기에서는 이 문서를 전달할 수 없습니다.",
         docJustYou: "이 문서는 나만 열 수 있으므로 {who}은(는) 열 수 없습니다.",
+        docChatOnly: "이 문서는 만들어진 채팅의 사람들만 열 수 있어서 {who}에게는 열리지 않습니다.",
         docNothing: "아직 게시된 내용이 없어 다른 누구도 열 수 없습니다.",
     },
     artifacts: {

@@ -887,6 +887,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "Vérification de qui peut ouvrir ce document…",
         docUnavailable: "Tu ne peux pas transférer ce document d'ici.",
         docJustYou: "Toi seul peux ouvrir ce document, il ne s'ouvrirait donc pas pour {who}.",
+        docChatOnly: "Seules les personnes du chat où il a été créé peuvent ouvrir ce document, il ne s'ouvrirait donc pas pour {who}.",
         docNothing: "Rien n'est encore publié, il ne s'ouvrirait donc pour personne d'autre.",
     },
     artifacts: {

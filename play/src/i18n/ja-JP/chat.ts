@@ -555,6 +555,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "このドキュメントを開ける人を確認しています…",
         docUnavailable: "ここからこのドキュメントを転送することはできません。",
         docJustYou: "このドキュメントを開けるのはあなただけなので、{who} には開けません。",
+        docChatOnly: "このドキュメントは作成されたチャットの参加者だけが開けるため、{who} には開けません。",
         docNothing: "まだ何も公開されていないため、他の誰にも開けません。",
     },
     artifacts: {

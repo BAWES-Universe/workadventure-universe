@@ -11,7 +11,9 @@
      */
     export let row: SendRow;
     export let colourOf: PersonColourOf;
-    export let sub = row.sub;
+    /** The line under the name; the row's own line (which follows the chat as it changes) unless one is given. */
+    export let sub: string | undefined = undefined;
+    $: shownSub = sub ?? row.sub;
     /** Set for a list of several choices: whether this chat is ticked. */
     export let selected: boolean | undefined = undefined;
     /** A chat that cannot be chosen (and the line under it says why). */
@@ -42,7 +44,7 @@
     {/if}
     <span class="st-name" class:off={disabled}>
         <b>{row.title}</b>
-        {#if sub}<small>{sub}</small>{/if}
+        {#if shownSub}<small>{shownSub}</small>{/if}
     </span>
     {#if selected !== undefined}
         <span class="st-tick" class:on={selected} aria-hidden="true"

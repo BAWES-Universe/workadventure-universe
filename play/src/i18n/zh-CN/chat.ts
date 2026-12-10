@@ -246,6 +246,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "正在检查谁可以打开此文档…",
         docUnavailable: "无法从这里转发此文档。",
         docJustYou: "只有你能打开此文档,所以 {who} 无法打开。",
+        docChatOnly: "只有创建该文档的聊天中的人才能打开它,因此 {who} 无法打开。",
         docNothing: "尚未发布任何内容,所以其他人都无法打开。",
     },
     artifacts: {

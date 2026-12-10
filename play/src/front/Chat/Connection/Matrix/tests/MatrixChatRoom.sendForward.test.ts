@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../Phaser/Game/GameManager", () => ({ gameManager: {} }));
 vi.mock("../../../../Phaser/Entity/CharacterLayerManager", () => ({ CharacterLayerManager: {} }));
@@ -22,7 +22,7 @@ vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
 import { get } from "svelte/store";
 import type { ChatMessage } from "../../ChatConnection";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
-import { MatrixChatRoom } from "../MatrixChatRoom";
+import { FORWARD_KEEP_TOGETHER_RETRIES_MS, MatrixChatRoom } from "../MatrixChatRoom";
 import type { ForwardMaterial } from "../../../Forward/forward";
 import { PartialForwardError } from "../../../Forward/forwardWire";
 
@@ -61,7 +61,13 @@ function stubFiles(types: Record<string, string> = {}) {
 }
 
 describe("Forward into a Matrix chat", () => {
+    const realRetries = [...FORWARD_KEEP_TOGETHER_RETRIES_MS];
+    // Most tests want a failed later file to be reported at once; the ones about trying again at once set their own waits
+    beforeEach(() => {
+        FORWARD_KEEP_TOGETHER_RETRIES_MS.splice(0, FORWARD_KEEP_TOGETHER_RETRIES_MS.length);
+    });
     afterEach(() => {
+        FORWARD_KEEP_TOGETHER_RETRIES_MS.splice(0, FORWARD_KEEP_TOGETHER_RETRIES_MS.length, ...realRetries);
         vi.unstubAllGlobals();
         selectedChatMessageToReply.set(null);
     });
@@ -153,6 +159,78 @@ describe("Forward into a Matrix chat", () => {
         const groups = new Set(sent.map((content) => content["universe.send_group"]));
         expect(groups.size).toBe(1);
         expect([...groups][0]).toBeTruthy();
+    });
+
+    it("tries a later file again at once, before the sheet hears of it, so a Brick still gets the whole send in its wait", async () => {
+        stubFiles();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        FORWARD_KEEP_TOGETHER_RETRIES_MS.push(0, 0);
+        const sendMessage = vi
+            .fn()
+            .mockResolvedValueOnce({ event_id: "$1" })
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue({ event_id: "$later" });
+        const { room } = roomSending({ sendMessage });
+        const material: ForwardMaterial = {
+            kind: "photos",
+            words: "",
+            files: [
+                { url: "blob:1", name: "a.png" },
+                { url: "blob:2", name: "b.png" },
+            ],
+        };
+        await room.sendForwardOrThrow(material, "");
+        expect(sendMessage).toHaveBeenCalledTimes(3);
+        // The same second event, under the same id, in the same send
+        expect(sendMessage.mock.calls[2][2]).toBe(sendMessage.mock.calls[1][2]);
+        const groups = new Set(
+            sendMessage.mock.calls.map((call) => (call[1] as Record<string, unknown>)["universe.send_group"])
+        );
+        expect(groups.size).toBe(1);
+    });
+
+    it("tells the caller only part went when the later file still fails after trying again at once, and does not wait before the first file", async () => {
+        stubFiles();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        FORWARD_KEEP_TOGETHER_RETRIES_MS.push(0, 0);
+        const sendMessage = vi.fn().mockResolvedValueOnce({ event_id: "$1" }).mockRejectedValue(new Error("offline"));
+        const { room } = roomSending({ sendMessage });
+        const material: ForwardMaterial = {
+            kind: "photos",
+            words: "",
+            files: [
+                { url: "blob:1", name: "a.png" },
+                { url: "blob:2", name: "b.png" },
+            ],
+        };
+        await expect(room.sendForwardOrThrow(material, "")).rejects.toBeInstanceOf(PartialForwardError);
+        // File one once, file two three times (the try and two more)
+        expect(sendMessage).toHaveBeenCalledTimes(4);
+
+        // Nothing of a forward is in the chat yet: the first file is not tried again at once
+        const failing = vi.fn().mockRejectedValue(new Error("offline"));
+        const { room: other } = roomSending({ sendMessage: failing });
+        await expect(other.sendForwardOrThrow({ kind: "text", words: "hi", files: [] }, "")).rejects.toThrow("offline");
+        expect(failing).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a forwarded voice message's note as its caption, and its own name when there is none", async () => {
+        stubFiles({ "blob:v": "audio/ogg" });
+        const { room, sendMessage } = roomSending();
+        const voice = { duration: 3, waveform: [0.1, 0.5] };
+        await room.sendForwardOrThrow(
+            { kind: "voice", words: "", files: [{ url: "blob:v", name: "voice.ogg" }], voice },
+            "Listen"
+        );
+        await room.sendForwardOrThrow(
+            { kind: "voice", words: "", files: [{ url: "blob:v", name: "voice.ogg" }], voice },
+            ""
+        );
+        const [withNote, without] = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
+        expect(withNote.body).toBe("Listen");
+        expect(withNote["org.matrix.msc3245.voice"]).toEqual({});
+        expect(typeof without.body).toBe("string");
+        expect(without.body).not.toBe("Listen");
     });
 
     it("sends again the event that is still waiting in the room's unsent list, as it is, and not a new one behind it", async () => {
