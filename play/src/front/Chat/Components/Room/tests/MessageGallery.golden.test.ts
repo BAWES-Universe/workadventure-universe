@@ -209,6 +209,27 @@ describe("a gallery whose files are not here yet", () => {
         expect(view.querySelector('[data-testid="messageGalleryGone"]')).not.toBeNull();
     });
 
+    it("names a file that could not be fetched beside the ones that could, and a file that is gone", async () => {
+        const view = await draw({
+            url: PIC(1),
+            urls: [PIC(2)],
+            unavailable: [
+                { name: "notes.md", gone: false },
+                { name: "old.png", gone: true },
+            ],
+        });
+        const lines = [...view.querySelectorAll('[data-testid="messageGalleryUnavailable"] > div')].map((line) =>
+            line.textContent?.replace(/\s+/g, " ").trim()
+        );
+        expect(lines).toEqual(["notes.md: LL.chat.audioFile.cantLoad", "old.png: LL.chat.file.gone"]);
+        expect(view.querySelectorAll("img")).toHaveLength(2);
+    });
+
+    it("says nothing about files when all of them are here", async () => {
+        const view = await draw({ url: PIC(1), urls: [PIC(2)] });
+        expect(view.querySelector('[data-testid="messageGalleryUnavailable"]')).toBeNull();
+    });
+
     it("shows no placeholder once the files are here", async () => {
         const view = await draw({ url: PIC(1), urls: [PIC(2)] });
         expect(view.querySelector('[data-testid="messageGalleryLoading"]')).toBeNull();

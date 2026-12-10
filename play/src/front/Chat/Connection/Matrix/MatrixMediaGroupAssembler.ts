@@ -15,14 +15,21 @@ export interface AssemblerState {
     leads: Map<string, MatrixChatMessage>;
     memberOf: Map<string, MatrixChatMessage>;
     removed: Set<string>;
+    conflicted: Set<string>;
 }
 
 interface Held {
     members: MatrixChatMessage[];
     total: number;
+    /** Whether any file of the send arrived live (not read while catching up): a send made only of caught-up files is never told about. */
     isFresh: boolean;
+    /** The send was told about already (a file of it arrived before its keys did): it is not told again. */
+    silent: boolean;
     quietTimer: ReturnType<typeof setTimeout> | undefined;
     maxTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When each wait ends, kept so that the waits go on where they were when the list is built again and that fails. */
+    quietAt: number;
+    maxAt: number;
 }
 
 /**
@@ -40,6 +47,10 @@ export class MediaGroupAssembler {
     private readonly memberOf = new Map<string, MatrixChatMessage>();
     /** The files of a send that were deleted while it was held or shown: one that comes again (after a sync) is not shown again. */
     private readonly removed = new Set<string>();
+    /** The sends whose files do not agree on how many there are: all their files stay plain messages. */
+    private readonly conflicted = new Set<string>();
+    /** Whether a gallery that was held is told about, by the gallery: read once by the room that shows it. */
+    private readonly releasedFresh = new WeakMap<MatrixChatMessage, boolean>();
 
     /** `show` gets a gallery that was held while it waited for its last messages. */
     constructor(
@@ -91,6 +102,7 @@ export class MediaGroupAssembler {
             leads: new Map(this.leads),
             memberOf: new Map(this.memberOf),
             removed: new Set(this.removed),
+            conflicted: new Set(this.conflicted),
         };
         state.held.forEach((held) => {
             clearTimeout(held.quietTimer);
@@ -101,21 +113,31 @@ export class MediaGroupAssembler {
         this.leads.clear();
         this.memberOf.clear();
         this.removed.clear();
+        this.conflicted.clear();
         return state;
     }
 
-    /** The new list could not be built and the old one is shown again: what it held and joined is as it was (the waits start over). */
+    /** The new list could not be built and the old one is shown again: what it held and joined is as it was, and the waits go on where they were. */
     restore(state: AssemblerState) {
         this.reset();
         state.leads.forEach((lead, key) => this.leads.set(key, lead));
         state.memberOf.forEach((lead, id) => this.memberOf.set(id, lead));
         state.removed.forEach((id) => this.removed.add(id));
+        state.conflicted.forEach((key) => this.conflicted.add(key));
         state.heldIds.forEach((id) => this.heldIds.add(id));
+        const now = Date.now();
+        const over: string[] = [];
         state.held.forEach((held, key) => {
             this.held.set(key, held);
-            held.maxTimer = setTimeout(() => this.release(key), this.maxHoldMs);
-            held.quietTimer = setTimeout(() => this.release(key), this.quietMs);
+            if (held.quietAt <= now || held.maxAt <= now) {
+                over.push(key);
+                return;
+            }
+            held.quietTimer = setTimeout(() => this.release(key), held.quietAt - now);
+            held.maxTimer = setTimeout(() => this.release(key), held.maxAt - now);
         });
+        // A wait that ended while the list was being built again ends now
+        over.forEach((key) => this.release(key));
     }
 
     /** The new list was built: the files that were only held for the old one are let go (they were never in a list). */
@@ -171,14 +193,18 @@ export class MediaGroupAssembler {
     addLive(message: MatrixChatMessage, isFresh = true): MatrixChatMessage | undefined {
         const key = MediaGroupAssembler.key(message);
         const tag = message.groupTag;
-        if (key === undefined || tag === undefined) return message;
+        if (key === undefined || tag === undefined || this.conflicted.has(key)) return message;
         const lead = this.leads.get(key);
-        // A file that does not agree with its send on how many files there are is not part of it
+        // A file that does not agree with its send on how many files there are is not part of it, and neither is the send
+        // (which of the numbers is true is not known): the files waiting for it are shown as they are, and the send stays apart.
         const known = lead ? lead.groupTag?.total : this.held.get(key)?.total;
-        if (known !== undefined && known !== tag.total) return message;
+        if (known !== undefined && known !== tag.total) {
+            if (!lead) this.splitHeld(key);
+            return message;
+        }
         if (lead) {
             // The send was shown already (a file came late): it goes inside, so it never stands alone next to its own gallery.
-            if (lead.joinLateFile(message)) {
+            if (lead.joinLateFile(message, (id) => this.removed.add(id))) {
                 this.memberOf.set(message.id, lead);
                 return undefined;
             }
@@ -186,16 +212,93 @@ export class MediaGroupAssembler {
         }
         let held = this.held.get(key);
         if (!held) {
-            held = { members: [], total: tag.total, isFresh, quietTimer: undefined, maxTimer: undefined };
+            held = {
+                members: [],
+                total: tag.total,
+                isFresh,
+                silent: false,
+                quietTimer: undefined,
+                maxTimer: undefined,
+                quietAt: 0,
+                maxAt: Date.now() + this.maxHoldMs,
+            };
             this.held.set(key, held);
-            held.maxTimer = setTimeout(() => this.release(key), this.maxHoldMs);
+            const heldKey = key;
+            held.maxTimer = setTimeout(() => this.release(heldKey), this.maxHoldMs);
         }
+        held.isFresh = held.isFresh || isFresh;
         held.members.push(message);
         this.heldIds.add(message.id);
         clearTimeout(held.quietTimer);
         if (held.members.length >= held.total) return this.release(key, false);
-        held.quietTimer = setTimeout(() => this.release(key), this.quietMs);
+        this.armQuiet(key, held);
         return undefined;
+    }
+
+    /** Whether a gallery that was held is to be told about (the first file alone does not decide it); read once, by the room that shows it. */
+    takeFresh(lead: MatrixChatMessage): boolean | undefined {
+        const fresh = this.releasedFresh.get(lead);
+        this.releasedFresh.delete(lead);
+        return fresh;
+    }
+
+    /**
+     * A file, listed on its own, turned out after a late decryption to be one of a send. It goes with its send: inside the gallery the
+     * send became, or with the files held for it (`leaveList` takes it out of the list first, as then it is no longer a message of
+     * its own). Alone so far, it stands for its send, and the files that come after it join it. Returns whether it left the list.
+     */
+    reconcile(message: MatrixChatMessage, leaveList: () => void): boolean {
+        const key = MediaGroupAssembler.key(message);
+        const tag = message.groupTag;
+        if (key === undefined || tag === undefined || this.conflicted.has(key)) return false;
+        const lead = this.leads.get(key);
+        const held = this.held.get(key);
+        const known = lead ? lead.groupTag?.total : held?.total;
+        if (known !== undefined && known !== tag.total) return false;
+        if (lead && lead !== message) {
+            if (lead.isGone) return false;
+            // Taken out of the list only once it is inside: when it cannot join, it stays where it can be seen
+            if (!lead.joinLateFile(message, (id) => this.removed.add(id))) return false;
+            this.memberOf.set(message.id, lead);
+            leaveList();
+            return true;
+        }
+        if (held) {
+            leaveList();
+            // In the order the files were sent
+            const sentAt = message.date?.getTime() ?? 0;
+            let at = held.members.length;
+            while (at > 0 && (held.members[at - 1].date?.getTime() ?? 0) > sentAt) at--;
+            held.members.splice(at, 0, message);
+            this.heldIds.add(message.id);
+            held.silent = true;
+            clearTimeout(held.quietTimer);
+            if (held.members.length >= held.total) this.release(key);
+            else this.armQuiet(key, held);
+            return true;
+        }
+        // Nothing of its send is here yet: it stands for it
+        this.leads.set(key, message);
+        return false;
+    }
+
+    private armQuiet(key: string, held: Held) {
+        held.quietAt = Date.now() + this.quietMs;
+        held.quietTimer = setTimeout(() => this.release(key), this.quietMs);
+    }
+
+    /** Files of a send that disagree on how many there are: the ones waiting are shown as they are, and the send takes no more. */
+    private splitHeld(key: string) {
+        this.conflicted.add(key);
+        const held = this.held.get(key);
+        if (!held) return;
+        clearTimeout(held.quietTimer);
+        clearTimeout(held.maxTimer);
+        this.held.delete(key);
+        held.members.forEach((member) => {
+            this.heldIds.delete(member.id);
+            this.show(member, held.isFresh && !held.silent);
+        });
     }
 
     /**
@@ -271,7 +374,9 @@ export class MediaGroupAssembler {
         this.held.delete(key);
         held.members.forEach((member) => this.heldIds.delete(member.id));
         this.join(held.members);
-        if (announce) this.show(held.members[0], held.isFresh);
+        const fresh = held.isFresh && !held.silent;
+        this.releasedFresh.set(held.members[0], fresh);
+        if (announce) this.show(held.members[0], fresh);
         return held.members[0];
     }
 

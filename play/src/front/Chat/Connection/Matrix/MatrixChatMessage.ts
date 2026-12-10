@@ -93,6 +93,13 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             forwarded: first.forwarded,
         };
     }
+    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
+    const unavailable = items
+        .filter((item) => item.content.url === undefined)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
     return {
         body,
         url: ready[0].content.url,
@@ -100,6 +107,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
         filename: undefined,
         fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
+        unavailable: unavailable.length > 0 ? unavailable : undefined,
         forwarded: first.forwarded,
     };
 }
@@ -152,7 +160,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
     /** Set when this message is one of several files sent together (see MatrixMediaGroup). */
-    readonly groupTag: MediaGroupTag | undefined;
+    /** The send this file belongs to. Read again when a late decryption shows it (before it, only the cipher is there). */
+    groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
@@ -309,12 +318,14 @@ export class MatrixChatMessage implements ChatMessage {
      * send is whole, or the gallery was deleted by someone else: then the file stands alone, where it can be seen). When this
      * session deleted the gallery, the file is deleted too: the person asked for the whole send to go, and it was not all here yet.
      */
-    joinLateFile(member: MatrixChatMessage): boolean {
+    joinLateFile(member: MatrixChatMessage, willDelete?: (messageId: string) => void): boolean {
         const list = this.groupMembers;
         if (member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
         // A first file shown alone (the others were late) is no gallery yet: it holds itself only
         if ((list ? get(list).length : 1) >= (this.groupTag?.total ?? 0)) return false;
         if (this.deletedByThisSession) {
+            // Told before the deletion starts: the SDK shows it as deleted at once, and a refusal must find the file again
+            willDelete?.(member.id);
             member.remove();
             member.destroy();
             return true;
@@ -410,6 +421,9 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
+    /** Told when a late decryption shows that this file is one of a send: the room puts it with the rest of its send. */
+    onTagged: (() => void) | undefined;
+
     private updateMessageContentOnDecryptedEvent() {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
@@ -419,6 +433,10 @@ export class MatrixChatMessage implements ChatMessage {
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
         if (changed) this.onCardsChanged?.();
+        if (this.groupTag === undefined && this.groupMembers === undefined) {
+            this.groupTag = readMediaGroup(this.event.getOriginalContent());
+            if (this.groupTag !== undefined) this.onTagged?.();
+        }
     }
 
     private currentCards() {
@@ -543,7 +561,8 @@ export class MatrixChatMessage implements ChatMessage {
                     body: relation["m.replace"].content?.["m.new_content"]?.body,
                     url: undefined,
                     urls: undefined,
-                    filename: undefined,
+                    // A file whose words were edited is still the file it was: its name is the original's
+                    filename: this.type === "text" ? undefined : this.getMediaFileName(this.event.getOriginalContent()),
                     fileNames: undefined,
                 };
             }

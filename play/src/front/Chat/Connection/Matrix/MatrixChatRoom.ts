@@ -181,6 +181,9 @@ export class MatrixChatRoom
     // Messages read on their own, outside the loaded conversation (an older pin): kept to be told when deleted.
     private readonly detachedMessages = new Map<string, MatrixChatMessage>();
     /** The files of one send arrive as several messages: they are joined into one gallery (see MatrixMediaGroup). */
+    /** Set when the room is let go: work that was waiting (a decryption) must not put anything back in it. */
+    private destroyed = false;
+
     private readonly mediaGroups = new MediaGroupAssembler((lead, isFresh) => this.showLiveMessage(lead, isFresh));
     // The pinned list this person sent last, until the room's state shows it.
     private pinsAwaitingEcho: string[] | undefined;
@@ -450,6 +453,8 @@ export class MatrixChatRoom
             if (event.isEncrypted()) {
                 await this.matrixRoom.client.decryptEventIfNeeded(event);
             }
+            // The room was let go while it decrypted: nothing is added to a room nobody shows any more
+            if (this.destroyed) return;
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
             if (event.getType() === "m.room.message") {
@@ -595,7 +600,8 @@ export class MatrixChatRoom
         this.trackTranscript(message);
         const senderID = event.getSender();
         if (!senderID || !get(botsChatIds).includes(senderID)) this.addEventContentInMemory(event);
-        if (shown) this.showLiveMessage(shown, isFresh, !existing, event);
+        // A gallery is told about when any of its files was fresh (the first file alone does not decide it)
+        if (shown) this.showLiveMessage(shown, this.mediaGroups.takeFresh(shown) ?? isFresh, !existing, event);
     }
 
     /**
@@ -631,7 +637,7 @@ export class MatrixChatRoom
         if (reactionEvent !== undefined) {
             this.addEventContentInMemory(event);
             const { messageId, reactionKey } = reactionEvent;
-            const existingMessageWithReactions = messages.get(messageId);
+            const existingMessageWithReactions = messages.get(messageId) ?? this.mediaGroups.find(messageId);
             if (existingMessageWithReactions) {
                 existingMessageWithReactions.followReactions();
                 const existingMessageReaction = existingMessageWithReactions.reactions.get(reactionKey);
@@ -665,6 +671,11 @@ export class MatrixChatRoom
         };
         // The files a gallery holds changed (one came late, or was deleted): what is made from the list (the shared files) is told
         message.onMembersChanged = message.onCardsChanged;
+        // A file that was decrypted late turned out to be one of a send: it goes with the others
+        message.onTagged = () => {
+            if (this.messages.get(message.id) !== message) return;
+            this.mediaGroups.reconcile(message, () => this.messages.delete(message.id));
+        };
     }
 
     private trackTranscript(message: MatrixChatMessage) {
@@ -1525,6 +1536,7 @@ export class MatrixChatRoom
     }
 
     destroy() {
+        this.destroyed = true;
         this.matrixRoom.off(RoomEvent.Timeline, this.handleRoomTimeline);
         this.matrixRoom.off(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.off(RoomEvent.Name, this.handleRoomName);

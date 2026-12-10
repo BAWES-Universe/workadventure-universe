@@ -459,6 +459,17 @@
         </div>
     {/if}
 
+    <!-- A file of the send that could not be fetched, beside files that could: a line that says so, never silently missing -->
+    {#if allItems.length > 0 && $content.unavailable}
+        <div class="px-2 pb-1 space-y-0.5" data-testid="messageGalleryUnavailable">
+            {#each $content.unavailable as missing, i (i)}
+                <div class="text-sm text-white/60 truncate">
+                    {missing.name}: {missing.gone ? $LL.chat.file.gone() : $LL.chat.audioFile.cantLoad()}
+                </div>
+            {/each}
+        </div>
+    {/if}
+
     <!-- Caption/text below gallery -->
     {#if $content.body && $content.body.trim()}
         <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>

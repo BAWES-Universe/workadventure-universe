@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
+import { MatrixEventEvent } from "matrix-js-sdk";
 
 vi.mock("../MatrixMedia", () => ({
     holdMatrixMedia: vi.fn((_client: unknown, mxc: string | undefined) => ({
@@ -351,19 +352,23 @@ describe("joining the messages of a send", () => {
     });
 
     it("never holds a send longer than the most it may wait, even when files trickle in", () => {
-        const files = [sendFile(0, 30), sendFile(1, 30), sendFile(2, 30), sendFile(3, 30)];
+        // A file every 3.5 s keeps the quiet wait (4 s) from ever ending: only the longest wait can release the send
+        const files = Array.from({ length: 6 }, (_, place) => sendFile(place, 30));
         const gap = MEDIA_GROUP_QUIET_MS - 500;
         assembler.addLive(files[0]);
-        let waited = 0;
-        let index = 1;
-        while (waited + gap < MEDIA_GROUP_MAX_HOLD_MS) {
+        for (const file of files.slice(1)) {
             vi.advanceTimersByTime(gap);
-            waited += gap;
-            if (index < files.length) assembler.addLive(files[index++]);
+            assembler.addLive(file);
         }
-        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS - waited);
+        expect(gap * (files.length - 1)).toBeLessThan(MEDIA_GROUP_MAX_HOLD_MS);
 
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS - gap * (files.length - 1) - 1);
+        expect(shownLater).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1);
         expect(shownLater).toHaveBeenCalledOnce();
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+        expect(files[0].galleryMessages).toHaveLength(6);
     });
 
     it("puts a file that comes after its gallery was shown inside the gallery, never beside it", () => {
@@ -788,5 +793,253 @@ describe("sends that disagree, arrive slowly, or are interrupted by a rebuild of
 
         expect(cancelPendingEvent).toHaveBeenCalledTimes(3);
         expect(pending).toHaveLength(0);
+    });
+});
+
+describe("what the gallery says about files it could not show, and an edited first file", () => {
+    it("lists a file that could not be fetched beside the ones that could, so it is never silently missing", async () => {
+        const members = [sendFile(0, 3), sendFile(1, 3, { mxc: "mxc://matrix.test/broken" }), sendFile(2, 3)];
+        members[0].joinGroup(members);
+
+        const shown = await settledContent(members[0]);
+
+        expect(shown.urls).toEqual(["blob:mxc://matrix.test/beach-3.jpg"]);
+        expect(shown.unavailable).toEqual([{ name: "beach-2.jpg", gone: false }]);
+    });
+
+    it("lists nothing as unavailable when every file could be fetched", async () => {
+        const members = [sendFile(0, 2), sendFile(1, 2)];
+        members[0].joinGroup(members);
+
+        expect((await settledContent(members[0])).unavailable).toBeUndefined();
+    });
+
+    it("keeps the name of the first file when its words were edited (the edit is bundled with the event)", async () => {
+        const content = {
+            msgtype: "m.image",
+            body: "first words",
+            filename: "beach-1.jpg",
+            info: { mimetype: "image/jpeg" },
+            url: "mxc://matrix.test/beach-1.jpg",
+            [SEND_GROUP_KEY]: "g1",
+            [SEND_TOTAL_KEY]: 2,
+        };
+        const edited = {
+            ...fakeEvent(content, "$g1-0"),
+            getUnsigned: () => ({
+                "m.relations": { "m.replace": { content: { "m.new_content": { body: "new words" } } } },
+            }),
+        } as unknown as MatrixEvent;
+        const first = new MatrixChatMessage(edited, room);
+        const members = [first, sendFile(1, 2)];
+        first.joinGroup(members);
+
+        const shown = await settledContent(first);
+
+        expect(shown.body).toBe("new words");
+        expect(shown.fileNames?.[0]).toBe("beach-1.jpg");
+    });
+});
+
+describe("a file whose tag was read only after it was decrypted", () => {
+    function encryptedFile(place: number, total: number) {
+        const listeners: (() => void)[] = [];
+        let content: Record<string, unknown> = { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." };
+        const event = {
+            ...fakeEvent(content, `$g1-${place}`),
+            getOriginalContent: () => content,
+            on: (name: string, listener: () => void) => {
+                if (name === MatrixEventEvent.Decrypted) listeners.push(listener);
+            },
+        } as unknown as MatrixEvent;
+        return {
+            message: new MatrixChatMessage(event, room),
+            decrypt: () => {
+                content = {
+                    msgtype: "m.image",
+                    body: `beach-${place + 1}.jpg`,
+                    info: { mimetype: "image/jpeg" },
+                    url: `mxc://matrix.test/beach-${place + 1}.jpg`,
+                    [SEND_GROUP_KEY]: "g1",
+                    [SEND_TOTAL_KEY]: total,
+                };
+                listeners.forEach((listener) => listener());
+            },
+        };
+    }
+
+    it("tells the room when it turns out to be a file of a send", () => {
+        const { message, decrypt } = encryptedFile(1, 2);
+        const tagged = vi.fn();
+        message.onTagged = tagged;
+        expect(message.groupTag).toBeUndefined();
+
+        decrypt();
+
+        expect(tagged).toHaveBeenCalledOnce();
+        expect(message.groupTag).toEqual(expect.objectContaining({ total: 2 }));
+    });
+});
+
+describe("a file that was listed alone and then turned out, once decrypted, to be one of a send", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("goes inside the gallery its send became, and leaves the list", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(true);
+
+        expect(leave).toHaveBeenCalledOnce();
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+    });
+
+    it("stays in the list when it cannot join (the send is whole already)", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2), sendFile(1, 2)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(false);
+
+        expect(leave).not.toHaveBeenCalled();
+    });
+
+    it("joins the files held for its send and completes it", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(true);
+        expect(leave).toHaveBeenCalledOnce();
+        // The last one that was missing arrives: the gallery is whole
+        expect(assembler.addLive(files[1])).toBe(files[0]);
+        expect(files[0].galleryMessages?.map((file) => file.id).sort()).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+        // A file that came late through decryption does not make the gallery news
+        expect(assembler.takeFresh(files[0])).toBe(false);
+    });
+
+    it("stands for its send when nothing of it is here: the files that come next join it", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[0], leave)).toBe(false);
+        expect(leave).not.toHaveBeenCalled();
+
+        expect(assembler.addLive(files[1])).toBeUndefined();
+        expect(files[0].type).toBe("gallery");
+    });
+});
+
+describe("the freshness, the waits and the totals of a send that arrives slowly or in disorder", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("tells of a gallery when any of its files was fresh, not only the first", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0], false);
+        assembler.addLive(files[1], true);
+
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+    });
+
+    it("reads the same freshness when the last file completes the gallery", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.addLive(files[0], false);
+        const shown = assembler.addLive(files[1], true);
+
+        expect(shown).toBe(files[0]);
+        expect(assembler.takeFresh(files[0])).toBe(true);
+        expect(assembler.takeFresh(files[0])).toBeUndefined();
+    });
+
+    it("does not tell of a gallery whose files were all old", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.addLive(files[0], false);
+        assembler.addLive(files[1], false);
+
+        expect(assembler.takeFresh(files[0])).toBe(false);
+    });
+
+    it("keeps the waits where they were when the list it was set aside for cannot be built", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS - 500);
+        const state = assembler.detach();
+        vi.advanceTimersByTime(200);
+
+        assembler.restore(state);
+        vi.advanceTimersByTime(299);
+        expect(shownLater).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+
+        expect(shownLater).toHaveBeenCalledOnce();
+    });
+
+    it("ends a wait at once when it ran out while the list was being built again", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0]);
+        const state = assembler.detach();
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS);
+
+        assembler.restore(state);
+
+        expect(shownLater).toHaveBeenCalledOnce();
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+    });
+
+    it("shows files that disagree on how many there are as they are, and takes no more of that send", () => {
+        const files = [sendFile(0, 3), sendFile(1, 2), sendFile(2, 3)];
+
+        expect(assembler.addLive(files[0])).toBeUndefined();
+        expect(assembler.addLive(files[1])).toBe(files[1]);
+        // The one it was holding is shown as it is, not lost
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+        // The send stays out of assembly: this one agrees with the first file, but it is not joined
+        expect(assembler.addLive(files[2])).toBe(files[2]);
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS);
+        expect(shownLater).toHaveBeenCalledOnce();
+        expect(files.every((file) => file.type === "image")).toBe(true);
+    });
+
+    it("does not delete a late file a second time when its deletion was refused", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].remove();
+        assembler.addLive(files[2]);
+        redactEvent.mockClear();
+
+        // The server refused to delete the late file: it is known as one that was dropped, so it can come back
+        expect(assembler.undoForget(files[2].id)).toBe(true);
+        const again = sendFile(2, 3);
+
+        expect(assembler.addRestored(again)).toBe(again);
+        expect(redactEvent).not.toHaveBeenCalled();
     });
 });

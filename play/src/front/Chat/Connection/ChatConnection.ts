@@ -343,6 +343,8 @@ export type ChatMessageContent = {
     mediaFailed?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
     mediaGone?: boolean;
+    /** A gallery's files that could not be fetched (or are gone) while the others could: the gallery says so beside the files it shows. */
+    unavailable?: { name: string; gone: boolean }[];
     /**
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
