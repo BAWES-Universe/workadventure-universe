@@ -1,0 +1,182 @@
+/**
+ * The one address rulebook (agreed rules v4, D10): a file counts as ours only by its parsed address, and a fetch
+ * connects only to the addresses its name was checked to have.
+ */
+import http from 'http';
+import type { AddressInfo } from 'net';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { isOurFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
+import { BotClient } from '../client/BotClient';
+
+const UPLOADER = 'https://example.com/uploader';
+
+describe('isOurFileAddress', () => {
+    it('trusts a file under our uploader address, and the exact links we stored', () => {
+        expect(isOurFileAddress(`${UPLOADER}/upload-file/7f3a.png`, [UPLOADER])).toBe(true);
+        expect(isOurFileAddress(`${UPLOADER}/chat-file/bucket/7f3a`, [UPLOADER])).toBe(true);
+        expect(isOurFileAddress('http://uploader.internal/upload-file/a.png', ['http://uploader.internal'])).toBe(true);
+        expect(isOurFileAddress('https://cdn.example.net/x.mp3', [UPLOADER], (one) => one === 'https://cdn.example.net/x.mp3')).toBe(true);
+    });
+
+    it('never trusts an outside address that only contains our path', () => {
+        expect(isOurFileAddress('https://evil.example/upload-file/x.png', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://evil.example/a?next=/upload-file/x.png', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://evil.example/#/upload-file/x', [UPLOADER])).toBe(false);
+    });
+
+    it('refuses look-alike hosts and prefixes that are only text matches', () => {
+        // Starts with our address as text, but the host is another one
+        expect(isOurFileAddress('https://example.com.evil.example/uploader/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://example.com/uploader-evil/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://example.com/uploaderx', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('http://uploader.internal.evil.example/upload-file/x', ['http://uploader.internal'])).toBe(false);
+    });
+
+    it('refuses user names, other ports, other schemes, and paths that climb out', () => {
+        expect(isOurFileAddress('https://example.com@evil.example/uploader/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://user:pw@example.com/uploader/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://example.com:8443/uploader/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('http://example.com/uploader/upload-file/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://example.com/uploader/../elsewhere/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('https://example.com/uploader/%2e%2e/elsewhere/x', [UPLOADER])).toBe(false);
+        expect(isOurFileAddress('ftp://example.com/uploader/upload-file/x', ['ftp://example.com/uploader'])).toBe(false);
+        expect(isOurFileAddress('https://example.com/uploader/', [UPLOADER])).toBe(false);
+    });
+
+    it('proves nothing from a relative uploader address or one with no value', () => {
+        expect(isOurFileAddress('https://example.com/uploader/upload-file/x', ['/uploader', undefined, ''])).toBe(false);
+        expect(isOurFileAddress('not a url', [UPLOADER])).toBe(false);
+    });
+
+    it('treats the default port as the same address', () => {
+        expect(isOurFileAddress('https://example.com:443/uploader/upload-file/x', [UPLOADER])).toBe(true);
+    });
+});
+
+describe('uploaderBaseOf', () => {
+    it("reads the uploader's own base from a file link it gave back", () => {
+        expect(uploaderBaseOf('https://example.com/uploader/upload-file/7f3a.png')).toBe('https://example.com/uploader');
+        expect(uploaderBaseOf('http://uploader.internal/upload-file/7f3a')).toBe('http://uploader.internal');
+    });
+
+    it('learns nothing from a bucket link or another shape', () => {
+        expect(uploaderBaseOf('https://bucket.example.net/7f3a.png')).toBeNull();
+        expect(uploaderBaseOf('https://example.com/uploader/upload-file/a/b')).toBeNull();
+        expect(uploaderBaseOf('https://u:p@example.com/upload-file/a')).toBeNull();
+        expect(uploaderBaseOf('nope')).toBeNull();
+    });
+});
+
+describe('pinnedFetch', () => {
+    let server: http.Server;
+    let port = 0;
+    const seenHosts: string[] = [];
+
+    beforeAll(async () => {
+        server = http.createServer((request, response) => {
+            seenHosts.push(request.headers.host ?? '');
+            if (request.url === '/redirect') {
+                response.writeHead(302, { location: 'http://inside.example.test/secret' });
+                response.end();
+                return;
+            }
+            response.writeHead(200, { 'content-type': 'image/png' });
+            response.end('picture');
+        });
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        port = (server.address() as AddressInfo).port;
+    });
+    afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+    // In these tests 127.0.0.1 stands for a public address; everything else is private
+    const allowLocal = (address: string) => address === '127.0.0.1';
+
+    it('connects to the checked address, looks the name up only once, and keeps the name for the server', async () => {
+        const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }]);
+        const response = await pinnedFetch(`http://files.example.test:${port}/a.png`, {}, { lookup, isAllowed: allowLocal });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe('picture');
+        expect(lookup).toHaveBeenCalledTimes(1);
+        expect(seenHosts.at(-1)).toBe(`files.example.test:${port}`);
+    });
+
+    it('refuses a name with any private answer, before connecting', async () => {
+        const before = seenHosts.length;
+        const lookup = vi.fn(async () => [
+            { address: '127.0.0.1', family: 4 },
+            { address: '10.0.0.5', family: 4 },
+        ]);
+        await expect(pinnedFetch(`http://mixed.example.test:${port}/a.png`, {}, { lookup, isAllowed: allowLocal })).rejects.toBeInstanceOf(RefusedAddressError);
+        expect(seenHosts.length).toBe(before);
+    });
+
+    it('refuses a name that does not resolve, user names in the address, and other schemes', async () => {
+        await expect(pinnedFetch('http://gone.example.test/a.png', {}, { lookup: async () => { throw new Error('ENOTFOUND'); } })).rejects.toMatchObject({ problem: 'unresolved' });
+        await expect(pinnedFetch('http://u:p@files.example.test/a.png')).rejects.toMatchObject({ problem: 'credentials' });
+        await expect(pinnedFetch('file:///etc/passwd')).rejects.toMatchObject({ problem: 'scheme' });
+    });
+
+    it('refuses a bare private address with the real check', async () => {
+        await expect(pinnedFetch(`http://127.0.0.1:${port}/a.png`)).rejects.toMatchObject({ problem: 'private' });
+        await expect(pinnedFetch('http://[::1]/a.png')).rejects.toMatchObject({ problem: 'private' });
+        await expect(pinnedFetch('http://169.254.169.254/latest/meta-data')).rejects.toMatchObject({ problem: 'private' });
+    });
+
+    it('hands a redirect back without following it', async () => {
+        const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }]);
+        const response = await pinnedFetch(`http://files.example.test:${port}/redirect`, {}, { lookup, isAllowed: allowLocal });
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('http://inside.example.test/secret');
+        expect(lookup).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('BotClient uploads: only our own files skip the copy', () => {
+    function bot(uploaderUrl = 'http://uploader.internal') {
+        return new BotClient({
+            botId: 'bot-test',
+            name: 'Nora',
+            roomUrl: 'http://play.example.test/_/global/maps.example.test/lobby.tmj',
+            pusherUrl: 'http://play.example.test',
+            position: { x: 100, y: 100 },
+            viewport: { top: 0, bottom: 600, left: 0, right: 800 },
+            characterTextureIds: [],
+            uploaderUrl,
+        });
+    }
+    const uploadOf = (client: BotClient) => (url: string) =>
+        (client as unknown as { uploadMedia: (url: string, mime?: string) => Promise<{ location: string }> }).uploadMedia(url, 'image/png');
+
+    it('copies an outside address that merely contains /upload-file/', async () => {
+        const client = bot();
+        const fetched = vi.spyOn(client as never, 'fetchMediaBuffer').mockRejectedValue(new Error('fetched') as never);
+        await expect(uploadOf(client)('https://evil.example/upload-file/x.png')).rejects.toThrow('fetched');
+        await expect(uploadOf(client)('http://uploader.internal.evil.example/upload-file/x.png')).rejects.toThrow('fetched');
+        expect(fetched).toHaveBeenCalledTimes(2);
+    });
+
+    it("sends a file under the bot's own uploader address as it is", async () => {
+        const client = bot();
+        const fetched = vi.spyOn(client as never, 'fetchMediaBuffer').mockRejectedValue(new Error('fetched') as never);
+        await expect(uploadOf(client)('http://uploader.internal/upload-file/x.png')).resolves.toMatchObject({ location: 'http://uploader.internal/upload-file/x.png' });
+        expect(fetched).not.toHaveBeenCalled();
+    });
+
+    it("learns the uploader's outside address from its answer, and trusts the exact location it gave back", async () => {
+        const client = bot();
+        vi.spyOn(client as never, 'fetchMediaBuffer').mockResolvedValue({ buffer: Buffer.from('png'), contentType: 'image/png' } as never);
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn(async () => new Response(JSON.stringify([{ location: 'https://example.com/uploader/upload-file/new.png' }]), { status: 200 })) as never;
+        try {
+            await uploadOf(client)('https://shop.example/pic.png');
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+        const fetched = vi.spyOn(client as never, 'fetchMediaBuffer').mockRejectedValue(new Error('fetched') as never);
+        await expect(uploadOf(client)('https://example.com/uploader/upload-file/new.png')).resolves.toMatchObject({ location: 'https://example.com/uploader/upload-file/new.png' });
+        await expect(uploadOf(client)('https://example.com/uploader/upload-file/other.png')).resolves.toMatchObject({ location: 'https://example.com/uploader/upload-file/other.png' });
+        // A look-alike of the learned address is still copied
+        await expect(uploadOf(client)('https://example.com.evil.example/uploader/upload-file/x.png')).rejects.toThrow('fetched');
+        expect(fetched).toHaveBeenCalledTimes(1);
+    });
+});

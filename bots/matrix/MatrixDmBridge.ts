@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { isOurFileAddress } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
@@ -3913,7 +3914,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     private async keepCopy(item: PendingMedia, data: Buffer, mimeType: string, filename: string): Promise<string | null> {
         const uploaderUrl = process.env.UPLOADER_URL;
-        if (item.again || !this.deps.uploadAttachment || (uploaderUrl && item.url.startsWith(uploaderUrl))) return null;
+        // Already on our uploader only by its parsed address (same scheme, host and port, path inside), never a text prefix
+        if (item.again || !this.deps.uploadAttachment || isOurFileAddress(item.url, [uploaderUrl])) return null;
         try {
             return await this.deps.uploadAttachment(data, mimeType, filename);
         } catch (error) {
