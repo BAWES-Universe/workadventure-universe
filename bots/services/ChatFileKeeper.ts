@@ -101,6 +101,8 @@ export class ChatFileKeeper {
     private reading = 0;
     /** Reads in the file reader or waiting for it, by bot and person, so a Forget can end them (their process is stopped). */
     private inFlight = new Map<string, Set<AbortController>>();
+    /** Reads waiting for their retry (the file reader was busy), by bot and person, so a Forget drops them with the file's link they hold. */
+    private waitingRetries = new Map<string, Set<{ cancel: () => void }>>();
 
     constructor(
         private parse: Parse = (url, mimeType, maxChars, options) => FileParser.parseFile(url, mimeType, maxChars, options),
@@ -140,6 +142,11 @@ export class ChatFileKeeper {
             for (const [flightKey, controllers] of this.inFlight) {
                 const [flightBot, flightWho] = flightKey.split('|');
                 if (flightBot === bot && (who === '*' || flightWho === who)) for (const controller of controllers) controller.abort();
+            }
+            // A read waiting out its retry is dropped too: its timer would keep the job and its upload link (and `idle()` waiting for it)
+            for (const [retryKey, waiting] of this.waitingRetries) {
+                const [retryBot, retryWho] = retryKey.split('|');
+                if (retryBot === bot && (who === '*' || retryWho === who)) for (const entry of [...waiting]) entry.cancel();
             }
         };
         if (notice.rows && notice.rows.length > 0) {
@@ -195,10 +202,28 @@ export class ChatFileKeeper {
                     // The file reader was busy, which says nothing about the file: ask again later, and do not mark its text as failed
                     if (busy && n < this.busyRetryAfterMs.length) {
                         this.retrying += 1;
-                        const timer = setTimeout(() => {
+                        const waiting = this.waitingRetries.get(flightKey) ?? new Set<{ cancel: () => void }>();
+                        this.waitingRetries.set(flightKey, waiting);
+                        let settled = false;
+                        // Counted down exactly once: when the wait ends, or when a Forget drops it
+                        const settle = (): boolean => {
+                            if (settled) return false;
+                            settled = true;
                             this.retrying -= 1;
+                            waiting.delete(entry);
+                            if (waiting.size === 0) this.waitingRetries.delete(flightKey);
+                            return true;
+                        };
+                        const timer = setTimeout(() => {
+                            if (!settle()) return;
                             if (wanted()) attempt(n + 1);
                         }, this.busyRetryAfterMs[n]);
+                        const entry = {
+                            cancel: () => {
+                                if (settle()) clearTimeout(timer);
+                            },
+                        };
+                        waiting.add(entry);
                         timer.unref?.();
                         return;
                     }

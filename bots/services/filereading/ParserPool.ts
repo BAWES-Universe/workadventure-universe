@@ -128,6 +128,8 @@ interface Waiter {
 export class Ticket {
     private released = false;
     private waiter: Waiter | null = null;
+    /** @internal Set while the read has a slot and is being read: what it holds is kept until it settles, whoever lets go of the ticket. */
+    active = false;
 
     constructor(
         private readonly pool: ParserPool,
@@ -240,7 +242,8 @@ export class ParserPool {
     /** @internal */
     resize(ticket: Ticket, bytes: number): void {
         if (ticket.isReleased || !this.tickets.has(ticket)) return;
-        const next = Math.max(1, Math.min(bytes, DOWNLOAD_CAP_BYTES));
+        // (up to twice the download cap: putting a download together from its chunks holds the file twice for a moment, and the pool is told so)
+        const next = Math.max(1, Math.min(bytes, DOWNLOAD_CAP_BYTES * 2));
         const delta = next - ticket.heldBytes;
         if (delta > 0 && this.held + delta > this.config.maxHeldBytes) {
             this.refusals.bytes_limit = (this.refusals.bytes_limit ?? 0) + 1;
@@ -252,6 +255,8 @@ export class ParserPool {
 
     /** @internal */
     free(ticket: Ticket): void {
+        // A read that has its slot is still using its bytes: its ticket is let go of when it settles (a read that only waits is dropped at once)
+        if (ticket.active) return;
         if (!this.tickets.delete(ticket)) return;
         this.held -= ticket.heldBytes;
         const left = (this.perOwner.get(ticket.owner) ?? 1) - 1;
@@ -301,6 +306,7 @@ export class ParserPool {
         const startedAt = Date.now();
         let outcome: string = 'ok';
         let detail: RefusalDetail = {};
+        ticket.active = true;
         try {
             const output = await this.config.executor(job, bytes, {
                 signal,
@@ -316,6 +322,9 @@ export class ParserPool {
             throw error;
         } finally {
             this.running -= 1;
+            // Settled: what a released ticket held while it ran is given back now
+            ticket.active = false;
+            if (ticket.isReleased) this.free(ticket);
             this.outcomes[outcome] = (this.outcomes[outcome] ?? 0) + 1;
             if (outcome === 'crashed' || outcome === 'timeout' || outcome === 'safety_limit') {
                 this.tellFailure({ outcome, kind: job.kind, sizeBytes: ticket.heldBytes, ms: Date.now() - startedAt, phase: detail.phase ?? 'run', exitCode: detail.exitCode, signal: detail.signal });
@@ -523,7 +532,11 @@ export function inlineExecutor(readDocument: (job: ReadJob, bytes: Uint8Array) =
 export function childEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { NODE_ENV: 'production', PATH: source.PATH ?? '' };
     for (const [key, value] of Object.entries(source)) {
-        if (/^BOT_(ZIP|OFFICE)_MAX_[A-Z_]+$/.test(key) && value !== undefined && /^\d{1,9}(\.\d{1,9})?(e\d{1,2})?$/i.test(value.trim())) env[key] = value.trim();
+        if (!/^BOT_(ZIP|OFFICE)_MAX_[A-Z_]+$/.test(key) || value === undefined) continue;
+        // (a sign on the exponent is a number the reader accepts too: `1e+0` is 1, and the child is given it in its plainest form)
+        if (!/^\d{1,9}(\.\d{1,9})?(e[+-]?\d{1,2})?$/i.test(value.trim())) continue;
+        const number = Number(value.trim());
+        if (Number.isFinite(number)) env[key] = String(number);
     }
     return env;
 }

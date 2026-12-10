@@ -18,6 +18,7 @@ import {
     type NoteLanguage,
 } from './BotStatusNotes';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
+import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
@@ -200,6 +201,8 @@ export interface MatrixDmBridgeDeps {
      * Without it, or when Orbit cannot say, the continuation is not carried on.
      */
     appConnected?(botId: string, userUuid: string, app: string): Promise<boolean>;
+    /** The name Orbit gives an App this person has connected, or null (game #2209: a name is never taken from the person's own event, which can hold any words). */
+    appName?(botId: string, userUuid: string, app: string): Promise<string | null>;
     /**
      * The Apps this person asked for that are ready and not yet told. Orbit holds each one it answers with for a while (so two Bricks do not
      * both say it); `confirm` marks the ones whose note really went out as told, and `release` gives back the ones that did not. A claim
@@ -799,10 +802,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
     private readonly readyChecks = new ReadyAppChecks();
 
+    /** Orbit's name for an App this person has connected; the App's key (letters, digits, dashes only) when Orbit has none to give or cannot be asked. */
+    private async trustedAppName(event: MatrixEvent, app: string): Promise<string> {
+        const key = app.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'the App';
+        try {
+            const botId = await this.botForRoom(event.room_id);
+            const user = botId ? (await this.access(botId, event.sender)).user : undefined;
+            if (!botId || !user || !this.deps.appName) return key;
+            const name = await this.deps.appName(botId, user.uuid, app);
+            const clean = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+            return clean || key;
+        } catch {
+            return key;
+        }
+    }
+
     private async onAppConnected(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         if (botIdFromMatrixId(this.config.domain, event.sender)) return;
-        const connected = connectedAppOf(event.content);
-        if (!connected) return;
+        const asked = connectedAppOf(event.content);
+        if (!asked) return;
+        // The line below is "from the system": the App's name in it is Orbit's own name for it, never words from the person's event (which can hold anything). Without Orbit's name it is the App's key
+        const connected = { app: asked.app, name: await this.trustedAppName(event, asked.app) };
         // The hook of the ORIGINAL event goes with the continuation: once the Brick has begun the paid turn that carries on, no other server is handed the event and answers it a second time
         await this.handledOnce(event.event_id, hooks, async (tracked) => {
             const note = `[The person signed in to ${connected.name} on its own page, and you may use ${connected.name} now. Start your answer with the one word “Connected.” in their language, then carry on with what they asked just before, using it. This line is from the system, not words they typed.]`;
@@ -2414,7 +2434,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const earlierRead: Awaited<ReturnType<typeof this.readMessage>>[] = [];
         let unopened = 0;
         for (const file of sentTogether) {
-            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) });
+            const one = await this.readMessage(botUserId, { msgtype: file.msgtype, body: file.filename, filename: file.filename, url: file.url, ...(file.info ? { info: file.info } : {}) }, undefined, !!forwardedOf(content));
             earlierRead.push(one);
             if (one.failed) {
                 unopened += 1;
@@ -2424,7 +2444,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
         }
-        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined);
+        const read = await this.readMessage(botUserId, content, keptRecords.has(event) && typeof content[SEND_GROUP_KEY] === 'string' ? (captionOf(content, true) ?? '') : undefined, !!forwardedOf(content));
         if (sentTogether.length > 0 && read.failed) {
             unopened += 1;
             if (!lastTry) {
@@ -2458,7 +2478,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await refuseKey();
                 return;
             }
-            if (heard) text = text ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
+            if (heard) {
+                // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
+                const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
+                text = text ? `${text}\n${line}` : line;
+            }
         }
         if (!text && attachments.length === 0) {
             // A file with no caption that couldn't be fetched is a failed answer, not an empty message.
@@ -3117,6 +3141,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const kept: Record<string, unknown> = { msgtype: content.msgtype, body: String(content.body ?? '').slice(0, WAITING_BODY_MAX) };
         if (typeof content.url === 'string') kept.url = content.url;
         if (typeof content.filename === 'string') kept.filename = content.filename;
+        // A forwarded message stays forwarded when it waits for a resting Brick: its words are still material, not the person's own
+        const forwarded = forwardedOf(content);
+        if (forwarded) kept[FORWARDED_KEY] = forwardedForKeeping(forwarded, WAITING_BODY_MAX);
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
@@ -3790,11 +3817,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async readMessage(
         botUserId: string,
         content: Record<string, any>,
-        words?: string
+        words?: string,
+        tidyName = false
     ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
+        // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
+        const forwarded = forwardedOf(content);
         if (msgtype === 'm.text' || msgtype === 'm.emote') {
-            return { text: String(content.body ?? '').trim(), attachments: [] };
+            return { text: forwarded ? forwardedText(forwarded) : String(content.body ?? '').trim(), attachments: [] };
         }
         const mediaType = ({ 'm.image': 'image', 'm.file': 'file', 'm.audio': 'audio', 'm.video': 'video' } as const)[
             msgtype as 'm.image' | 'm.file' | 'm.audio' | 'm.video'
@@ -3803,9 +3833,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return { text: '', attachments: [] };
         }
         // A caption is carried in body when filename is set separately (Matrix v1.10).
-        const filename = String(content.filename ?? content.body ?? 'file');
+        const rawName = String(content.filename ?? content.body ?? 'file');
+        // A forwarded file's name is somebody else's text: one line, a sensible length
+        const filename = tidyName ? tidyForwardedName(rawName) : rawName;
         // A kept record of a send says its words itself (they may be the name of its last file)
-        const caption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
+        const plainCaption = words !== undefined ? words : content.filename && content.body && content.body !== content.filename ? String(content.body) : '';
+        // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
+        const caption = forwarded ? forwardedText(forwarded, true) : plainCaption;
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
         if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
         try {

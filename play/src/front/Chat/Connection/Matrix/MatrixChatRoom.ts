@@ -61,6 +61,16 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import {
+    FORWARDED_KEY,
+    cleanNote,
+    forwardTextContent,
+    forwardedField,
+    wordsTooLong,
+    type ForwardMaterial,
+    PartialForwardError,
+} from "../../Forward/forwardWire";
+import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
@@ -101,8 +111,36 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
 /** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
 const SEND_GROUP_KEY = "universe.send_group";
+
+/**
+ * A forward that has not gone through yet: the events built to send (made once, so a try again sends the same ones), the id each is sent under
+ * (the chat server takes an event it was sent twice under one id as one, so a send that arrived but was reported lost is not sent again), and how many have gone.
+ */
+interface ForwardProgress {
+    contents: Record<string, unknown>[];
+    transactionIds: string[];
+    sent: number;
+}
+/** Forwards that have not gone through, by what was forwarded and the chat: tried again, they carry on from there and send nothing twice. */
+/**
+ * When a later file of a several-file forward fails to go while an earlier one is already in the chat, it is tried again at once, after these waits (milliseconds),
+ * before the sheet is told. A Brick that is awake answers a send once, when its last file has come, and answers what came after 90 seconds: so the rest of the send
+ * is sent well inside that wait and not left for the person to press Try again.
+ */
+export const FORWARD_KEEP_TOGETHER_RETRIES_MS: number[] = [2_000, 6_000, 15_000];
+
+const forwardsInProgress = new WeakMap<ForwardMaterial, Map<string, ForwardProgress>>();
 /** How many files the send has (the ones that uploaded): written on each file beside the send mark, so a Brick answers once, when the last has come. */
 const SEND_TOTAL_KEY = "universe.send_total";
+
+/** The id a forwarded event is sent under, made once for it: the same forward tried again is the same id. */
+function forwardTransactionId(): string {
+    const random =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    return `universe-forward-${random}`;
+}
 
 function sendGroupId(): string {
     return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -1104,6 +1142,124 @@ export class MatrixChatRoom
         await this.postFile(file, undefined, true);
     }
 
+    /** Whether the person may post in this chat now (a chat only some may write in says no): Forward does not offer such a chat. */
+    canForwardInto(): boolean {
+        try {
+            return this.matrixRoom.maySendMessage();
+        } catch {
+            // Its power levels are not known yet: the chat is offered, and a refusal is reported when it comes
+            return true;
+        }
+    }
+
+    /**
+     * Forward: what a message said goes into this chat as the person's own message, marked as forwarded, with their note inside the
+     * same event (so a Brick answers once). Words are one event. Files are read and uploaded again as fresh files first (a copy, never
+     * a link back to the original), so a file that cannot be read sends nothing at all; several files go as one send, the note on the
+     * first. It is never a reply and never an edit. Rejects when something did not go.
+     */
+    async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
+        if (wordsTooLong(material, noteText)) throw new Error("These words and the note are too long to forward");
+        const note = cleanNote(noteText);
+        const { roomId } = this.matrixRoom;
+        // A forward that did not go through is carried on when it is tried again, and it is the same forward: what is already in the chat is not sent a second time (the chat server
+        // takes an event sent twice under one id as one, and a several-file send carries on from the file where it stopped, with the same send group, so a Brick still hears of one send).
+        // Its note is the one it was first sent with: the note is on the first event, which may already be there.
+        const inRooms = forwardsInProgress.get(material) ?? new Map<string, ForwardProgress>();
+        forwardsInProgress.set(material, inRooms);
+        let progress = inRooms.get(roomId);
+        if (!progress) {
+            const contents: Record<string, unknown>[] = [];
+            if (material.files.length === 0) {
+                contents.push(forwardTextContent(material, note));
+            } else {
+                const field = forwardedField(note, material.words);
+                for (const [index, copy] of material.files.entries()) {
+                    // Read and uploaded one after the other, before anything is sent
+                    // eslint-disable-next-line no-await-in-loop
+                    const file = await fileFromAddress(copy.url, copy.name);
+                    const voice =
+                        index === 0 && material.voice
+                            ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
+                            : undefined;
+                    // eslint-disable-next-line no-await-in-loop
+                    const content = await this.fileContent(
+                        file,
+                        voice,
+                        index === 0 && note !== "" ? note : undefined,
+                        true
+                    );
+                    // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
+                    Object.assign(content, { [FORWARDED_KEY]: field, "m.mentions": {} });
+                    contents.push(content);
+                }
+                if (contents.length > 1) {
+                    const group = sendGroupId();
+                    for (const content of contents)
+                        Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
+                }
+            }
+            progress = { contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
+            inRooms.set(roomId, progress);
+        }
+        while (progress.sent < progress.contents.length) {
+            try {
+                // The messages must go one after the other, in the order they were in
+                // eslint-disable-next-line no-await-in-loop
+                await this.sendForwardEventKeepingTogether(
+                    progress.contents[progress.sent] as unknown as RoomMessageEventContent,
+                    progress.transactionIds[progress.sent],
+                    progress.sent > 0
+                );
+            } catch (error) {
+                // Some of it is in the chat: the sheet says so, and sending again carries on with the rest
+                if (progress.sent > 0) throw new PartialForwardError(error);
+                throw error;
+            }
+            progress.sent += 1;
+        }
+        inRooms.delete(roomId);
+    }
+
+    /** Sends one event; when part of its send is already in the chat (`started`), a failure is tried again a few times first, so the send stays whole for a Brick. */
+    private async sendForwardEventKeepingTogether(
+        content: RoomMessageEventContent,
+        transactionId: string,
+        started: boolean
+    ): Promise<void> {
+        for (let attempt = 0; ; attempt += 1) {
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                await this.sendForwardEvent(content, transactionId);
+                return;
+            } catch (error) {
+                const wait = started ? FORWARD_KEEP_TOGETHER_RETRIES_MS[attempt] : undefined;
+                if (wait === undefined) throw error;
+                console.warn("A file of a forward did not go; trying again", error);
+                // eslint-disable-next-line no-await-in-loop
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, wait);
+                });
+            }
+        }
+    }
+
+    /**
+     * Sends one forwarded event under the id it was made for. An event that failed before is still in the room's list of unsent events (and
+     * the SDK refuses every later send in the room while one stands there), so it is sent again as it is, under its own id, and not made anew.
+     */
+    private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
+        const { client, roomId } = this.matrixRoom;
+        const unsent = this.matrixRoom
+            .getPendingEvents()
+            .find((event) => event.getTxnId() === transactionId && event.status === EventStatus.NOT_SENT);
+        if (unsent) {
+            await client.resendEvent(unsent, this.matrixRoom);
+            return;
+        }
+        await client.sendMessage(roomId, content, transactionId);
+    }
+
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
      * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly: the composer keeps the note to retry.
@@ -1145,8 +1301,8 @@ export class MatrixChatRoom
             Object.assign(content, { filename: file.name });
         }
         if (voice) {
-            // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape).
-            content.body = VOICE_NOTE_NAME;
+            // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape). A caption (a forward's note) stays the body.
+            content.body = caption ?? VOICE_NOTE_NAME;
             delete content.formatted_body;
             Object.assign(content, {
                 info: {

@@ -188,6 +188,8 @@ export class ProximityChatMessage implements ChatMessage {
     canDelete = writable(false);
     canReact = writable(false);
     canReply = writable(false);
+    /** Forward is offered on what was said in the conversation, not on a marker, a steps line or a card (nothing is kept, so it can be taken out only). */
+    readonly forwardable: boolean;
     reactions: MapStore<string, ChatMessageReaction> = new MapStore();
     /**
      * Set on the local markers written when this tab joins or leaves a group, so the timeline can draw
@@ -256,6 +258,7 @@ export class ProximityChatMessage implements ChatMessage {
         const hasContent = type !== "incoming" && type !== "outcoming";
         this.canReact.set(isConversation && hasContent && options.react !== undefined);
         this.canReply.set(isConversation && hasContent);
+        this.forwardable = isConversation && hasContent;
     }
 
     /**

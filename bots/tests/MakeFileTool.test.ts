@@ -16,6 +16,8 @@ import {
     fileNameFor,
     formatMakeFileResult,
     makeFileToolDefinition,
+    receiptLine,
+    receiptOfSheet,
     runMakeFile,
     tabNames,
     type BuiltFile,
@@ -293,6 +295,203 @@ describe('a spreadsheet file', () => {
     });
 });
 
+/**
+ * The internal receipt (#2200 step 1): after make_file the Brick is told each tab's final name, its rows with data and its link cells, counted
+ * from the sheets the writer was given. A second reader reopens the bytes, and the raw package is read as well, so a count the writer and the
+ * reader could both get wrong the same way still shows.
+ */
+describe('the file receipt', () => {
+    /** The raw parts of the file, read without the cell reader: the sheet XML of the nth tab and its hyperlink relationships. */
+    const rawTab = (file: BuiltFile, n: number) => {
+        const book = XLSX.read(file.bytes, { type: 'buffer', bookFiles: true }) as unknown as { files: Record<string, { content: Uint8Array | string }> };
+        const text = (path: string) => {
+            const part = book.files[path];
+            return part ? (typeof part.content === 'string' ? part.content : Buffer.from(part.content).toString('utf8')) : '';
+        };
+        const xml = text(`xl/worksheets/sheet${n}.xml`);
+        return {
+            // Rows the package holds a non-empty value in (a row with only an empty string in it is written, but holds nothing)
+            rows: (xml.match(/<row[ >][\s\S]*?<\/row>/g) ?? []).filter((row) => /<v>[^<]/.test(row)).length,
+            hyperlinks: (xml.match(/<hyperlink[ >]/g) ?? []).length,
+            rels: text(`xl/worksheets/_rels/sheet${n}.xml.rels`),
+        };
+    };
+    /** Rows with data as a second reader sees them: blank rows left out. */
+    const readRows = (file: BuiltFile, tab: string) => (XLSX.utils.sheet_to_json(readBook(file).Sheets[tab], { header: 1, blankrows: false, raw: true }) as unknown[][]).filter((row) => row.some((c) => c !== '' && c !== undefined && c !== null));
+
+    it('is in the result next to every field it had, with the final tab names', async () => {
+        const file = await built({
+            name: 'Projects',
+            format: 'xlsx',
+            sheets: [
+                { name: 'Orders', rows: [['id', 'client'], ['1', 'A']] },
+                { name: 'orders', rows: [['x']] },
+                { name: 'History', rows: [['y']] },
+                { name: '  [Q1/Q2]: totals?  ', rows: [['z']] },
+                { name: '', rows: [['w']] },
+            ],
+        });
+        const names = readBook(file).SheetNames;
+        expect(file.receipt).toEqual({ source: 'writer', tabs: names.map((name) => expect.objectContaining({ name })) });
+        expect(file.receipt?.tabs.map((tab) => tab.name)).toEqual(['Orders', 'orders 2', 'History 1', 'Q1 Q2 totals', 'Sheet 5']);
+        expect(file.tabs).toBe(5);
+        const result = await runMakeFile({ name: 'Projects', format: 'xlsx', sheets: [{ name: 'Orders', rows: [['a']] }] }, { upload: async () => 'https://files.example/x', send: async () => null });
+        expect(result).toMatchObject({ success: true, name: 'Projects.xlsx', kind: 'Spreadsheet file (.xlsx)', sizeBytes: expect.any(Number), tabs: 1 });
+    });
+
+    it('counts a web address typed as text apart from a real link, and the file has no link at all', async () => {
+        const file = await built({
+            name: 'Links',
+            format: 'xlsx',
+            rows: [
+                ['name', 'page'],
+                ['A', 'https://a.example/path?token=abc&x=1#frag'],
+                ['B', 'HTTP://B.EXAMPLE'],
+                ['C', 'see https://c.example for more'],
+                ['D', 'www.d.example'],
+                ['E', 'https://e.example two'],
+                ['F', 'ftp://f.example'],
+            ],
+        });
+        expect(file.receipt?.tabs).toEqual([{ name: 'Links', rowsWithData: 7, hyperlinkCells: 0, webAddressTextCells: 2 }]);
+        // The reopened file agrees: the cells are text, none carries a link, and the package has no hyperlink part
+        const sheet = readBook(file).Sheets.Links;
+        expect(sheet.B2.v).toBe('https://a.example/path?token=abc&x=1#frag');
+        expect(Object.values(sheet).some((cell) => !!(cell as XLSX.CellObject | undefined)?.l)).toBe(false);
+        const raw = rawTab(file, 1);
+        expect(raw.hyperlinks).toBe(0);
+        expect(raw.rels).not.toMatch(/hyperlink/);
+        expect(raw.rows).toBe(7);
+    });
+
+    it('does not count an http(s) prefix with no host as a web address, and still counts one with a query and a fragment', async () => {
+        const file = await built({
+            name: 'Odd',
+            format: 'xlsx',
+            rows: [['https://?'], ['http://'], ['https://#x'], ['https://:80'], ['https://ok.example/a?b=1&c=2#d'], ['http://localhost:3000/x']],
+        });
+        // The cells and the rows stay; only two of them are an address
+        expect(file.receipt?.tabs[0]).toEqual({ name: 'Odd', rowsWithData: 6, hyperlinkCells: 0, webAddressTextCells: 2 });
+        expect(readBook(file).Sheets.Odd.A1.v).toBe('https://?');
+    });
+
+    it('counts a real hyperlink cell, from the sheet handed to the writer, and the second reader and the raw package agree', async () => {
+        // The tool never makes one today, so the counter is shown a sheet that has them, the way a later step will write them
+        const book = XLSX.utils.book_new();
+        const sheet: XLSX.WorkSheet = {
+            A1: { t: 's', v: 'Open' },
+            B1: { t: 's', v: 'Open', l: { Target: 'https://a.example/p?q=1&r=2#frag' } },
+            B2: { t: 's', v: 'https://b.example', l: { Target: 'https://b.example' } },
+            B3: { t: 's', v: 'https://c.example' },
+            B4: { t: 's', v: 'label only', l: { Target: '' } },
+            '!ref': 'A1:B4',
+        };
+        XLSX.utils.book_append_sheet(book, sheet, 'Links');
+        const receipt = receiptOfSheet(XLSX, 'Links', sheet);
+        expect(receipt).toEqual({ name: 'Links', rowsWithData: 4, hyperlinkCells: 2, webAddressTextCells: 2 });
+        const file = { bytes: Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array) } as BuiltFile;
+        const reopened = readBook(file).Sheets.Links;
+        const links = Object.keys(reopened).filter((key) => !key.startsWith('!') && !!(reopened[key] as XLSX.CellObject).l);
+        expect(links.sort()).toEqual(['B1', 'B2']);
+        expect(links.length).toBe(receipt.hyperlinkCells);
+        expect(rawTab(file, 1).hyperlinks).toBe(receipt.hyperlinkCells);
+        expect((reopened.B1 as XLSX.CellObject).l?.Target).toBe('https://a.example/p?q=1&r=2#frag');
+    });
+
+    it('keeps an identifier with leading zeros as text, and counts a 0 as data', async () => {
+        const file = await built({ name: 'Ids', format: 'xlsx', rows: [['id', 'qty'], ['00123', 0], ['0042', 7]] });
+        expect(file.receipt?.tabs[0]).toMatchObject({ rowsWithData: 3 });
+        const sheet = readBook(file).Sheets.Ids;
+        expect([sheet.A2.v, sheet.A3.v]).toEqual(['00123', '0042']);
+        expect(sheet.A2.t).toBe('s');
+        expect(sheet.B2.v).toBe(0);
+        expect(readRows(file, 'Ids')).toHaveLength(3);
+        expect(rawTab(file, 1).rows).toBe(3);
+    });
+
+    it('counts an empty tab as empty, and rows with only empty cells, or cells the file cannot hold, as no data', async () => {
+        const file = await built({
+            name: 'Gaps',
+            format: 'xlsx',
+            sheets: [
+                { name: 'Empty', rows: [[]] },
+                { name: 'Blanks', rows: [['', ''], ['']] },
+                { name: 'Mixed', rows: [['a'], [], ['', ''], ['\u0001'], ['b', '', 'c']] },
+            ],
+        });
+        expect(file.receipt?.tabs).toEqual([
+            { name: 'Empty', rowsWithData: 0, hyperlinkCells: 0, webAddressTextCells: 0 },
+            { name: 'Blanks', rowsWithData: 0, hyperlinkCells: 0, webAddressTextCells: 0 },
+            { name: 'Mixed', rowsWithData: 2, hyperlinkCells: 0, webAddressTextCells: 0 },
+        ]);
+        // Reopened, a second reader finds the same rows, and the tabs are all still there
+        expect(readBook(file).SheetNames).toEqual(['Empty', 'Blanks', 'Mixed']);
+        expect(readRows(file, 'Empty')).toHaveLength(0);
+        expect(readRows(file, 'Blanks')).toHaveLength(0);
+        expect(readRows(file, 'Mixed')).toHaveLength(2);
+        expect(rawTab(file, 3).rows).toBe(2);
+    });
+
+    it('counts Arabic and English rows and tab names as they are in the file', async () => {
+        const file = await built({
+            name: 'تقرير',
+            format: 'xlsx',
+            sheets: [
+                { name: 'الطلبات', rows: [['الرقم', 'العميل', 'الرابط'], ['٠٠١', 'شركة النور', 'https://nour.example/ar/طلب?id=١']] },
+                { name: 'Orders', rows: [['id', 'client'], ['001', 'Acme'], ['002', 'مكتب Acme']] },
+            ],
+        });
+        expect(file.receipt?.tabs).toEqual([
+            { name: 'الطلبات', rowsWithData: 2, hyperlinkCells: 0, webAddressTextCells: 1 },
+            { name: 'Orders', rowsWithData: 3, hyperlinkCells: 0, webAddressTextCells: 0 },
+        ]);
+        expect(readBook(file).SheetNames).toEqual(['الطلبات', 'Orders']);
+        expect(readRows(file, 'الطلبات')).toHaveLength(2);
+        expect(readRows(file, 'Orders')).toHaveLength(3);
+        expect(readBook(file).Sheets['الطلبات'].C2.v).toBe('https://nour.example/ar/طلب?id=١');
+    });
+
+    it('names a tab as it is in the file when the name was cut at 31 characters', async () => {
+        const file = await built({ name: 'x', format: 'xlsx', sheets: [{ name: 'A'.repeat(40), rows: [['a']] }] });
+        expect(file.receipt?.tabs[0].name).toBe('A'.repeat(31));
+        expect(readBook(file).SheetNames).toEqual(['A'.repeat(31)]);
+    });
+
+    it('is for a spreadsheet only: a Markdown or CSV file has none', async () => {
+        expect((await built({ name: 'n', format: 'md', content: 'hi' })).receipt).toBeUndefined();
+        expect((await built({ name: 'n', format: 'csv', rows: [['a']] })).receipt).toBeUndefined();
+        expect(formatMakeFileResult({ success: true, name: 'n.md', kind: FILE_WORDS.md, sizeBytes: 3 })).not.toMatch(/receipt/i);
+    });
+
+    it('leaves a count out when it cannot be established, and never invents one', () => {
+        const hostile = new Proxy({} as XLSX.WorkSheet, {
+            ownKeys: () => {
+                throw new Error('unreadable');
+            },
+        });
+        expect(receiptOfSheet(XLSX, 'Broken', hostile)).toEqual({ name: 'Broken' });
+        expect(receiptLine({ source: 'writer', tabs: [{ name: 'Broken' }] })).toContain('"Broken": no counts');
+        expect(receiptLine(undefined)).toBe('');
+        expect(receiptLine({ source: 'writer', tabs: [] })).toBe('');
+    });
+
+    it('tells the model each tab by its name, whose counts they are, and keeps links and typed addresses apart', async () => {
+        const result = await runMakeFile(
+            { name: 'R', format: 'xlsx', sheets: [{ name: 'Orders', rows: [['a', 'https://a.example'], ['b']] }, { name: 'Empty', rows: [[]] }] },
+            { upload: async () => 'https://files.example/x?sig=1', send: async () => null }
+        );
+        const line = formatMakeFileResult(result);
+        expect(line).toMatch(/File receipt \(the file writer's counts of what it wrote, not a check against any original/);
+        expect(line).toContain('"Orders": 2 rows with data, 0 clickable link cells, 1 cell that is only a web address typed as text');
+        expect(line).toContain('"Empty": empty, 0 clickable link cells, 0 cells that are only a web address typed as text');
+        // What people read is unchanged: the same one-line instruction, and no address of the file or of a cell
+        expect(line).toContain('Say in one short line what you made');
+        expect(line).toContain('do not add it to your one-line answer');
+        expect(line).not.toMatch(/files\.example|a\.example/);
+        expect(JSON.stringify(result)).not.toMatch(/https?:/);
+    });
+});
+
 describe('running the tool', () => {
     const file = { name: 'Calendar notes', format: 'xlsx', rows: [['a', 'b']] };
 
@@ -302,7 +501,15 @@ describe('running the tool', () => {
         const result = await runMakeFile({ ...file, sheets: undefined }, { upload, send });
         expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'Calendar notes.xlsx', format: 'xlsx' }));
         expect(send).toHaveBeenCalledWith(expect.objectContaining({ name: 'Calendar notes.xlsx' }), expect.stringContaining('files.example'));
-        expect(result).toEqual({ success: true, name: 'Calendar notes.xlsx', kind: 'Spreadsheet file (.xlsx)', sizeBytes: expect.any(Number), tabs: 1 });
+        // Every field it had is still there; the receipt is added
+        expect(result).toEqual({
+            success: true,
+            name: 'Calendar notes.xlsx',
+            kind: 'Spreadsheet file (.xlsx)',
+            sizeBytes: expect.any(Number),
+            tabs: 1,
+            receipt: { source: 'writer', tabs: [{ name: 'Calendar notes', rowsWithData: 1, hyperlinkCells: 0, webAddressTextCells: 0 }] },
+        });
         expect(JSON.stringify(result)).not.toMatch(/https?:/);
     });
 

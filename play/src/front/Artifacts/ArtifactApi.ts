@@ -10,6 +10,10 @@ export interface ArtifactChat {
 
 export interface ArtifactVersionInfo {
     number: number;
+    /** The title the artifact had when this version was made; none for a version from before titles were kept. */
+    title?: string | null;
+    /** The last time this version was published ("Was published <time>" in Version history); none if it never was. */
+    publishedAt?: string | null;
     summary: string | null;
     askedByName: string | null;
     sizeBytes: number;
@@ -50,6 +54,12 @@ export interface OpenedArtifact {
         expiresAt: string | null;
         /** What the owner published (game #2115): the version, when, and for its owner whether it is still there. */
         published?: ArtifactPublished | null;
+        /** An older page whose link shows every change right away ("Every change goes live") until its owner chooses to publish. */
+        followsLatest?: boolean;
+        /** When it last changed: "Edited <time>" in the window's header, and "Published <time>" for someone shown what was published. */
+        updatedAt?: string;
+        /** The person who asked for it, who is "the owner" in the words people read; none for a guest's. */
+        owner?: { name: string | null } | null;
     };
     version: ArtifactVersionInfo;
     /** `inChat`: in the chat it was made in right now, as the game's server vouched. */
@@ -68,6 +78,10 @@ export interface ChatArtifact {
     /** Whether it is the asking person's own: the row names the owner only when it isn't. */
     yours: boolean;
     updatedAt: string;
+    /** Who can open it, and what is published: Your artifacts says so in a row (Publish round 2). */
+    openScope?: string;
+    published?: ArtifactPublished | null;
+    followsLatest?: boolean;
 }
 
 /** One page of a chat's artifacts: `total` in all, and where the next page starts (null at the end). */
@@ -181,6 +195,19 @@ export async function publishArtifact(
     return (
         await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, { chat, version })
     ).artifact;
+}
+
+/**
+ * The owner takes the page back from everyone who has its link (Publish round 2): visitors, those who have it open too, are told
+ * it is not there at their next look. The owner and the people in its chat still open it, and it can be published again. The
+ * answer is the artifact as it now is.
+ */
+export async function unpublishArtifact(
+    id: string,
+    chat: ArtifactChat | undefined
+): Promise<OpenedArtifact["artifact"]> {
+    return (await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/unpublish`, { chat }))
+        .artifact;
 }
 
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
