@@ -654,14 +654,7 @@ export class MatrixChatRoom
                 const heard = notice ? readNoteTranscript(event.getSender(), newContent) : undefined;
                 if (heard && event.getSender() === notice?.sender?.chatId) this.applyTranscript(heard);
                 // A pinned message loaded on its own, outside the loaded conversation, gets the edit too.
-                if (
-                    !(
-                        this.detachedMessages.get(event_id)?.takeQuietPictureUpdate(event.getSender(), newContent) ??
-                        false
-                    )
-                ) {
-                    this.detachedMessages.get(event_id)?.modifyContent(newBody);
-                }
+                this.detachedMessages.get(event_id)?.modifyContent(newBody);
             }
         }
     }
