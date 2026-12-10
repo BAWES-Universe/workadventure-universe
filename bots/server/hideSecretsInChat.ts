@@ -1066,7 +1066,9 @@ export function hideSecrets(text: string): string {
                 // The cut falls right before a separator, which would begin the next piece (`backup codes:,10001…` is no list): the separator stays with the code before it
                 const head = carry + whole.slice(from, to);
                 if (codeListEnd(head) === head.length) to += 1;
-            } else if (whole[to]) {
+            }
+            // (after the cuts above, which may have moved it to just after a mark inside the words between two codes)
+            if (whole[to]) {
                 // The cut falls where the words and marks between two codes begin (`and`, `or`, `-`, `•`, in any mix and with blanks around: the next piece would begin with them, which are no code, and the list would not go on there):
                 // what is between the codes stays with the codes before it, so the next piece begins at the next code
                 const lead = /^(?:(?:and|or)(?![A-Za-z0-9])|[-*•,;\s])+/i.exec(whole.slice(to, to + 24));

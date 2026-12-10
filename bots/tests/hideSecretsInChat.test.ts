@@ -2094,4 +2094,15 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             }
         }
     });
+    it('Opus on afd65ea1b: separators with no blank (`,and,`, `;or;`, `•or•`, `-or-`) between backup codes are not cut at either, also when the cut first moves back into the mark', () => {
+        for (const sep of [',and,', ',or,', ';and;', '•or•', '-or-']) {
+            for (const width of [5, 6, 8]) {
+                for (let shift = 0; shift < 12; shift++) {
+                    const codes = Array.from({ length: Math.ceil(66_000 / (width + sep.length)) }, (_, i) => `Q${String(i % 10 ** (width - 1)).padStart(width - 1, '0')}`);
+                    const out = hideSecrets(`${'x'.repeat(shift)}. backup codes: ${codes.join(sep)}\nend`);
+                    expect(new RegExp(`Q\\d{${width - 1}}`).test(out), `sep ${JSON.stringify(sep)} width ${width} shift ${shift}`).toBe(false);
+                }
+            }
+        }
+    });
 });
