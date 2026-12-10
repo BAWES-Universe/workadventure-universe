@@ -101,9 +101,33 @@ const SETPRIV = '/usr/bin/setpriv';
 /** The unprivileged account the child runs as (`nobody`): not the bot server's own, so it can read none of the server's private files. */
 export const DECODER_UID = 65534;
 
+/** How the decoder child runs, for the one line the server logs about it. */
+export type DecoderMode = 'nobody_via_setpriv' | 'same_user_not_root' | 'same_user_no_setpriv';
+
+/** Which way the decoder child will run: as `nobody` when this process is root and `setpriv` is there, otherwise as the server's own account (and why). */
+export function decoderMode(
+    setpriv: string | null = existsSync(SETPRIV) ? SETPRIV : null,
+    uid: number | null = typeof process.getuid === 'function' ? process.getuid() : null
+): DecoderMode {
+    if (uid !== 0) return 'same_user_not_root';
+    return setpriv === null ? 'same_user_no_setpriv' : 'nobody_via_setpriv';
+}
+
 /** Whether the decoder child can be run as another account: this process is root and `setpriv` is there. */
-export function canDropRights(setpriv: string | undefined = existsSync(SETPRIV) ? SETPRIV : undefined): boolean {
-    return setpriv !== undefined && typeof process.getuid === 'function' && process.getuid() === 0;
+export function canDropRights(): boolean {
+    return decoderMode() === 'nobody_via_setpriv';
+}
+
+let modeLogged = false;
+/** For tests: say the mode again. */
+export function resetDecoderModeLog(): void {
+    modeLogged = false;
+}
+/** Says once, in one line, how the decoder runs (a reason code, nothing else), so a deployment where it is the server's own account is seen. */
+export function logDecoderModeOnce(mode: DecoderMode = decoderMode()): void {
+    if (modeLogged) return;
+    modeLogged = true;
+    console.log(`[ReplyCards] decoder_mode:${mode}`);
 }
 
 /**
@@ -177,6 +201,7 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): P
         const args = ['-e', CHILD_SOURCE, require.resolve('@napi-rs/canvas'), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
         let child: ChildProcessByStdio<Writable, Readable, null>;
         try {
+            logDecoderModeOnce();
             child = spawnDecoder(args);
         } catch {
             giveBack();

@@ -1,5 +1,5 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import {
     Gate,
@@ -10,6 +10,9 @@ import {
     sniffType,
     spawnDecoder,
     canDropRights,
+    decoderMode,
+    logDecoderModeOnce,
+    resetDecoderModeLog,
     DECODER_UID,
     THUMBNAIL_SIDE_PX,
 } from '../../services/ImageThumbnail';
@@ -235,6 +238,46 @@ describe('the decoder child', () => {
         const side = Math.floor(Math.sqrt(MAX_INPUT_PIXELS));
         const thumbnail = await makeThumbnail(picture(side, side, 'png'), 'image/png');
         expect(Math.max(thumbnail.width, thumbnail.height)).toBe(THUMBNAIL_SIDE_PX);
+    });
+});
+
+describe('how the decoder child runs', () => {
+    it('is nobody via setpriv when the server is root and setpriv is there', () => {
+        expect(decoderMode('/usr/bin/setpriv', 0)).toBe('nobody_via_setpriv');
+    });
+
+    it('is the server\'s own account when it is not root (nothing to give up), and says so', () => {
+        expect(decoderMode('/usr/bin/setpriv', 1000)).toBe('same_user_not_root');
+        expect(decoderMode(null, 1000)).toBe('same_user_not_root');
+        expect(decoderMode('/usr/bin/setpriv', null)).toBe('same_user_not_root');
+    });
+
+    it('is the server\'s own account when setpriv is missing, and says so', () => {
+        expect(decoderMode(null, 0)).toBe('same_user_no_setpriv');
+    });
+
+    it('never drops rights when told not to, whatever the account (the child then runs as the server\'s own account, with an empty environment)', async () => {
+        const out = await new Promise<string>((resolve) => {
+            const child = spawnDecoder(['-e', 'process.stdout.write(String(process.getuid()))'], undefined, false);
+            let seen = '';
+            child.stdout.on('data', (chunk: Buffer) => (seen += chunk.toString()));
+            child.on('close', () => resolve(seen));
+            child.stdin.end();
+        });
+        expect(out).toBe(String(process.getuid?.()));
+    });
+
+    it('logs the mode once, as one line with a reason code and nothing else', () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        resetDecoderModeLog();
+        try {
+            logDecoderModeOnce('same_user_no_setpriv');
+            logDecoderModeOnce('nobody_via_setpriv');
+            const lines = log.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('decoder_mode'));
+            expect(lines).toEqual(['[ReplyCards] decoder_mode:same_user_no_setpriv']);
+        } finally {
+            log.mockRestore();
+        }
     });
 });
 
