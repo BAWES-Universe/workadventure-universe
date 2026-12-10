@@ -129,7 +129,7 @@ describe('the ask-first card', () => {
     });
 
     it('look-alike quote marks (full-width, curly, low, angle, prime, corner) never close the quotation either', () => {
-        const marks = ['\uff02', '\u201c', '\u201d', '\u201e', '\u201f', '\u2018', '\u2019', '\u201a', '\u201b', '\u2033', '\u2036', '\u02ee', '\u00ab', '\u00bb', '\u2039', '\u203a', '\u275d', '\u275e', '\u301d', '\u301e', '\u301f', '\uff07', '`', '\u00b4'];
+        const marks = ['\uff02', '\u201c', '\u201d', '\u201e', '\u201f', '\u2018', '\u2019', '\u201a', '\u201b', '\u2033', '\u2036', '\u02ee', '\u00ab', '\u00bb', '\u2039', '\u203a', '\u275d', '\u275e', '\u301d', '\u301e', '\u301f', '\uff07', '`', '\u00b4', '\u3003', '\u02ba', '\u05f4', '\u02dd', '\u05f3', '\u02b9', '\u02bb', '\u02bc', '\u02bd', '\u02ca', '\u02cb', '\u2e42', '\uff40'];
         const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, job: `a${marks.join('')}b`, details: `x${marks.join(' ')}y` })!;
         for (const label of ['Job', 'What it will do']) {
             const text = words.lines.find((l) => l.label === label)!.text;
