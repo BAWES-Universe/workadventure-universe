@@ -138,7 +138,7 @@ function refusalWords(reason: string): string {
         case 'not_found':
             return "There's no such review.";
         case 'forgetting':
-            return 'They just asked Brick to forget things, so no review was started. Do not start one unless they ask again.';
+            return 'Brick is still forgetting some things, so no review was started. Do not start one now; they can ask again a little later.';
         case 'bad_input':
             return 'That could not be kept: check the names and the note.';
         default:
