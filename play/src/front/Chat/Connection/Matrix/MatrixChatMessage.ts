@@ -308,14 +308,21 @@ export class MatrixChatMessage implements ChatMessage {
      */
     joinLateFile(member: MatrixChatMessage): boolean {
         const list = this.groupMembers;
-        if (!list || member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
-        if (get(list).length >= (this.groupTag?.total ?? 0)) return false;
+        if (member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
+        // A first file shown alone (the others were late) is no gallery yet: it holds itself only
+        if ((list ? get(list).length : 1) >= (this.groupTag?.total ?? 0)) return false;
         if (this.deletedByThisSession) {
             member.remove();
             member.destroy();
             return true;
         }
         if (get(this.isDeleted)) return false;
+        if (!list) {
+            // It becomes the gallery of its send now: the list is told, so that it is drawn as one
+            this.joinGroup([this, member]);
+            this.onMembersChanged?.();
+            return true;
+        }
         // In the order the files were sent (a file shown again after a deletion was undone goes back where it was)
         const sentAt = member.date?.getTime() ?? 0;
         const current = get(list);
@@ -718,7 +725,22 @@ export class MatrixChatMessage implements ChatMessage {
         const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
         if (this.groupMembers) this.deletedByThisSession = true;
         for (const id of ids) {
-            this.room.client.redactEvent(this.room.roomId, id).catch((error) => console.error(error));
+            this.room.client.redactEvent(this.room.roomId, id).catch((error) => {
+                console.error(error);
+                this.cancelUnsentRedaction(id);
+            });
+        }
+    }
+
+    /**
+     * A refused deletion stays queued as "not sent" and the message stays shown as deleted. Cancelling it makes the SDK show the message
+     * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted.
+     */
+    private cancelUnsentRedaction(messageId: string) {
+        for (const event of this.room.getPendingEvents()) {
+            if (event.status === EventStatus.NOT_SENT && event.isRedaction() && event.getAssociatedId() === messageId) {
+                this.room.client.cancelPendingEvent(event);
+            }
         }
     }
 
@@ -819,6 +841,15 @@ export class MatrixChatMessage implements ChatMessage {
             filename: undefined,
             fileNames: undefined,
         });
+        this.isModified.set(true);
+    }
+
+    /**
+     * The words of a file message are edited: its file stays as it is (an edit of a gallery's file must not make it, and with it every
+     * other file of the gallery, load again).
+     */
+    public modifyWords(newContent: string) {
+        this.content.update((content) => ({ ...content, body: newContent }));
         this.isModified.set(true);
     }
 

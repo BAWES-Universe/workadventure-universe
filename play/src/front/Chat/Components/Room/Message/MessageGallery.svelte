@@ -181,7 +181,23 @@
 
 <div class="gallery-container" class:gallery-capped={capped}>
     <!-- IMAGE ZONE: images + videos in a grid -->
-    {#if lightboxItems.length === 1}
+    {#if allItems.length === 0}
+        <!-- Nothing to show yet: a chat that fetches its files with the access token has no address until each file is here -->
+        {#if $content.mediaGone}
+            <div class="px-2 py-2 text-sm text-white/60" data-testid="messageGalleryGone">{$LL.chat.file.gone()}</div>
+        {:else if $content.mediaFailed}
+            <div class="px-2 py-2 text-sm text-white/60" data-testid="messageGalleryFailed">
+                {$LL.chat.audioFile.cantLoad()}
+            </div>
+        {:else}
+            <div class="p-1 pb-0">
+                <div
+                    class="w-48 max-w-full h-32 rounded bg-white/10 animate-pulse"
+                    data-testid="messageGalleryLoading"
+                />
+            </div>
+        {/if}
+    {:else if lightboxItems.length === 1}
         <!-- Single image/video: render like MessageImage -->
         <a
             href={getAttachmentOpenUrl(lightboxItems[0].url)}

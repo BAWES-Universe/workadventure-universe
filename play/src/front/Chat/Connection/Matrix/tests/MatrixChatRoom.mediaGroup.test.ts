@@ -335,3 +335,31 @@ describe("files of a send deleted, edited or refused while the send is still hel
         expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1", "$send-1-2"]);
     });
 });
+
+describe("the list built again after a gap", () => {
+    it("keeps the galleries it shows deletable and editable when it cannot be built", async () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 2));
+        room["handleNewMessage"](fileEvent(1, 2));
+        const lead = get(room.messages)[0];
+        Object.assign(room, {
+            previousMessagesLoad: undefined,
+            timelineWindow: {},
+            matrixRoom: {
+                ...matrixRoom,
+                getLiveTimeline: () => ({ getTimelineSet: () => ({}), getState: () => undefined }),
+                client: matrixRoom.client,
+            },
+            initMatrixRoomMessagesAndReactions: () => Promise.reject(new Error("no connection")),
+        });
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["onRoomTimelineReset"]();
+        await room["listWork"];
+
+        expect(get(room.messages)).toHaveLength(1);
+        expect(get(room.messages)[0]).toBe(lead);
+        room["handleMessageDeletion"]("$send-1-1");
+        expect(lead.galleryMessages).toHaveLength(1);
+    });
+});

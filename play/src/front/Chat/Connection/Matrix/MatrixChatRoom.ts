@@ -499,7 +499,7 @@ export class MatrixChatRoom
                 this.matrixRoom.getLiveTimeline().getTimelineSet()
             );
             this.messages.clear();
-            this.mediaGroups.reset();
+            const previousGroups = this.mediaGroups.detach();
             try {
                 await this.initMatrixRoomMessagesAndReactions();
             } catch (error) {
@@ -508,8 +508,11 @@ export class MatrixChatRoom
                 this.messages.clear();
                 this.timelineWindow = previousWindow;
                 previousMessages.forEach((message) => this.messages.push(message));
+                // The galleries it shows keep what they held, so a file of one can still be deleted or edited
+                this.mediaGroups.restore(previousGroups);
                 throw error;
             }
+            this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
@@ -689,7 +692,10 @@ export class MatrixChatRoom
                 const newBody = newContent.body;
                 // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
-                edited?.modifyContent(newBody);
+                // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
+                if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
+                    edited.modifyWords(newBody);
+                else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);

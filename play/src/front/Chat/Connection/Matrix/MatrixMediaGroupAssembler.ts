@@ -8,6 +8,15 @@ export const MEDIA_GROUP_QUIET_MS = 4000;
 /** The longest a gallery is held in all, however slowly its files keep arriving: a send never keeps the chat waiting longer than this. */
 export const MEDIA_GROUP_MAX_HOLD_MS = 20000;
 
+/** What a `MediaGroupAssembler` knew, set aside while the list it served is built again. */
+export interface AssemblerState {
+    held: Map<string, Held>;
+    heldIds: Set<string>;
+    leads: Map<string, MatrixChatMessage>;
+    memberOf: Map<string, MatrixChatMessage>;
+    removed: Set<string>;
+}
+
 interface Held {
     members: MatrixChatMessage[];
     total: number;
@@ -68,10 +77,50 @@ export class MediaGroupAssembler {
 
     /** The list is built again: nothing held or joined before it applies. */
     reset() {
-        this.dispose();
+        this.discard(this.detach());
+    }
+
+    /**
+     * The list is going to be built again: what is held and joined so far is set aside, so that the new list starts clean, and kept in case
+     * the new list cannot be built (`restore`) or let go once it is (`discard`).
+     */
+    detach(): AssemblerState {
+        const state: AssemblerState = {
+            held: new Map(this.held),
+            heldIds: new Set(this.heldIds),
+            leads: new Map(this.leads),
+            memberOf: new Map(this.memberOf),
+            removed: new Set(this.removed),
+        };
+        state.held.forEach((held) => {
+            clearTimeout(held.quietTimer);
+            clearTimeout(held.maxTimer);
+        });
+        this.held.clear();
+        this.heldIds.clear();
         this.leads.clear();
         this.memberOf.clear();
         this.removed.clear();
+        return state;
+    }
+
+    /** The new list could not be built and the old one is shown again: what it held and joined is as it was (the waits start over). */
+    restore(state: AssemblerState) {
+        this.reset();
+        state.leads.forEach((lead, key) => this.leads.set(key, lead));
+        state.memberOf.forEach((lead, id) => this.memberOf.set(id, lead));
+        state.removed.forEach((id) => this.removed.add(id));
+        state.heldIds.forEach((id) => this.heldIds.add(id));
+        state.held.forEach((held, key) => {
+            this.held.set(key, held);
+            held.maxTimer = setTimeout(() => this.release(key), this.maxHoldMs);
+            held.quietTimer = setTimeout(() => this.release(key), this.quietMs);
+        });
+    }
+
+    /** The new list was built: the files that were only held for the old one are let go (they were never in a list). */
+    discard(state: AssemblerState) {
+        state.held.forEach((held) => held.members.forEach((member) => member.destroy()));
     }
 
     /**
@@ -81,9 +130,19 @@ export class MediaGroupAssembler {
     joinHistory(messages: MatrixChatMessage[]): MatrixChatMessage[] {
         // The messages of each send, up to the number the send says it has (more is not believed).
         const groups = new Map<string, MatrixChatMessage[]>();
+        // A send whose files do not agree on how many there are cannot be trusted: all its files stay plain messages.
+        const totals = new Map<string, number>();
+        const conflicting = new Set<string>();
         for (const message of messages) {
             const key = MediaGroupAssembler.key(message);
-            if (key === undefined) continue;
+            const total = message.groupTag?.total;
+            if (key === undefined || total === undefined) continue;
+            if (totals.get(key) !== undefined && totals.get(key) !== total) conflicting.add(key);
+            totals.set(key, total);
+        }
+        for (const message of messages) {
+            const key = MediaGroupAssembler.key(message);
+            if (key === undefined || conflicting.has(key)) continue;
             const members = groups.get(key) ?? [];
             if (members.length < (message.groupTag?.total ?? 0)) members.push(message);
             groups.set(key, members);
@@ -91,7 +150,7 @@ export class MediaGroupAssembler {
         const list: MatrixChatMessage[] = [];
         for (const message of messages) {
             const key = MediaGroupAssembler.key(message);
-            const members = key === undefined ? undefined : groups.get(key);
+            const members = key === undefined || conflicting.has(key) ? undefined : groups.get(key);
             const whole = members !== undefined && members.length === message.groupTag?.total;
             if (key === undefined || members === undefined || !whole || !members.includes(message)) {
                 list.push(message);
@@ -114,6 +173,9 @@ export class MediaGroupAssembler {
         const tag = message.groupTag;
         if (key === undefined || tag === undefined) return message;
         const lead = this.leads.get(key);
+        // A file that does not agree with its send on how many files there are is not part of it
+        const known = lead ? lead.groupTag?.total : this.held.get(key)?.total;
+        if (known !== undefined && known !== tag.total) return message;
         if (lead) {
             // The send was shown already (a file came late): it goes inside, so it never stands alone next to its own gallery.
             if (lead.joinLateFile(message)) {
@@ -214,10 +276,11 @@ export class MediaGroupAssembler {
     }
 
     private join(members: MatrixChatMessage[]) {
-        if (members.length < 2) return;
-        members[0].joinGroup(members);
+        // Shown alone (the rest of its send was late), the first file still stands for its send: a file that comes later joins it
         const key = MediaGroupAssembler.key(members[0]);
         if (key !== undefined) this.leads.set(key, members[0]);
+        if (members.length < 2) return;
+        members[0].joinGroup(members);
         members.slice(1).forEach((member) => this.memberOf.set(member.id, members[0]));
     }
 }
