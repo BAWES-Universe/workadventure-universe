@@ -5,11 +5,36 @@
  * tool or a file's text mentioned, never does, so no page or message can talk a bot into opening something else.
  */
 
+import { normalizeWebUrl } from '../utils/chatLinks';
+
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** Universe's share address, `<Orbit>/a/<id>`, in a message. */
 const LINK = new RegExp(`https?://[^\\s<>"'()]+/a/(${UUID})(?![0-9a-z-])`, 'gi');
 /** A card as a line of nearby chat, `::artifact:<id>:<version>:<kind>::<title>`. */
 const CARD_LINE = new RegExp(`::artifact:(${UUID}):`, 'gi');
+
+/** The path of a share address, `/a/<id>`, and nothing after it but a slash. */
+const SHARE_PATH = new RegExp(`^/a/(${UUID})/?$`, 'i');
+
+/**
+ * The artifact a Universe share address opens, when it is one: `<Orbit>/a/<id>` on this bot server's own Orbit, with or
+ * without its query or fragment. That page only holds a frame around the artifact, so read as a web page it gives a bot
+ * nothing but a title: an address it names is read with the artifact reader instead (10 Dec, a pasted link read as a page).
+ * Only this Orbit's addresses count: the same path on any other site is that site's page, and stays one. Orbit still
+ * decides who may read it; this only says which reader to use.
+ */
+export function universeArtifactIdOf(url: string | undefined | null, orbitUrl: string | undefined | null): string | undefined {
+    if (!url || !orbitUrl) return undefined;
+    const link = normalizeWebUrl(url);
+    if (!link) return undefined;
+    try {
+        const parsed = new URL(link);
+        if (parsed.origin !== new URL(orbitUrl).origin) return undefined;
+        return SHARE_PATH.exec(parsed.pathname)?.[1]?.toLowerCase();
+    } catch {
+        return undefined;
+    }
+}
 
 /** Whether this is an artifact's id, as Orbit gives it (any case). */
 export function isArtifactId(value: string): boolean {

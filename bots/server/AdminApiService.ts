@@ -1043,6 +1043,11 @@ export class AdminApiService {
         this.adminApiToken = adminApiToken || process.env.ADMIN_API_TOKEN || '';
     }
 
+    /** The Orbit this bot server talks to: its share addresses (`/a/<id>`) are artifacts, read with the artifact reader. */
+    get orbitUrl(): string {
+        return this.adminApiUrl;
+    }
+
     /**
      * Check if admin API is configured
      */

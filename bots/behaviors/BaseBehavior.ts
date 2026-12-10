@@ -17,6 +17,8 @@ import type { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
+import { universeArtifactIdOf } from '../ai/ArtifactReferences';
+import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
@@ -2637,9 +2639,19 @@ export abstract class BaseBehavior {
         /** How much of each file is read, for a caller with no bot (the Brick for guests). */
         readCharsOverride?: number
     ): Promise<string> {
-        const allUrls = [...new Set([url, ...(galleryUrls || [])])];
+        const linked = [...new Set([url, ...(galleryUrls || [])])];
+        // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
+        // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
+        // Orbit decides what it may see. Only where the bot has the artifact tools.
+        const orbitUrl = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrl : undefined;
+        const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrl)).filter((id): id is string => !!id);
+        const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrl));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());
         let augmentedMessage = message;
+        for (const id of new Set(artifactLinks)) {
+            augmentedMessage = `${augmentedMessage}\n[User shared a Universe artifact (id ${id}). Its link page is only a frame: read it with read_artifact, not as a web page.]`;
+        }
+        if (allUrls.length === 0) return augmentedMessage;
 
         // Hoist dynamic import and load all files in parallel
         const { FileParser } = await import('../services/FileParser');
