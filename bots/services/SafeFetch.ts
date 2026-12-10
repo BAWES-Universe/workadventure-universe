@@ -13,7 +13,6 @@
 import { isIP } from 'net';
 import { Readable } from 'stream';
 import type { ReadableStream as WebReadableStream } from 'stream/web';
-import { createBrotliDecompress, createGunzip, createInflate } from 'zlib';
 import { isPublicAddress } from './PublicAddress';
 import { RefusedAddressError, pinnedFetch } from './OurAddresses';
 
@@ -31,9 +30,6 @@ export type FetchRefusal =
     | 'wrong_type'
     | 'busy'
     | 'network';
-
-/** What a packed (gzip, deflate, br) body may be over the size limit of what it unpacks to: its own overhead. */
-const PACKED_ALLOWANCE_BYTES = 65_536;
 
 export class SafeFetchError extends Error {
     constructor(public readonly reason: FetchRefusal) {
@@ -147,7 +143,6 @@ export class SafeFetcher {
                         headers: {
                             'User-Agent': SAFE_FETCH_CLIENT_NAME,
                             Accept: options.acceptHeader ?? options.accept.join(', '),
-                            'Accept-Encoding': 'gzip, deflate, br',
                         },
                     },
                     { isAllowed: this.allowed, ...(this.ca ? { ca: this.ca } : {}) }
@@ -158,6 +153,8 @@ export class SafeFetcher {
                         error.problem === 'private' ? 'private_address' : error.problem === 'unresolved' ? 'dns_failed' : error.problem === 'scheme' ? 'not_https' : 'bad_url'
                     );
                 }
+                // A coding the shared fetch does not unpack: this answer is not what was asked for
+                if (error instanceof Error && error.message.includes('Unsupported content coding')) throw refuse('wrong_type');
                 throw refuse(timedOut ? 'timeout' : 'network');
             }
             const status = response.status;
@@ -173,21 +170,9 @@ export class SafeFetcher {
             const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
             if (!options.accept.includes(contentType)) throw refuse('wrong_type');
             const declared = Number(response.headers.get('content-length'));
-            if (Number.isFinite(declared) && declared > options.maxBytes && !response.headers.get('content-encoding') && !options.truncate) {
+            if (Number.isFinite(declared) && declared > options.maxBytes && !options.truncate) {
                 throw refuse('too_big');
             }
-            const encoding = (response.headers.get('content-encoding') ?? 'identity').toLowerCase();
-            const decoder =
-                encoding === 'gzip' || encoding === 'x-gzip'
-                    ? createGunzip()
-                    : encoding === 'deflate'
-                      ? createInflate()
-                      : encoding === 'br'
-                        ? createBrotliDecompress()
-                        : encoding === 'identity'
-                          ? undefined
-                          : null;
-            if (decoder === null) throw refuse('wrong_type');
             if (!response.body) return { body: Buffer.alloc(0), contentType };
             const wire = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
             return await new Promise((resolve, reject) => {
@@ -211,18 +196,8 @@ export class SafeFetcher {
                 // The time running out, or the connection breaking while the body is coming (a decoder would wait for the rest of it)
                 wire.on('error', () => fail(timedOut ? 'timeout' : 'network'));
                 stop.signal.addEventListener('abort', () => fail(timedOut ? 'timeout' : 'network'), { once: true });
-                const source: NodeJS.ReadableStream = decoder ? wire.pipe(decoder) : wire;
-                if (decoder) {
-                    // What is read from the connection is counted too: data that unpacks to little or nothing could otherwise be
-                    // sent until the time ran out. Packed data is never much bigger than what it unpacks to.
-                    let packed = 0;
-                    wire.on('data', (chunk: Buffer) => {
-                        packed += chunk.length;
-                        if (packed <= options.maxBytes + PACKED_ALLOWANCE_BYTES) return;
-                        if (options.truncate) end({ body: Buffer.concat(chunks), contentType });
-                        else fail('too_big');
-                    });
-                }
+                // The shared fetch has already unpacked gzip and deflate and counts the unpacked bytes
+                const source: NodeJS.ReadableStream = wire;
                 source.on('data', (chunk: Buffer) => {
                     total += chunk.length;
                     if (total > options.maxBytes) {
