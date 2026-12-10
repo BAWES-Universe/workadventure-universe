@@ -234,6 +234,87 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         }
     });
 
+    it("never says a retry's round ran GitHub when the gate refused its GitHub call or the call waits for an OK", async () => {
+        const { MCPConnector } = await import("../mcp/MCPConnector");
+        for (const how of ["refused", "waits"] as const) {
+            const { admin, memory } = buildMocks();
+            (MCPConnector.discoverToolsWithMapping as any).mockResolvedValueOnce({
+                tools: [{ type: "function", function: { name: "github_create_issue", description: "Opens an issue", parameters: {} } }],
+                toolServerMap: new Map([["github_create_issue", { serverId: "s1", serverUrl: "https://orbit.test/mcp", authType: "none", title: "GitHub" }]]),
+            });
+            mockExecuteToolCall.mockReset();
+            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "opened" }] });
+            mockGenerateStream.mockReset();
+            mockGenerateStream
+                .mockImplementationOnce(calls({ id: "g1", name: "github_create_issue", args: { repo: "acme/tools", title: "Bug" } }))
+                .mockImplementation(says("I asked for your OK."));
+            const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+            (service as any).toolGate.decide = async () =>
+                how === "refused" ? { kind: "refuse", why: "off", line: "That is off for this Brick." } : { kind: "ask", heading: "makesNew" };
+            // The card that asks for the OK is shown; the call waits there and is not sent in this reply
+            (service as any).askForOk = async () => ({ kind: "result", result: { summary: "Waiting for the person's OK on a card." } });
+            const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "open an issue", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+            expect(mockExecuteToolCall).not.toHaveBeenCalled();
+            // No GitHub call went out, so GitHub's earlier "no" (and its card) still stands (CodeRabbit on db226c08)
+            expect(chunks.filter((chunk) => chunk.gitHubRan || chunk.toolsRan)).toEqual([]);
+        }
+    });
+
+    it("says a retry's App batch ran GitHub only when its GitHub action was sent, not when only another action ran", async () => {
+        const { MCPConnector } = await import("../mcp/MCPConnector");
+        for (const gitHub of ["refused", "waits", "runs"] as const) {
+            const { admin, memory } = buildMocks();
+            (MCPConnector.discoverToolsWithMapping as any).mockResolvedValueOnce({
+                tools: [{ type: "function", function: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", description: "Runs App actions", parameters: {} } }],
+                toolServerMap: new Map([["COMPOSIO_MULTI_EXECUTE_TOOL", { serverId: "s1", serverUrl: "https://apps.test/mcp", authType: "none", title: "Apps", readyMade: true, orbitUrl: "https://orbit.test" }]]),
+            });
+            mockExecuteToolCall.mockReset();
+            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+            mockGenerateStream.mockReset();
+            mockGenerateStream
+                .mockImplementationOnce(
+                    calls({
+                        id: "b1",
+                        name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+                        args: { tools: [{ tool_slug: "GITHUB_CREATE_AN_ISSUE", arguments: { title: "Bug" } }, { tool_slug: "SLACK_SEND_MESSAGE", arguments: { text: "hi" } }] },
+                    })
+                )
+                .mockImplementation(says("Done."));
+            const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+            const decisionOf = (slug: string) =>
+                slug.startsWith("GITHUB_")
+                    ? gitHub === "refused"
+                        ? { kind: "refuse", why: "off", line: "That is off for this Brick." }
+                        : gitHub === "waits"
+                          ? { kind: "ask", heading: "makesNew" }
+                          : { kind: "run", heading: "makesNew" }
+                    : { kind: "run", heading: "deletesOrSends" };
+            (service as any).toolGate.split = async (call: { args: { tools: Array<{ tool_slug: string; arguments: Record<string, unknown> }> } }) => ({
+                kind: "parts",
+                policyRevision: 1,
+                parts: call.args.tools.map((item, index) => ({
+                    slug: item.tool_slug,
+                    args: item.arguments,
+                    index,
+                    raw: item,
+                    title: item.tool_slug,
+                    heading: decisionOf(item.tool_slug).heading ?? "deletesOrSends",
+                    decision: decisionOf(item.tool_slug),
+                })),
+            });
+            (service as any).askForOk = async () => ({ kind: "result", result: { summary: "Waiting for the person's OK on a card." } });
+            (service as any).checkHowMany = async () => ({ kind: "run" });
+            (service as any).toolGate.appPolicy = async () => null;
+            const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "file it and tell the team", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+            // The Slack action ran in every case; GitHub's only when it was let through
+            expect(mockExecuteToolCall).toHaveBeenCalled();
+            const sent = mockExecuteToolCall.mock.calls.map((call) => JSON.stringify(call));
+            expect(sent.some((call) => call.includes("SLACK_SEND_MESSAGE"))).toBe(true);
+            expect(sent.some((call) => call.includes("GITHUB_CREATE_AN_ISSUE"))).toBe(gitHub === "runs");
+            expect(chunks.filter((chunk) => chunk.gitHubRan).length).toBe(gitHub === "runs" ? 1 : 0);
+        }
+    });
+
     it("announces a call the moment its name is known, while its arguments are still coming in", async () => {
         const { admin, memory } = buildMocks();
         const events: string[] = [];

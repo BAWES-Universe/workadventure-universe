@@ -4841,6 +4841,22 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             expect(cardsSent()).toHaveLength(0);
         });
 
+        it('is not sent when someone joined whose join still waits behind an earlier event of the room (seen as it was taken in)', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                // The router took Carol's join in while Matrix answered, and queued it behind an event of the room still being handled
+                bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+            // Only a join counts early: other events and a leave wait for their turn
+            bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: ALICE, state_key: ALICE, content: { membership: 'leave' } } as any);
+            bridge.seen({ type: 'm.room.message', room_id: ROOM, sender: ALICE, content: { body: 'hi' } } as any);
+            client.getJoinedMembers.mockResolvedValueOnce([ALICE, BOT_USER]);
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+        });
+
         it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
             client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
             await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);

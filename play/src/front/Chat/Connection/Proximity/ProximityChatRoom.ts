@@ -611,6 +611,17 @@ export class ProximityChatRoom implements ChatRoom {
         }
     }
 
+    /**
+     * Words from a Brick's card (GitHub access, "Carry on"): sent only while a bubble is joined. With none there is nobody to hear
+     * them, so they are refused and the card keeps offering them, instead of showing as said (CodeRabbit on db226c08).
+     */
+    readonly sendMessageTracked = (message: string): Promise<void> => {
+        if (!this._space || this._space.destroyed)
+            return Promise.reject(new Error("No bubble is joined to send this to"));
+        this.sendMessage(message);
+        return Promise.resolve();
+    };
+
     sendMessage(
         message: string,
         action: ChatMessageType = "proximity",
@@ -1393,6 +1404,15 @@ export class ProximityChatRoom implements ChatRoom {
      * This person left the bubble: a card still waiting there can no longer be answered, so it leaves the chat. The bot
      * shows it again if the person comes back before it closes. Cards that ended stay where they were asked.
      */
+    /**
+     * A bot's GitHub card is for the stay it came in (CodeRabbit on db226c08): once the bubble ends it goes, so it is never shown in a
+     * later bubble, nor does its "Carry on" go to the people of another one.
+     */
+    private dropGitHubAccessCards(): void {
+        for (const shown of this.gitHubAccessCards.values()) this.messages.delete(shown.messageId);
+        this.gitHubAccessCards.clear();
+    }
+
     private dropWaitingAsks(): void {
         for (const [askId, shown] of this.askCards) {
             const message = this.messages.get(shown.messageId);
@@ -1854,6 +1874,8 @@ export class ProximityChatRoom implements ChatRoom {
         }
         this.joinSpaceAbortController = new AbortController();
         this._spaceGeneration++;
+        // A stay that ended without leaveSpace() (left through the space registry) leaves no GitHub card behind for the new one
+        this.dropGitHubAccessCards();
         this._space = await this.spaceRegistry.joinSpace(
             spaceName,
             filterType,
@@ -2269,6 +2291,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this.spaceReplyLimitSubscription?.unsubscribe();
                 this.spaceBotAskSubscription?.unsubscribe();
                 this.dropWaitingAsks();
+                this.dropGitHubAccessCards();
                 this.endVoiceDrafts();
                 this.spaceStreamMessageSubscription?.unsubscribe();
                 this.streamMessages.clear();
@@ -2510,6 +2533,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceReplyLimitSubscription?.unsubscribe();
         this.spaceBotAskSubscription?.unsubscribe();
         this.dropWaitingAsks();
+        this.dropGitHubAccessCards();
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
@@ -2596,6 +2620,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceReplyLimitSubscription?.unsubscribe();
         this.spaceBotAskSubscription?.unsubscribe();
         this.dropWaitingAsks();
+        this.dropGitHubAccessCards();
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();

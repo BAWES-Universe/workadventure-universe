@@ -1985,6 +1985,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return result;
     }
 
+    /**
+     * An event as the router takes it in, before it waits behind the earlier events of its room (CodeRabbit on db226c08): a join counts at once for who is in the room, so a
+     * card meant for one person alone is not sent into a room someone has joined whose join is still queued. A leave counts only in its order (`onMembership`): until then the
+     * one leaving is still taken as there, which can only keep a card back. Never throws.
+     */
+    seen(event: MatrixEvent): void {
+        if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
+        this.roomMembers.get(event.room_id)?.add(event.state_key);
+        for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
+    }
+
     private async onMembership(event: MatrixEvent): Promise<void> {
         const membership = event.content?.membership;
         const botId = botIdFromMatrixId(this.config.domain, event.state_key!);

@@ -64,6 +64,11 @@ export interface MatrixEventHandler {
     onGaveUp?(event: MatrixEvent, why: ClosedWhy, delivery?: NoticeDelivery): Promise<void | NoticeOutcome>;
     /** Synapse asks whether a Matrix ID in our namespace exists before someone can invite it. */
     userExists(userId: string): Promise<boolean>;
+    /**
+     * Told of each event as it is taken in, before it waits behind the earlier events of its room: a join is then known at once to a check of who is in the room (a card meant
+     * for one person alone), not only once the join's turn comes. Quick, never throws; the event is still handled in its order with `onEvent`.
+     */
+    seen?(event: MatrixEvent): void;
 }
 
 const RECENT_TXN_LIMIT = 1000;
@@ -339,6 +344,11 @@ export function createMatrixAppServiceRouter(
 
     /** Handles one event (its own room in order), and ends its inbox entry: done, or back for another try when nothing of it was paid for. */
     const work = (event: MatrixEvent, entry?: InboxEntry): void => {
+        try {
+            handler.seen?.(event);
+        } catch {
+            // Only an early look: the event is still handled in its order
+        }
         // Events in one room run in order; different rooms run side by side, so one slow reply holds up no one else.
         const previous = roomChains.get(event.room_id) ?? Promise.resolve();
         const next = previous.then(async () => {

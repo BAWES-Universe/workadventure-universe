@@ -27,7 +27,7 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
-import { callsGitHub, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
+import { asksGitHub, isGitHubAction, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
@@ -2649,9 +2649,9 @@ export class AIService {
                                 const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
                                 if (shown) yield { content: '', done: false, githubAccess: shown };
                             }
-                            // A retry says a round that asked GitHub ran (not only that one was asked for, and not another tool), so only that can
-                            // say GitHub's earlier "no" no longer stands
-                            if (isRetry && callsGitHub(pendingToolCalls)) yield { content: '', done: false, gitHubRan: true };
+                            // A retry says a round sent GitHub a call (not only asked for one: the gate may have refused it or it waits for an OK, and
+                            // not another tool), so only that can say GitHub's earlier "no" no longer stands
+                            if (isRetry && toolResults.some((tr) => tr.gitHubSent)) yield { content: '', done: false, gitHubRan: true };
                             // A card went to one person alone (#1658): the line everyone reads is the whole reply, said instead of the model's own words
                             if (present !== undefined && toolResults.some((tr) => readsForTheGroup(tr.name))) {
                                 readForTheGroup = true;
@@ -5520,7 +5520,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources
-    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -5538,6 +5538,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const othersRan = new Promise<void>((resolve) => (othersRecorded = resolve));
         // Which App ran each call (its connection), by call: the note names that App, not the first one listed under the tool's name
         const ranOn = new Map<string, string | null | string[]>();
+        // The calls that sent GitHub something (a GitHub tool, or a batch's GitHub action), marked as each is sent: never one the gate
+        // refused, one that waits for an OK, or a batch whose GitHub actions were held back
+        const sentGitHub = new Set<string>();
 
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (toolCall) => {
@@ -6020,7 +6023,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps });
+                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
@@ -6080,6 +6083,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = await alongside;
                                 break;
                             }
+                            if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
@@ -6113,13 +6117,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
 
                 // When this call settled, so a quick call is not timed with the slowest one it ran beside (#2061)
-                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now() };
+                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now(), ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}) };
             } catch (error: any) {
                 return {
                     id: toolCall.id,
                     name: toolCall.name,
                     result: { error: error.message || 'Tool execution failed' },
                     endedAt: Date.now(),
+                    ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
             }
         });
@@ -6369,6 +6374,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         toolTimeoutSeconds?: number | null;
         /** Told the connections of the Apps that calls were sent to, when any were (a part that waits for an OK or was held back is not among them). */
         sentTo?: (connections: Array<string | null>) => void;
+        /** Called as a group with a GitHub action is sent (never for one held back, refused or waiting for an OK). */
+        sentGitHub?: () => void;
     }): Promise<unknown> {
         const { botId, args, playerId, botClient, spaceName } = input;
         // One batch of one App's actions, as it is shown on a card and sent. The session id of another App's link is taken out of it, so the
@@ -6470,6 +6477,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const results: Array<{ group: AppPart[]; answer: Awaited<ReturnType<AIService['callMcpTool']>>; outcomes: PartOutcome[] }> = [];
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
+            if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
             const answer = await this.callWithSessionFallback(entry, input.toolName, batchFor(group), input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                 botId,
                 callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,

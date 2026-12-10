@@ -27,22 +27,35 @@ export interface GitHubAccessCard {
     partly: boolean;
 }
 
+/** An App batch action that is GitHub's (its slug starts GITHUB_). */
+export function isGitHubAction(slug: string): boolean {
+    return slug.trim().toUpperCase().startsWith('GITHUB_');
+}
+
 /**
- * Whether a round of calls asked GitHub anything through Universe's own GitHub tools (`github_…`) or an App batch with a GitHub action:
- * only such a round can say GitHub's earlier "no" no longer stands. Arguments that can't be read are not taken for GitHub.
+ * Whether one call asks GitHub something: Universe's own GitHub tools (`github_…`) or an App batch with a GitHub action, its
+ * arguments as read. Arguments that can't be read are not taken for GitHub.
+ */
+export function asksGitHub(name: string, args: unknown): boolean {
+    if (name.trim().toLowerCase().startsWith('github_')) return true;
+    if (!isBatchTool(name)) return false;
+    return (batchCalls(args) ?? []).some((part) => isGitHubAction(part.slug));
+}
+
+/**
+ * Whether a round of calls asked GitHub anything (the calls as the model wrote them). Only a call that was sent says GitHub's
+ * earlier "no" no longer stands: AIService marks those as it sends them (`gitHubSent`), this only reads the names and arguments.
  */
 export function callsGitHub(calls: ReadonlyArray<{ name: string; arguments?: string }>): boolean {
     return calls.some((call) => {
-        const name = call.name.trim().toLowerCase();
-        if (name.startsWith('github_')) return true;
-        if (!isBatchTool(call.name)) return false;
+        if (!isBatchTool(call.name)) return asksGitHub(call.name, undefined);
         let args: unknown;
         try {
             args = JSON.parse(call.arguments ?? '');
         } catch {
             return false;
         }
-        return (batchCalls(args) ?? []).some((part) => part.slug.trim().toUpperCase().startsWith('GITHUB_'));
+        return asksGitHub(call.name, args);
     });
 }
 

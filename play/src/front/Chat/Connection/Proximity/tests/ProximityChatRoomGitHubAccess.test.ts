@@ -172,6 +172,39 @@ describe("ProximityChatRoom GitHub card (permission card, 7 Dec 2026)", () => {
         expect(cards()).toEqual([]);
     });
 
+    it("drops the card when the bubble ends, so a later bubble never shows it or carries it on (CodeRabbit on db226c08)", async () => {
+        emit(github(nora, CARD));
+        expect(cards()).toHaveLength(1);
+        await room.leaveSpace("bubble");
+        expect(cards()).toEqual([]);
+        // The next bubble starts without it, and takes the bot's next card as new (not as an older revision of the dropped one)
+        await room.joinSpace("bubble", [], true);
+        expect(cards()).toEqual([]);
+        emit(github(nora, CARD, 1));
+        expect(cards()).toHaveLength(1);
+    });
+
+    it("drops the card when a new bubble is joined after the last one ended without leaving through the chat", async () => {
+        emit(github(nora, CARD));
+        fake.space.destroyed = true;
+        fake = createFakeSpace();
+        await room.joinSpace("bubble", [], true);
+        expect(cards()).toEqual([]);
+    });
+
+    it("sends a card's words only while a bubble is joined: with none they are refused, never shown as said", async () => {
+        await expect(room.sendMessageTracked("Carry on")).resolves.toBeUndefined();
+        expect(fake.space.emitPublicMessage).toHaveBeenCalledTimes(1);
+        const before = [...room.messages].length;
+        await room.leaveSpace("bubble");
+        const afterLeave = [...room.messages].length;
+        await expect(room.sendMessageTracked("Carry on")).rejects.toThrow();
+        expect(fake.space.emitPublicMessage).toHaveBeenCalledTimes(1);
+        // Nothing added for words nobody got
+        expect([...room.messages].length).toBe(afterLeave);
+        expect(afterLeave).toBeGreaterThanOrEqual(before);
+    });
+
     it("does not hand the card over to the next map's chat", () => {
         emit(github(nora, CARD));
         expect(cards()).toHaveLength(1);

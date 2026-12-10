@@ -227,3 +227,48 @@ describe('a transaction is answered as kept only once every event is admitted', 
         expect(handled).toEqual([]);
     });
 });
+
+// CodeRabbit on db226c08: a join queued behind a slow event of its room is known at once to a check of who is in the room (a card for one person alone)
+describe('the router tells the handler of each event as it is taken in, before it waits behind its room', () => {
+    it('a join behind a slow message of the same room is seen at once, and still handled in its order', async () => {
+        const steps: string[] = [];
+        let finish: () => void = () => undefined;
+        const join: MatrixEvent = { type: 'm.room.member', room_id: '!room:matrix.test', sender: '@carol:matrix.test', state_key: '@carol:matrix.test', event_id: '$join', content: { membership: 'join' } };
+        const router = createMatrixAppServiceRouter(
+            config,
+            {
+                onEvent: async (one) => {
+                    steps.push(`handled ${one.event_id}`);
+                    if (one.event_id === '$slow') await new Promise<void>((resolve) => (finish = resolve));
+                },
+                userExists: async () => true,
+                seen: (one) => {
+                    steps.push(`seen ${one.event_id}`);
+                    // A handler that throws here never stops the event being handled
+                    if (one.event_id === '$join') throw new Error('not for the router');
+                },
+            },
+            {}
+        );
+        const app = express();
+        app.use(router);
+        const server = await new Promise<import('node:http').Server>((resolve) => {
+            const one = app.listen(0, () => resolve(one));
+        });
+        try {
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const put = (txn: string, events: MatrixEvent[]) =>
+                fetch(`${base}/_matrix/app/v1/transactions/${txn}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' }, body: JSON.stringify({ events }) });
+            expect((await put('t1', [event('$slow')])).status).toBe(200);
+            expect((await put('t2', [join])).status).toBe(200);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            // The join is seen while the slow message still holds the room, and not handled yet
+            expect(steps).toEqual(['seen $slow', 'handled $slow', 'seen $join']);
+            finish();
+            await router.settle(2000);
+            expect(steps).toEqual(['seen $slow', 'handled $slow', 'seen $join', 'handled $join']);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    });
+});
