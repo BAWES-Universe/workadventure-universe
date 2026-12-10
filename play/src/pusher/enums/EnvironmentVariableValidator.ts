@@ -421,6 +421,11 @@ export const EnvironmentVariables = z.object({
     TLDRAW_ENABLED: BoolAsString.optional()
         .transform((val) => toBool(val, false))
         .describe("Enable tldraw embedded whiteboard. Defaults to false"),
+    REPLY_CARDS_ENABLED: BoolAsString.optional()
+        .transform((val) => toBool(val, false))
+        .describe(
+            "Draw the cards (a shortlist with pictures) in a Brick's direct-message reply. Defaults to false: the words show alone"
+        ),
 
     // Limit bandwidth environment variables
     PEER_VIDEO_LOW_BANDWIDTH: PositiveIntAsString.optional().describe(

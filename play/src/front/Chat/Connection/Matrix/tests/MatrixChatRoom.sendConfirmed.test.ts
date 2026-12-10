@@ -26,7 +26,13 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    Object.assign(room, { matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com" } });
+    Object.assign(room, {
+        matrixRoom: {
+            client: { sendMessage, makeTxnId: () => "m1.7" },
+            roomId: "!brick:chat.example.com",
+            getPendingEvents: () => [],
+        },
+    });
     return { room, sendMessage };
 }
 
@@ -37,11 +43,15 @@ describe("a message the chat server confirms (what was written while a Brick's c
         const { room, sendMessage } = roomSending();
         await room.sendMessageConfirmed("brief at 8?");
         expect(sendMessage).toHaveBeenCalledTimes(1);
-        expect(sendMessage).toHaveBeenCalledWith("!brick:chat.example.com", {
-            body: "brief at 8?",
-            msgtype: "m.text",
-            formatted_body: "brief at 8?",
-        });
+        expect(sendMessage).toHaveBeenCalledWith(
+            "!brick:chat.example.com",
+            {
+                body: "brief at 8?",
+                msgtype: "m.text",
+                formatted_body: "brief at 8?",
+            },
+            "m1.7"
+        );
         // The reply the person picked in the other chat is still picked there
         expect(get(selectedChatMessageToReply)).toBe(other);
         selectedChatMessageToReply.set(null);

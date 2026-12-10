@@ -82,6 +82,7 @@
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
+    import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
@@ -217,6 +218,21 @@
             return ref ? { kind: "nearby", ref } : undefined;
         }
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
+    });
+
+    // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap
+    // sends plain words as the person and touches nothing in the message box (the draft, its files and a voice note stay).
+    setContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT, {
+        accountId: () => (room instanceof MatrixChatRoom ? room.accountId() : null),
+        usable: () => room instanceof MatrixChatRoom && room.type === "direct" && room.stillJoined(),
+        send: (words, pick) =>
+            room instanceof MatrixChatRoom
+                ? room.sendMessageConfirmed(words, pick)
+                : Promise.reject(new Error("no chat")),
+        holdPicture: (reference) =>
+            room instanceof MatrixChatRoom
+                ? room.holdCardPicture(reference)
+                : { url: Promise.resolve(undefined), release: () => undefined },
     });
 
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,

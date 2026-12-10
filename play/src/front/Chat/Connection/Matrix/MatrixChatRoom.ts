@@ -62,6 +62,7 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
 import {
     FORWARDED_KEY,
     cleanNote,
@@ -72,12 +73,13 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
@@ -641,7 +643,10 @@ export class MatrixChatRoom
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
                 const newBody = newContent.body;
-                this.messages.get(event_id)?.modifyContent(newBody);
+                // A Brick's quiet picture update of its reply (only pictures added to its cards) changes no word and marks nothing as edited
+                const quiet =
+                    this.messages.get(event_id)?.takeQuietPictureUpdate(event.getSender(), newContent) ?? false;
+                if (!quiet) this.messages.get(event_id)?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -883,17 +888,48 @@ export class MatrixChatRoom
             });
     }
 
+    /** The account this chat is open for: a card acts only for the account it was drawn for. */
+    accountId(): string | null {
+        return this.matrixRoom.client.getUserId();
+    }
+
+    /** Whether this account is still in the chat (not left, not removed): what a card's button needs before it sends. */
+    stillJoined(): boolean {
+        return this.matrixRoom.getMyMembership() === "join";
+    }
+
+    /** A picture a Brick's card names (a media reference on this chat's own server), held while it is shown. */
+    holdCardPicture(reference: string): MatrixMediaHold {
+        return holdMatrixMedia(this.matrixRoom.client, reference, "image/jpeg");
+    }
+
     /**
      * Sends the words and answers once the chat server has them; rejects when it did not. For words written while a Brick's
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
-    async sendMessageConfirmed(message: string): Promise<void> {
+    async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
-            body: message,
-            msgtype: MsgType.Text,
-            formatted_body: message,
-        });
+        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
+        const txnId = this.matrixRoom.client.makeTxnId();
+        try {
+            await this.matrixRoom.client.sendMessage(
+                this.matrixRoom.roomId,
+                {
+                    body: message,
+                    msgtype: MsgType.Text,
+                    formatted_body: message,
+                    // A tap on a card says which card and item it was about (the words are all the person saw and said)
+                    ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
+                },
+                txnId
+            );
+        } catch (error) {
+            // The event the chat kept for a try again is dropped: only the person's own next try may send these words
+            for (const eventId of dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId)) {
+                this.notSentEvents.delete(eventId);
+            }
+            throw error;
+        }
     }
 
     /**

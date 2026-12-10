@@ -1,0 +1,261 @@
+/**
+ * Message.svelte with a Brick's reply cards (reply cards, step 2c): flag off or on, the first link's preview, "Show as text",
+ * and the cards giving way to plain words when the message is edited or deleted.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { readable, writable } from "svelte/store";
+import { buildReplyBlocks, parseReplyBlocks, type ShortlistCard } from "@workadventure/shared-utils/src/ReplyCards";
+import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
+
+// The game reads its page configuration when its modules load
+vi.hoisted(() => {
+    (window as unknown as { env: unknown }).env = {};
+});
+
+// The generated message types are not what is under test
+vi.mock(
+    "@workadventure/messages",
+    () =>
+        new Proxy(
+            {},
+            {
+                get: (_target, name) =>
+                    name === "then" ? undefined : new Proxy(function () {}, { get: () => undefined }),
+            }
+        )
+);
+
+vi.mock("../../../../../i18n/i18n-svelte", async () => {
+    const { readable: store } = await import("svelte/store");
+    const { i18nObject } = await import("../../../../../i18n/i18n-util");
+    const { loadAllLocales } = await import("../../../../../i18n/i18n-util.sync");
+    loadAllLocales();
+    return { default: store(i18nObject("en-US")), locale: store("en-US") };
+});
+vi.mock("../../../../Connection/ConnectionManager", () => ({
+    connectionManager: { applications: [], youtubeToolActivated: true },
+}));
+vi.mock("../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../../../LinkPreview/LinkPreview.svelte", async () => ({
+    default: (await import("./LinkPreviewProbe.svelte")).default,
+}));
+vi.mock("../../../Connection/Proximity/ProximityChatRoom", () => ({ ProximityChatMessage: class {} }));
+vi.mock("../../../../FileViewer/openFileViewer", () => ({ openFileViewer: vi.fn() }));
+vi.mock("../../../../Stores/CoWebsiteStore", async () => {
+    const { writable: store } = await import("svelte/store");
+    return new Proxy({}, { has: () => true, get: (_target, name) => (name === "then" ? undefined : store(undefined)) });
+});
+vi.mock("../../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
+vi.mock("../../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
+vi.mock("../../../Stores/ChatStore", () => ({
+    selectedChatMessageToEdit: writable(null),
+    selectedChatMessageToReply: writable(null),
+}));
+vi.mock("../../../Stores/ChatUserWokaStore", () => ({
+    PERSON_COLOUR_CONTEXT: "c",
+    WOKA_BY_CHAT_ID_CONTEXT: "w",
+    personPicture: () => undefined,
+}));
+vi.mock("../../TopRow/TopRowAvatar.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../MessageOptions.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../MessageActions/MessageActionMenu.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
+vi.mock("../MessageActions/QuotedMessage.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
+vi.mock("../MessageActions/messageGestures", () => ({ messageGestures: () => ({ destroy: () => undefined }) }));
+vi.mock("../MessageActions/availableActions", () => ({
+    availableActions: () => readable([]),
+    hasAnyAction: () => false,
+    replyTo: vi.fn(),
+}));
+vi.mock("../Details/Pins", () => ({ flashMessage: vi.fn() }));
+vi.mock("../DrawnMessages", () => ({ drawEveryHeldMessage: vi.fn() }));
+vi.mock("../../../../Artifacts/artifactCard", () => ({ readArtifactLine: () => undefined }));
+vi.mock("../../../../Artifacts/ArtifactCardView.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
+vi.mock("../../../Bots/BotRoomCard.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../../../Bots/BotStepsLine.svelte", async () => ({ default: (await import("./BlankStub.svelte")).default }));
+vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
+
+import type { ChatMessage } from "../../../Connection/ChatConnection";
+import Message from "../Message.svelte";
+
+const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: lampShortlist }, { text: "Compare them?" }]);
+if (!built.ok) throw new Error("fixture does not build");
+const reply = built.reply;
+
+function messageWith(options: { body?: string; cards?: boolean; deleted?: boolean; modified?: boolean } = {}) {
+    const body = options.body ?? reply.body;
+    const read = parseReplyBlocks(reply.body, reply.blocks);
+    const isDeleted = writable(options.deleted === true);
+    const isModified = writable(options.modified === true);
+    const content = writable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+    const message = {
+        id: "$m1",
+        sender: { chatId: "@bot_1:matrix.test", username: "Brick", isBot: true },
+        content,
+        isMyMessage: false,
+        isQuotedMessage: false,
+        date: new Date(0),
+        quotedMessage: undefined,
+        type: "text",
+        reactions: { subscribe: readable(new Map()).subscribe, entries: () => [], values: () => [] },
+        isDeleted,
+        isModified,
+        replyCards: options.cards === false ? undefined : read,
+        brickDirect: true,
+        roomLink: undefined,
+    } as unknown as ChatMessage;
+    return { message, isDeleted, isModified, content };
+}
+
+const setSwitch = (on: boolean) => {
+    (window as unknown as { env?: unknown }).env = { REPLY_CARDS_ENABLED: on, MATRIX_DOMAIN: "matrix.test" };
+};
+
+describe("a Brick's reply with cards, in a message", () => {
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+
+    beforeEach(() => {
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        shown?.$destroy();
+        shown = undefined;
+        target.remove();
+        (window as unknown as { env?: unknown }).env = undefined;
+    });
+
+    const draw = (message: ChatMessage) => {
+        shown = new Message({ target, props: { message } });
+    };
+    const card = () => target.querySelector('[data-testid="replyCardShortlist"]');
+    const toggle = () => target.querySelector<HTMLButtonElement>(".show-as-text");
+
+    it("is plain words, exactly as before, while the game's switch is off", async () => {
+        setSwitch(false);
+        draw(messageWith().message);
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+        expect(target.textContent).toContain("Three warm lamps.");
+        expect(target.textContent).toContain("Lumo Fold Lamp");
+    });
+
+    it("draws the card between its words while the switch is on, with Show as text under it", async () => {
+        setSwitch(true);
+        draw(messageWith().message);
+        await tick();
+        expect(card()).not.toBeNull();
+        expect(toggle()?.textContent?.trim()).toBe("Show as text");
+    });
+
+    it("hides the link preview when the first link is a card's own", async () => {
+        setSwitch(true);
+        draw(messageWith().message);
+        await tick();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).toBeNull();
+    });
+
+    it("keeps the link preview when the first link is in the words", async () => {
+        setSwitch(true);
+        const guide = buildReplyBlocks([{ text: "Read https://guide.example/lamps first." }, { card: lampShortlist }]);
+        if (!guide.ok) throw new Error("does not build");
+        const { message } = messageWith({ body: guide.reply.body });
+        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
+            guide.reply.body,
+            guide.reply.blocks
+        );
+        draw(message);
+        await tick();
+        expect(card()).not.toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+    });
+
+    it("keeps the link preview when the first link is a domain in the card's title (the title cannot be opened)", async () => {
+        setSwitch(true);
+        const titled = buildReplyBlocks([
+            { card: { ...(lampShortlist as ShortlistCard), title: "Lamps at shop.com" } },
+        ]);
+        if (!titled.ok) throw new Error("does not build");
+        const { message } = messageWith({ body: titled.reply.body });
+        (message as unknown as { replyCards: unknown }).replyCards = parseReplyBlocks(
+            titled.reply.body,
+            titled.reply.blocks
+        );
+        draw(message);
+        await tick();
+        expect(card()).not.toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+    });
+
+    it("offers no Show as text where the cards cannot be drawn (a quoted message, or one inside a reply)", async () => {
+        setSwitch(true);
+        const quoted = messageWith().message;
+        (quoted as unknown as { isQuotedMessage: boolean }).isQuotedMessage = true;
+        draw(quoted);
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+        shown?.$destroy();
+        shown = new Message({ target, props: { message: messageWith().message, replyDepth: 1 } });
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+    });
+
+    it("turns one reply into its words and back with Show as text / Show cards", async () => {
+        setSwitch(true);
+        draw(messageWith().message);
+        await tick();
+        toggle()?.click();
+        await tick();
+        expect(card()).toBeNull();
+        expect(target.textContent).toContain("Lumo Fold Lamp");
+        expect(toggle()?.textContent?.trim()).toBe("Show cards");
+        toggle()?.click();
+        await tick();
+        expect(card()).not.toBeNull();
+    });
+
+    it("gives way to plain words when the message is edited or when its words are no longer the cards' words", async () => {
+        setSwitch(true);
+        const { message, isModified, content } = messageWith();
+        draw(message);
+        await tick();
+        expect(card()).not.toBeNull();
+        isModified.set(true);
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+        isModified.set(false);
+        await tick();
+        expect(card()).not.toBeNull();
+        content.update((value) => ({ ...value, body: `${value.body} (changed)` }));
+        await tick();
+        expect(card()).toBeNull();
+    });
+
+    it("draws no card for a deleted message", async () => {
+        setSwitch(true);
+        draw(messageWith({ deleted: true }).message);
+        await tick();
+        expect(card()).toBeNull();
+    });
+
+    it("draws no card for a message without cards", async () => {
+        setSwitch(true);
+        draw(messageWith({ cards: false }).message);
+        await tick();
+        expect(card()).toBeNull();
+        expect(toggle()).toBeNull();
+    });
+});
