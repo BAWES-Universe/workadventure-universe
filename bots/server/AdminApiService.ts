@@ -1043,9 +1043,13 @@ export class AdminApiService {
         this.adminApiToken = adminApiToken || process.env.ADMIN_API_TOKEN || '';
     }
 
-    /** The Orbit this bot server talks to: its share addresses (`/a/<id>`) are artifacts, read with the artifact reader. */
-    get orbitUrl(): string {
-        return this.adminApiUrl;
+    /**
+     * Orbit's addresses, whose share pages (`/a/<id>`) are artifacts read with the artifact reader: the one this bot server
+     * talks to (ADMIN_API_URL), and the one the game builds share links with (ADMIN_URL, the same variable the game's play
+     * service reads) when this server is given it and it differs, as when Orbit is reached on an inside address.
+     */
+    orbitUrls(env: Record<string, string | undefined> = process.env): string[] {
+        return [...new Set([this.adminApiUrl, env.ADMIN_URL ?? ''].filter((url) => url.trim() !== ''))];
     }
 
     /**

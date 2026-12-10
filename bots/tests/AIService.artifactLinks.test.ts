@@ -34,7 +34,7 @@ afterEach(() => {
 function admin(overrides: Record<string, unknown> = {}) {
     return {
         isConfigured: () => true,
-        orbitUrl: 'https://orbit.example',
+        orbitUrls: () => ['https://orbit.example'],
         readArtifact: vi.fn(async () => ({ artifact: summary, version: { number: 3, summary: null }, content: '<h1>Quests</h1>', hidden: false })),
         ...overrides,
     };

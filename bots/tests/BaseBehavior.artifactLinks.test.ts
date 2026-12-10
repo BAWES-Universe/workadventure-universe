@@ -19,7 +19,7 @@ const ID = '0b7c1d2e-1111-4222-8333-944455556666';
 const LINK = `https://orbit.example/a/${ID}`;
 
 class TestableBehavior extends BaseBehavior {
-    constructor(orbit?: { isConfigured: () => boolean; orbitUrl: string }) {
+    constructor(orbit?: { isConfigured: () => boolean; orbitUrls: () => string[] }) {
         super({} as BehaviorConfig);
         (this as unknown as { adminApiService: unknown }).adminApiService = orbit ?? null;
     }
@@ -32,7 +32,7 @@ class TestableBehavior extends BaseBehavior {
     }
 }
 
-const orbit = { isConfigured: () => true, orbitUrl: 'https://orbit.example' };
+const orbit = { isConfigured: () => true, orbitUrls: () => ['https://orbit.example'] };
 
 describe('a Universe share address in the message', () => {
     beforeEach(() => {
@@ -47,6 +47,8 @@ describe('a Universe share address in the message', () => {
         expect(out).toContain(`look ${LINK}`);
         expect(out).toContain(`Universe artifact (id ${ID})`);
         expect(out).toContain('read_artifact');
+        // A turn without read_artifact (a visitor's, a guest's) is told what to do then too
+        expect(out).toContain("say you can't open it here");
         expect(out).not.toContain('WEB PAGE CONTENT');
     });
 

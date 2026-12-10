@@ -72,6 +72,15 @@ describe('a Universe share address read with the artifact reader (10 Dec)', () =
         expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, 'https://orbit.example/')).toBe(A);
     });
 
+    it("counts each of Orbit's addresses: the one the bot server calls and the one share links are built with, a local one too", () => {
+        const both = ['http://admin:3000', 'https://orbit.example'];
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, both)).toBe(A);
+        expect(universeArtifactIdOf(`http://admin:3000/a/${A}`, both)).toBe(A);
+        expect(universeArtifactIdOf(`http://localhost:3000/a/${A}`, 'http://localhost:3000')).toBe(A);
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, ['', null, undefined, 'not a url'])).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, [])).toBeUndefined();
+    });
+
     it("leaves every other address a web page: another site, another port or scheme, other paths, no Orbit", () => {
         expect(universeArtifactIdOf(`https://other.example/a/${A}`, orbit)).toBeUndefined();
         expect(universeArtifactIdOf(`https://orbit.example.evil.test/a/${A}`, orbit)).toBeUndefined();

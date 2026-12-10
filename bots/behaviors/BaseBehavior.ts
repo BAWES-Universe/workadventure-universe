@@ -2642,14 +2642,15 @@ export abstract class BaseBehavior {
         const linked = [...new Set([url, ...(galleryUrls || [])])];
         // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
         // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
-        // Orbit decides what it may see. Only where the bot has the artifact tools.
-        const orbitUrl = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrl : undefined;
-        const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrl)).filter((id): id is string => !!id);
-        const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrl));
+        // Orbit still decides what it may see. Only where artifacts are on; read_artifact is not offered in every turn (a visitor's,
+        // a guest's), so the line says what to do without it too.
+        const orbitUrls = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
+        const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrls)).filter((id): id is string => !!id);
+        const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrls));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());
         let augmentedMessage = message;
         for (const id of new Set(artifactLinks)) {
-            augmentedMessage = `${augmentedMessage}\n[User shared a Universe artifact (id ${id}). Its link page is only a frame: read it with read_artifact, not as a web page.]`;
+            augmentedMessage = `${augmentedMessage}\n[User shared a Universe artifact (id ${id}). Its link page is only a frame, so it was not read as a web page: if you can use read_artifact, read it with that; if not, say you can't open it here.]`;
         }
         if (allUrls.length === 0) return augmentedMessage;
 
