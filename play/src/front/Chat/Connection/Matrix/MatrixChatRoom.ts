@@ -308,12 +308,18 @@ export class MatrixChatRoom
         //Necessary to keep matrix event content for local event deletions after initialization
         this.startHandlingChatRoomEvents();
 
+        this.resendUnsentEvents();
+    }
+
+    /**
+     * What was left unsent (the page was closed before it went) is sent again. A deletion among them says "Deleting…" while it is sent,
+     * and when that fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now.
+     */
+    private resendUnsentEvents() {
         this.matrixRoom
             .getPendingEvents()
             .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT)
             .forEach((event) => {
-                // A deletion left unsent (the page was closed before it went): it says so while it is sent again, and when that
-                // fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now
                 const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
                 if (deleted !== undefined) setDeleteState(deleted, { kind: "deleting", done: 0, total: 1 });
                 this.matrixRoom.client
@@ -322,11 +328,30 @@ export class MatrixChatRoom
                         if (deleted !== undefined) setDeleteState(deleted, undefined);
                     })
                     .catch((error) => {
-                        if (deleted !== undefined) setDeleteState(deleted, { kind: "failed", failed: 1, total: 1 });
+                        if (deleted !== undefined) this.showDeleteFailed(deleted);
                         this.matrixRoom.client.cancelPendingEvent(event);
                         console.error(error);
                     });
             });
+    }
+
+    /**
+     * A deletion that could not be sent again after a reload: the file says so. A file that is kept inside a gallery is not drawn on its
+     * own, so the gallery says it (once the list is built, which tells whether the file is inside one).
+     */
+    private showDeleteFailed(messageId: string) {
+        setDeleteState(messageId, { kind: "failed", failed: 1, total: 1 });
+        this.enqueueListWork(() => {
+            const gallery = this.mediaGroups.galleryOf(messageId);
+            if (gallery) {
+                setDeleteState(gallery.id, {
+                    kind: "failed",
+                    failed: 1,
+                    total: gallery.galleryMessages?.length ?? 1,
+                });
+            }
+            return Promise.resolve();
+        });
     }
 
     private async initMatrixRoomMessagesAndReactions() {
@@ -585,7 +610,7 @@ export class MatrixChatRoom
             this.trackTranscript(file);
             this.addEventContentInMemory(event);
             const shown = this.mediaGroups.addRestored(file);
-            if (shown) this.showLiveMessage(shown, false);
+            if (shown) this.showRestored(shown);
             return Promise.resolve();
         });
     }
@@ -609,6 +634,24 @@ export class MatrixChatRoom
      * A new message (or a finished gallery) goes in the list, and its sender stops typing and may be notified. `event` is the one that
      * brought it, when it is one message: a gallery is told about once, whole.
      */
+    /**
+     * A message that comes back (its deletion was refused) goes where it was sent, among the messages that are loaded, not at the end of the
+     * chat like a new one. When it was sent before all of them and older messages can still be loaded, its place is among those, which are
+     * not here: it goes at the end then, where it can be seen.
+     */
+    private showRestored(message: MatrixChatMessage) {
+        if (this.messages.has(message.id)) return;
+        const sentAt = message.date?.getTime() ?? Number.POSITIVE_INFINITY;
+        let at = this.messages.length;
+        while (at > 0 && (this.messages[at - 1].date?.getTime() ?? Number.NEGATIVE_INFINITY) > sentAt) at--;
+        if (at === 0 && get(this.hasPreviousMessage)) at = this.messages.length;
+        if (at === this.messages.length) {
+            this.messages.push(message);
+        } else {
+            this.messages.splice(at, 0, message);
+        }
+    }
+
     private showLiveMessage(message: MatrixChatMessage, isFresh: boolean, isNew = true, event?: MatrixEvent) {
         if (isNew && !this.messages.has(message.id)) this.messages.push(message);
         const senderID = event?.getSender() ?? message.senderId;

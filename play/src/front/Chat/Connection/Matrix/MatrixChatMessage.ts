@@ -900,6 +900,9 @@ export class MatrixChatMessage implements ChatMessage {
 
     public markAsRemoved() {
         this.isDeleted.set(true);
+        // The deletion went through after all (the chat server took it though the app said it could not, or someone else deleted this too):
+        // there is nothing left to try again. A deletion on its way keeps its "Deleting…".
+        if (currentDeleteState(this.id)?.kind === "failed") setDeleteState(this.id, undefined);
         // A removed card is no longer asking anything, so it leaves the waiting list at once
         this.ask.set(undefined);
     }

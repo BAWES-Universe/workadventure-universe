@@ -315,7 +315,7 @@
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
-                    {deleteFailed ? 'delete-failed border border-dashed border-danger-400/60' : ''}
+                    {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventStatus } from "matrix-js-sdk";
 import { get, writable } from "svelte/store";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { SearchableArrayStore } from "@workadventure/store-utils";
@@ -35,6 +36,7 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 import type { MatrixChatMessage } from "../MatrixChatMessage";
 import { MEDIA_GROUP_QUIET_MS, MediaGroupAssembler } from "../MatrixMediaGroupAssembler";
 import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "../MatrixMediaGroup";
+import { currentDeleteState, setDeleteState } from "../MatrixDeleteState";
 
 const ME = "@me:matrix.test";
 const FRIEND = "@friend:matrix.test";
@@ -104,6 +106,7 @@ function roomHolding() {
         matrixRoom,
         type: "direct",
         messages: new SearchableArrayStore<string, MatrixChatMessage>((item) => item.id),
+        hasPreviousMessage: writable(false),
         members: writable([]),
         areNotificationsMuted: writable(false),
         mediaGroups: new MediaGroupAssembler((lead, isFresh) => room["showLiveMessage"](lead, isFresh)),
@@ -333,5 +336,107 @@ describe("files of a send deleted, edited or refused while the send is still hel
 
         expect(get(room.messages)).toHaveLength(1);
         expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1", "$send-1-2"]);
+    });
+
+    it("puts a file that comes back after its gallery's first file went where it was sent, not at the end of the chat", async () => {
+        const { room } = roomHolding();
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        // A message sent after the gallery
+        room["handleNewMessage"](fileEvent(10, 1, { group: "later" }));
+        const lead = get(room.messages)[0];
+        // The person deletes the gallery: the first file and the second go from the chat, the deletion of the second is then refused
+        lead.remove();
+        room["handleMessageDeletion"]("$send-1-1");
+        room["handleMessageDeletion"](lead.id);
+
+        room["onRoomRedactionCancelled"](redactionOf("$send-1-1"));
+        await room["listWork"];
+
+        expect(Array.from(get(room.messages), (message) => message.id)).toEqual([
+            "$send-1-0",
+            "$send-1-1",
+            "$later-10",
+        ]);
+    });
+
+    it("puts a file that comes back at the end when it was sent before every loaded message and older ones can still be loaded", async () => {
+        const { room } = roomHolding();
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        room["handleNewMessage"](fileEvent(10, 1, { group: "later" }));
+        const lead = get(room.messages)[0];
+        lead.remove();
+        room["handleMessageDeletion"]("$send-1-1");
+        room["handleMessageDeletion"](lead.id);
+        // Messages older than the loaded ones can still be loaded: the file's place is among them
+        room.messages.shift();
+        room.hasPreviousMessage.set(true);
+
+        room["onRoomRedactionCancelled"](redactionOf("$send-1-1"));
+        await room["listWork"];
+
+        expect(Array.from(get(room.messages), (message) => message.id)).toEqual(["$later-10", "$send-1-1"]);
+    });
+});
+
+describe("a deletion left unsent when the page was closed", () => {
+    async function settle() {
+        // eslint-disable-next-line no-await-in-loop
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+    }
+
+    function pendingDeletion(targetId: string) {
+        return {
+            status: EventStatus.NOT_SENT,
+            isRedaction: () => true,
+            getAssociatedId: () => targetId,
+        } as unknown as MatrixEvent;
+    }
+
+    function roomResending(pending: MatrixEvent[], resendEvent: () => Promise<unknown>) {
+        const holder = roomHolding();
+        const cancelPendingEvent = vi.fn();
+        Object.assign(holder.room, {
+            matrixRoom: {
+                ...matrixRoom,
+                getPendingEvents: () => pending,
+                client: { ...matrixRoom.client, resendEvent, cancelPendingEvent },
+            },
+        });
+        return { ...holder, cancelPendingEvent };
+    }
+
+    it("says Couldn't delete on the gallery when it fails again for a file that is kept inside the gallery", async () => {
+        const redaction = pendingDeletion("$send-1-1");
+        const { room, cancelPendingEvent } = roomResending([redaction], () => Promise.reject(new Error("offline")));
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        setDeleteState(lead.id, undefined);
+        setDeleteState("$send-1-1", undefined);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["resendUnsentEvents"]();
+        expect(currentDeleteState("$send-1-1")).toEqual({ kind: "deleting", done: 0, total: 1 });
+        await settle();
+        await room["listWork"];
+
+        expect(cancelPendingEvent).toHaveBeenCalledWith(redaction);
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "failed", failed: 1, total: 3 });
+        vi.restoreAllMocks();
+    });
+
+    it("says Couldn't delete on the file itself when it is drawn on its own, and nothing when the deletion goes through", async () => {
+        const { room } = roomResending([pendingDeletion("$a")], () => Promise.reject(new Error("offline")));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        setDeleteState("$a", undefined);
+        room["resendUnsentEvents"]();
+        await settle();
+        expect(currentDeleteState("$a")).toEqual({ kind: "failed", failed: 1, total: 1 });
+        vi.restoreAllMocks();
+
+        const sent = roomResending([pendingDeletion("$b")], () => Promise.resolve({}));
+        setDeleteState("$b", undefined);
+        sent.room["resendUnsentEvents"]();
+        await settle();
+        expect(currentDeleteState("$b")).toBeUndefined();
     });
 });

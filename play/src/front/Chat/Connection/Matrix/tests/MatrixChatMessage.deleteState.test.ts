@@ -246,3 +246,19 @@ describe("a delete that did not go through", () => {
         expect(get(files[0].deleteState)).toEqual({ kind: "deleting", done: 0, total: 3 });
     });
 });
+
+describe("a leftover Couldn't delete", () => {
+    it("is gone once the message is deleted after all (the chat server took the deletion, or someone else deleted it)", () => {
+        const message = textMessage("$one");
+        setDeleteState("$one", { kind: "failed", failed: 1, total: 1 });
+        message.markAsRemoved();
+        expect(get(message.deleteState)).toBeUndefined();
+    });
+
+    it("leaves a delete that is on its way alone when the local echo marks the message deleted", () => {
+        const message = textMessage("$one");
+        message.remove();
+        message.markAsRemoved();
+        expect(get(message.deleteState)).toEqual({ kind: "deleting", done: 0, total: 1 });
+    });
+});

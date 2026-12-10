@@ -127,6 +127,18 @@ describe("the look of a delete that is on its way or did not go through", () => 
         expect(remove).toHaveBeenCalledTimes(1);
     });
 
+    it("draws no failed look on a message that is deleted (a leftover state from before it went through)", async () => {
+        await show(message({ kind: "failed", failed: 1, total: 1 }, { deleted: true }).chatMessage);
+        expect(target.querySelector(".delete-failed")).toBeNull();
+        expect(target.querySelector("[data-testid=messageDeleteFailed]")).toBeNull();
+        expect(text()).toContain("Message deleted");
+    });
+
+    it("draws the failed look on a message that is back", async () => {
+        await show(message({ kind: "failed", failed: 1, total: 1 }).chatMessage);
+        expect(target.querySelector(".delete-failed")).not.toBeNull();
+    });
+
     it("says how many of the files stayed when only some of a gallery went", async () => {
         await show(message({ kind: "failed", failed: 2, total: 6 }).chatMessage);
         expect(target.querySelector("[data-testid=messageDeleteFailed]")?.textContent).toContain(
