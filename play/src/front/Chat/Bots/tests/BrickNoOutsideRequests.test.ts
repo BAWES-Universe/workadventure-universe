@@ -10,7 +10,6 @@
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import type { ChatMessage } from "../../Connection/ChatConnection";
 import { writable } from "svelte/store";
 
 // The tests run Svelte's server build, where onMount does nothing: the client build is what makes the chat's Shared > Links rows ask for a preview
@@ -82,7 +81,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
 });
 
 import { fetchWebPreview, fetchYoutubePreview } from "../../LinkPreview/LinkPreviewFetcher";
-import type { ChatMessageContent } from "../../Connection/ChatConnection";
+import type { ChatMessage, ChatMessageContent } from "../../Connection/ChatConnection";
 import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
 import LinkRow from "../../Components/Room/Details/LinkRow.svelte";
 import MessageText from "../../Components/Room/Message/MessageText.svelte";

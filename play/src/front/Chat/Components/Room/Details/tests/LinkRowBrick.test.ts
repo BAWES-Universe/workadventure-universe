@@ -43,7 +43,9 @@ describe("a link row of the Shared > Links tab", () => {
             brickDirect,
         } as unknown as ChatMessage;
         shown = new LinkRow({ target, props: { url: "https://tracker.example/u/123", message } });
-        return new Promise<void>((resolve) => setTimeout(resolve, 20));
+        return new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
     };
 
     it("asks no page for a Brick's link and loads no picture from it", async () => {
