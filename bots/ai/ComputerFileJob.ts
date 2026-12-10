@@ -12,7 +12,7 @@
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
  */
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
-import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { startKeyFor } from './ComputerTools';
 
 export function offerFileToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
@@ -30,7 +30,7 @@ export function offerFileToolDefinition(): { type: 'function'; function: { name:
                 properties: {
                     file: { type: 'string', description: 'The file id, like f12.' },
                     job: { type: 'string', description: 'What the job is, in a few plain words, as the bar will show it: "Review budget", "Check the contract".' },
-                    details: { type: 'string', description: "Everything the computer needs to do it, in the person's words. Leave out passwords, card numbers and ID numbers." },
+                    details: { type: 'string', description: "Everything the computer needs to do it, in the person's words, at most 1,500 characters (the person is shown all of it). Leave out passwords, card numbers and ID numbers." },
                     gap: { type: 'string', description: 'In a few words, what you could not do with this file here in chat, and why your computer could. Needed when you could read some of the file.' },
                     reads_only: { type: 'boolean', description: 'True when the job only looks and writes nothing anywhere. Leave out otherwise.' },
                 },
@@ -61,7 +61,9 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     const ref = typeof raw.file === 'string' ? raw.file.trim().toLowerCase() : typeof raw.file === 'number' ? `f${raw.file}` : '';
     const job = word(raw.job, 120);
     if (!/^f[1-9][0-9]{0,8}$/.test(ref) || !job) return { offered: false, error: 'Say which file (like f12) and what the job is, in a few words.' };
-    const details = word(raw.details, 4000);
+    const details = word(raw.details, 100_000);
+    // The card shows ALL of what goes to the computer: a longer job text is never cut quietly, the Brick is asked to say it shorter
+    if (details.length > BRIEF_MAX) return { offered: false, error: `The job text is too long for the card (${details.length} characters, at most ${BRIEF_MAX}). Say it shorter, in the person's own words, and ask again.` };
     const gap = word(raw.gap, 300);
     let file;
     try {

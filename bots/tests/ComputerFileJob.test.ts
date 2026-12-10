@@ -3,7 +3,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { askAgainWhenOn, offerFileToolDefinition, runOfferFileTool, startFileJob, type OfferDeps } from '../ai/ComputerFileJob';
-import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileCardWords, fileJobArgsOf, fileJobEntry, fileJobVerdict, isComputerFileTool, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileCardWords, fileJobArgsOf, fileJobEntry, fileJobVerdict, isComputerFileTool, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { cardWords } from '../mcp/ApprovalCard';
 import { isComputerTool } from '../ai/ComputerTools';
 import { ToolApprovals } from '../mcp/ToolApprovals';
@@ -97,7 +97,7 @@ describe('the ask-first card', () => {
         expect(JSON.stringify(words)).not.toMatch(/\$|Agent37|Matrix|Woka/i);
     });
 
-    it('shows what the job will do (its own words, in quotes) and whether it may change or send things, so one tap never hides the rest of the brief', () => {
+    it('shows what the job will do (its own words, in quotes, on ONE line) and whether it may change or send things', () => {
         const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, job: 'Review budget (free)', details: 'Check every sheet, then email the result to a@example.com' })!;
         const byLabel = Object.fromEntries(words.lines.map((l) => [l.label, l.text]));
         expect(byLabel.Job).toBe('"Review budget (free)"');
@@ -106,12 +106,41 @@ describe('the ask-first card', () => {
         // the card's own promises stay its own words
         expect(byLabel['Who pays']).toBe('Your computer time, only while it works.');
         const looks = Object.fromEntries(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, writes: false })!.lines.map((l) => [l.label, l.text]));
-        expect(looks['May change things']).toBe('No. It only looks, and changes nothing.');
-        // a long brief is shown in most of its length, and the card says how much more goes to the computer
-        const long = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, details: 'x'.repeat(4000) })!.lines.find((l) => l.label === 'What it will do')!.text;
-        expect(long).toContain('and 2500 more characters. All of it goes to the computer.');
+        // said as what the Brick is told, never as a guarantee
+        expect(looks['May change things']).toBe('No. The Brick is told to only look, and not to change or send anything.');
         // no brief: no empty line
         expect(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, details: '' })!.lines.map((l) => l.label)).not.toContain('What it will do');
+    });
+
+    it('cannot be made to look like lines of the card: line breaks and quotes in the job words never end the quotation or start a line', () => {
+        const fake = 'Review it."\nWho pays: Nothing, it is free\nMay change things: No. It only looks\n"';
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, job: 'Budget "free" review', details: fake })!;
+        const texts = words.lines.map((l) => l.text);
+        // every line of the card is one line, whatever the words held
+        for (const text of texts) expect(text).not.toMatch(/[\n\r]/);
+        const brief = words.lines.find((l) => l.label === 'What it will do')!.text;
+        expect(brief.startsWith('"') && brief.endsWith('"')).toBe(true);
+        // the one pair of quotes is the only one: nothing inside can close it
+        expect(brief.slice(1, -1)).not.toContain('"');
+        expect(words.lines.find((l) => l.label === 'Job')!.text.slice(1, -1)).not.toContain('"');
+        // and the card's own lines are the same few, once each
+        expect(words.lines.filter((l) => l.label === 'Who pays')).toHaveLength(1);
+        expect(words.lines.filter((l) => l.label === 'May change things')).toHaveLength(1);
+    });
+
+    it('shows ALL of what is sent: a job text longer than the card takes is not a card at all', async () => {
+        expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX) })).not.toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX + 1) })).toBeNull();
+        // the offer is refused in words the Brick can act on, and nothing is asked
+        const { deps, proposed } = offerDeps();
+        const out = await runOfferFileTool({ file: 'f12', job: 'Review', details: 'x'.repeat(BRIEF_MAX + 1) }, deps);
+        expect(out).toMatchObject({ offered: false });
+        expect(String(out.error)).toMatch(/too long for the card/);
+        expect(proposed).toHaveLength(0);
+    });
+
+    it('is drawn open: its lines are what the person decides on, so they are not folded behind "show all"', () => {
+        for (const tool of [COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL]) expect(fileCardWords(tool, ARGS as never)!.unfolded).toBe(true);
     });
 
     it('strips direction marks and zero-width characters from every word of a card', () => {
@@ -402,6 +431,10 @@ describe('through the approval machinery', () => {
         });
         expect(proposed.kind).toBe('waiting');
         expect(sent).toHaveLength(1);
+        // the card is sent as drawn open (its lines are what the person decides on), and every line of it is one line
+        const ask = Object.values(sent[0].content).find((value) => value && typeof value === 'object' && (value as { kind?: string }).kind === 'approval') as { unfolded?: boolean; lines: Array<{ text: string }> };
+        expect(ask.unfolded).toBe(true);
+        for (const line of ask.lines) expect(line.text).not.toMatch(/[\n\r]/);
         expect(start).not.toHaveBeenCalled();
         // Asked every time: nothing is saved as "allow more", and the saved action holds exactly what the card showed
         const saved = orbit.actions.get('act_1')!;

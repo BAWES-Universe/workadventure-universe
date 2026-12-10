@@ -339,6 +339,7 @@ export class ToolApprovals {
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
+                ...(said.unfolded ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = { botId, roomId, person, facts, waiting: true, nearby, ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}) };
@@ -541,6 +542,7 @@ export class ToolApprovals {
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
             lines: said.lines,
             ...(said.buttons ? { buttons: said.buttons } : {}),
+            ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,

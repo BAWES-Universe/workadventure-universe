@@ -86,6 +86,12 @@ describe("readBotAsk", () => {
         expect(readBotAsk(BOT_CHAT_ID, undefined, 0)).toBeUndefined();
     });
 
+    it("reads that a card is drawn open, and nothing else is read as open", () => {
+        expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, unfolded: true }), 0)?.unfolded).toBe(true);
+        expect(readBotAsk(BOT_CHAT_ID, notice(FIELD), 0)?.unfolded).toBeUndefined();
+        expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, unfolded: "yes" }), 0)?.unfolded).toBeUndefined();
+    });
+
     it("never offers allow more where the bot asks every time", () => {
         const ask = readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, everyTime: true }), 0);
         expect(ask?.everyTime).toBe(true);

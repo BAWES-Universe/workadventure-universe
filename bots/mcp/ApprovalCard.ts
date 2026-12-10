@@ -46,6 +46,8 @@ export interface AskField {
     options: Array<{ id: AskDecision; label: string }>;
     everyTime?: boolean;
     notReviewed?: boolean;
+    /** Drawn open, not folded to its first lines. */
+    unfolded?: boolean;
     checkAt?: { label: string; url: string };
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
@@ -132,6 +134,8 @@ export interface CardWords {
     title: string;
     lines: AskLine[];
     buttons?: ButtonWords;
+    /** The card is drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the computer). */
+    unfolded?: boolean;
 }
 
 /**
@@ -239,6 +243,8 @@ export interface CardFacts {
     buttons?: ButtonWords;
     /** A ready-made App's action: the card links to what the Brick may do with the App. */
     app?: { botId: string; serverId: string; name: string };
+    /** Drawn open, not folded to its first lines. */
+    unfolded?: boolean;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -255,6 +261,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
+        ...(facts.unfolded ? { unfolded: true } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there
