@@ -75,11 +75,16 @@ function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefin
     return lines.slice(first + 1).join("\n");
 }
 
+/**
+ * @param quotedBodies the quoted message's text as it reads now, then (when it was edited) its text before the edit
+ */
 function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
     if (typeof body !== "string") return undefined;
-    for (const quotedBody of quotedBodies) {
+    for (const [index, quotedBody] of quotedBodies.entries()) {
+        if (index > 0 && quotedBody === quotedBodies[0]) continue;
         const exact = withoutLoadedQuote(body, quotedBody);
-        if (exact !== undefined) return exact;
+        // The text before an edit can fit only the start of a longer quote: what is left then still starts with a quote
+        if (exact !== undefined && !(index > 0 && exact.startsWith(">"))) return exact;
     }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;

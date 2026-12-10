@@ -252,6 +252,17 @@ describe("the plain words of a reply", () => {
         expect(asReplyToLoaded("s1", "> <Bob> s1\n> s2 secret\n\nmine")).toBe("> <Bob> s1\n> s2 secret\n\nmine");
     });
 
+    it("never stops inside a longer quote because the text before the edit fits its start", () => {
+        expect(asReplyToLoaded("s1", "> <@bob:matrix.test> s1\n\n> s2 secret\n\nmine", "s1\n\ns2 secret")).toBe("mine");
+        // the text as it reads now is still tried first, and an unedited target keeps the reply's own quote
+        expect(asReplyToLoaded("s1", "> <Bob> s1\n\n> s2 secret\n\nmine", "s1\n\ns2 secret")).toBe(
+            "> <Bob> s1\n\n> s2 secret\n\nmine"
+        );
+        expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine")).toBe(
+            "> quoting carol\n\nmine"
+        );
+    });
+
     // Accepted: with no loaded message the body alone cannot tell a second quote block from the reply's own words
     it("cannot tell the reply's own quote from a second quote block when the quoted message is not loaded", () => {
         expect(asReply({ msgtype: "m.text", body: "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine" })).toBe("mine");
