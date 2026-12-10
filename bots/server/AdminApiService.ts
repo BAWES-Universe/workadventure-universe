@@ -1022,6 +1022,9 @@ function rejectedRowsOf(data: unknown, faults: Array<Record<string, unknown>>): 
     return { named: [...ids], unnamed: Math.max(0, counted - ids.size) };
 }
 
+/** Orbit refuses a report whose model is longer (a 400 that would lose the report): a longer custom model name is cut, and matches no Brick, so it counts for the key's health alone */
+const MAX_MODEL_NAME = 255;
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
@@ -2712,7 +2715,7 @@ export class AdminApiService {
         try {
             await axios.post(
                 `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/ai-health`,
-                sentOn ? { ...outcome, providerId: sentOn.providerId, ...(sentOn.model ? { model: sentOn.model } : {}) } : outcome,
+                sentOn ? { ...outcome, providerId: sentOn.providerId, ...(sentOn.model ? { model: sentOn.model.slice(0, MAX_MODEL_NAME) } : {}) } : outcome,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 10000 }
             );
         } catch (error) {

@@ -1760,7 +1760,9 @@ export class AIService {
             reportHealth = resolved.source === 'own-key';
             // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
             // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
-            sentOn = { providerId: config.providerId, ...(resolved.forOthers ? {} : { model: config.model }) };
+            // (anyone the map says is not the Brick's owner counts too, not only whom Orbit flagged: a guest never adds to the owner's run)
+            const servedToOthers = visit?.forOthers === true || resolved.forOthers === true;
+            sentOn = { providerId: config.providerId, ...(servedToOthers ? {} : { model: config.model }) };
 
             // Vision routing (per-request decision tree):
             // - Main model itself can see images (supports vision) -> send the

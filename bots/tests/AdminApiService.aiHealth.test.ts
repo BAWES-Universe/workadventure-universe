@@ -47,6 +47,11 @@ describe('reporting how a reply on a person\'s own key went', () => {
         expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1' });
     });
 
+    it('cuts a custom model name to the 255 Orbit accepts, so the report is not lost to a 400', async () => {
+        await service.reportAiHealth('bot-1', { ok: true }, { providerId: 'key-1', model: 'm'.repeat(300) });
+        expect(asked.body).toEqual({ ok: true, providerId: 'key-1', model: 'm'.repeat(255) });
+    });
+
     it('sends only the outcome when it is not told where the reply went out', async () => {
         await service.reportAiHealth('bot-1', { ok: true });
         expect(asked.body).toEqual({ ok: true });
