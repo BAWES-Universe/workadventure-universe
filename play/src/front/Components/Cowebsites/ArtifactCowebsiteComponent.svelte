@@ -907,6 +907,7 @@
     function toggleVersions() {
         menuOpen = !menuOpen;
         if (!menuOpen) return;
+        unpublishFailed = false;
         shareOpen = false;
         sheetOpen = false;
         confirm = undefined;
@@ -929,6 +930,9 @@
     function toggleShare() {
         shareOpen = !shareOpen;
         if (!shareOpen) return;
+        // (A failure of Unpublish is told in the menu that is open, and moves to the window when it closes: it is put away
+        // by the next thing the owner opens or does, not by closing it)
+        unpublishFailed = false;
         menuOpen = false;
         sheetOpen = false;
         confirm = undefined;
@@ -1066,6 +1070,7 @@
     function startPreview() {
         if (publishState.kind !== "published") return;
         sheetOpen = false;
+        unpublishFailed = false;
         showPreview("published");
     }
 
@@ -1095,6 +1100,16 @@
         event.preventDefault();
         showPreview(target);
         (target === "published" ? previewPublishedButton : previewChangesButton)?.focus();
+    }
+
+    // When the side asked for with the keys could not be opened, the side on show is selected again, and it is the Tab stop: the
+    // focus follows it, and is never left on a side that is not
+    $: if (previewing) void tick().then(() => keepFocusOnPreviewStop(previewing));
+    function keepFocusOnPreviewStop(side: "published" | "changes" | undefined) {
+        if (destroyed || !side) return;
+        const stop = side === "published" ? previewPublishedButton : previewChangesButton;
+        const other = side === "published" ? previewChangesButton : previewPublishedButton;
+        if (stop?.isConnected && other?.isConnected && document.activeElement === other) stop.focus();
     }
 
     function endPreview() {
@@ -1195,10 +1210,12 @@
     function pickVersion(number: number) {
         // The owner's list stays open: Restore sits on the row that is picked. Anyone else goes straight to the page.
         if (!opened?.you.owner) menuOpen = false;
+        unpublishFailed = false;
         versionStore.set(number);
     }
 
     function backToLatest() {
+        unpublishFailed = false;
         versionStore.set(latest);
     }
 
@@ -1517,6 +1534,15 @@
         <!-- The question was closed while Unpublish was on its way: the page is still out, and the owner is told here -->
         <div class="old-note" role="alert" data-testid="artifactUnpublishFailed">
             <span>{$LL.chat.artifacts.unpublishFailed()}</span>
+            <!-- It goes away with the next thing the owner opens or does; Try again asks the question again -->
+            <span class="old-actions">
+                <button
+                    type="button"
+                    class="quiet"
+                    data-testid="artifactUnpublishFailedRetry"
+                    on:click={() => ask("unpublish")}>{$LL.chat.artifacts.tryAgain()}</button
+                >
+            </span>
         </div>
     {/if}
 
@@ -1690,6 +1716,12 @@
 
     {#if previewing && (phase === "ready" || phase === "opening")}
         <div class="foot" data-testid="artifactPreviewFooter">
+            {#if !previewSeen}
+                <!-- A newer version came in after the sheet opened: Publish changes waits until it has been opened here, and says so -->
+                <p class="foot-hint" id="artifact-preview-hint-{id}" data-testid="artifactPreviewHint">
+                    {$LL.chat.artifacts.previewOpenFirst()}
+                </p>
+            {/if}
             <button type="button" class="quiet" data-testid="artifactPreviewBack" on:click={endPreview}
                 >{$LL.chat.artifacts.back()}</button
             >
@@ -1697,6 +1729,7 @@
                 type="button"
                 class="go"
                 disabled={publishing || !previewSeen}
+                aria-describedby={previewSeen ? undefined : `artifact-preview-hint-${id}`}
                 data-testid="artifactPreviewPublish"
                 on:click={() => publish()}
                 >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -2938,9 +2971,19 @@
         padding-bottom: max(12px, env(safe-area-inset-bottom));
         background: linear-gradient(180deg, rgba(10, 8, 20, 0), rgba(10, 8, 20, 0.96) 30%);
     }
+    .foot {
+        flex-wrap: wrap;
+    }
     .foot > * {
         flex: 1;
         justify-content: center;
+    }
+    .foot .foot-hint {
+        flex: 1 1 100%;
+        margin: 0;
+        font-size: 13px;
+        text-align: center;
+        color: rgba(255, 255, 255, 0.85);
     }
     .foot .quiet {
         background: rgba(30, 27, 45, 0.96);
