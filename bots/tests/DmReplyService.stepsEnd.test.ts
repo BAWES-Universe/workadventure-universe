@@ -227,6 +227,8 @@ describe('GitHub saying no while a repeated reply is written again (permission c
                     return;
                 }
                 yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
+                // The round ran (AIService says so for a retry once its tools ran)
+                yield { content: '', done: false, toolsRan: true };
                 yield { content: 'Done, it went in.', done: true };
             },
             { responseProcessor: repeatThenFresh() }
@@ -237,6 +239,53 @@ describe('GitHub saying no while a repeated reply is written again (permission c
         const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
         expect(reply.text).toContain('Done, it went in.');
         expect(reply.githubAccess).toBeUndefined();
+    });
+
+    it("keeps the retry's own card through its later tool rounds (a follow-up read after GitHub said no)", async () => {
+        let round = 0;
+        const dm = await service(
+            async function* () {
+                round += 1;
+                if (round === 1) {
+                    yield answer;
+                    return;
+                }
+                yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
+                yield { content: '', done: false, githubAccess: CARD };
+                yield { content: '', done: false, toolsRan: true };
+                // The model then reads something else: a new bubble, a round that ran, no refusal
+                yield { content: '', done: false, reset: true, toolNames: ['github_list_files'] };
+                yield { content: '', done: false, toolsRan: true };
+                yield { content: 'GitHub would not let me in.', done: true };
+            },
+            { responseProcessor: repeatThenFresh() }
+        );
+        (dm as any).aiService.isRestingLine = () => false;
+        (dm as any).trackActiveResponseId = () => undefined;
+        const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+        expect(reply.githubAccess).toEqual(CARD);
+    });
+
+    it("keeps the first try's card when the retry only asked for tools the step limit then dropped (a reset alone ran nothing)", async () => {
+        let round = 0;
+        const dm = await service(
+            async function* () {
+                round += 1;
+                if (round === 1) {
+                    yield { content: '', done: false, githubAccess: CARD };
+                    yield answer;
+                    return;
+                }
+                yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
+                yield { content: '', done: false, toolStepResults: [{ id: 'c1', ok: false, note: 'Not run: the bot reached its step limit' }] };
+                yield { content: 'A fresh answer.', done: true };
+            },
+            { responseProcessor: repeatThenFresh() }
+        );
+        (dm as any).aiService.isRestingLine = () => false;
+        (dm as any).trackActiveResponseId = () => undefined;
+        const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+        expect(reply.githubAccess).toEqual(CARD);
     });
 
     it("keeps the first try's card when the retry has none, and the retry's when both have one (the newest wins)", async () => {

@@ -1849,7 +1849,8 @@ export abstract class BaseBehavior {
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
-        // GitHub's card from the retries' own tool runs: the latest run decides (a run with no refusal leaves none); tools never run again for it
+        // GitHub's card from the retries' own tool runs: the latest retry whose tools ran decides (one with no refusal leaves none); within a
+        // retry, a refusal's card stays through its later rounds. Tools never run again for it
         let githubAccess: GitHubAccessCard | undefined;
         let toolsRan = false;
         const maxRegenerationAttempts = 3;
@@ -1879,6 +1880,8 @@ export abstract class BaseBehavior {
                 let emotionBlockStarted = false;
                 // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
                 let pendingPrefix = '';
+                // This retry's own GitHub card, kept through its later tool rounds
+                let attemptCard: GitHubAccessCard | undefined;
                 for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
                     botId,
                     playerId,
@@ -1898,14 +1901,20 @@ export abstract class BaseBehavior {
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
                     if (chunk.githubAccess) {
-                        // A tool in the retry was refused by GitHub: the newest card wins (the reply sends it once).
-                        githubAccess = chunk.githubAccess;
+                        // A tool in this retry was refused by GitHub: the newest card wins (the reply sends it once)
+                        attemptCard = chunk.githubAccess;
+                        githubAccess = attemptCard;
+                        toolsRan = true;
+                        continue;
+                    }
+                    if (chunk.toolsRan) {
+                        // A round of this retry ran: what it found replaces an earlier retry's card (or the first reply's); this retry's own
+                        // refusal stays through its later rounds. A reset only asks for tools (the step limit may drop them), so it says nothing
+                        githubAccess = attemptCard;
+                        toolsRan = true;
                         continue;
                     }
                     if (chunk.reset) {
-                        // Tools run again in this retry: a card from an earlier run no longer says how things stand
-                        toolsRan = true;
-                        githubAccess = undefined;
                         if (abortSignal?.aborted) break;
                         // Tool calls overrode the streamed ack — finalize the current
                         // bubble with the accumulated ack instead of wiping it, then

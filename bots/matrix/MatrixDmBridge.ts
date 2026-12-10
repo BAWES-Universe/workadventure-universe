@@ -1046,10 +1046,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Whether this room has exactly the bot and the person in it (asked afresh): null when that could not be looked at just now. */
     private async isOnlyTheTwoOf(botId: string, matrixUserId: string, roomId: string): Promise<boolean | null> {
         const botUserId = this.botUserId(botId);
-        const joined = await this.client.getJoinedMembers(botUserId, roomId).catch(() => null);
+        // readMembers counts a join (or leave) seen while Matrix answers, so one that lands during the read still counts
+        const joined = await this.readMembers(botUserId, roomId).catch(() => null);
         if (!joined) return null;
-        this.roomMembers.set(roomId, new Set(joined));
-        return joined.length === 2 && joined.includes(botUserId) && joined.includes(matrixUserId);
+        this.roomMembers.set(roomId, joined);
+        return joined.size === 2 && joined.has(botUserId) && joined.has(matrixUserId);
     }
 
     private async noteDirectRoom(botId: string, matrixUserId: string, roomId: string): Promise<void> {

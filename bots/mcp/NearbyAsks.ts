@@ -6,7 +6,7 @@
  * bot) one plain line instead. A tap comes back as a private event from the person to the bot: it names the card and the
  * revision it saw, and ToolApprovals (with Orbit) decides what it means.
  */
-import type { GitHubAccessCard } from './GitHubAccessCard';
+import { nextGitHubCardRevision, type GitHubAccessCard } from './GitHubAccessCard';
 import type { SpaceUser } from '@workadventure/messages';
 import type { BotClient } from '../client/BotClient';
 import type { Asker, NearbySurface } from './ToolApprovals';
@@ -57,7 +57,7 @@ export class NearbyAsks implements NearbySurface, BotAsksPort {
     async gitHub(botId: string, spaceName: string, person: Asker, card: GitHubAccessCard): Promise<void> {
         const bot = this.deps.bot(botId);
         if (!bot || person.playerId === undefined || !bot.inBubble(person.playerId)) return;
-        bot.sendAskEvent(spaceName, person.playerId, { kind: 'github', id: `github-${botId}`, revision: Date.now(), body: JSON.stringify(card) });
+        bot.sendAskEvent(spaceName, person.playerId, { kind: 'github', id: `github-${botId}`, revision: nextGitHubCardRevision(), body: JSON.stringify(card) });
     }
 
     async reply(botId: string, spaceName: string, person: Asker, text: string, id: string): Promise<void> {

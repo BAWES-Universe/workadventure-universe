@@ -19,7 +19,8 @@ vi.mock("../../../Stores/ChatStore.ts", async () => {
 });
 vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
 
-import { EventStatus, MatrixEventEvent } from "matrix-js-sdk";
+import { EventStatus, MatrixEventEvent, RoomEvent } from "matrix-js-sdk";
+import { MapStore } from "@workadventure/store-utils";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 
 /** A local copy of a message the chat server did not take: it waits, not sent, for the chat's own Retry. */
@@ -29,6 +30,9 @@ class PendingEvent {
     constructor(private readonly txnId: string) {}
     getTxnId(): string {
         return this.txnId;
+    }
+    getId(): string {
+        return `~!brick:chat.example.com:${this.txnId}`;
     }
     on(name: string, listener: (event: PendingEvent, status: EventStatus | null) => void): void {
         if (name === MatrixEventEvent.Status) this.listeners.add(listener);
@@ -47,15 +51,32 @@ class PendingEvent {
 
 function roomSending(sendMessage: (...args: unknown[]) => Promise<unknown>) {
     const pending: PendingEvent[] = [];
+    const echoes = new Set<(event: unknown) => void>();
     const client = {
         makeTxnId: vi.fn(() => "m1.1"),
         sendMessage: vi.fn((...args: unknown[]) => sendMessage(...args)),
     };
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
+    const notSentEvents = new MapStore<string, unknown>();
     Object.assign(room, {
-        matrixRoom: { client, roomId: "!brick:chat.example.com", getPendingEvents: () => pending },
+        matrixRoom: {
+            client,
+            roomId: "!brick:chat.example.com",
+            getPendingEvents: () => pending,
+            on: (name: string, listener: (event: unknown) => void) => {
+                if (name === RoomEvent.LocalEchoUpdated) echoes.add(listener);
+            },
+            off: (name: string, listener: (event: unknown) => void) => {
+                if (name === RoomEvent.LocalEchoUpdated) echoes.delete(listener);
+            },
+        },
+        notSentEvents,
     });
-    return { room, client, pending };
+    /** The SDK's word that a local copy was made or changed */
+    const echo = (event: unknown) => {
+        for (const listener of [...echoes]) listener(event);
+    };
+    return { room, client, pending, echo, echoes, notSentEvents };
 }
 
 describe("words sent from a Brick's card", () => {
@@ -121,6 +142,34 @@ describe("words sent from a Brick's card", () => {
         event.setStatus(EventStatus.CANCELLED);
         await expect(sending).rejects.toThrow("offline");
         expect(event.listening).toBe(0);
+    });
+
+    it("that the chat server took before the request failed (its copy came back by sync) count as sent, with no Retry", async () => {
+        const event = new PendingEvent("m1.1");
+        const { room, echo, echoes } = roomSending(() => {
+            // The local copy is made, then the server's copy replaces it (out of the pending list), then the request fails
+            echo(event);
+            event.setStatus(null);
+            return Promise.reject(new Error("connection reset"));
+        });
+        const notSent = vi.fn();
+        await expect(room.sendMessageTracked("carry on", notSent)).resolves.toBeUndefined();
+        expect(notSent).not.toHaveBeenCalled();
+        expect(echoes.size).toBe(0);
+    });
+
+    it("that wait on the chat's own Retry are handed to it (Refresh Chat can send them), and taken back once they went", async () => {
+        const event = new PendingEvent("m1.1");
+        const { room, pending, notSentEvents } = roomSending(() => {
+            pending.push(event);
+            return Promise.reject(new Error("offline"));
+        });
+        const sending = room.sendMessageTracked("carry on");
+        await vi.waitFor(() => expect(event.listening).toBe(1));
+        expect(notSentEvents.get(event.getId())).toBe(event);
+        event.setStatus(EventStatus.SENT);
+        await sending;
+        expect(notSentEvents.size).toBe(0);
     });
 
     it("that left nothing waiting (another chat's message, or none) are told as not sent at once", async () => {

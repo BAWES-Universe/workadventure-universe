@@ -519,6 +519,21 @@ describe('GitHub saying no to a call the owner approved (permission card, 7 Dec 
         expect(JSON.stringify(s.cards.at(-1)!.ask)).not.toContain('githubAccess');
     });
 
+    it('keeps the owner\'s card on the card Review again shows in its place', async () => {
+        s = setup({ write: fits, runResult: refusedAnswer });
+        await proposeSaid(input({ ownersCard: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'close' }));
+        await settle();
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 2, { action: 'reviewAgain' }));
+        await settle();
+        const again = s.cards.at(-1)!.ask;
+        expect(again.id).toBe('act_2');
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_2', again.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.gitHub).toEqual([{ place: { botId: 'b1', roomId: SPACE, person: KHALID, nearby: true }, card: CARD }]);
+    });
+
     it('takes the card out of an App batch answer too, and shows it to the owner', async () => {
         s = setup({ write: fits, runResult: () => ({ error: 'One of the actions failed.', outcome: 'failed', done: [{ ok: true }, { error: 'GitHub said no', githubAccess: { ...CARD } }] }) });
         await proposeSaid(input({ ownersCard: true }));

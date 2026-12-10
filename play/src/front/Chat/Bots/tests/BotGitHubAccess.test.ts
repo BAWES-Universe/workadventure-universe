@@ -101,6 +101,11 @@ describe("what the card shows", () => {
         expect(gitHubCardView({ case: "key_refused" }, look("key"), { needed: true, saved: true })).toBe("in");
     });
 
+    it("shows a card back in the dock after a key was saved from it as in, before any look (none is asked once saved)", () => {
+        expect(gitHubCardView({ case: "key_refused" }, undefined, { needed: true, saved: true })).toBe("in");
+        expect(gitHubCardView({ case: "not_let_in" }, null, { needed: true, saved: true })).toBe("in");
+    });
+
     it("keeps a refused key's card while that key is still saved", () => {
         expect(gitHubCardView({ case: "key_refused" }, look("key"), fresh)).toBe("key_refused");
         expect(gitHubCardView({ case: "key_refused" }, look("key"), needed)).toBe("key_refused");

@@ -729,6 +729,8 @@ export class ToolApprovals {
             cardOnly: true,
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
+            // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
+            ...(card.ownersCard ? { ownersCard: true } : {}),
         });
         if (proposed.kind === 'failed') await this.tell(botId, roomId, person, "I couldn't show the card. Try again in a moment.");
         // In a bubble there is no reply to carry the line, so it is said here

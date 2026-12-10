@@ -4832,6 +4832,15 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             expect(cardsSent()).toHaveLength(0);
         });
 
+        it('is not sent when someone joins while who is in the room is being read (the join lands before Matrix answers)', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                await (bridge as any).onMembership({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+        });
+
         it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
             client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
             await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);

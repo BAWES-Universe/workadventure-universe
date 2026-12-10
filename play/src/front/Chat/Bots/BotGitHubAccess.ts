@@ -93,8 +93,10 @@ export function gitHubCardView(
     look: GitHubAccessLook | null | undefined,
     seen: { needed: boolean; saved: boolean; refusedKeyId?: string }
 ): GitHubCardView {
-    if (look === undefined) return "checking";
+    // A key saved from this card is in, whatever was looked up: a card that gives the dock away and comes back (no look yet, and none
+    // asked once it is saved) shows it so, with its continue controls, instead of waiting on a look that never comes
     if (seen.saved) return "in";
+    if (look === undefined) return "checking";
     if (look === null) return card.case === "read_only" ? "read_only" : "unknown";
     // The key saved for it is still the one GitHub said no to, or one Universe can no longer read: a Brick's next try runs with that
     // key (not the sign-in), so nothing is "in" until it is replaced or removed

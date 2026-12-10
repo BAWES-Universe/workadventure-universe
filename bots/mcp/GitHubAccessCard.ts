@@ -24,6 +24,17 @@ export interface GitHubAccessCard {
     partly: boolean;
 }
 
+let lastRevision = 0;
+
+/**
+ * The revision of a card sent to a bubble: one source for every path (a reply's card and an approved call's), always above the last one,
+ * even for two cards sent in the same millisecond (the game keeps a card only when its revision is newer than the one it shows).
+ */
+export function nextGitHubCardRevision(now: number = Date.now()): number {
+    lastRevision = Math.max(now, lastRevision + 1);
+    return lastRevision;
+}
+
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const CASES: readonly string[] = ['not_let_in', 'read_only', 'key_refused'];
 
