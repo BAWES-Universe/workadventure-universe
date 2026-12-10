@@ -88,4 +88,36 @@ describe("a quiet picture update", () => {
         otherWords.segments[0].text = "Other words.";
         expect(onlyAddsPictures(before, otherWords)).toBe(false);
     });
+
+    it("never changes the card's title or its compare flag, and a card that is not a shortlist must stay exactly as it was", () => {
+        const before = read(bare);
+        const retitled = clone(bare) as ReplyCard & { kind: "shortlist" };
+        retitled.title = "Other lamps";
+        expect(onlyAddsPictures(before, read(retitled))).toBe(false);
+        const flipped = clone(bare) as ReplyCard & { kind: "shortlist" };
+        if (flipped.compare) delete flipped.compare;
+        else flipped.compare = true;
+        expect(onlyAddsPictures(before, read(flipped))).toBe(false);
+        const facts = read({ kind: "facts", title: "Lamp", facts: [{ label: "Size", value: "20 cm" }] } as ReplyCard);
+        const factsOther = read({
+            kind: "facts",
+            title: "Lamp",
+            facts: [{ label: "Size", value: "21 cm" }],
+        } as ReplyCard);
+        expect(onlyAddsPictures(facts, facts)).toBe(true);
+        expect(onlyAddsPictures(facts, factsOther)).toBe(false);
+    });
+
+    it("may add a picture to a second card of the same reply, and nothing else about it", () => {
+        const two = (second: ReplyCard): ParsedReply => {
+            const built = buildReplyBlocks([{ text: "A." }, { card: bare }, { card: second }]);
+            if (!built.ok) throw new Error("does not build");
+            return parseReplyBlocks(built.reply.body, built.reply.blocks);
+        };
+        const base = two(bare);
+        expect(onlyAddsPictures(base, two(withPicture(bare, 1, "mxc://matrix.test/b")))).toBe(true);
+        const changed = clone(bare) as ReplyCard & { kind: "shortlist" };
+        changed.items[1].title = "Changed";
+        expect(onlyAddsPictures(base, two(changed))).toBe(false);
+    });
 });

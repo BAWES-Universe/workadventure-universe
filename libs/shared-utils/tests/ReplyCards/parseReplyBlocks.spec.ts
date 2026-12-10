@@ -344,6 +344,54 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         }
     });
 
+    it("a web address is refused in every word field (a tap sends the words as the person's own message); it belongs in `link` only", () => {
+        for (const bad of [
+            "Lamp https://tracker.example/p.png",
+            "Lamp HTTPS://tracker.example/p.png",
+            "see http://x.example",
+            "Lamp ftp://x.example/a",
+            "Lamp www.tracker.example/p.png",
+            "WWW.tracker.example",
+            "Lamp (www.shop.example)",
+            "javascript://x",
+        ]) {
+            expect(() => readText(bad, MAX_TITLE_CHARS), bad).toThrow("bad_text");
+        }
+        for (const good of [
+            "Lumo Fold Lamp",
+            "Shop at lumo-store.example",
+            "Size 20 x 30 cm",
+            "Rated 4.5/5",
+            "Wwwood desk",
+            "KWD 12.500",
+            "Ask: which one?",
+        ]) {
+            expect(() => readText(good, MAX_TITLE_CHARS), good).not.toThrow();
+        }
+        for (const field of ["title", "source", "caption", "price"]) {
+            const item = {
+                title: "Lumo Fold Lamp",
+                link: "https://lumo-store.example/fold",
+                [field]: "Lamp https://tracker.example/p.png",
+            };
+            const { body, blocks } = reply({
+                kind: "shortlist",
+                title: "Lamps",
+                items: [item, { title: "Mush Mini" }],
+            });
+            const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
+            expect(read.hasCards, field).toBe(false);
+            expect(read.dropped, field).toEqual(["card_dropped:bad_text"]);
+        }
+        // The item's own link is still how an address gets onto a card
+        const ok = reply({
+            kind: "shortlist",
+            title: "Lamps",
+            items: [{ title: "Lumo Fold Lamp", link: "https://lumo-store.example/fold" }, { title: "Mush Mini" }],
+        });
+        expect(parseReplyBlocks(ok.body, ok.blocks as unknown as ReplyBlocks).hasCards).toBe(true);
+    });
+
     it("a reference definition the card's own list lines make is refused (a label and a value written as `[x]: https://...` in a list)", () => {
         const card = {
             kind: "facts",
@@ -364,13 +412,9 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
 
     it("markup split across two fields of one card is refused as a whole (the body joins them)", () => {
         const splits: Array<[string, string, string]> = [
-            [
-                "[lumo-store.example",
-                "x](https://evil.example/x)",
-                "a link labelled with the shop, going to another site",
-            ],
-            ["<img src=https://t.example/p.png alt=", "x>", "a picture an older app loads from outside"],
-            ["![", "x](https://t.example/p.png)", "a markdown picture"],
+            ["[lumo-store.example", "x](//evil.example/x)", "a link labelled with the shop, going to another site"],
+            ["<img src=//t.example/p.png alt=", "x>", "a picture an older app loads from outside"],
+            ["![", "x](//t.example/p.png)", "a markdown picture"],
             ["Lamp <b", "bold>", "an HTML tag"],
         ];
         for (const [title, source] of splits) {
@@ -391,7 +435,7 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
     it("markup split across two LINES (two items) is refused too, however far apart", () => {
         const card = withChange((entry) => {
             firstItem(entry).title = "Lamp [";
-            (entry.items as Record<string, unknown>[])[1].title = "x](https://evil.example/x)";
+            (entry.items as Record<string, unknown>[])[1].title = "x](//evil.example/x)";
         });
         const { body, blocks } = reply(card);
         const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
