@@ -83,7 +83,7 @@ const GAP = '(?:\\s{0,3}|[ \\t]*\\r?\\n\\s{0,3})';
 const LABEL_CLOSE = '(?:["\'`”’](?=\\s)){0,1}?';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
-    `(?:\\s{0,3}(?:[:=]|->|=>)${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${LABEL_CLOSE}${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
+    `(?:\\s{0,3}(?:[:=]|->|=>)${LABEL_CLOSE}${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${LABEL_CLOSE}${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
 /**
  * Marks a chat writes around a word or its value: bold, strike, code ticks, table bars, `<b>` and `<strong>`: `**Token:** abc…`, `| Token | abc… |`.
  * Bounded, so it is read in linear time.
@@ -316,7 +316,7 @@ function readable(text: string): string {
  * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
  */
 const QUOTED_LABEL =
-    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?(?:[^\n"'“‘`]{0,39}[^\s"'“‘`][ \t]*\r?\n\s{0,3}|[^\n"'“‘`]{0,40})(?<![\p{L}\p{N}])["'“‘`]/giu;
+    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?(?:[^\n"'“‘`]{0,39}[:=]["'”’`](?=\s)(?:\s{0,3}|[ \t]*\r?\n\s{0,3})|[^\n"'“‘`]{0,39}[^\s"'“‘`][ \t]*\r?\n\s{0,3}|[^\n"'“‘`]{0,40})(?<![\p{L}\p{N}])["'“‘`]/giu;
 const QUOTE_CHARS = '"\'”’`';
 /** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
@@ -424,6 +424,10 @@ class QuotedPasswordWatch {
             const index = base + found.index;
             const opened = index + found[0].length;
             const closers = OWN_CLOSERS[text[opened - 1]] ?? QUOTE_CHARS;
+            // A quote right after `:` or `=` with nothing but blanks after it so far may close a quoted label (`"password:"`, blanks, a line end, then the quote that opens the value) as well as open the value:
+            // the text from the label on is held, and nothing is settled until a character that is no blank comes
+            const mark = text[opened - 2];
+            if ((mark === ':' || mark === '=') && (opened >= text.length || (trailing >= 0 && trailing <= opened))) return index;
             const { closing, resume } = scanQuotedValue(text, opened, closers);
             if (closing < 0) {
                 this.openAt = index;
@@ -877,9 +881,10 @@ function passwordSpans(text: string): PasswordSpan[] {
         let swallowedAt = -1;
         const swallowed = (valueFrom: number, lineBreak: number, labelFrom: number): void => {
             if (lineBreak === swallowedAt) return;
-            swallowedAt = lineBreak;
-            // (only a QUOTED value that was never closed takes the next line with it: `password: abc12:` is a value that ends in a colon, and the line after it is a line of its own)
+            // (only a QUOTED value that was never closed takes the next line with it: `password: abc12:` is a value that ends in a colon, and the line after it is a line of its own. A value that is no quoted one does not mark the line as read:
+            // a quoted one that ends on the same line, after it, still may)
             if (!/["'“‘`]/.test(text[valueFrom - 1] ?? '')) return;
+            swallowedAt = lineBreak;
             const next = nextLineOfSwallowedLabel(text, valueFrom, lineBreak);
             if (next) spans.push([next[0], next[1], labelFrom]);
         };
@@ -925,28 +930,37 @@ function extendOverPasswords(text: string, spans: Array<[number, number]>): Arra
     if (spans.length === 0) return spans;
     const found = passwordSpans(text);
     if (found.length === 0) return spans;
-    // (in order of where the value begins, and in order of where the label begins: one pass over each is enough, a longer end only lets in the ones that begin later)
-    const byValue = found.slice().sort((a, b) => a[0] - b[0]);
-    const byLabel = found.slice().sort((a, b) => a[2] - b[2]);
-    const firstAt = (list: PasswordSpan[], index: 0 | 2, from: number): number => {
+    // (in order of where the value begins, and in order of where the label begins: a longer end only lets in the ones that begin later)
+    const byValue = found.map((_, k) => k).sort((a, b) => found[a][0] - found[b][0]);
+    const byLabel = found.map((_, k) => k).sort((a, b) => found[a][2] - found[b][2]);
+    const firstAt = (list: number[], index: 0 | 2, from: number): number => {
         let low = 0;
         let high = list.length;
         while (low < high) {
             const middle = (low + high) >> 1;
-            if (list[middle][index] < from) low = middle + 1;
+            if (found[list[middle]][index] < from) low = middle + 1;
             else high = middle;
         }
         return low;
     };
-    const extra: Array<[number, number]> = [];
-    const extended = spans.map(([from, to]): [number, number] => {
+    // (a password whose label is inside a span, and whose value begins after it: the span takes the label away, so the value is hidden as a span of its own, and that span is read in the same way, as the labels inside it go as well)
+    const queue: Array<[number, number]> = spans.map(([from, to]): [number, number] => [from, to]);
+    const added = new Set<number>();
+    const out: Array<[number, number]> = [];
+    for (let at = 0; at < queue.length; at++) {
+        const [from, to] = queue[at];
         let end = to;
-        for (let k = firstAt(byValue, 0, from); k < byValue.length && byValue[k][0] < end; k++) if (byValue[k][1] > end) end = byValue[k][1];
-        // (a password whose label is inside the span, and whose value begins after it: the header takes the label away, so the value is hidden as a span of its own)
-        for (let k = firstAt(byLabel, 2, from); k < byLabel.length && byLabel[k][2] < end; k++) if (byLabel[k][0] >= end) extra.push([byLabel[k][0], byLabel[k][1]]);
-        return [from, end];
-    });
-    return extra.length === 0 ? extended : extended.concat(extra);
+        for (let k = firstAt(byValue, 0, from); k < byValue.length && found[byValue[k]][0] < end; k++) if (found[byValue[k]][1] > end) end = found[byValue[k]][1];
+        for (let k = firstAt(byLabel, 2, from); k < byLabel.length && found[byLabel[k]][2] < end; k++) {
+            const id = byLabel[k];
+            if (found[id][0] >= end && !added.has(id)) {
+                added.add(id);
+                queue.push([found[id][0], found[id][1]]);
+            }
+        }
+        out.push([from, end]);
+    }
+    return out;
 }
 
 /** One piece of text with every credential hidden. */
@@ -1084,7 +1098,12 @@ function labelBeforeBlankRun(read: string, next: string | undefined): string {
     let end = read.length;
     while (end > 0 && /[ \t\r\n]/.test(read[end - 1])) end--;
     if (end === 0 || read.length - end < 4) return '';
-    return contextAtEnd(`${read.slice(0, end)} `, true);
+    const label = contextAtEnd(`${read.slice(0, end)} `, true).trimEnd();
+    if (!label) return '';
+    // What the dropped run was is kept in a few characters: a line end (with the blanks after it, as many as the rule reads) lets the value after it qualify, and a run on one line that was too long for the rule stays too long
+    const run = read.slice(end);
+    const lineEnd = run.lastIndexOf('\n');
+    return lineEnd >= 0 ? `${label}\n${' '.repeat(Math.min(6, run.length - lineEnd - 1))}` : `${label}${' '.repeat(6)}`;
 }
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */

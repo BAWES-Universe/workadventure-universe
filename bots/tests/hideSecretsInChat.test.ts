@@ -2010,4 +2010,42 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
         expect(hideSecrets('"password": "abc12 xyz9 more" ok')).toBe(`"password": "${HIDDEN}" ok`);
         expect(hideSecrets("'the password is' required here")).toBe("'the password is' required here");
     });
+
+    it('CodeRabbit on bdfd800bb, 1: a quote that closes a token label after its colon lets the value after it be read', () => {
+        for (const text of ['"token:" abc12xyz9 ok', '"secret=" abc12xyz9 ok', "'token:' abc12xyz9 ok", `"token:"${' '.repeat(100)}\n"abc12xyz9" ok`]) {
+            expect(hideSecrets(text), text).not.toContain('abc12xyz9');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(0, 30)} stream ${size}`).not.toContain('abc12xyz9');
+        }
+        expect(hideSecrets('"token": "abc12xyz9" ok')).toBe(`"token": "${HIDDEN}" ok`);
+    });
+    it('CodeRabbit on bdfd800bb, 2: a password hidden for its label inside a header does not take the label of another password with it', () => {
+        expect(hideSecrets("curl -H X-T:password: 'Lm4n8p pw: \"Zq9k2x' Zq9k2x")).not.toMatch(/Zq9k2x|Lm4n8p/);
+        expect(hideSecrets('curl -H X-T:password: pw:"Lm4n8pZq9k2x more  doneLm4n8p')).not.toMatch(/Zq9k2x|Lm4n8p/);
+        expect(hideSecrets("curl -H X-T:pw: password:'Zq9k2xpw: Zq9k2x\"\" ")).not.toMatch(/Zq9k2x/);
+    });
+    it('CodeRabbit on bdfd800bb, 3: a stream holds the value of a long quoted password after a QUOTED label, a long run of blanks and a line end', () => {
+        const value = `Zq9${' lemon river mango'.repeat(40)} endword`;
+        for (const spaces of [100, 5000]) {
+            for (const before of ['', 'Some words. '.repeat(400)]) {
+                const text = `${before}Here is "password:"${' '.repeat(spaces)}\n"${value}" thanks for waiting`;
+                for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${spaces} blanks, ${before.length} before, stream ${size}`).not.toMatch(/Zq9|lemon|river|mango|endword/);
+                expect(hideSecrets(text)).not.toMatch(/Zq9|lemon|river|mango|endword/);
+            }
+        }
+    });
+    it('CodeRabbit on bdfd800bb, 4: a bare value that ends in a colon does not mark its line as read for a quoted value after it', () => {
+        expect(hideSecrets("password: abc12,password:'x9-token:\nsample words")).not.toContain('sample words');
+        expect(hideSecrets('password: abc12:\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\nDeployment succeeded.`);
+    });
+    it('CodeRabbit on bdfd800bb, 5: a run of blanks on one line that was too long for the rule stays too long where a piece cut falls in it', () => {
+        const lead = 'Here it is: password:';
+        const short = hideSecrets(`${lead}${' '.repeat(10)}abc12xyz9 ok`);
+        expect(short).toContain('abc12xyz9');
+        for (const end of [31_998, 31_999, 32_000, 32_001, 32_002, 32_003, 32_004]) {
+            const out = hideSecrets(`${lead}${' '.repeat(end - lead.length)}abc12xyz9 ok`);
+            expect(out, `run to ${end}`).toContain('abc12xyz9');
+        }
+        // (a line end in the run still lets the value after it qualify, as before)
+        for (const end of [31_998, 32_000, 32_003, 40_000]) expect(hideSecrets(`${lead}${' '.repeat(end - lead.length)}\nabc12xyz9 ok`), `line end, run to ${end}`).not.toContain('abc12xyz9');
+    });
 });
