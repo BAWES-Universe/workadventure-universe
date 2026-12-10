@@ -1998,6 +1998,9 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             `"password:"${' '.repeat(300)}\n"abc12xyz9" ok`,
             `curl -H "X-T: v" "password:"\n"abc12xyz9" ok`,
             `curl -H 'X-T: v' 'the password is' abc12xyz9 ok`,
+            '"the password was" abc12xyz9 ok',
+            "'the password reads' abc12xyz9 ok",
+            `"the password was"${' '.repeat(300)}\n"abc12xyz9" ok`,
         ];
         for (const text of shapes) {
             expect(hideSecrets(text), text).not.toContain('abc12xyz9');

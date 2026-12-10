@@ -83,7 +83,7 @@ const GAP = '(?:\\s{0,3}|[ \\t]*\\r?\\n\\s{0,3})';
 const LABEL_CLOSE = '(?:["\'`”’](?=\\s)){0,1}?';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
-    `(?:\\s{0,3}(?:[:=]|->|=>)${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
+    `(?:\\s{0,3}(?:[:=]|->|=>)${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${LABEL_CLOSE}${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
 /**
  * Marks a chat writes around a word or its value: bold, strike, code ticks, table bars, `<b>` and `<strong>`: `**Token:** abc…`, `| Token | abc… |`.
  * Bounded, so it is read in linear time.
