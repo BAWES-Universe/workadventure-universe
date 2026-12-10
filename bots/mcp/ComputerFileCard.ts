@@ -1,0 +1,146 @@
+/**
+ * The cards of a chat file going to the Brick's computer (file reading, steps 6 and 7): the ask-first card and the "computer is off" card.
+ *
+ * They are ordinary approval cards (`ToolApprovals`): Orbit keeps the saved action with the exact arguments that were shown, one tap wins, the card closes when nobody answers
+ * (the Brick's own card wait: 10 minutes unless the owner gave more time, RFC 6749 section 4.1.2), and a person who writes something else closes it. What is special is here:
+ *  - the tool names (they are never an MCP tool: the game finds them itself and runs them itself);
+ *  - the arguments, read strictly: the model proposes, but the file, the job and the room are what the person SEES on the card and what the tap runs, nothing else;
+ *  - the card's words (one line each for File, Job, Where, Who pays, Kept, Stop, as the approved mock shows them), and its two buttons;
+ *  - the gate's verdict: always "ask", never remembered (`deletesOrSends`: no "allow more"), so every job asks again.
+ *
+ * Nothing here starts anything: the start is `startFileJob` in `ComputerFileJob.ts`, run only by the tap.
+ */
+import type { ToolServerEntry } from './MCPConnector';
+import type { AskLine, CardWords } from './ApprovalCard';
+import type { GateDecision } from './ToolGate';
+
+/** The saved action of the ask-first card. */
+export const COMPUTER_FILE_JOB_TOOL = 'start_computer_job_with_file';
+/** The saved action of the card that says the computer is off. A tap on "It's on" asks the first card again when it is. */
+export const COMPUTER_FILE_OFF_TOOL = 'computer_off_for_file';
+
+/** The model's tool that proposes the first card (see `ai/ComputerFileJob.ts`). */
+export const OFFER_FILE_TOOL = 'offer_computer_for_file';
+
+/** What the Brick is told about it, with the rest of its computer's instructions. */
+export const OFFER_FILE_NOTE =
+    'A file they sent that you cannot read or work on in chat, but your computer could: use offer_computer_for_file (never use_computer, never start it yourself). It shows them a card to review; they tap it, and only then it starts. Say in one short line that you asked, and wait.';
+
+/** What the two tools are as the saved action knows them (a changed fingerprint means the tool changed: nothing runs). */
+export const COMPUTER_FILE_JOB_FINGERPRINT = 'universe-computer-file-job-v1';
+export const COMPUTER_FILE_OFF_FINGERPRINT = 'universe-computer-file-off-v1';
+/** The settings revision these cards are judged under: they have no setting of their own, so it never moves. */
+export const COMPUTER_FILE_POLICY = 1;
+
+/** The largest file the computer is given: the chat reader's own download cap, Gmail's and Outlook's attachment limit (25 MB). Orbit enforces the same number. */
+export const HANDOFF_MAX_BYTES = 25 * 1024 * 1024;
+
+export const isComputerFileTool = (name: string): boolean => name === COMPUTER_FILE_JOB_TOOL || name === COMPUTER_FILE_OFF_TOOL;
+
+/** What the person is shown and what the tap runs. */
+export interface FileJobArgs {
+    /** The file's short id, `f12`. */
+    file: string;
+    /** Its name, as Orbit keeps it (for the card's words only: Orbit reads the file from its own record at the start). */
+    name: string;
+    /** Its size in bytes, from Orbit's record. */
+    bytes: number;
+    /** The job, in a few plain words: the title the bar shows. */
+    job: string;
+    /** Everything the computer needs, in the person's words. */
+    details: string;
+    /** False when the job only looks and writes nothing anywhere. */
+    writes: boolean;
+    /** The direct chat the offer was made in: the job's result goes back to it. */
+    room: string;
+    /** The file is one zip (or another archive): the card says the whole file goes over. */
+    archive: boolean;
+}
+
+/** Control characters, line separators and direction marks: never in a name or a line of a card. */
+const UNSAFE = new RegExp('[' + '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f' + String.fromCharCode(0x2028, 0x2029) + String.fromCharCode(0x202a) + '-' + String.fromCharCode(0x202e) + String.fromCharCode(0x2066) + '-' + String.fromCharCode(0x2069) + ']', 'g');
+
+const plain = (value: unknown, max: number, oneLine = true): string | null => {
+    if (typeof value !== 'string') return null;
+    // A name, a job or a place is one line of the card: a line break in it is a space
+    const text = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ').trim();
+    return text && text.length <= max ? text : null;
+};
+
+/** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
+export function fileJobArgsOf(value: unknown): FileJobArgs | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const row = value as Record<string, unknown>;
+    const file = typeof row.file === 'string' && /^f[1-9][0-9]{0,8}$/.test(row.file) ? row.file : null;
+    const name = plain(row.name, 255);
+    const job = plain(row.job, 120);
+    const room = plain(row.room, 255);
+    const bytes = typeof row.bytes === 'number' && Number.isInteger(row.bytes) && row.bytes >= 1 && row.bytes <= HANDOFF_MAX_BYTES ? row.bytes : null;
+    const details = row.details === undefined || row.details === '' ? '' : plain(row.details, 4000, false);
+    if (!file || !name || !job || !room || bytes === null || details === null) return null;
+    if (typeof row.writes !== 'boolean' || typeof row.archive !== 'boolean') return null;
+    const known = new Set(['file', 'name', 'bytes', 'job', 'details', 'writes', 'room', 'archive']);
+    if (Object.keys(row).some((key) => !known.has(key))) return null;
+    return { file, name, bytes, job, details, writes: row.writes, room, archive: row.archive };
+}
+
+/** "2.4 MB": decimal, one decimal at most, no price and no amount of the person's month. */
+export function sizeWords(bytes: number): string {
+    if (bytes < 1000) return `${bytes} bytes`;
+    if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+    const mb = bytes / 1_000_000;
+    return `${mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10} MB`;
+}
+
+const line = (label: string, text: string): AskLine => ({ label, text });
+
+/** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
+export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
+    if (!isComputerFileTool(toolName)) return null;
+    const shown = fileJobArgsOf(args);
+    // A call that is not exactly what the card is made of shows nothing of it: the tap would run nothing either (`startFileJob` reads the same way)
+    if (!shown) return { title: 'Use a file on the computer', lines: [line('File', 'It could not be read, so nothing will be done.')], buttons: { approve: 'Start on the computer', decline: 'Not now' } };
+    if (toolName === COMPUTER_FILE_OFF_TOOL) {
+        return {
+            title: "Brick's computer is off",
+            lines: [
+                line('File', `${shown.name} (${sizeWords(shown.bytes)})`),
+                line('Job', shown.job),
+                line('Turning it on', "Starts nothing. I'll ask you here before I use it."),
+                line('Where', 'Computer, on your Brick page.'),
+            ],
+            buttons: { approve: "It's on, ask me again", decline: 'Stay in chat' },
+        };
+    }
+    return {
+        title: `Use ${shown.name} on the computer`,
+        lines: [
+            line('File', `${shown.name} (${sizeWords(shown.bytes)}). ${shown.archive ? 'It is one zip, so the whole zip is copied; only what the job needs is opened.' : 'The whole file is copied.'}`),
+            line('Job', shown.job),
+            line('Where', "Brick's computer, in a folder for this job only. Nothing is run from it."),
+            line('Who pays', 'Your computer time, only while it works.'),
+            line('Kept', 'The copy is removed when the job ends. What the job makes is kept in its files.'),
+            line('Stop', 'Any time, from the bar above the chat. Time already used stays on the receipt.'),
+            line('', 'Only for this job. Next time, Brick asks again.'),
+        ],
+        buttons: { approve: 'Start on the computer', decline: 'Not now' },
+    };
+}
+
+/** The gate's answer for these tools: always ask, under the heading that is never remembered. Nothing is looked up in Orbit's tool catalogue. */
+export function fileJobVerdict(toolName: string): Extract<GateDecision, { kind: 'ask' }> {
+    return { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: COMPUTER_FILE_POLICY, fingerprint: toolName === COMPUTER_FILE_OFF_TOOL ? COMPUTER_FILE_OFF_FINGERPRINT : COMPUTER_FILE_JOB_FINGERPRINT };
+}
+
+/** The tool entry the game finds for these names. It has no server: the game runs it (see `ComputerFileJob.ts`). */
+export function fileJobEntry(botId: string, toolName: string): ToolServerEntry | null {
+    if (!isComputerFileTool(toolName)) return null;
+    return {
+        botId,
+        serverId: 'universe-computer',
+        serverUrl: '',
+        authType: 'none',
+        title: toolName === COMPUTER_FILE_OFF_TOOL ? "Brick's computer is off" : 'Use a file on the computer',
+        fingerprint: toolName === COMPUTER_FILE_OFF_TOOL ? COMPUTER_FILE_OFF_FINGERPRINT : COMPUTER_FILE_JOB_FINGERPRINT,
+    };
+}

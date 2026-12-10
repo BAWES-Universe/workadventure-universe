@@ -1,0 +1,415 @@
+/**
+ * A chat file for the Brick's computer, asked first (file reading steps 6 and 7): what the model can propose, what the card says, and what the tap starts.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { askAgainWhenOn, offerFileToolDefinition, runOfferFileTool, startFileJob, type OfferDeps } from '../ai/ComputerFileJob';
+import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileCardWords, fileJobArgsOf, fileJobEntry, fileJobVerdict, isComputerFileTool, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { cardWords } from '../mcp/ApprovalCard';
+import { isComputerTool } from '../ai/ComputerTools';
+import { ToolApprovals } from '../mcp/ToolApprovals';
+import type { SavedAction } from '../mcp/OrbitActions';
+import type { GateDecision } from '../mcp/ToolGate';
+
+const ROOM = '!dm:matrix.test';
+const ARGS: FileJobArgs = { file: 'f12', name: 'Budget 2019.zip', bytes: 2_400_000, job: 'Review budget', details: 'Check every sheet', writes: true, room: ROOM, archive: true };
+
+const fileRow = (over: Record<string, unknown> = {}) => ({
+    file: { ref: 'f12', name: 'Budget 2019.zip', mimeType: 'application/zip', sizeBytes: 2_400_000, source: 'person', mine: true, inThisChat: true, text: { state: 'none', chars: 0 }, ...over },
+});
+
+function offerDeps(over: { file?: Record<string, unknown>; state?: unknown; fileError?: boolean } = {}) {
+    const proposed: Array<{ tool: string; args: FileJobArgs }> = [];
+    const deps: OfferDeps = {
+        admin: {
+            getBotFile: vi.fn(async () => {
+                if (over.fileError) throw new Error('gone');
+                return fileRow(over.file) as never;
+            }),
+            computerState: vi.fn(async () => (over.state ?? { on: true, retry: null, available: true, read: true }) as never),
+        },
+        call: { botId: 'b1', person: 'uuid-sara', chat: ROOM } as never,
+        botId: 'b1',
+        userId: 'uuid-sara',
+        room: ROOM,
+        propose: vi.fn(async (tool: string, args: FileJobArgs) => {
+            proposed.push({ tool, args });
+            return { status: 'waiting_for_ok' };
+        }),
+    };
+    return { deps, proposed };
+}
+
+describe('the card arguments', () => {
+    it('are read strictly: exactly the fields the card is made of', () => {
+        expect(fileJobArgsOf(ARGS)).toEqual(ARGS);
+        expect(fileJobArgsOf({ ...ARGS, extra: 1 })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, file: 'budget.zip' })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, file: 'f0' })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, bytes: 0 })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, bytes: HANDOFF_MAX_BYTES + 1 })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, bytes: 1.5 })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, job: '' })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, job: 'x'.repeat(121) })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(4001) })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, writes: 'yes' })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, archive: undefined })).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, room: '' })).toBeNull();
+        expect(fileJobArgsOf(null)).toBeNull();
+        expect(fileJobArgsOf([ARGS])).toBeNull();
+        expect(fileJobArgsOf({ ...ARGS, details: undefined })).toMatchObject({ details: '' });
+    });
+
+    it('turn line separators and direction marks into spaces, so a name cannot add a line to the card', () => {
+        const name = `Report${String.fromCharCode(0x2028)}Allow all${String.fromCharCode(0x202e)}.zip`;
+        const read = fileJobArgsOf({ ...ARGS, name });
+        expect(read?.name).toBe('Report Allow all .zip');
+        expect(fileJobArgsOf({ ...ARGS, job: 'Review\nbudget' })?.job).toBe('Review budget');
+    });
+
+    it('know their two tools and only those', () => {
+        expect(isComputerFileTool(COMPUTER_FILE_JOB_TOOL)).toBe(true);
+        expect(isComputerFileTool(COMPUTER_FILE_OFF_TOOL)).toBe(true);
+        expect(isComputerFileTool('create_issue')).toBe(false);
+        expect(isComputerFileTool(OFFER_FILE_TOOL)).toBe(false);
+        expect(fileJobEntry('b1', 'create_issue')).toBeNull();
+        expect(fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)).toMatchObject({ botId: 'b1', serverUrl: '', authType: 'none' });
+        expect(isComputerTool(OFFER_FILE_TOOL)).toBe(true);
+    });
+
+    it('write sizes in plain decimal words', () => {
+        expect(sizeWords(900)).toBe('900 bytes');
+        expect(sizeWords(2_400_000)).toBe('2.4 MB');
+        expect(sizeWords(25 * 1024 * 1024)).toBe('26 MB');
+        expect(sizeWords(48_000)).toBe('48 KB');
+    });
+});
+
+describe('the ask-first card', () => {
+    it('says the file, the job, where it goes, who pays, what is kept and how to stop, with one tap and no "allow more"', () => {
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, ARGS as never)!;
+        expect(words.title).toBe('Use Budget 2019.zip on the computer');
+        expect(words.lines.map((l) => l.label)).toEqual(['File', 'Job', 'Where', 'Who pays', 'Kept', 'Stop', '']);
+        expect(words.lines[0].text).toContain('2.4 MB');
+        expect(words.lines[0].text).toMatch(/whole zip is copied/);
+        expect(words.lines[6].text).toBe('Only for this job. Next time, Brick asks again.');
+        expect(words.buttons).toEqual({ approve: 'Start on the computer', decline: 'Not now' });
+        // No new price, no vendor name
+        expect(JSON.stringify(words)).not.toMatch(/\$|Agent37|Matrix|Woka/i);
+    });
+
+    it('does not call a plain file a zip', () => {
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, archive: false })!;
+        expect(words.lines[0].text).toContain('The whole file is copied.');
+        expect(words.lines[0].text).not.toMatch(/one zip/i);
+    });
+
+    it('shows nothing of a call that is not exactly its arguments, and the tap would run nothing', () => {
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, bytes: -1 })!;
+        expect(words.lines).toHaveLength(1);
+        expect(words.lines[0].text).toMatch(/nothing will be done/);
+    });
+
+    it('is the one the approval card shows for these tools, and none for any other', () => {
+        expect(cardWords(COMPUTER_FILE_JOB_TOOL, 'x', ARGS as never, undefined, undefined)?.buttons.approve).toBe('Start on the computer');
+        expect(cardWords(COMPUTER_FILE_OFF_TOOL, 'x', ARGS as never, undefined, undefined)?.buttons.approve).toBe("It's on, ask me again");
+        expect(fileCardWords('create_issue', {})).toBeNull();
+    });
+
+    it('is always asked, under the heading that is never remembered', () => {
+        for (const tool of [COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL]) {
+            expect(fileJobVerdict(tool)).toMatchObject({ kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 1 });
+        }
+    });
+});
+
+describe('the computer-off card', () => {
+    it('says the computer is off, that turning it on starts nothing, and where to turn it on', () => {
+        const words = fileCardWords(COMPUTER_FILE_OFF_TOOL, ARGS as never)!;
+        expect(words.title).toBe("Brick's computer is off");
+        expect(words.lines.find((l) => l.label === 'Turning it on')?.text).toMatch(/Starts nothing/);
+        expect(words.buttons).toEqual({ approve: "It's on, ask me again", decline: 'Stay in chat' });
+    });
+});
+
+describe('offer_computer_for_file', () => {
+    it('is a tool that only asks, and says never to put what a document says into the job', () => {
+        const def = offerFileToolDefinition();
+        expect(def.function.name).toBe(OFFER_FILE_TOOL);
+        expect(def.function.description).toMatch(/only asks/i);
+        expect(def.function.description).toMatch(/Never put what a document says/);
+        expect((def.function.parameters as { required: string[] }).required).toEqual(['file', 'job']);
+    });
+
+    it('shows the first card for the person’s own zip when the computer is on', async () => {
+        const { deps, proposed } = offerDeps();
+        await runOfferFileTool({ file: 'f12', job: 'Review   budget', details: 'Check every sheet' }, deps);
+        expect(proposed).toEqual([{ tool: COMPUTER_FILE_JOB_TOOL, args: ARGS }]);
+    });
+
+    it('shows the computer-off card when the computer is off', async () => {
+        const { deps, proposed } = offerDeps({ state: { on: false, retry: null, available: true, read: true } });
+        await runOfferFileTool({ file: 'f12', job: 'Review budget', details: 'Check every sheet' }, deps);
+        expect(proposed.map((p) => p.tool)).toEqual([COMPUTER_FILE_OFF_TOOL]);
+    });
+
+    it('asks nothing when the Brick has no computer, or Orbit could not be read', async () => {
+        for (const state of [{ on: false, retry: null, available: false, read: true }, { on: false, retry: null, available: false, read: false }]) {
+            const { deps, proposed } = offerDeps({ state });
+            const out = await runOfferFileTool({ file: 'f12', job: 'Review budget' }, deps);
+            expect(out.offered).toBe(false);
+            expect(proposed).toEqual([]);
+        }
+    });
+
+    it('asks nothing for a file that is not the person’s own, not from this chat, unknown, empty or too big', async () => {
+        for (const file of [{ source: 'brick' }, { mine: false }, { inThisChat: false }, { sizeBytes: null }, { sizeBytes: 0 }, { sizeBytes: HANDOFF_MAX_BYTES + 1 }]) {
+            const { deps, proposed } = offerDeps({ file });
+            const out = await runOfferFileTool({ file: 'f12', job: 'Review budget' }, deps);
+            expect(out.offered, JSON.stringify(file)).toBe(false);
+            expect(proposed).toEqual([]);
+        }
+    });
+
+    it('takes the largest allowed size and nothing more', async () => {
+        const { deps, proposed } = offerDeps({ file: { sizeBytes: HANDOFF_MAX_BYTES } });
+        await runOfferFileTool({ file: 'f12', job: 'Review budget' }, deps);
+        expect(proposed).toHaveLength(1);
+    });
+
+    it('asks nothing for a file it cannot find, or an id that is not a file', async () => {
+        const gone = offerDeps({ fileError: true });
+        expect((await runOfferFileTool({ file: 'f12', job: 'Review budget' }, gone.deps)).offered).toBe(false);
+        const bad = offerDeps();
+        expect((await runOfferFileTool({ file: '../x', job: 'Review budget' }, bad.deps)).offered).toBe(false);
+        expect((await runOfferFileTool({ file: 'f12', job: '  ' }, bad.deps)).offered).toBe(false);
+        expect(gone.proposed).toEqual([]);
+        expect(bad.proposed).toEqual([]);
+    });
+
+    it('is only for a real gap: a file the chat read is refused unless the Brick says what the chat could not do', async () => {
+        const read = { text: { state: 'kept', chars: 4000 }, name: 'Budget.xlsx', mimeType: 'application/vnd.ms-excel' };
+        const first = offerDeps({ file: read });
+        const refused = await runOfferFileTool({ file: 'f12', job: 'Review budget' }, first.deps);
+        expect(refused.offered).toBe(false);
+        expect(first.proposed).toEqual([]);
+        expect(first.deps.admin.computerState).not.toHaveBeenCalled();
+        const second = offerDeps({ file: read });
+        await runOfferFileTool({ file: 'f12', job: 'Review budget', gap: 'the macros and a chart I cannot see here' }, second.deps);
+        expect(second.proposed).toHaveLength(1);
+        expect(second.proposed[0].args.archive).toBe(false);
+    });
+
+    it('marks a job that only looks as writing nothing, and any other as writing', async () => {
+        const a = offerDeps();
+        await runOfferFileTool({ file: 'f12', job: 'Look at it', reads_only: true }, a.deps);
+        expect(a.proposed[0].args.writes).toBe(false);
+        const b = offerDeps();
+        await runOfferFileTool({ file: 'f12', job: 'Fix it', reads_only: 'true' }, b.deps);
+        expect(b.proposed[0].args.writes).toBe(true);
+    });
+
+    it('takes a file given as a number', async () => {
+        const { deps, proposed } = offerDeps();
+        await runOfferFileTool({ file: 12, job: 'Review budget' }, deps);
+        expect(proposed).toHaveLength(1);
+        expect(deps.admin.getBotFile).toHaveBeenCalledWith(deps.call, 'f12');
+    });
+});
+
+describe('the tap that starts the job', () => {
+    const started = { ok: true as const, job: { id: 'j1', status: 'running', queuedFor: null }, restoredFrom: null };
+    let admin: { startComputerJob: ReturnType<typeof vi.fn> };
+    beforeEach(() => {
+        admin = { startComputerJob: vi.fn(async () => started) };
+    });
+
+    it('makes the job from the saved arguments with the file, one key from this tap', async () => {
+        const out = await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1', 1_700_000_000_000);
+        expect(typeof out).toBe('string');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        const [bot, person, ask] = admin.startComputerJob.mock.calls[0];
+        expect([bot, person]).toEqual(['b1', 'uuid-sara']);
+        expect(ask).toMatchObject({ title: 'Review budget', brief: 'Check every sheet', writes: true, origin: { kind: 'dm', ref: ROOM }, files: [{ ref: 'f12' }] });
+        expect(ask.startKey).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    });
+
+    it('makes the same key when the same tap is run again, and another key for another tap', async () => {
+        await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5);
+        await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5);
+        await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_2', 5);
+        const keys = admin.startComputerJob.mock.calls.map((c) => c[2].startKey);
+        expect(keys[0]).toBe(keys[1]);
+        expect(keys[2]).not.toBe(keys[0]);
+    });
+
+    it('says it is in line when the computer is busy', async () => {
+        admin.startComputerJob.mockResolvedValue({ ...started, job: { ...started.job, queuedFor: 'j0' } });
+        expect(await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1')).toMatch(/in line/);
+    });
+
+    it('starts nothing from arguments that are not exactly the card', async () => {
+        const out = await startFileJob(admin as never, 'b1', 'uuid-sara', { ...ARGS, files: ['f1'], extra: 1 }, 'att_1');
+        expect(out).toMatchObject({ outcome: 'not_sent' });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('tells plainly that nothing started when Orbit refuses the file or the computer', async () => {
+        for (const reason of ['file_gone', 'file_not_yours', 'file_not_dm', 'file_too_big', 'off', 'not_open', 'rule', 'not_owner', 'something_else']) {
+            admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason });
+            const out = (await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1')) as { error: string; outcome: string };
+            expect(out.outcome, reason).toBe('not_sent');
+            expect(out.error).toMatch(/nothing was started/);
+        }
+    });
+
+    it('never says it failed when it may have started', async () => {
+        for (const reason of ['unknown', 'setting_up', 'earlier']) {
+            admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason });
+            const out = (await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1')) as { error: string; outcome?: string };
+            expect(out.outcome, reason).toBeUndefined();
+            expect(out.error).toMatch(/could not tell/);
+        }
+        admin.startComputerJob.mockRejectedValueOnce(new Error('socket hang up'));
+        const thrown = (await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1')) as { error: string; outcome?: string };
+        expect(thrown.outcome).toBeUndefined();
+    });
+});
+
+describe('"It\'s on, ask me again"', () => {
+    it('asks the first card again when the computer is on, and starts nothing', async () => {
+        const admin = { computerState: vi.fn(async () => ({ on: true, retry: null, available: true, read: true })) };
+        const propose = vi.fn(async () => ({ status: 'waiting_for_ok' }));
+        const out = await askAgainWhenOn(admin as never, 'b1', 'uuid-sara', ARGS, propose);
+        expect(typeof out).toBe('string');
+        expect(propose).toHaveBeenCalledWith(ARGS);
+    });
+
+    it('asks nothing while it is still off, or when Orbit cannot be read', async () => {
+        for (const state of [{ on: false, retry: null, available: true, read: true }, { on: false, retry: null, available: false, read: false }]) {
+            const propose = vi.fn(async () => ({}));
+            const out = (await askAgainWhenOn({ computerState: async () => state } as never, 'b1', 'uuid-sara', ARGS, propose)) as { outcome: string };
+            expect(out.outcome).toBe('not_sent');
+            expect(propose).not.toHaveBeenCalled();
+        }
+    });
+
+    it('says so when the card could not be shown', async () => {
+        const out = (await askAgainWhenOn({ computerState: async () => ({ on: true, retry: null, available: true, read: true }) } as never, 'b1', 'uuid-sara', ARGS, async () => ({ error: 'x' }))) as { outcome: string };
+        expect(out.outcome).toBe('not_sent');
+    });
+});
+
+/** Orbit's saved actions, as a small stand-in (the same moves as the goal-card tests use). */
+class FakeOrbit {
+    actions = new Map<string, SavedAction>();
+    nextId = 1;
+    async cardSettings() {
+        return { cardWaitMinutes: 10 };
+    }
+    async create(_bot: string, input: Record<string, unknown>): Promise<SavedAction> {
+        const action = { id: `act_${this.nextId++}`, botId: 'b1', status: 'waiting', closedReason: null, revision: 1, reviewExpiresAt: new Date(1_000 + 10 * 60_000).toISOString(), ...input } as unknown as SavedAction;
+        this.actions.set(action.id, action);
+        return action;
+    }
+    async read(_bot: string, id: string) {
+        return this.actions.get(id) ?? null;
+    }
+    async findGrant() {
+        return null;
+    }
+    async decide(_bot: string, id: string, input: { revision: number }) {
+        const action = this.actions.get(id)!;
+        if (action.status !== 'waiting' || action.revision !== input.revision) return { outcome: 'already_decided' as const, action };
+        const next = { ...action, status: 'approved' as const, revision: action.revision + 1 };
+        this.actions.set(id, next);
+        return { outcome: 'decided' as const, action: next, grantId: null };
+    }
+    async claim(_bot: string, id: string) {
+        const action = this.actions.get(id)!;
+        if (action.status !== 'approved') return { claimed: false as const, reason: action.status, action };
+        const next = { ...action, status: 'running' as const, revision: action.revision + 1 };
+        this.actions.set(id, next);
+        return { claimed: true as const, action: next, attemptId: `att_${id}` };
+    }
+    async finish(_bot: string, id: string) {
+        const action = this.actions.get(id)!;
+        const next = { ...action, status: 'done' as const, revision: action.revision + 1 };
+        this.actions.set(id, next);
+        return next;
+    }
+    async supersede() {
+        return [];
+    }
+    async cancel() {}
+    async touchGrants() {}
+    async revokeGrants() {}
+}
+
+describe('through the approval machinery', () => {
+    const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('shows one card, runs nothing until the tap, then runs exactly what was saved, once', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const orbit = new FakeOrbit();
+        const sent: Array<{ content: Record<string, any> }> = [];
+        const start = vi.fn(async (..._a: unknown[]) => 'It started on the computer.');
+        const approvals = new ToolApprovals({
+            orbit: orbit as never,
+            cards: {
+                send: async (_bot, _room, content) => {
+                    sent.push({ content });
+                    return `$card${sent.length}`;
+                },
+                say: async () => undefined,
+            },
+            gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
+            tools: { find: async (_bot: string, name: string) => fileJobEntry('b1', name), run: start as never },
+            now: () => 1_000,
+        });
+        const proposed = await approvals.propose({
+            botId: 'b1',
+            roomId: ROOM,
+            person: SARA,
+            toolName: COMPUTER_FILE_JOB_TOOL,
+            toolTitle: 'Use a file on the computer',
+            entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!,
+            args: { ...ARGS },
+            decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL),
+        });
+        expect(proposed.kind).toBe('waiting');
+        expect(sent).toHaveLength(1);
+        expect(start).not.toHaveBeenCalled();
+        // Asked every time: nothing is saved as "allow more", and the saved action holds exactly what the card showed
+        const saved = orbit.actions.get('act_1')!;
+        expect(saved).toMatchObject({ toolName: COMPUTER_FILE_JOB_TOOL, heading: 'deletesOrSends', rememberScope: null });
+        expect(saved.arguments).toEqual(ARGS);
+        const tap = { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never };
+        await approvals.handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(start).toHaveBeenCalledWith('b1', expect.objectContaining({ serverId: 'universe-computer' }), COMPUTER_FILE_JOB_TOOL, ARGS, 'uuid-sara', expect.objectContaining({ callId: 'att_act_1' }));
+        // A second tap starts no second job
+        await approvals.handleTap('b1', ROOM, SARA, tap);
+        await settle();
+        expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not started by someone else’s tap', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const orbit = new FakeOrbit();
+        const start = vi.fn(async () => 'x');
+        const make = () =>
+            new ToolApprovals({
+                orbit: orbit as never,
+                cards: { send: async () => '$c', say: async () => undefined },
+                gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
+                tools: { find: async (_bot: string, name: string) => fileJobEntry('b1', name), run: start as never },
+                now: () => 1_000,
+            });
+        await make().propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
+        await make().handleTap('b1', ROOM, { ...SARA, uuid: 'uuid-omar' }, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await settle();
+        expect(start).not.toHaveBeenCalled();
+    });
+});
