@@ -4905,12 +4905,15 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             bridge.seen(join('$j2'));
             bridge.forget(join('$j2'));
             expect(queued()).toBe(0);
-            // Too old: let go by the next look over, as later joins are taken in
+            // Too old: let go by the next look over, as later joins are taken in. The clock only moves forward from now, so the test
+            // holds whatever day it runs (CodeRabbit on 9692a559)
+            const base = Date.now();
             vi.useFakeTimers();
             try {
-                vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
+                vi.setSystemTime(base + 2 * 60 * 1000);
                 bridge.seen(join('$j3'));
-                vi.setSystemTime(new Date('2026-12-11T10:02:00Z'));
+                expect((bridge as any).queuedJoins.has(ROOM)).toBe(true);
+                vi.setSystemTime(base + 2 * 60 * 1000 + 24 * 60 * 60 * 1000 + 2 * 60 * 1000);
                 bridge.seen({ ...join('$other'), room_id: '!elsewhere:matrix.test' });
                 expect((bridge as any).queuedJoins.has(ROOM)).toBe(false);
             } finally {
