@@ -204,6 +204,22 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         expect(parseReplyBlocks(body, blocks).hasCards).toBe(true);
     });
 
+    it("a shortlist is 2 to 8 items: one item is not a choice and stays words", () => {
+        dropsTo({ kind: "shortlist", items: [{ title: "Lamp 0" }] }, "too_few_items", "1. Lamp 0");
+        const eight = Array.from({ length: 8 }, (_, index) => ({ title: `Lamp ${index}` }));
+        const card = { kind: "shortlist", items: eight };
+        const { body, blocks } = replyWith(card, plainText(card as unknown as ReplyCard));
+        expect(parseReplyBlocks(body, blocks).hasCards).toBe(true);
+        const two = { kind: "shortlist", items: eight.slice(0, 2) };
+        const twoBlocks = replyWith(two, plainText(two as unknown as ReplyCard));
+        expect(parseReplyBlocks(twoBlocks.body, twoBlocks.blocks).hasCards).toBe(true);
+    });
+
+    it("the ceilings are the agreed ones: 8 items and 8 pictures", () => {
+        expect(MAX_ITEMS_PER_CARD).toBe(8);
+        expect(MAX_PICTURES_PER_REPLY).toBe(8);
+    });
+
     it("too many items", () => {
         const items = Array.from({ length: MAX_ITEMS_PER_CARD + 1 }, (_, index) => ({ title: `Lamp ${index}` }));
         dropsTo({ kind: "shortlist", items }, "too_many_items", "1. x");
