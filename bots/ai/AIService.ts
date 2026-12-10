@@ -136,6 +136,7 @@ import {
     type ArtifactCard,
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
@@ -4118,7 +4119,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (artifactsEnabled() && (botClient || channel === 'dm') && adminApiService?.isConfigured?.()) {
             tools.push(...artifactToolDefinitions({ ...(files ? { findWith: FIND_FILES_TOOL } : {}), fileWith: this.makeFileOn() }));
         }
-        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled() }));
+        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled(), reviews: channel === 'dm' && !botClient }));
         // Tool: make a real .md, .csv or .xlsx file from text or rows and send it as the chat's file card. Needs the uploader, and a chat to send it in.
         if ((botClient || channel === 'dm') && this.makeFileOn()) tools.push(makeFileToolDefinition());
 
@@ -5189,6 +5190,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                           ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                       }),
             ...(artifactsEnabled() ? { sendArtifact: (id: string) => this.sendArtifactCardAgain(id, { botClient, admin, spaceName, botId, playerId, present }) } : {}),
+            // A review that did not finish shows the person a card: what is left, and "Continue review" or "Report so far" (their pick comes back as their next message)
+            ...(where.channel === 'dm' && !botClient ? { askNotFinished: (question: string, choices: Array<{ label: string; line?: string }>) => this.askPerson(botId, { question, choices, before: 'review the files' }, playerId, botClient, spaceName, true) } : {}),
         });
     }
 
@@ -5851,6 +5854,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case FIND_FILES_TOOL:
                     case OPEN_FILE_TOOL:
                     case SEND_AGAIN_TOOL:
+                    case START_REVIEW_TOOL:
+                    case KEEP_NOTE_TOOL:
+                    case FINISH_REVIEW_TOOL:
+                    case READ_REVIEW_TOOL:
                         result = await this.runFileToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
