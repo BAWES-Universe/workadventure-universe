@@ -3,6 +3,7 @@ import type { ChatMessageContent } from "../../../Connection/ChatConnection";
 import {
     areAllPhotos,
     getCopyableText,
+    getForwardableWords,
     getMediaCaption,
     getSaveableFiles,
     previewLine,
@@ -242,6 +243,19 @@ describe("a forwarded message", () => {
         expect(previewLine("image", forwarded("", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe("Photo");
         expect(previewLine("image", forwarded("My note", "", { filename: "a.jpg", body: "a.jpg" }), labels)).toBe(
             "My note"
+        );
+    });
+});
+
+describe("the words of a message that may be forwarded", () => {
+    it("are the body as it was written: code and symbols are not read as markup", () => {
+        const body = "  Use <b>bold</b> and &copy; in `a < b && c`\n";
+        expect(getForwardableWords("text", content({ body }))).toBe("Use <b>bold</b> and &copy; in `a < b && c`");
+    });
+
+    it("copy a forwarded note and words without reading either as markup a second time", () => {
+        expect(getCopyableText("text", content({ body: "", forwarded: { note: "a &lt; b", words: "<b>c</b>" } }))).toBe(
+            "a &lt; b\n\n<b>c</b>"
         );
     });
 });

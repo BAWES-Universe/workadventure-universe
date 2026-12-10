@@ -19,6 +19,7 @@ import {
     forwardFallbackBody,
     forwardMaterialOf,
     forwardTextContent,
+    PartialForwardError,
     readForwarded,
     wordsTooLong,
 } from "../forward";
@@ -56,6 +57,16 @@ describe("what a message forwards", () => {
             content({ body: `Forwarded:\n> ${link}`, forwarded: { note: "", words: link } })
         );
         expect(again?.kind).toBe("document");
+    });
+
+    it("is a document too when the link is sent in a nearby chat", () => {
+        const link = "https://orbit.test/a/0b7c1d2e-1111-4222-8333-944455556666";
+        expect(forwardMaterialOf(message("proximity"), content({ body: link }))?.kind).toBe("document");
+    });
+
+    it("keeps the words exactly as written: code and symbols are not read as markup", () => {
+        const words = "Use <b>bold</b> and &copy; in `a < b && c`";
+        expect(forwardMaterialOf(message("text"), content({ body: ` ${words}\n` }))?.words).toBe(words);
     });
 
     it("is plain words when a link has words around it, or is not Universe's own address", () => {
@@ -187,6 +198,12 @@ describe("the forwarded event", () => {
         expect(wordsTooLong({ words: "a".repeat(24_001) })).toBe(true);
         expect(wordsTooLong({ words: "é".repeat(12_001) })).toBe(true);
     });
+
+    it("measures the event as it is written too: quotation marks and line breaks are twice their length there, in both forms", () => {
+        expect(wordsTooLong({ words: '"'.repeat(20_000) })).toBe(true);
+        expect(wordsTooLong({ words: "\n".repeat(20_000) })).toBe(true);
+        expect(wordsTooLong({ words: '"'.repeat(10_000) })).toBe(false);
+    });
 });
 
 describe("what is read from an event", () => {
@@ -217,7 +234,7 @@ describe("forwarding to several chats", () => {
             return Promise.resolve();
         });
         expect(order).toEqual(["a", "b", "c"]);
-        expect(outcome).toEqual({ sent: ["a", "b", "c"], failed: [] });
+        expect(outcome).toEqual({ sent: ["a", "b", "c"], failed: [], partial: [] });
     });
 
     it("says which chats failed, and goes on to the next after one that failed", async () => {
@@ -225,7 +242,17 @@ describe("forwarding to several chats", () => {
         const outcome = await forwardEach(["a", "b", "c"], (id) =>
             id === "b" ? Promise.reject(new Error("offline")) : Promise.resolve()
         );
-        expect(outcome).toEqual({ sent: ["a", "c"], failed: ["b"] });
+        expect(outcome).toEqual({ sent: ["a", "c"], failed: ["b"], partial: [] });
+    });
+
+    it("names a chat that got only part of its files apart from one that got none", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const outcome = await forwardEach(["a", "b", "c"], (id) => {
+            if (id === "b") return Promise.reject(new PartialForwardError(new Error("offline")));
+            if (id === "c") return Promise.reject(new Error("offline"));
+            return Promise.resolve();
+        });
+        expect(outcome).toEqual({ sent: ["a"], failed: ["b", "c"], partial: ["b"] });
     });
 
     it("never sends to more than five: the rest are counted as not sent", async () => {

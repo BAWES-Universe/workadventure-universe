@@ -735,6 +735,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "{who}에게 전달했습니다",
         failed: "전달하지 못했습니다. 아무것도 전송되지 않았습니다. 다시 시도하세요.",
         failedPartly: "{sent}에게는 전달했지만 {failed}에게는 전달하지 못했습니다. 다시 시도하세요.",
+        incomplete: "{who}에게는 일부만 전달되었습니다. 나머지를 보내려면 다시 시도하세요.",
         tryAgain: "다시 시도",
         close: "닫기",
         tooLong: "이 메시지는 너무 길어서 전달할 수 없습니다.",

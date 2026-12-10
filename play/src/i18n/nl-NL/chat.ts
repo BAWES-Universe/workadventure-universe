@@ -500,6 +500,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "Doorgestuurd naar {who}",
         failed: "Doorsturen is mislukt. Er is niets verstuurd. Probeer het opnieuw.",
         failedPartly: "Doorgestuurd naar {sent}, maar niet naar {failed}. Probeer het opnieuw.",
+        incomplete: "Er is maar een deel doorgestuurd naar {who}. Probeer het opnieuw om de rest te sturen.",
         tryAgain: "Opnieuw proberen",
         close: "Sluiten",
         tooLong: "Dit bericht is te lang om door te sturen.",

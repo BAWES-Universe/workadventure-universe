@@ -72,6 +72,7 @@ import { chatDoneToastStore } from "../../../Stores/ChatDoneToastStore";
 import SendToHost from "../../../Artifacts/SendToHost.svelte";
 import { closeForward, forwardRequest, openForward } from "../forwardStore";
 import type { ForwardMaterial } from "../forward";
+import { PartialForwardError } from "../forwardWire";
 
 const MY_BRICK = "@bot_nudge:chat.test";
 const OTHER_BRICK = "@bot_theirs:chat.test";
@@ -245,6 +246,48 @@ describe("the Forward sheet", () => {
         sendButton().click();
         await settle();
         expect(q("forwardFailed")?.textContent).toBe("Could not forward. Nothing was sent. Try again.");
+    });
+
+    it("says only part went when a chat got some of the files, and not that nothing was sent", async () => {
+        const r = rooms();
+        r.sara.sendForwardOrThrow.mockRejectedValueOnce(new PartialForwardError(new Error("offline")));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await show(words, [r.sara]);
+        rowFor("Sara")?.click();
+        await settle();
+        sendButton().click();
+        await settle();
+        expect(q("forwardFailed")?.textContent).toBe(
+            "Only part of it was forwarded to Sara. Try again to send the rest."
+        );
+    });
+
+    it("sends the note as it was when Send was pressed, to every chat and on every try again", async () => {
+        const r = rooms();
+        let fail: (error: Error) => void = () => undefined;
+        r.sara.sendForwardOrThrow.mockImplementationOnce(
+            () =>
+                new Promise<void>((_resolve, reject) => {
+                    fail = reject;
+                })
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await show(words, [r.email, r.sara]);
+        rowFor("Email Brick")?.click();
+        rowFor("Sara")?.click();
+        await typeNote("First note");
+        sendButton().click();
+        await settle();
+        // The field is shut while it sends, and a change that still got in is not sent
+        expect((q("forwardNote") as HTMLInputElement).disabled).toBe(true);
+        await typeNote("Changed while sending");
+        fail(new Error("offline"));
+        await settle();
+        (q("forwardRetry") as HTMLButtonElement).click();
+        await settle();
+        expect(r.email.sendForwardOrThrow).toHaveBeenCalledExactlyOnceWith(words, "First note");
+        expect(r.sara.sendForwardOrThrow).toHaveBeenNthCalledWith(1, words, "First note");
+        expect(r.sara.sendForwardOrThrow).toHaveBeenNthCalledWith(2, words, "First note");
     });
 
     it("does not list a chat the person may not post in", async () => {

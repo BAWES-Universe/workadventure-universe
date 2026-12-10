@@ -482,6 +482,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "An {who} weitergeleitet",
         failed: "Weiterleiten nicht möglich. Es wurde nichts gesendet. Versuche es erneut.",
         failedPartly: "An {sent} weitergeleitet, aber nicht an {failed}. Versuche es erneut.",
+        incomplete: "An {who} wurde nur ein Teil weitergeleitet. Versuche es erneut, um den Rest zu senden.",
         tryAgain: "Erneut versuchen",
         close: "Schließen",
         tooLong: "Diese Nachricht ist zu lang zum Weiterleiten.",

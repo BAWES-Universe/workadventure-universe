@@ -24,19 +24,29 @@ import type { ChatMessage } from "../../ChatConnection";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 import type { ForwardMaterial } from "../../../Forward/forward";
+import { PartialForwardError } from "../../../Forward/forwardWire";
 
 function roomSending(
-    overrides: { sendMessage?: ReturnType<typeof vi.fn>; uploadContent?: ReturnType<typeof vi.fn> } = {}
+    overrides: {
+        sendMessage?: ReturnType<typeof vi.fn>;
+        uploadContent?: ReturnType<typeof vi.fn>;
+        pending?: unknown[];
+    } = {}
 ) {
     const sendMessage = overrides.sendMessage ?? vi.fn(() => Promise.resolve({ event_id: "$sent" }));
+    const resendEvent = vi.fn((_event: unknown, _room: unknown) => Promise.resolve({ event_id: "$again" }));
     let uploads = 0;
     const uploadContent =
         overrides.uploadContent ?? vi.fn(() => Promise.resolve({ content_uri: `mxc://chat.test/up${++uploads}` }));
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
     Object.assign(room, {
-        matrixRoom: { client: { sendMessage, uploadContent }, roomId: "!brick:chat.example.com" },
+        matrixRoom: {
+            client: { sendMessage, uploadContent, resendEvent },
+            roomId: "!brick:chat.example.com",
+            getPendingEvents: () => overrides.pending ?? [],
+        },
     });
-    return { room, sendMessage, uploadContent };
+    return { room, sendMessage, uploadContent, resendEvent };
 }
 
 function stubFiles(types: Record<string, string> = {}) {
@@ -124,7 +134,8 @@ describe("Forward into a Matrix chat", () => {
                 { url: "blob:3", name: "c.png" },
             ],
         };
-        await expect(room.sendForwardOrThrow(material, "For Sara")).rejects.toThrow("offline");
+        // The first file is in the chat: the failure says that only part went
+        await expect(room.sendForwardOrThrow(material, "For Sara")).rejects.toBeInstanceOf(PartialForwardError);
         expect(sendMessage).toHaveBeenCalledTimes(2);
 
         await room.sendForwardOrThrow(material, "For Sara");
@@ -142,6 +153,23 @@ describe("Forward into a Matrix chat", () => {
         const groups = new Set(sent.map((content) => content["universe.send_group"]));
         expect(groups.size).toBe(1);
         expect([...groups][0]).toBeTruthy();
+    });
+
+    it("sends again the event that is still waiting in the room's unsent list, as it is, and not a new one behind it", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const sendMessage = vi.fn().mockRejectedValueOnce(new Error("timed out"));
+        const pending: unknown[] = [];
+        const { room, resendEvent } = roomSending({ sendMessage, pending });
+        const material: ForwardMaterial = { kind: "text", words: "Cheapest: Pegasus", files: [] };
+        await expect(room.sendForwardOrThrow(material, "Draft it")).rejects.toThrow("timed out");
+        // The SDK keeps the event it could not send, under the id it was sent with, and refuses later sends in the room until it goes
+        const txnId = sendMessage.mock.calls[0][2] as string;
+        const stuck = { getTxnId: () => txnId, status: "not_sent" };
+        pending.push(stuck);
+        await room.sendForwardOrThrow(material, "Draft it");
+        expect(resendEvent).toHaveBeenCalledTimes(1);
+        expect(resendEvent.mock.calls[0][0]).toBe(stuck);
+        expect(sendMessage).toHaveBeenCalledTimes(1);
     });
 
     it("sends a text forward that was tried again under the same id, so one that arrived but was reported lost is not a second copy", async () => {
@@ -191,7 +219,7 @@ describe("Forward into a Matrix chat", () => {
                 { url: "blob:2", name: "b.png" },
             ],
         };
-        await expect(room.sendForwardOrThrow(material, "First note")).rejects.toThrow("offline");
+        await expect(room.sendForwardOrThrow(material, "First note")).rejects.toBeInstanceOf(PartialForwardError);
         await room.sendForwardOrThrow(material, "A different note");
         expect(uploadContent).toHaveBeenCalledTimes(2);
         const sent = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);

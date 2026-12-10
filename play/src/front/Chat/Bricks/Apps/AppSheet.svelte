@@ -142,7 +142,6 @@
     }
     .sh-sheet.fill {
         height: min(100%, 680px);
-        overflow-y: hidden;
     }
     /* Takes no room, and stays at the top of the sheet while a long sheet scrolls under it */
     .sh-xrow {

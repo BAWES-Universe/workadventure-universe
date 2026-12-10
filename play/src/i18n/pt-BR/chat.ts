@@ -721,6 +721,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "Encaminhada para {who}",
         failed: "Não foi possível encaminhar. Nada foi enviado. Tente novamente.",
         failedPartly: "Encaminhada para {sent}, mas não para {failed}. Tente novamente.",
+        incomplete: "Apenas uma parte foi encaminhada para {who}. Tente novamente para enviar o restante.",
         tryAgain: "Tentar novamente",
         close: "Fechar",
         tooLong: "Esta mensagem é longa demais para encaminhar.",

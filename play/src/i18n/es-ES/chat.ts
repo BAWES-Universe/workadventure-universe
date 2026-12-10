@@ -263,6 +263,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "Reenviado a {who}",
         failed: "No se pudo reenviar. No se envió nada. Inténtalo de nuevo.",
         failedPartly: "Reenviado a {sent}, pero no a {failed}. Inténtalo de nuevo.",
+        incomplete: "Solo se reenvió una parte a {who}. Inténtalo de nuevo para enviar el resto.",
         tryAgain: "Reintentar",
         close: "Cerrar",
         tooLong: "Este mensaje es demasiado largo para reenviarlo.",

@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { ComponentType } from "svelte";
     import { createEventDispatcher, getContext, hasContext, setContext } from "svelte";
-    import { derived, readable } from "svelte/store";
+    import { derived, get, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import type { PictureStore } from "../../../Stores/PictureStore";
     import { PERSON_COLOUR_CONTEXT, WOKA_BY_CHAT_ID_CONTEXT, personPicture } from "../../Stores/ChatUserWokaStore";
@@ -59,6 +59,7 @@
      * row of "More" instead, so the bar is never wider than it was and never reaches past the row.
      */
     let forwardInBar = true;
+    const actions = availableActions(message);
     /** One bar button and the gap before it. */
     const BAR_BUTTON_WIDTH = 31;
 
@@ -67,11 +68,17 @@
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
         const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
-        // The width without Forward's arrow, whether or not it is showing now, so the answer does not change with it
+        // The width of the bar with neither Forward's arrow nor "More" in it, whichever of them are showing now, so the answer does not change with what is shown
         const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
-        const withoutArrow = barRef.offsetWidth - (arrow ? BAR_BUTTON_WIDTH : 0);
-        barPlacement = room >= withoutArrow + 12 ? "side" : "above";
-        forwardInBar = barPlacement === "side" && room >= withoutArrow + BAR_BUTTON_WIDTH + 12;
+        const more = barRef.querySelector<HTMLElement>('[data-testid="messageMoreButton"]');
+        const base = barRef.offsetWidth - (arrow ? BAR_BUTTON_WIDTH : 0) - (more ? BAR_BUTTON_WIDTH : 0);
+        // "More" is there for the other actions, or for Forward when its arrow has no room: the same width either way
+        const { forward, copyText, pin, edit, delete: remove } = get(actions);
+        const moreWithoutForward = copyText !== undefined || pin !== undefined || edit || remove;
+        const compact = base + (moreWithoutForward || forward ? BAR_BUTTON_WIDTH : 0);
+        const full = base + (forward ? BAR_BUTTON_WIDTH : 0) + (moreWithoutForward ? BAR_BUTTON_WIDTH : 0);
+        barPlacement = room >= compact + 12 ? "side" : "above";
+        forwardInBar = barPlacement === "side" && room >= full + 12;
     }
     let swipeProgress = 0;
 
@@ -154,7 +161,6 @@
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
 
-    const actions = availableActions(message);
     $: actionable =
         !plain &&
         !isSteps &&

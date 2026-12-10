@@ -1,8 +1,8 @@
 import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
 import { artifactLink } from "../../Artifacts/ArtifactApi";
 import { artifactIdOfLink } from "../../Artifacts/artifactLinkCard";
-import { getCopyableText, getSaveableFiles, isImageUrl } from "../Components/Room/MessageActions/messageActions";
-import { MAX_FORWARD_CHATS, MAX_FORWARD_FILES, type ForwardMaterial } from "./forwardWire";
+import { getForwardableWords, getSaveableFiles, isImageUrl } from "../Components/Room/MessageActions/messageActions";
+import { MAX_FORWARD_CHATS, MAX_FORWARD_FILES, PartialForwardError, type ForwardMaterial } from "./forwardWire";
 
 export * from "./forwardWire";
 
@@ -15,7 +15,7 @@ export * from "./forwardWire";
 /** The words of a message that are its own: a forwarded message's words, else its text or its caption. */
 export function ownWordsOf(type: ChatMessage["type"], content: ChatMessageContent): string {
     if (content.forwarded) return content.forwarded.words;
-    return getCopyableText(type, content) ?? "";
+    return getForwardableWords(type, content) ?? "";
 }
 
 /**
@@ -31,7 +31,10 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     }
     const words = ownWordsOf(message.type, content);
     // Words that are only the link to a document (one forwarded on, or pasted) are a document too: the same check of who can open it
-    if (message.type === "text" && getSaveableFiles(message.type, content).length === 0) {
+    if (
+        (message.type === "text" || message.type === "proximity") &&
+        getSaveableFiles(message.type, content).length === 0
+    ) {
         const link = words.trim();
         const id = /\s/.test(link) ? undefined : artifactIdOfLink(link);
         if (id) return { kind: "document", words: link, files: [], document: { id, version: 0, title: link, link } };
@@ -56,10 +59,11 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     return { kind: message.type === "image" || allPhotos ? "photos" : "files", words, files };
 }
 
-/** One chat that took the forward, or did not. */
+/** The chats that took the forward, and the ones that did not (`partial`: the ones among those that have some of it). */
 export interface ForwardOutcome {
     sent: string[];
     failed: string[];
+    partial: string[];
 }
 
 /**
@@ -70,7 +74,7 @@ export async function forwardEach(
     targetIds: readonly string[],
     send: (targetId: string) => Promise<void>
 ): Promise<ForwardOutcome> {
-    const outcome: ForwardOutcome = { sent: [], failed: [] };
+    const outcome: ForwardOutcome = { sent: [], failed: [], partial: [] };
     const ids = Array.from(new Set(targetIds));
     /* eslint-disable no-await-in-loop -- one chat after the other, so each lands in the order picked */
     for (const [index, id] of ids.entries()) {
@@ -84,6 +88,7 @@ export async function forwardEach(
         } catch (error) {
             console.warn("Could not forward to a chat", error);
             outcome.failed.push(id);
+            if (error instanceof PartialForwardError) outcome.partial.push(id);
         }
     }
     /* eslint-enable no-await-in-loop */

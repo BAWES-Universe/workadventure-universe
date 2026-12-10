@@ -2561,6 +2561,7 @@ const chat: BaseTranslation = {
         sent: "Forwarded to {who:string}",
         failed: "Could not forward. Nothing was sent. Try again.",
         failedPartly: "Forwarded to {sent:string}, but not to {failed:string}. Try again.",
+        incomplete: "Only part of it was forwarded to {who:string}. Try again to send the rest.",
         tryAgain: "Try again",
         close: "Close",
         tooLong: "This message is too long to forward.",

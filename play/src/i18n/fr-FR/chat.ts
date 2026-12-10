@@ -889,6 +889,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "Transféré à {who}",
         failed: "Impossible de transférer. Rien n'a été envoyé. Réessaie.",
         failedPartly: "Transféré à {sent}, mais pas à {failed}. Réessaie.",
+        incomplete: "Seule une partie a été transférée à {who}. Réessaie pour envoyer le reste.",
         tryAgain: "Réessayer",
         close: "Fermer",
         tooLong: "Ce message est trop long pour être transféré.",

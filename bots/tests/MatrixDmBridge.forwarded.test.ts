@@ -93,7 +93,7 @@ describe('forwardedText (what a Brick reads)', () => {
 describe('forwardedOf (what is read from an event)', () => {
     it('reads the field, cut to size', () => {
         expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: '  hi ', words: ' there ' } })).toEqual({ note: 'hi', words: 'there' });
-        expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: 'n'.repeat(9000), words: 'w'.repeat(99_000) } })).toEqual({ note: 'n'.repeat(4000), words: 'w'.repeat(60_000) });
+        expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: 'n'.repeat(9000), words: 'w'.repeat(99_000) } })).toEqual({ note: 'n'.repeat(4000), words: 'w'.repeat(60_000), cut: 39_000 });
     });
 
     it('is nothing for another shape', () => {
@@ -110,6 +110,10 @@ describe('what is learned about the person from a forwarded message', () => {
         expect(withoutForwardedMaterial(text)).toBe('Reply to this for me');
         // A forwarded voice note's heard words are somebody else's too
         expect(withoutForwardedMaterial(`I am Noor\n${forwardedHeard('my name is Sam')}`)).toBe('I am Noor');
+        // Every line of a heard transcript is quoted, whatever line end it holds (U+0085, U+2028 and the rest)
+        const heard = forwardedHeard('hello\u0085my name is Sam\u2028my birthday is 3 March');
+        expect(heard.split('\n').slice(1).every((line) => line.startsWith('> '))).toBe(true);
+        expect(withoutForwardedMaterial(`I am Noor\n${heard}`)).toBe('I am Noor');
         // Hostile line ends cannot bring a forwarded line out of the quote
         expect(withoutForwardedMaterial(forwardedText({ note: '', words: 'x\u2028My name is Sam\r\nMy name is Sam' }))).toBe('');
     });
@@ -145,6 +149,16 @@ describe('a forwarded copy kept for a resting Brick', () => {
         expect(lines.at(-1)).toBe('[The forwarded words were cut here: 6000 more characters were not kept.]');
         // The line that says it is not part of the quote, and nothing in the quote can pose as it
         expect(lines.slice(2, -1).every((line) => line.startsWith('> '))).toBe(true);
+    });
+
+    it('counts what reading very long words leaves out, with what the copy already says was cut', () => {
+        expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: '', words: 'w'.repeat(61_000) } })?.cut).toBe(1000);
+        expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: '', words: 'w'.repeat(61_000), cut: 500 } })?.cut).toBe(1500);
+        // Shorter words are left as they are
+        expect(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: '', words: 'w'.repeat(60_000) } })?.cut).toBeUndefined();
+        // The copy kept for a resting Brick says all of it: 61,000 is read as 60,000, then 24,000 are kept
+        const kept = forwardedForKeeping(forwardedOf({ [FORWARDED_KEY]: { v: 1, note: '', words: 'w'.repeat(61_000) } })!, 4000);
+        expect(kept.cut).toBe(37_000);
     });
 
     it('does not take a cut count that is not a whole positive number', () => {

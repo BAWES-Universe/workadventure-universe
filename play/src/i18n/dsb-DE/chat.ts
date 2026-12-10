@@ -415,6 +415,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         sent: "Dalej pósłane k {who}",
         failed: "Dalej pósłaś njejo se raźiło. Nic njejo se pósłało. Wopytaj hyšći raz.",
         failedPartly: "Dalej pósłane k {sent}, ale nic k {failed}. Wopytaj hyšći raz.",
+        incomplete: "K {who} jo se jano źěl dalej pósłał. Wopytaj hyšći raz, aby zbytk pósłał.",
         tryAgain: "Hyšći raz wopytaś",
         close: "Zacyniś",
         tooLong: "Toś ta powěsć jo pśedłujka, aby se dalej pósłała.",

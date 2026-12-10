@@ -43,6 +43,8 @@
     let search = "";
     let selectedIds: string[] = [];
     let note = "";
+    // The note as it was when Send was first pressed: it goes unchanged to every chat, and again on every try again
+    let sentNote: string | undefined;
     let sending = false;
     let destroyed = false;
     let limitHit = false;
@@ -139,11 +141,18 @@
     const subOf = (row: SendRow, all: Map<string, RowView>): string => all.get(row.id)?.sub ?? "";
     const blocked = (row: SendRow, all: Map<string, RowView>): boolean => all.get(row.id)?.blocked ?? false;
 
+    // A tick on a chat that left the list, or that may not take this, is let go: it must not come back with the chat and push the ticks past five
+    $: selectedIds = keepTicked(selectedIds, byId, views);
     // Ticked chats that are still in the list, and may take it
     $: chosen = selectedIds.map((id) => byId.get(id)).filter((row): row is SendRow => !!row && !blocked(row, views));
     const tooLong = wordsTooLong(material);
     $: waiting = access === "checking";
     $: canSend = chosen.length > 0 && !sending && !tooLong && !waiting && access !== "unavailable";
+
+    function keepTicked(ids: string[], all: Map<string, SendRow>, shown: Map<string, RowView>): string[] {
+        const kept = ids.filter((id) => all.has(id) && !shown.get(id)?.blocked);
+        return kept.length === ids.length ? ids : kept;
+    }
 
     function toggle(row: SendRow) {
         limitHit = false;
@@ -184,6 +193,8 @@
     async function send(ids: readonly string[]) {
         if (sending || ids.length === 0) return;
         sending = true;
+        if (sentNote === undefined) sentNote = note;
+        const noteToSend = sentNote;
         // The names are taken now: a chat can leave the list while it is being sent to
         const names = new Map(ids.map((id) => [id, byId.get(id)?.title ?? ""]));
         const rooms = new Map(
@@ -193,7 +204,7 @@
             const outcome = await forwardEach(ids, async (id) => {
                 const room = rooms.get(id);
                 if (!room?.sendForwardOrThrow) throw new Error("This chat cannot take a forward");
-                await room.sendForwardOrThrow(material, note);
+                await room.sendForwardOrThrow(material, noteToSend);
             });
             const nameList = (list: string[]) => list.map((id) => names.get(id) ?? "").join(", ");
             if (outcome.sent.length > 0 && outcome.failed.length === 0) {
@@ -201,10 +212,13 @@
                 if (!destroyed) onClose();
                 return;
             }
+            // A chat that got only some of the files is not "nothing sent": it says so, and trying again sends the rest
             const line =
-                outcome.sent.length === 0
-                    ? $LL.chat.forward.failed()
-                    : $LL.chat.forward.failedPartly({ sent: nameList(outcome.sent), failed: nameList(outcome.failed) });
+                outcome.sent.length > 0
+                    ? $LL.chat.forward.failedPartly({ sent: nameList(outcome.sent), failed: nameList(outcome.failed) })
+                    : outcome.partial.length > 0
+                    ? $LL.chat.forward.incomplete({ who: nameList(outcome.partial) })
+                    : $LL.chat.forward.failed();
             // The sheet was closed while it sent: the person still hears that it did not all go
             if (destroyed) {
                 showChatDoneToast(line);
@@ -293,6 +307,7 @@
                         placeholder={$LL.chat.forward.messageLabel()}
                         aria-label={$LL.chat.forward.messageLabel()}
                         data-testid="forwardNote"
+                        disabled={sending}
                         bind:value={note}
                         on:keydown={onNoteKeydown}
                     />

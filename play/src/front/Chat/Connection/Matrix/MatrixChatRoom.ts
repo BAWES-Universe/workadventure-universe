@@ -68,6 +68,7 @@ import {
     forwardedField,
     wordsTooLong,
     type ForwardMaterial,
+    PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
 import { MatrixChatMessage } from "./MatrixChatMessage";
@@ -1153,7 +1154,7 @@ export class MatrixChatRoom
     async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
         if (wordsTooLong(material)) throw new Error("These words are too long to forward");
         const note = cleanNote(noteText);
-        const { client, roomId } = this.matrixRoom;
+        const { roomId } = this.matrixRoom;
         // A forward that did not go through is carried on when it is tried again, and it is the same forward: what is already in the chat is not sent a second time (the chat server
         // takes an event sent twice under one id as one, and a several-file send carries on from the file where it stopped, with the same send group, so a Brick still hears of one send).
         // Its note is the one it was first sent with: the note is on the first event, which may already be there.
@@ -1195,16 +1196,37 @@ export class MatrixChatRoom
             inRooms.set(roomId, progress);
         }
         while (progress.sent < progress.contents.length) {
-            // The messages must go one after the other, in the order they were in
-            // eslint-disable-next-line no-await-in-loop
-            await client.sendMessage(
-                roomId,
-                progress.contents[progress.sent] as unknown as RoomMessageEventContent,
-                progress.transactionIds[progress.sent]
-            );
+            try {
+                // The messages must go one after the other, in the order they were in
+                // eslint-disable-next-line no-await-in-loop
+                await this.sendForwardEvent(
+                    progress.contents[progress.sent] as unknown as RoomMessageEventContent,
+                    progress.transactionIds[progress.sent]
+                );
+            } catch (error) {
+                // Some of it is in the chat: the sheet says so, and sending again carries on with the rest
+                if (progress.sent > 0) throw new PartialForwardError(error);
+                throw error;
+            }
             progress.sent += 1;
         }
         inRooms.delete(roomId);
+    }
+
+    /**
+     * Sends one forwarded event under the id it was made for. An event that failed before is still in the room's list of unsent events (and
+     * the SDK refuses every later send in the room while one stands there), so it is sent again as it is, under its own id, and not made anew.
+     */
+    private async sendForwardEvent(content: RoomMessageEventContent, transactionId: string): Promise<void> {
+        const { client, roomId } = this.matrixRoom;
+        const unsent = this.matrixRoom
+            .getPendingEvents()
+            .find((event) => event.getTxnId() === transactionId && event.status === EventStatus.NOT_SENT);
+        if (unsent) {
+            await client.resendEvent(unsent, this.matrixRoom);
+            return;
+        }
+        await client.sendMessage(roomId, content, transactionId);
     }
 
     /**

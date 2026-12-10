@@ -5,6 +5,14 @@ import type { SaveableFile } from "../Components/Room/MessageActions/messageActi
  * connection can read a forwarded message with it, and every rule can be unit tested.
  */
 
+/** The forward went in part: some of its files are in the chat and the rest are not. Sent again, it carries on with the rest. */
+export class PartialForwardError extends Error {
+    constructor(cause: unknown) {
+        super("Only part of the forward went", { cause });
+        this.name = "PartialForwardError";
+    }
+}
+
 /** The field a forwarded message carries. Namespaced: no other app writes it, and our client alone draws it. */
 export const FORWARDED_KEY = "universe.forwarded";
 
@@ -19,6 +27,13 @@ export const MAX_FORWARD_FILES = 10;
  * in all). Words longer than this are not forwarded, never cut: a copy that is missing its end would mislead.
  */
 export const MAX_FORWARD_WORDS_BYTES = 24_000;
+
+/**
+ * What the forwarded words may take up once written into the event, in both forms (the field and the plain copy), with their quotes and line
+ * breaks escaped: a text of quotation marks is twice its length there. The chat server takes 64 KB for the whole event, and an encrypted
+ * chat sends it larger by a third; the rest of the room is for the note (up to 1000 characters, in both forms) and the envelope.
+ */
+export const MAX_FORWARD_CONTENT_BYTES = 50_000;
 
 /** The note the person adds is kept to this many characters. */
 export const MAX_FORWARD_NOTE = 1000;
@@ -64,9 +79,11 @@ function byteLength(text: string): number {
     return new TextEncoder().encode(text).length;
 }
 
-/** Whether the words are too long to travel (twice: as the field and as the plain form). */
+/** Whether the words are too long to travel: as they are, and as the event that carries them (twice: as the field and as the plain form). */
 export function wordsTooLong(material: Pick<ForwardMaterial, "words">): boolean {
-    return byteLength(material.words) > MAX_FORWARD_WORDS_BYTES;
+    if (byteLength(material.words) > MAX_FORWARD_WORDS_BYTES) return true;
+    const content = forwardTextContent({ kind: "text", words: material.words, files: [] }, "");
+    return byteLength(JSON.stringify(content)) > MAX_FORWARD_CONTENT_BYTES;
 }
 
 /** The note as it is sent: trimmed, and kept to its limit. */
