@@ -74,6 +74,8 @@
     const MAX_TIMER_MS = 2 ** 31 - 1;
     /** How the artifacts' server says its owner keeps one to themselves, to someone in the chat it was made in. */
     const KEPT_PRIVATE = "kept_private";
+    /** The code of a 404 that says its owner took the page back; any other 404 only says it is not there (it may never have been, or was removed). */
+    const UNPUBLISHED = "unpublished";
     /**
      * How it says "Just you" cannot be had from it as it is: it is set up without what private files need, or it does not
      * know the choice yet. Nothing changed then.
@@ -125,10 +127,14 @@
     let sheetOpen = false;
     /** A question waiting for a yes: take the page back from visitors, or restore the version showing. */
     let confirm: "unpublish" | "restore" | undefined;
+    /** Counts the questions asked: a request belongs to the one that started it, and only that one is closed when it answers. */
+    let confirmSerial = 0;
     /** Preview of what visitors will see (Published) against the owner's latest (Your changes), with Back and Publish changes. */
     let previewing: "published" | "changes" | undefined;
     /** The latest version the owner had in front of them when the preview opened: Publish changes publishes this one, never a newer one that came in meanwhile. */
     let previewReviewed: number | undefined;
+    /** Set once the version in `previewReviewed` has really come on show in this preview: only then may Publish changes send it. */
+    let previewSeen = false;
     /** The owner took the page back from visitors in this window (or an earlier look at the versions says it was once published). */
     let unpublishedHere = false;
     /** What the window says it just did: the receipt bar after a publish, and "Published just now" or "Restored just now" in the row. */
@@ -154,6 +160,8 @@
     let lastOwnerName = "";
     let copied: "no" | "yes" | "failed" = "no";
     let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Counts the copies asked for and the times what they said was dropped: only the answer to the last copy still wanted is told. */
+    let copyRequest = 0;
     /** The device has its own share sheet (phones, and most computers): Share sits beside Copy link, like invites. */
     const canShare = typeof navigator.share === "function";
     let menu: HTMLElement | undefined;
@@ -172,6 +180,8 @@
     let text: { number: number; content: string } | undefined;
     let textFailed = false;
     let request = 0;
+    /** Counts the openings that started: a visitor's look at what is published that was on its way when one started is out of date. */
+    let lookTurn = 0;
     /** The version showing now; what the version asked for is compared with. Counts the tries to open again. */
     let shownNumber: number | undefined;
     let attempt = 0;
@@ -313,6 +323,11 @@
         opened?.artifact.version ?? 0
     );
     $: isLatest = shown !== undefined && shown.number === latest;
+    // The version a preview publishes is the one the owner has really had in front of them: made known by the sheet's list of
+    // versions (`previewReviewed`) is not the same as opened. Opened is the page on show being that very version, on either side.
+    $: if (!previewing) previewSeen = false;
+    $: if (previewing && previewReviewed !== undefined && shown?.number === previewReviewed) previewSeen = true;
+    $: previewPublishable = !!previewing && previewSeen && previewReviewed !== undefined;
     $: badge = artifactBadge(kind, $LL);
     $: openScope = pendingShare ?? opened?.artifact.openScope;
     // What the owner published (game #2115): people who open it only by its link see this version, not the latest. Told to
@@ -490,6 +505,10 @@
 
     async function load(version: number | undefined): Promise<boolean> {
         const mine = ++request;
+        // A look that a visitor's page made earlier (is the page still out?) may answer after this opening was asked for, with an
+        // older state of the page: from the moment this one starts it is no longer wanted, so its answer cannot take the page away
+        // from the opening that follows it. This opening has its own answer to say if the page is gone.
+        lookTurn++;
         const choicesBefore = choicesNow();
         // A renewal of the version on show that is still on its way is out of date from the moment another opening starts:
         // if it answers "kept private" while this opening is still loading, it must not put away the opening that is coming.
@@ -540,8 +559,8 @@
                 return false;
             }
             if (opened && failure === "gone" && version === undefined && visitorView) {
-                // A visitor's refresh to the latest that finds the page gone: it is taken back, as the next look would say
-                putAway("gone");
+                // A visitor's refresh to the latest that finds the page gone: it is put away, as the next look would do
+                putAway("gone", saysUnpublished(error));
                 return false;
             }
             if (opened) {
@@ -581,11 +600,19 @@
         return error.code === KEPT_PRIVATE ? "private" : "gone";
     }
 
-    /** This person can no longer open it: what was showing is put away, and the window says why. */
-    function putAway(why: "gone" | "private") {
+    /** The answer itself says its owner took the page back: a plain "not found" does not say who or why. */
+    function saysUnpublished(error: unknown): boolean {
+        return error instanceof ArtifactRequestError && error.status === 404 && error.code === UNPUBLISHED;
+    }
+
+    /**
+     * This person can no longer open it: what was showing is put away, and the window says why. `unpublished`: the answer says
+     * its owner took it back; any other answer that it is gone gets the plain "can't open" screen, that blames nobody.
+     */
+    function putAway(why: "gone" | "private", unpublished = false) {
         request++;
-        // Someone who had it open from its link, and it is gone: its owner took it back (the screen says so, not "can't open")
-        offByOwner = why === "gone" && visitorView;
+        // Someone who had it open from its link, and the answer says its owner took it back (the screen says so, not "can't open")
+        offByOwner = why === "gone" && visitorView && unpublished;
         updateAvailable = undefined;
         forgetAddress();
         opened = undefined;
@@ -690,7 +717,7 @@
                 console.warn("Could not open an artifact again at a new address", error);
                 renewIn(RENEW_RETRY_MS);
             } else {
-                putAway(why);
+                putAway(why, saysUnpublished(error));
             }
         }
     }
@@ -708,9 +735,15 @@
             ...answer,
             artifact: {
                 ...answer.artifact,
-                // `followsLatest` goes with both: a share change or a publish (or an Unpublish) writes it along with them
+                // `followsLatest` goes with both: a share change or a publish (or an Unpublish) writes it along with them. A share
+                // change also writes what is published (it clears it when the link stops opening anything), so an older answer
+                // must not bring back a publication that the share answer already cleared.
                 ...(sharedSince
-                    ? { openScope: opened.artifact.openScope, followsLatest: opened.artifact.followsLatest }
+                    ? {
+                          openScope: opened.artifact.openScope,
+                          followsLatest: opened.artifact.followsLatest,
+                          published: opened.artifact.published,
+                      }
                     : {}),
                 ...(publishedSince
                     ? { published: opened.artifact.published, followsLatest: opened.artifact.followsLatest }
@@ -904,7 +937,7 @@
         menuRoom = undefined;
         shareFailed = false;
         publishFailed = false;
-        copied = "no";
+        forgetCopy();
     }
 
     /** A time as the window tells it: "just now", "today 9:12 AM", "yesterday 6:40 PM", or the date. */
@@ -932,8 +965,11 @@
     // their Brick; Orbit checks it again. `copyAfter`: "Publish and copy link" copies the link once it is out.
     function publish(copyAfter = false) {
         // From the preview the page shown may be the published one: what goes out is the latest the sheet listed when the
-        // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first
-        if (!opened || publishing || unpublishing || pendingShare || !(isLatest || previewing)) return;
+        // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first. And only once
+        // that version has come on show in the preview (`previewSeen`): a newer one the list revealed after the sheet opened
+        // is never sent without having been opened.
+        if (!opened || publishing || unpublishing || pendingShare || !(previewing ? previewPublishable : isLatest))
+            return;
         const first = publishState.kind !== "published";
         const number = previewing ? previewReviewed ?? latest : opened.version.number;
         publishing = true;
@@ -962,8 +998,9 @@
                     previewReviewed = undefined;
                     versionStore.set(latest);
                 }
-                // A copy that failed earlier (in Share) is not this publish's: only "Publish and copy link" makes a copy now
-                copied = "no";
+                // A copy that failed earlier (in Share), or is still on its way, is not this publish's: only "Publish and copy link"
+                // makes a copy now, and a late answer to the older one must not say it failed (or worked) for this receipt
+                forgetCopy();
                 if (copyAfter) copyLink();
             },
             (error) => {
@@ -980,13 +1017,15 @@
         if (!opened || unpublishing || publishing || pendingShare) return;
         // Yes is disabled while this runs, and a disabled button drops the keyboard focus to the page: keep it in the question
         confirmCancel?.focus();
+        const asked = confirmSerial;
         unpublishing = true;
         unpublishFailed = false;
         void unpublishArtifact(id, actualCowebsite.chat).then(
             (artifact) => {
                 if (destroyed) return;
                 unpublishing = false;
-                confirm = undefined;
+                // The page is taken back whether or not its question is still open; only that question is closed
+                closeAsked(asked);
                 if (!opened) return;
                 publishedChoices++;
                 unpublishedHere = true;
@@ -1038,6 +1077,26 @@
         versionStore.set(which === "published" ? publishState.version : previewReviewed);
     }
 
+    let previewPublishedButton: HTMLButtonElement | undefined;
+    let previewChangesButton: HTMLButtonElement | undefined;
+
+    /** The arrow keys switch between Published and Your changes (and Home and End go to either), like a group of radio buttons. */
+    function previewKeydown(event: KeyboardEvent) {
+        if (!previewing || event.altKey || event.ctrlKey || event.metaKey) return;
+        const rtl = getComputedStyle(event.currentTarget as HTMLElement).direction === "rtl";
+        let target: "published" | "changes" | undefined;
+        if (event.key === "ArrowDown" || event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
+            target = previewing === "published" ? "changes" : "published";
+        } else if (event.key === "ArrowUp" || event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+            target = previewing === "changes" ? "published" : "changes";
+        } else if (event.key === "Home") target = "published";
+        else if (event.key === "End") target = "changes";
+        if (!target) return;
+        event.preventDefault();
+        showPreview(target);
+        (target === "published" ? previewPublishedButton : previewChangesButton)?.focus();
+    }
+
     function endPreview() {
         previewing = undefined;
         previewReviewed = undefined;
@@ -1055,7 +1114,7 @@
         const before = opened.artifact.openScope;
         pendingShare = change;
         shareFailed = false;
-        copied = "no";
+        forgetCopy();
         void shareArtifact(id, { openScope: change }, actualCowebsite.chat).then(
             (artifact) => {
                 if (destroyed) return;
@@ -1097,12 +1156,21 @@
         if (openScope === "link" || openScope === "public") setSharing("me", "chat");
     }
 
+    /** What was said about copying the link is put away, and the answer to a copy still on its way is not used. */
+    function forgetCopy() {
+        copyRequest++;
+        copied = "no";
+        if (copiedTimer) clearTimeout(copiedTimer);
+        copiedTimer = undefined;
+    }
+
     function copyLink() {
         if (!link) return;
+        const mine = ++copyRequest;
         const copying = navigator.clipboard?.writeText(link) ?? Promise.reject(new Error("No clipboard"));
         copying.then(
             () => {
-                if (destroyed) return;
+                if (destroyed || mine !== copyRequest) return;
                 copied = "yes";
                 if (copiedTimer) clearTimeout(copiedTimer);
                 copiedTimer = setTimeout(() => {
@@ -1110,7 +1178,7 @@
                 }, COPIED_FOR_MS);
             },
             () => {
-                if (!destroyed) copied = "failed";
+                if (!destroyed && mine === copyRequest) copied = "failed";
             }
         );
     }
@@ -1138,21 +1206,35 @@
     // from it. Nothing changes for visitors until the owner publishes.
     function askRestore() {
         if (!opened || restoring || isLatest) return;
-        confirm = "restore";
+        ask("restore");
         restoreFailed = false;
+    }
+
+    /** A question is opened: a new one, even where the same kind was just closed. */
+    function ask(question: "unpublish" | "restore") {
+        confirmSerial++;
+        confirm = question;
+        // What went wrong with an earlier Unpublish is not this question's
+        if (question === "unpublish") unpublishFailed = false;
+    }
+
+    /** The question that started a request is closed when it answers; one opened since (another kind, or the same again) stays. */
+    function closeAsked(serial: number) {
+        if (confirmSerial === serial) confirm = undefined;
     }
 
     function restoreShown() {
         if (!opened || restoring) return;
         const number = opened.version.number;
         confirmCancel?.focus();
+        const asked = confirmSerial;
         restoring = true;
         restoreFailed = false;
         void restoreArtifactVersion(id, number, actualCowebsite.chat).then(
             (answer) => {
                 if (destroyed) return;
                 restoring = false;
-                confirm = undefined;
+                closeAsked(asked);
                 if ($versionStore !== number) {
                     // The person went on to another version meanwhile and stays there; the list shows the new one.
                     if (menuOpen) void loadVersions();
@@ -1194,15 +1276,16 @@
         const number = shownNumber;
         // An opening of the same number made since (the page was reloaded meanwhile) is not what this look was about
         const openingAtStart = opening;
+        const turn = lookTurn;
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat);
-            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
+            if (destroyed || shownNumber !== number || opening !== openingAtStart || turn !== lookTurn) return;
             updateAvailable = answer.version.number !== number ? answer : undefined;
         } catch (error) {
-            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
+            if (destroyed || shownNumber !== number || opening !== openingAtStart || turn !== lookTurn) return;
             const why = failureOf(error);
             // A look that could not be made is not news: the next one tries again
-            if (why !== "offline") putAway(why);
+            if (why !== "offline") putAway(why, saysUnpublished(error));
         } finally {
             // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second look waits for it
             polling = false;
@@ -1303,15 +1386,20 @@
         {/if}
     </OpenHereRow>
 
-    {#if phase === "ready" && opened && previewing}
+    <!-- Drawn while the other side opens too: the bar the keys were pressed in stays, and keeps the keyboard focus -->
+    {#if (phase === "ready" || phase === "opening") && opened && previewing}
         <div class="preview-bar" data-testid="artifactPreviewBar">
             <span>{$LL.chat.artifacts.previewBar()}</span>
+            <!-- One Tab stop (the side on show); the arrow keys move between the two sides and choose, as radio buttons do -->
             <span class="seg" role="radiogroup" aria-label={$LL.chat.artifacts.previewBar()}>
                 <button
                     type="button"
                     role="radio"
                     class:on={previewing === "published"}
                     aria-checked={previewing === "published"}
+                    tabindex={previewing === "published" ? 0 : -1}
+                    bind:this={previewPublishedButton}
+                    on:keydown={previewKeydown}
                     data-testid="artifactPreviewPublished"
                     on:click={() => showPreview("published")}>{$LL.chat.artifacts.previewPublished()}</button
                 >
@@ -1320,6 +1408,9 @@
                     role="radio"
                     class:on={previewing === "changes"}
                     aria-checked={previewing === "changes"}
+                    tabindex={previewing === "changes" ? 0 : -1}
+                    bind:this={previewChangesButton}
+                    on:keydown={previewKeydown}
                     data-testid="artifactPreviewChanges"
                     on:click={() => showPreview("changes")}>{$LL.chat.artifacts.previewChanges()}</button
                 >
@@ -1419,6 +1510,13 @@
     {#if publishFailed && !shareOpen && !sheetOpen}
         <div class="old-note" role="alert" data-testid="artifactPublishFailed">
             <span>{$LL.chat.artifacts.publishFailed()}</span>
+        </div>
+    {/if}
+
+    {#if unpublishFailed && confirm !== "unpublish" && !sheetOpen && !shareOpen}
+        <!-- The question was closed while Unpublish was on its way: the page is still out, and the owner is told here -->
+        <div class="old-note" role="alert" data-testid="artifactUnpublishFailed">
+            <span>{$LL.chat.artifacts.unpublishFailed()}</span>
         </div>
     {/if}
 
@@ -1590,7 +1688,7 @@
         </div>
     {/if}
 
-    {#if previewing && phase === "ready"}
+    {#if previewing && (phase === "ready" || phase === "opening")}
         <div class="foot" data-testid="artifactPreviewFooter">
             <button type="button" class="quiet" data-testid="artifactPreviewBack" on:click={endPreview}
                 >{$LL.chat.artifacts.back()}</button
@@ -1598,7 +1696,7 @@
             <button
                 type="button"
                 class="go"
-                disabled={publishing}
+                disabled={publishing || !previewSeen}
                 data-testid="artifactPreviewPublish"
                 on:click={() => publish()}
                 >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
@@ -1724,11 +1822,16 @@
                         {$LL.chat.artifacts.publishFailed()}
                     </p>
                 {/if}
+                {#if unpublishFailed && confirm !== "unpublish"}
+                    <p class="menu-note" role="alert" data-testid="artifactUnpublishFailedMenu">
+                        {$LL.chat.artifacts.unpublishFailed()}
+                    </p>
+                {/if}
                 <button
                     type="button"
                     class="quiet danger start"
                     data-testid="artifactUnpublish"
-                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                    on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen}
                 <b class="menu-title" id="artifact-open-scope-{id}">{$LL.chat.artifacts.whoCanOpen()}</b>
@@ -1819,8 +1922,13 @@
                                     class="quiet danger start"
                                     disabled={publishing || unpublishing || !!pendingShare}
                                     data-testid="artifactUnpublishShare"
-                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                                    on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
+                                {#if unpublishFailed && confirm !== "unpublish"}
+                                    <p class="menu-note" role="alert" data-testid="artifactUnpublishFailedShare">
+                                        {$LL.chat.artifacts.unpublishFailed()}
+                                    </p>
+                                {/if}
                             {/if}
                         </div>
                     {:else if publishState.kind === "live"}
@@ -1845,8 +1953,13 @@
                                     class="quiet danger start"
                                     disabled={publishing || unpublishing || !!pendingShare}
                                     data-testid="artifactUnpublishShare"
-                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                                    on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
+                                {#if unpublishFailed && confirm !== "unpublish"}
+                                    <p class="menu-note" role="alert" data-testid="artifactUnpublishFailedShare">
+                                        {$LL.chat.artifacts.unpublishFailed()}
+                                    </p>
+                                {/if}
                             {/if}
                         </div>
                     {:else}
@@ -1921,12 +2034,22 @@
                     {#if unpublishedChanges}
                         <div class="draft" data-testid="artifactDraftLine">
                             <span class="dot" />{$LL.chat.artifacts.notYet()} ·
-                            <button
-                                type="button"
-                                class="textlink"
-                                data-testid="artifactDraftPublish"
-                                on:click={openSheet}>{$LL.chat.artifacts.publishChanges()}</button
-                            >
+                            {#if isLatest}
+                                <button
+                                    type="button"
+                                    class="textlink"
+                                    data-testid="artifactDraftPublish"
+                                    on:click={openSheet}>{$LL.chat.artifacts.publishChanges()}</button
+                                >
+                            {:else}
+                                <!-- A newer version is there (the versions list showed it): it is opened first, so nothing goes out unseen -->
+                                <button
+                                    type="button"
+                                    class="textlink"
+                                    data-testid="artifactDraftBackToLatest"
+                                    on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
+                                >
+                            {/if}
                         </div>
                     {/if}
                     {#if inItsChat && publishState.kind === "published"}
