@@ -3,6 +3,8 @@
  * connects only to the addresses its name was checked to have.
  */
 import http from 'http';
+import net from 'net';
+import zlib from 'zlib';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BOT_USER_AGENT, isOurFileAddress, ourFetch, ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
@@ -168,6 +170,21 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             } else if (request.url === '/missing') {
                 response.writeHead(404);
                 response.end('no');
+            } else if (request.url === '/gzip') {
+                response.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'image/png' });
+                response.end(zlib.gzipSync(Buffer.from('real picture bytes')));
+            } else if (request.url === '/deflate') {
+                response.writeHead(200, { 'content-encoding': 'deflate' });
+                response.end(zlib.deflateSync(Buffer.from('real picture bytes')));
+            } else if (request.url === '/br') {
+                response.writeHead(200, { 'content-encoding': 'br' });
+                response.end(zlib.brotliCompressSync(Buffer.from('real picture bytes')));
+            } else if (request.url === '/broken-gzip') {
+                response.writeHead(200, { 'content-encoding': 'gzip' });
+                response.end(Buffer.from('this is not gzip at all, not even close'));
+            } else if (request.url === '/gzip-bomb') {
+                response.writeHead(200, { 'content-encoding': 'gzip' });
+                response.end(zlib.gzipSync(Buffer.alloc(5 * 1024 * 1024, 0)));
             } else if (request.url === '/large') {
                 response.writeHead(200);
                 response.end(Buffer.alloc(200 * 1024, 7));
@@ -245,6 +262,64 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             await expect(ourFetch.read(at('/missing-large'), {}, deps)).rejects.toMatchObject({ response: { status: 404 } });
             await expect(ourFetch.read(at('/large'), { maxBytes: 1000 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
         });
+    });
+
+    it('stores the real file of a compressed answer, counts the cap on the decoded bytes, and refuses codings it cannot decode', async () => {
+        await withoutStrayErrors(async () => {
+            const gz = await pinnedFetch(at('/gzip'), {}, deps);
+            expect(gz.headers.get('content-encoding')).toBeNull();
+            expect(Buffer.from(await gz.arrayBuffer()).toString()).toBe('real picture bytes');
+            await expect(ourFetch.read(at('/deflate'), {}, deps)).resolves.toMatchObject({ data: Buffer.from('real picture bytes') });
+            await expect(pinnedFetch(at('/br'), {}, deps)).rejects.toThrow(/Unsupported content coding/);
+            await expect(ourFetch.read(at('/broken-gzip'), {}, deps)).rejects.toBeTruthy();
+            // Small on the wire, 5 MB decoded: the cap sees the 5 MB
+            await expect(ourFetch.read(at('/gzip-bomb'), { maxBytes: 1024 * 1024 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+        });
+    });
+
+    it('keeps the lookup inside the deadline and the cancel, and opens nothing for a late answer', async () => {
+        let connected = 0;
+        const counting = http.createServer((_request, response) => {
+            connected += 1;
+            response.end('x');
+        });
+        await new Promise<void>((done) => counting.listen(0, '127.0.0.1', done));
+        const countingPort = (counting.address() as AddressInfo).port;
+        const slow = { ...deps, lookup: () => new Promise<{ address: string; family: number }[]>((done) => setTimeout(() => done([{ address: '127.0.0.1', family: 4 }]), 400)) };
+        try {
+            const started = Date.now();
+            await expect(pinnedFetch(`http://slow.example.test:${countingPort}/`, { timeoutMs: 50 }, slow)).rejects.toMatchObject({ name: 'TimeoutError' });
+            expect(Date.now() - started).toBeLessThan(300);
+            const controller = new AbortController();
+            setTimeout(() => controller.abort(), 30);
+            await expect(pinnedFetch(`http://slow.example.test:${countingPort}/`, { signal: controller.signal }, slow)).rejects.toMatchObject({ name: 'AbortError' });
+            // The late lookups answer now; neither may connect
+            await new Promise((done) => setTimeout(done, 600));
+            expect(connected).toBe(0);
+        } finally {
+            counting.close();
+        }
+    });
+
+    it('fails the call, not the bot server, when an answer cannot be turned into a Response', async () => {
+        // A raw server, since Node's own refuses to write this status line: a control character in the reason phrase
+        const raw = net.createServer((socket) => {
+            socket.once('data', () => socket.end('HTTP/1.1 200 A\x01B\r\nContent-Length: 2\r\n\r\nok'));
+        });
+        await new Promise<void>((done) => raw.listen(0, '127.0.0.1', done));
+        const rawPort = (raw.address() as AddressInfo).port;
+        try {
+            await withoutStrayErrors(async () => {
+                // Either the answer is read without its odd status text, or the call fails: never a throw outside it
+                const outcome = await ourFetch.read(`http://odd.example.test:${rawPort}/`, {}, deps).then(
+                    (read) => read.data.toString(),
+                    () => 'refused'
+                );
+                expect(['ok', 'refused']).toContain(outcome);
+            });
+        } finally {
+            raw.close();
+        }
     });
 
     it('sends the same bot name as page reads, so sites that refuse a nameless request still answer', async () => {

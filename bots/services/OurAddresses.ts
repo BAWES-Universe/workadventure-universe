@@ -111,6 +111,31 @@ export interface PinnedFetchInit {
     maxBytes?: number;
 }
 
+const timeoutError = () => Object.assign(new Error('[OurAddresses] Timed out'), { name: 'TimeoutError' });
+const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+
+/** `work`, unless the time runs out or the signal fires first; a late answer is dropped. */
+function withinLimits<T>(work: Promise<T>, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
+    if (signal?.aborted) return Promise.reject(abortError());
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => finish(() => reject(timeoutError())), timeoutMs);
+        const onAbort = () => finish(() => reject(abortError()));
+        let done = false;
+        function finish(then: () => void) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            then();
+        }
+        signal?.addEventListener('abort', onAbort, { once: true });
+        work.then(
+            (value) => finish(() => resolve(value)),
+            (error: unknown) => finish(() => reject(error))
+        );
+    });
+}
+
 /**
  * A GET to `raw`, connected only to the public addresses its name was checked to have. Redirects come back with no
  * body (their connection is closed at once). The call has its own time limit and size cap, so no caller can forget them.
@@ -126,12 +151,15 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
     if (url.username || url.password) throw new RefusedAddressError('credentials');
     const host = url.hostname.replace(/^\[|\]$/g, '');
     const isAllowed = deps.isAllowed ?? isPublicAddress;
-    let found: LookedUp[];
-    try {
-        found = await (deps.lookup ?? defaultLookup)(host);
-    } catch {
+    const signal = init.signal;
+    const timeoutMs = Math.min(init.timeoutMs ?? PINNED_TIMEOUT_MS, PINNED_TIMEOUT_MS * 4);
+    const maxBytes = Math.min(init.maxBytes ?? PINNED_MAX_BYTES, PINNED_MAX_BYTES * 4);
+    // One clock for the whole call, the lookup included: a slow lookup can't stretch it, and a late answer opens nothing
+    const deadline = Date.now() + timeoutMs;
+    const found = await withinLimits((deps.lookup ?? defaultLookup)(host), timeoutMs, signal).catch((error: unknown) => {
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error;
         throw new RefusedAddressError('unresolved');
-    }
+    });
     if (found.length === 0) throw new RefusedAddressError('unresolved');
     // Any private answer refuses the call: the connection may fall back from one address to the next
     if (found.some((entry) => !isAllowed(entry.address))) throw new RefusedAddressError('private');
@@ -139,19 +167,22 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
     const secure = url.protocol === 'https:';
 
     return new Promise<Response>((resolve, reject) => {
-        const signal = init.signal;
         if (signal?.aborted) {
-            reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+            reject(abortError());
             return;
         }
-        const timeoutMs = Math.min(init.timeoutMs ?? PINNED_TIMEOUT_MS, PINNED_TIMEOUT_MS * 4);
-        const maxBytes = Math.min(init.maxBytes ?? PINNED_MAX_BYTES, PINNED_MAX_BYTES * 4);
+        const left = deadline - Date.now();
+        if (left <= 0) {
+            reject(timeoutError());
+            return;
+        }
         const options: https.RequestOptions = {
             method: 'GET',
             hostname: url.hostname,
             port: url.port || (secure ? 443 : 80),
             path: `${url.pathname}${url.search}`,
-            headers: { 'user-agent': BOT_USER_AGENT, ...init.headers },
+            // Only the codings decoded below are asked for; any other one that comes anyway is refused
+            headers: { 'user-agent': BOT_USER_AGENT, 'accept-encoding': 'gzip, deflate', ...init.headers },
             // A socket of its own: a pooled one opened without this check is never reused
             agent: false,
             // The name is never looked up again: the socket gets the addresses that were checked
@@ -164,52 +195,65 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
         if (secure) options.servername = host;
         if (secure && deps.ca) options.ca = deps.ca;
         const request = (secure ? https : http).request(options, (response) => {
-            const responseHeaders = new Headers();
-            for (const [key, value] of Object.entries(response.headers)) {
-                if (Array.isArray(value)) value.forEach((entry) => responseHeaders.append(key, entry));
-                else if (value !== undefined) responseHeaders.set(key, value);
-            }
-            const status = response.statusCode && response.statusCode >= 200 && response.statusCode <= 599 ? response.statusCode : 502;
-            const noBody = [101, 204, 205, 304].includes(status) || (status >= 300 && status < 400);
-            if (noBody) {
-                // Nothing of a redirect's body is read: its connection is closed now, so an endless body can't keep it busy
+            // Anything about this answer that can't be turned into a Response (an odd status line or header, an unknown
+            // coding) fails this call, never the bot server
+            try {
+                const responseHeaders = new Headers();
+                for (const [key, value] of Object.entries(response.headers)) {
+                    if (Array.isArray(value)) value.forEach((entry) => responseHeaders.append(key, entry));
+                    else if (value !== undefined) responseHeaders.set(key, value);
+                }
+                const status = response.statusCode && response.statusCode >= 200 && response.statusCode <= 599 ? response.statusCode : 502;
+                const noBody = [101, 204, 205, 304].includes(status) || (status >= 300 && status < 400);
+                // The status text is never passed on: a server can send one that Response refuses
+                if (noBody) {
+                    // Nothing of a redirect's body is read: its connection is closed now, so an endless body can't keep it busy
+                    clearTimeout(timer);
+                    response.destroy();
+                    resolve(new Response(null, { status, headers: responseHeaders }));
+                    return;
+                }
+                const coding = (response.headers['content-encoding'] ?? '').trim().toLowerCase();
+                const decoder = coding === '' || coding === 'identity' ? null : coding === 'gzip' || coding === 'x-gzip' ? 'gzip' : coding === 'deflate' ? 'deflate' : undefined;
+                if (decoder === undefined) throw new Error(`[OurAddresses] Unsupported content coding: ${coding.slice(0, 40)}`);
+                // The end of the answer, a reader that cancels, or an error stops the clock
+                response.on('close', () => clearTimeout(timer));
+                let stream = Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>;
+                if (decoder) {
+                    // The bytes kept are the real file: decoded here, and the cap below counts the decoded bytes
+                    stream = stream.pipeThrough(new DecompressionStream(decoder) as unknown as TransformStream<Uint8Array, Uint8Array>);
+                    responseHeaders.delete('content-encoding');
+                    responseHeaders.delete('content-length');
+                }
+                // The size cap is a web stream step, so a reader that cancels while data is still on its way is an ordinary
+                // cancel (it reaches the connection and closes it), never an error thrown outside any caller
+                let read = 0;
+                const body = stream.pipeThrough(
+                    new TransformStream<Uint8Array, Uint8Array>({
+                        transform(chunk, controller) {
+                            read += chunk.byteLength;
+                            if (read > maxBytes) {
+                                response.destroy();
+                                // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
+                                controller.error(Object.assign(new Error(`[OurAddresses] Answer is larger than ${maxBytes} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
+                                return;
+                            }
+                            controller.enqueue(chunk);
+                        },
+                        flush() {
+                            clearTimeout(timer);
+                        },
+                    })
+                );
+                resolve(new Response(body, { status, headers: responseHeaders }));
+            } catch (error) {
                 clearTimeout(timer);
                 response.destroy();
-                resolve(new Response(null, { status, statusText: response.statusMessage, headers: responseHeaders }));
-                return;
+                reject(error);
             }
-            // The end of the answer, a reader that cancels, or an error stops the clock
-            response.on('close', () => clearTimeout(timer));
-            // The size cap is a web stream step, so a reader that cancels while data is still on its way is an ordinary
-            // cancel (it reaches the connection and closes it), never an error thrown outside any caller
-            let read = 0;
-            const body = (Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>).pipeThrough(
-                new TransformStream<Uint8Array, Uint8Array>({
-                    transform(chunk, controller) {
-                        read += chunk.byteLength;
-                        if (read > maxBytes) {
-                            response.destroy();
-                            // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
-                            controller.error(Object.assign(new Error(`[OurAddresses] Answer is larger than ${maxBytes} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
-                            return;
-                        }
-                        controller.enqueue(chunk);
-                    },
-                    flush() {
-                        clearTimeout(timer);
-                    },
-                })
-            );
-            resolve(
-                new Response(body, {
-                    status,
-                    statusText: response.statusMessage,
-                    headers: responseHeaders,
-                })
-            );
         });
-        const timer = setTimeout(() => request.destroy(Object.assign(new Error('[OurAddresses] Timed out'), { name: 'TimeoutError' })), timeoutMs);
-        const onAbort = () => request.destroy(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+        const timer = setTimeout(() => request.destroy(timeoutError()), left);
+        const onAbort = () => request.destroy(abortError());
         signal?.addEventListener('abort', onAbort, { once: true });
         request.on('error', (error) => {
             clearTimeout(timer);
