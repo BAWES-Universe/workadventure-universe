@@ -437,6 +437,20 @@ describe("files sent together: what the review of the first build asked for", ()
         expect(lead.reactions.get("🎉")).toBeDefined();
     });
 
+    it("takes back a reaction that is removed while its file waits for the rest of its send", () => {
+        const { room } = roomHolding();
+        vi.spyOn(matrixRoom.client, "getUser").mockReturnValue({ userId: FRIEND } as never);
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+        room["handleNewMessageReaction"](reactionTo("$send-1-0"), room.messages);
+        const held = room["mediaGroups"].find("$send-1-0");
+        expect(held?.reactions.get("👍")?.users.get(FRIEND)).toBeDefined();
+
+        room["handleReactionDeletion"]({ getSender: () => FRIEND } as unknown as MatrixEvent, "$reaction-1");
+
+        expect(held?.reactions.get("👍")?.users.get(FRIEND)).toBeUndefined();
+    });
+
     it("tells of a gallery when a later file was fresh, though the first one was old", () => {
         const { room, notifyNewMessage } = roomHolding();
 

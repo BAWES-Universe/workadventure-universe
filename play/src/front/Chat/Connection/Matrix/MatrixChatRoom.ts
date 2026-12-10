@@ -786,7 +786,9 @@ export class MatrixChatRoom
             return;
         }
 
-        const messageReaction = this.messages.get(reactionSourceMessageId)?.reactions;
+        const messageReaction = (
+            this.messages.get(reactionSourceMessageId) ?? this.mediaGroups.find(reactionSourceMessageId)
+        )?.reactions;
         if (messageReaction === undefined) {
             console.error("Unable to find the message reaction");
             return;
