@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { isOurFileAddress } from '../services/OurAddresses';
+import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
@@ -3963,14 +3963,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>): Promise<string | null> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
-        const response = await axios.get(item.url, {
-            responseType: 'arraybuffer',
-            timeout: 60000,
-            maxRedirects: 0,
-            maxContentLength: MAX_OUTGOING_MEDIA_BYTES,
-        });
-        const data = Buffer.from(response.data);
-        const mimeType = item.mimeType || String(response.headers['content-type'] || 'application/octet-stream');
+        // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
+        // followed, and the time limit and size cap are the call's own
+        const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes: MAX_OUTGOING_MEDIA_BYTES });
+        const data = response.data;
+        const mimeType = item.mimeType || String(response.contentType || 'application/octet-stream');
         // A song ends as audio, so the game's card knows it (the "Open in player" row); another file keeps its own name
         const filename =
             (item.mediaType === 'audio' ? audioFileNameFor(item.url, mimeType.startsWith('audio/') ? mimeType : 'audio/mpeg', item.name) : undefined) ||

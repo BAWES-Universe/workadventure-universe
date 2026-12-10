@@ -425,8 +425,8 @@ describe('MatrixDmBridge', () => {
         async function sendOne(item: any, uploadAttachment?: (...args: any[]) => Promise<string | null>) {
             const { FileParser } = await import('../services/FileParser');
             vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
-            const axios = (await import('axios')).default;
-            vi.spyOn(axios, 'get').mockResolvedValue({ data: Buffer.from('song'), headers: { 'content-type': 'audio/mpeg' } } as never);
+            const { ourFetch } = await import('../services/OurAddresses');
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('song'), contentType: 'audio/mpeg' });
             deps.uploadAttachment = uploadAttachment;
             const mediaSent = vi.fn();
             await bridge.onEvent(invite());

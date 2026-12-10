@@ -38,7 +38,7 @@ import { CANNOT_CHECK_CHAT_LINE, type BotAccessGate, type BotAccessVerdict } fro
 import { FileParser } from '../services/FileParser';
 import type { ChatUpload, SentMedia } from '../services/ChatFiles';
 import { extractChatLinks } from '../utils/chatLinks';
-import { isOurFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
+import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { VoiceCalls } from '../voice/VoiceCalls';
@@ -1694,7 +1694,7 @@ export class BotClient {
         // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
         let response: Response;
         try {
-            response = await pinnedFetch(url, { signal: init.signal });
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
         } catch (error) {
             if (error instanceof RefusedAddressError) {
                 throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
@@ -1803,10 +1803,12 @@ export class BotClient {
         // A file already in our storage goes out as it is. Only an address under our own uploader (same scheme, host and
         // port, path inside its path), or one we stored or were given back ourselves, counts: never part of the text.
         // Anything else is fetched and copied, so no app loads it from an outside site.
-        if (isOurFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one))) {
+        // The address sent is the one that was checked, as the parser wrote it, never the raw text.
+        const ours = ourFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one));
+        if (ours) {
             // Infer media type from URL or mimeType
-            const mediaType = this.inferMediaTypeFromUrl(url, mimeType);
-            return { location: url, mediaType, mimeType: mimeType || 'application/octet-stream' };
+            const mediaType = this.inferMediaTypeFromUrl(ours, mimeType);
+            return { location: ours, mediaType, mimeType: mimeType || 'application/octet-stream' };
         }
         // Fetch media content with SSRF-safe redirect following, timeout, and size limit
         const { buffer, contentType } = await this.fetchMediaBuffer(url, mimeType);
