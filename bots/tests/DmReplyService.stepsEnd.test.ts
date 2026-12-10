@@ -184,3 +184,81 @@ describe('a line from the system about a card, when the reply is a repeat and is
         expect(retryInstructions(dm)).not.toContain(SYSTEM_NOTE_TURN);
     });
 });
+
+describe('GitHub saying no while a repeated reply is written again (permission card, CodeRabbit on #2221)', () => {
+    const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization', case: 'not_let_in', yours: false, partly: true };
+    const repeatThenFresh = () => {
+        let calls = 0;
+        return {
+            processResponse: vi.fn((_bot: string, _player: number, text: string) => ({ cleaned: text, metrics: { repetitionScore: calls++ === 0 ? 0.95 : 0.1 } })),
+        };
+    };
+
+    it("carries the retry's card on the reply, without running anything again for it", async () => {
+        let round = 0;
+        const dm = await service(
+            async function* () {
+                round += 1;
+                if (round === 1) {
+                    yield answer;
+                    return;
+                }
+                yield { content: '', done: false, githubAccess: CARD };
+                yield { content: 'A fresh answer.', done: true };
+            },
+            { responseProcessor: repeatThenFresh() }
+        );
+        (dm as any).aiService.isRestingLine = () => false;
+        const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+        expect(reply.text).toContain('A fresh answer.');
+        expect(reply.githubAccess).toEqual(CARD);
+        // One first try and one retry: the card did not make anything run again
+        expect((dm as any).aiService.generateBotResponseStream).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the first try\'s card when the retry ran its tools again without GitHub saying no', async () => {
+        let round = 0;
+        const dm = await service(
+            async function* () {
+                round += 1;
+                if (round === 1) {
+                    yield { content: '', done: false, githubAccess: CARD };
+                    yield answer;
+                    return;
+                }
+                yield { content: '', done: false, reset: true, toolNames: ['github_write_files'] };
+                yield { content: 'Done, it went in.', done: true };
+            },
+            { responseProcessor: repeatThenFresh() }
+        );
+        (dm as any).aiService.isRestingLine = () => false;
+        // The retry's tool round starts a new bubble: nothing to track for a direct message here
+        (dm as any).trackActiveResponseId = () => undefined;
+        const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+        expect(reply.text).toContain('Done, it went in.');
+        expect(reply.githubAccess).toBeUndefined();
+    });
+
+    it("keeps the first try's card when the retry has none, and the retry's when both have one (the newest wins)", async () => {
+        const older = { ...CARD, case: 'read_only' };
+        for (const [retryCard, expected] of [[undefined, older], [CARD, CARD]] as const) {
+            let round = 0;
+            const dm = await service(
+                async function* () {
+                    round += 1;
+                    if (round === 1) {
+                        yield { content: '', done: false, githubAccess: older };
+                        yield answer;
+                        return;
+                    }
+                    if (retryCard) yield { content: '', done: false, githubAccess: retryCard };
+                    yield { content: 'A fresh answer.', done: true };
+                },
+                { responseProcessor: repeatThenFresh() }
+            );
+            (dm as any).aiService.isRestingLine = () => false;
+            const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
+            expect(reply.githubAccess).toEqual(expected);
+        }
+    });
+});

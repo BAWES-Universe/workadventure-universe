@@ -56,13 +56,29 @@ export function gitHubAccessOf(result: unknown): GitHubAccessCard | null {
  */
 export function takeGitHubAccess(results: ReadonlyArray<{ result?: unknown }>, keep: boolean): GitHubAccessCard | undefined {
     let card: GitHubAccessCard | undefined;
-    for (const one of results) {
-        const result = one.result;
-        if (!result || typeof result !== 'object' || Array.isArray(result) || !('githubAccess' in result)) continue;
+    for (const one of results) card = pluckGitHubAccess(one.result) ?? card;
+    return keep ? card : undefined;
+}
+
+/**
+ * Takes the card out of one tool result, and out of the answers an App batch wraps under `done` (one answer, or one per call), so the
+ * model never reads it there either: the newest card found, or undefined. Everything else in the result is left as it was.
+ */
+export function pluckGitHubAccess(result: unknown): GitHubAccessCard | undefined {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined;
+    let card: GitHubAccessCard | undefined;
+    const done = (result as { done?: unknown }).done;
+    for (const inner of Array.isArray(done) ? done : [done]) {
+        if (inner && typeof inner === 'object' && !Array.isArray(inner) && 'githubAccess' in inner) {
+            card = gitHubAccessOf(inner) ?? card;
+            delete (inner as { githubAccess?: unknown }).githubAccess;
+        }
+    }
+    if ('githubAccess' in result) {
         card = gitHubAccessOf(result) ?? card;
         delete (result as { githubAccess?: unknown }).githubAccess;
     }
-    return keep ? card : undefined;
+    return card;
 }
 
 /** The card as a direct message's notice: other chat apps show the plain words, the game draws the card from the field. */

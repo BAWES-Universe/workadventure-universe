@@ -149,6 +149,8 @@ describe('a call that needs the OK, in a direct message (#1657)', () => {
             entry: SERVERS.get('remove'),
             args: { id: '7' },
             decision: ASK,
+            // The person asked for themselves: a GitHub card from the approved call may be shown to them, as from a direct call
+            ownersCard: true,
         });
     });
 

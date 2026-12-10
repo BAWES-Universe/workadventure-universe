@@ -21,6 +21,7 @@ import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, remember
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE } from './GitHubWorkflowCheck';
+import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import type { ToolServerEntry } from './MCPConnector';
@@ -114,6 +115,11 @@ export interface ApprovalDeps {
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
+    /**
+     * GitHub said no to an approved call (permission card, 7 Dec 2026): the owner's card, where the card that asked was: to them alone in
+     * the bubble, or a notice in their direct chat while it is still only theirs. Never throws.
+     */
+    gitHubCard?: (place: { botId: string; roomId: string; person: Asker; nearby: boolean }, card: GitHubAccessCard) => Promise<void>;
     now?: () => number;
 }
 
@@ -136,6 +142,11 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string };
+    /**
+     * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
+     * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
+     */
+    ownersCard?: boolean;
 }
 
 export type Proposed =
@@ -159,6 +170,8 @@ interface Card {
     shownAt?: number;
     /** In a bubble (#1658): the card went to the person alone, and its ending is one line for everyone. */
     nearby: boolean;
+    /** A GitHub card from the approved call may be shown to this person (see ProposeInput.ownersCard). */
+    ownersCard?: boolean;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -358,7 +371,16 @@ export class ToolApprovals {
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
                 ...appOf(entry, botId),
             };
-            const card: Card = { botId, roomId, person, facts, waiting: true, nearby, ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}) };
+            const card: Card = {
+                botId,
+                roomId,
+                person,
+                facts,
+                waiting: true,
+                nearby,
+                ...(input.ownersCard ? { ownersCard: true } : {}),
+                ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
+            };
             if (nearby) {
                 // Said before the card can be tapped: how it ends is never said ahead of the line that asks
                 card.askLine = new Promise<void>((resolve) => {
@@ -731,6 +753,8 @@ export class ToolApprovals {
         let attempt: { attemptId: string; action: SavedAction } | null = null;
         // Set once Orbit has recorded how this attempt ended, so the catch below does not record it a second time
         let recorded = false;
+        // The GitHub card an approved call came back with, shown after the run is told
+        let showAccess: (() => Promise<void>) | undefined;
         try {
             const claim = await this.deps.orbit.claim(botId, id);
             if (!claim.claimed) {
@@ -767,6 +791,12 @@ export class ToolApprovals {
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
             const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId });
+            // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
+            const access = pluckGitHubAccess(result);
+            if (access && card.ownersCard && this.deps.gitHubCard) {
+                const place = { botId, roomId, person, nearby: card.nearby };
+                showAccess = () => this.deps.gitHubCard!(place, access).catch(() => undefined);
+            }
             // A batch of actions whose tool answered with its own error may have run some of them: not sure, never "nothing was done"
             // (a single action of an App is run through that batch tool underneath: its card names the action, its entry the batch tool)
             const outcome = (isBatchTool(action.toolName) || entry.appAction !== undefined) && toolErrorMayHaveRun(result) ? 'uncertain' : outcomeOf(result);
@@ -804,6 +834,7 @@ export class ToolApprovals {
         } finally {
             this.dispatching.delete(id);
             card.waiting = false;
+            if (showAccess) await showAccess();
         }
     }
 

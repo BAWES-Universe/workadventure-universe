@@ -4772,3 +4772,69 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         await expect(plain.onEvent(tapEvent(DECIDE))).resolves.toBeUndefined();
     });
 });
+
+describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
+    const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization' as const, case: 'not_let_in' as const, yours: false, partly: true };
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const cardsSent = () => client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.['universe.github_access']);
+
+    beforeEach(() => {
+        client = makeClient();
+        deps = makeDeps();
+        bridge = new MatrixDmBridge(config, client as never, deps);
+    });
+
+    it('goes after the reply as a notice while the chat is the bot and its person alone, asked afresh', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'GitHub said no.', media: [], githubAccess: CARD });
+        client.getJoinedMembers.mockClear();
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(1);
+        expect(cardsSent()[0][2]).toMatchObject({ msgtype: 'm.notice', 'universe.github_access': CARD });
+        expect(client.getJoinedMembers).toHaveBeenCalledWith(BOT_USER, ROOM);
+    });
+
+    it('is not sent when someone joined while the reply was being made (the join still waits in line behind it)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async () => {
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
+            return { text: 'GitHub said no.', media: [], githubAccess: CARD };
+        });
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(0);
+    });
+
+    it('is not sent when who is in the room cannot be asked just now', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async () => {
+            client.getJoinedMembers.mockRejectedValue(new Error('homeserver down'));
+            return { text: 'GitHub said no.', media: [], githubAccess: CARD };
+        });
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(0);
+    });
+
+    describe('for a call the owner approved on a card', () => {
+        it('is a notice in their direct chat while it is theirs alone', async () => {
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+            expect(cardsSent()[0]).toEqual([BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.notice', 'universe.github_access': CARD })]);
+        });
+
+        it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER]);
+            await bridge.sendGitHubAccess(BOT, ROOM, BOB, CARD);
+            client.getJoinedMembers.mockRejectedValue(new Error('homeserver down'));
+            await expect(bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD)).resolves.toBeUndefined();
+            expect(cardsSent()).toHaveLength(0);
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER]);
+            client.sendMessage.mockRejectedValueOnce(new Error('M_FORBIDDEN'));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            await expect(bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD)).resolves.toBeUndefined();
+        });
+    });
+});

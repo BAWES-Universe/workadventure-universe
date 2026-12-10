@@ -1913,7 +1913,11 @@
                             access={dockedGitHub.githubAccess}
                             refresh={$messages?.length}
                             nearby={!!proximityRoom}
-                            onSay={(words) => room.sendMessage(words)}
+                            messageId={gitHubMessageId}
+                            onSay={(words, onNotSent) =>
+                                room.sendMessageTracked
+                                    ? room.sendMessageTracked(words, onNotSent)
+                                    : room.sendMessage(words)}
                             onClose={() => {
                                 closeGitHubAccess(gitHubMessageId);
                                 gitHubClosedCount += 1;

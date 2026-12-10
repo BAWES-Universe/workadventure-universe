@@ -184,6 +184,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "Kluc za {repo}",
+                repoKeyLine: "Jano za toś ten repozitorij, ako {login}. Zamknjony.",
+                repoKeyLineNoLogin: "Jano za toś ten repozitorij. Zamknjony.",
+                removeRepoKey: "Wótwónoźeś",
+                repoKeyRemoveFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
+            },
             lead: "Zwězaj App jano jaden raz. Pótom wuběraj, kótare twójich Brickow a botow smějo ju wužywaś.",
             directory: {
                 searchCount: "{count} Apps pśepytaś",
@@ -508,6 +515,67 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Hyšći žedne artefakty",
         artifactsMore: "Wěcej pokazaś",
         artifactsFailed: "Artefakty njejsu se dali lodowaś.",
+    },
+    githubAccess: {
+        titleNotLetIn: "Universe njama pśistup k {name}",
+        titleReadOnly: "Móžoš {name} jano cytaś",
+        titleKeyRefused: "Kluc za {name} to njamóžo",
+        titleWaiting: "Wobsejźarje {account} su se pšašali",
+        titleIn: "{name} jo něnto pśistupny",
+        lineYours: "To jo twój swójski GitHub, ty móžoš Universe pśistup sam daś.",
+        lineOrg:
+            "Wobsejźarje {account} mógu Universe na GitHub pśistup daś. Jolic njejsy jaden z nich, GitHub jim twójo pšosbu sćelo.",
+        linePartly: "Universe jo w {account}, ale {name} hyšći njejo wótznamjenjony.",
+        lineWaiting: "GitHub jo jim twóju pšosbu za {name} pósłał. {bot} dalej źěła, gaž jo pśistupny.",
+        lineReadOnly:
+            "Twój GitHub móžo {name} cytaś, ale nic změniś. {bot} móžo změny do twójeje swójskeje kopije daś, tak nic njezgubijoš.",
+        lineReadOnlyYours:
+            "Twój GitHub móžo {name} cytaś, ale nic změniś. Pśeglědaj jogo nastajenja na GitHub (snaź jo archiwěrowany).",
+        lineKeyRefused:
+            "Napóraj nowy kluc, kótaryž móžo {name} změniś, abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
+        lineKeyUnreadable:
+            "Universe njamóžo kluc za {name} wěcej cytaś. Napóraj nowy abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
+        removeKey: "Kluc wótwónoźeś, mójo pśizjawjenje GitHub wužywaś",
+        removingKey: "Wótwónoźujo se…",
+        removeFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",
+        lineIn: "{bot} móžo ze źěłom dalej cyniś.",
+        lineSent: "{bot} jo se groniło, až móžo dalej cyniś.",
+        lineRetryInChat:
+            "Twója powěsć {bot} hyšći njejo wótesłana. Tłocz w swójich chatach na „Refresh Chat“, aby ju wótpósłał.",
+        lineNotSent: "Twója powěsć {bot} njejo wótesłana. Tłocz na Dalej, aby ju znowego pósłał.",
+        sending: "Sćelo se…",
+        lineUnknown: "GitHub njedajo se rowno pšašaś. Móžoš Universe weto pśistup daś.",
+        letIn: "Universe pśistup k {name} daś",
+        letInHint: "Wócynja GitHub. Wótznamjeń tam {name} a składuj.",
+        useKey: "Kluc jano za {name} wužywaś",
+        newKey: "Nowy kluc za {name} napóraś",
+        keyStep1: "Napóraj kluc na GitHub",
+        keyStep1Line: "Wšykno jo wupołnjone. Wubjeŕ pód „Repository access“ {name}, pótom „Generate“.",
+        openGitHub: "GitHub wócyniś",
+        keyStep2: "Zasajź kluc how",
+        keyLocked: "Universe kluc zamknjony trajo. {bot} jen jano za {name} wužywa a jen nigdy njewiźi.",
+        saveKey: "Kluc składowaś",
+        savingKey: "Pśeglědujo se z GitHub…",
+        keyRefused: "GitHub njejo toś ten kluc pśiwzeł. Kopěruj jen hyšći raz z GitHub.",
+        keyNotThisRepo: "Toś ten kluc njedosegnjo {name}. Wubjeŕ jo pód „Repository access“, gaž kluc napórajoš.",
+        keyReadOnly: "Toś ten kluc móžo {name} jano cytaś. Jogo konto GitHub musy smět jo změniś.",
+        keyFailed: "Kluc njedajo se rowno składowaś. Wopytaj hyšći raz.",
+        keyNotOneRepo:
+            "Toś ten kluc dosegnjo wšykno, což twójo konto móžo. Napóraj drobny kluc (zachopijo z github_pat_) jano za {name}.",
+        keyTooMany: "Universe južo wjele takich klucow trajo. Wótwónoź nejpjerwjej jaden pód Apps, GitHub.",
+        keyMoved: "{name} jo se na GitHub pśemjenił abo pśesunuł. Pšoš {bot}, nowe mě wužywaś.",
+        copyLink: "Wótkaz za pósłanje kopěrowaś",
+        copied: "Wótkaz kopěrowany",
+        ownCopy: "Swóju kopiju napóraś",
+        carryOn: "Dalej",
+        notNow: "Nic něnto",
+        checking: "Pśeglědujo se GitHub…",
+        saidInNow: "{bot}, {repo} jo něnto pśistupny. Cyń pšosym dalej.",
+        saidOwnCopy: "{bot}, daj pšosym změny do mójeje swójskeje kopije {repo}.",
+        saidInNowNearby: "{bot}, jo něnto pśistupne. Cyń pšosym dalej.",
+        saidOwnCopyNearby: "{bot}, daj pšosym změny do mójeje swójskeje kopije.",
+        onlyYou: "Jano ty wiźiš toś tu kórtku. {bot} słuša tebje.",
+        close: "Zacyniś",
     },
 };
 

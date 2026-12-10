@@ -1,7 +1,17 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import type { BotGitHubAccess, RepoKeyProblem } from "../../Bots/BotGitHubAccess";
-    import { PacedChecks, cardWords, gitHubCardView, repoKeyProblem, repoName } from "../../Bots/BotGitHubAccess";
+    import {
+        PacedChecks,
+        cardWords,
+        gitHubCardProgress,
+        gitHubCardView,
+        offersOwnCopy,
+        refusedKeyOf,
+        repoKeyProblem,
+        repoName,
+        sayOnce,
+    } from "../../Bots/BotGitHubAccess";
     import { cleanKey, parseGitHubAccess, type GitHubAccessLook } from "../../Bricks/Apps/GitHub";
     import LL from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -28,8 +38,13 @@
     export let access: BotGitHubAccess;
     /** X or Not now: hides the card for this person. */
     export let onClose: () => void = () => {};
-    /** Sends plain words to the Brick, in the person's name, in this chat. */
-    export let onSay: (words: string) => void = () => {};
+    /**
+     * Sends plain words to the Brick, in the person's name, in this chat. Answers once the chat server has them when the chat can
+     * tell (`onNotSent` when they wait on the chat's own Retry); a bubble's send has no answer, so it counts as sent.
+     */
+    export let onSay: (words: string, onNotSent?: () => void) => Promise<void> | void = () => {};
+    /** The message the card came with: where the person got to is kept by it, so a card that gives the dock away resumes */
+    export let messageId: string | undefined = undefined;
     /** Shown in a bubble: what the card sends there is read by everyone nearby, so it names no repository. */
     export let nearby = false;
     /** Changes when the chat moves on (a new message): the card asks Orbit again. */
@@ -46,12 +61,17 @@
     $: bot = access.botName;
 
     let look: GitHubAccessLook | null | undefined = undefined;
+    // Kept by message for as long as the page is open (see gitHubCardProgress)
+    const progress = gitHubCardProgress(messageId);
     // Whether it was not open when the card was first shown: only then does "it's in now" mean anything
-    let needed = false;
-    let saved = false;
+    let needed = progress.needed;
+    let saved = progress.saved;
     // The person went to GitHub from the card (or saved a key): once it is in, the Brick is told without another tap
-    let tapped = false;
-    let told = false;
+    let tapped = progress.tapped;
+    // The words to the Brick are on the chat server; on their way; the first send failed (see sayOnce)
+    let told = progress.told;
+    let sending = !!progress.sending;
+    let sendFailed = progress.sendFailed;
     let keyOpen = false;
     let key = "";
     let busy = false;
@@ -62,11 +82,13 @@
     // The key this card's Remove took: its button stays hidden while Orbit still names that key (the next look shows it gone)
     let removedKeyId: string | undefined;
     // The saved key the card first saw refused: another key saved since (another tab, the Apps page) is a new way in
-    let refusedKeyId: string | undefined;
+    let refusedKeyId: string | undefined = progress.refusedKeyId;
 
+    $: Object.assign(progress, { needed, saved, tapped, refusedKeyId });
     $: view = gitHubCardView(access, look, { needed, saved, refusedKeyId });
     $: if (view === "gone") onClose();
-    $: if (view === "in" && tapped && !told) carryOn();
+    // Once, by itself: words that were dropped go again only from the person's own tap
+    $: if (view === "in" && tapped && !told && !sendFailed) carryOn();
 
     let destroyed = false;
     let asking = false;
@@ -94,8 +116,8 @@
             // A look that fails after one worked (Orbit busy, too many looks) keeps what was shown: the card does not flip to "can't tell"
             const next = answer === null ? null : parseGitHubAccess(answer, access.repo) ?? null;
             if (next !== null || look === undefined || look === null) look = next;
-            if (refusedKeyId === undefined && access.case === "key_refused" && look?.state === "key")
-                refusedKeyId = look.keyId;
+            // A key Universe can't read is the refused one too: a key saved after it (another tab) is then a new way in
+            refusedKeyId = refusedKeyOf(access, look, refusedKeyId);
             // The first answer that still needs something makes a later "it's in" worth saying
             const now = gitHubCardView(access, look, { needed, saved, refusedKeyId });
             if (now !== "checking" && now !== "gone") needed = true;
@@ -123,13 +145,25 @@
         if (document.visibilityState === "visible") recheck();
     }
 
+    function showProgress(): void {
+        if (destroyed) return;
+        told = progress.told;
+        sending = !!progress.sending;
+        sendFailed = progress.sendFailed;
+    }
+
     onMount(() => {
+        progress.onChange = showProgress;
+        showProgress();
+        // Back in the dock after the person went to GitHub from it: it keeps watching for the way in
+        if (tapped && !told) watch();
         recheck(0);
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onFocus);
     });
     onDestroy(() => {
         destroyed = true;
+        if (progress.onChange === showProgress) progress.onChange = undefined;
         window.removeEventListener("focus", onFocus);
         document.removeEventListener("visibilitychange", onFocus);
         if (watchTimer) clearInterval(watchTimer);
@@ -147,14 +181,15 @@
         watch();
     }
 
+    /** Tells the Brick to carry on: shown as told only once the chat server has the words, never sent twice (see sayOnce) */
     function carryOn(): void {
-        if (told) return;
-        told = true;
-        onSay(cardWords(text, access, "in", nearby));
+        const words = cardWords(text, access, "in", nearby);
+        void sayOnce(progress, (onNotSent) => onSay(words, onNotSent));
     }
 
     function ownCopy(): void {
-        onSay(cardWords(text, access, "own_copy", nearby));
+        // A send that fails stays in the chat with its own Retry
+        void Promise.resolve(onSay(cardWords(text, access, "own_copy", nearby))).catch(() => undefined);
         onClose();
     }
 
@@ -253,11 +288,19 @@
                 {#if view === "checking"}
                     {text.checking()}
                 {:else if view === "in"}
-                    {told ? text.lineSent({ bot }) : text.lineIn({ bot })}
+                    {#if told}
+                        {text.lineSent({ bot })}
+                    {:else if sendFailed && sending}
+                        {text.lineRetryInChat({ bot })}
+                    {:else if sendFailed}
+                        {text.lineNotSent({ bot })}
+                    {:else}
+                        {text.lineIn({ bot })}
+                    {/if}
                 {:else if view === "waiting"}
                     {text.lineWaiting({ name, bot })}
                 {:else if view === "read_only"}
-                    {text.lineReadOnly({ name, bot })}
+                    {offersOwnCopy(access, look) ? text.lineReadOnly({ name, bot }) : text.lineReadOnlyYours({ name })}
                 {:else if view === "key_refused"}
                     {look?.state === "key_unreadable"
                         ? text.lineKeyUnreadable({ name })
@@ -285,8 +328,11 @@
     {#if view === "in"}
         {#if told}
             <span class="gh-cta done" data-testid="botGitHubAccessDone"><IconCheck />{text.titleIn({ name })}</span>
-        {:else}
-            <button class="gh-cta" on:click={carryOn} data-testid="botGitHubAccessCarryOn">{text.carryOn()}</button>
+        {:else if !(sendFailed && sending)}
+            <!-- Words waiting on the chat's own Retry are not sent a second time from here -->
+            <button class="gh-cta" disabled={sending} on:click={carryOn} data-testid="botGitHubAccessCarryOn"
+                >{sending ? text.sending() : text.carryOn()}</button
+            >
         {/if}
     {:else if view === "waiting"}
         {#if look?.shareUrl}
@@ -294,13 +340,18 @@
                 {#if copied}<IconCheck />{text.copied()}{:else}<IconCopy />{text.copyLink()}{/if}
             </button>
         {/if}
-        <button class="gh-row" on:click={ownCopy} data-testid="botGitHubAccessOwnCopy"
-            ><IconGitFork />{text.ownCopy()}</button
-        >
+        <!-- Their own account has nothing to copy from -->
+        {#if offersOwnCopy(access, look)}
+            <button class="gh-row" on:click={ownCopy} data-testid="botGitHubAccessOwnCopy"
+                ><IconGitFork />{text.ownCopy()}</button
+            >
+        {/if}
     {:else if view === "read_only"}
-        <button class="gh-cta" on:click={ownCopy} data-testid="botGitHubAccessOwnCopy"
-            ><IconGitFork />{text.ownCopy()}</button
-        >
+        {#if offersOwnCopy(access, look)}
+            <button class="gh-cta" on:click={ownCopy} data-testid="botGitHubAccessOwnCopy"
+                ><IconGitFork />{text.ownCopy()}</button
+            >
+        {/if}
     {:else if view !== "checking"}
         {#if look?.letInUrl}
             <a

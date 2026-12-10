@@ -807,6 +807,9 @@ export class DmReplyService extends BaseBehavior {
                     peopleInRoom,
                 });
                 replyText = regenerated.processedMessage;
+                // The retry's own tool runs are the newest: their card, or none when they ran without a refusal (tools are not run again for
+                // it). A retry that ran no tool leaves the first try's card, whose refusal still stands
+                if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the

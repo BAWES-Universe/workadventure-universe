@@ -110,6 +110,27 @@ export function gitHubCardView(
 }
 
 /**
+ * The saved key a key_refused card holds as the one GitHub said no to: the first key Orbit names, whether Universe can still read it
+ * or not. Another key saved later (another tab, the Apps page) is then a new way in, never taken for the refused one.
+ */
+export function refusedKeyOf(
+    card: Pick<BotGitHubAccess, "case">,
+    look: GitHubAccessLook | null | undefined,
+    current: string | undefined
+): string | undefined {
+    if (current !== undefined || card.case !== "key_refused") return current;
+    return look?.state === "key" || look?.state === "key_unreadable" ? look.keyId : undefined;
+}
+
+/** Whether the card offers the person's own copy: never for a repository in their own account (there is nothing to copy from). */
+export function offersOwnCopy(
+    card: Pick<BotGitHubAccess, "yours">,
+    look: GitHubAccessLook | null | undefined
+): boolean {
+    return !(look?.yours ?? card.yours);
+}
+
+/**
  * What the person sends the Brick from the card, in their name: plain words it reads like anything they type. In a direct
  * message they name the repository in full (owner/name), so the Brick can't take a same-named one under another owner. In a
  * bubble everyone nearby reads them, so they name no repository at all: the Brick goes on with the one it was just refused.
@@ -218,6 +239,84 @@ export class PacedChecks {
         if (this.later) this.timers.clear(this.later);
         this.later = undefined;
     }
+}
+
+/**
+ * Where a card's person got to, by message, for as long as the page is open: a card that gives the dock to a newer one and comes
+ * back later picks up where it was (it went to GitHub from the card, the words to the Brick went or are on their way) instead of
+ * starting over and closing without telling its Brick to carry on. Nothing secret: no key, no address.
+ */
+export interface GitHubCardProgress {
+    /** It was not open when the card was first shown: only then does "it's in now" mean anything */
+    needed: boolean;
+    /** The person went to GitHub, saved or removed a key from the card */
+    tapped: boolean;
+    /** A key was saved from the card */
+    saved: boolean;
+    /** The key the card first saw refused (or unreadable) */
+    refusedKeyId: string | undefined;
+    /** The words to the Brick are on the chat server */
+    told: boolean;
+    /** The words to the Brick, while they are on their way (or wait on the chat's own Retry) */
+    sending: Promise<void> | undefined;
+    /** The first send failed: they wait on the chat's Retry (sending) or were dropped (not sending) */
+    sendFailed: boolean;
+    /** The card on screen for this message, told after each step of the send */
+    onChange: (() => void) | undefined;
+}
+
+const cardProgress = new Map<string, GitHubCardProgress>();
+
+/** The progress kept for this card's message (a new one when it has none, or no message id). */
+export function gitHubCardProgress(messageId: string | undefined): GitHubCardProgress {
+    const fresh: GitHubCardProgress = {
+        needed: false,
+        tapped: false,
+        saved: false,
+        refusedKeyId: undefined,
+        told: false,
+        sending: undefined,
+        sendFailed: false,
+        onChange: undefined,
+    };
+    if (!messageId) return fresh;
+    const kept = cardProgress.get(messageId);
+    if (kept) return kept;
+    cardProgress.set(messageId, fresh);
+    return fresh;
+}
+
+/**
+ * Tells the Brick to carry on, once: the words go through `say`, which answers when the chat server has them (and calls back when
+ * they wait on the chat's own Retry). A second call while they are on their way, or after they went, sends nothing. When they were
+ * dropped the next call may send them again. The card on screen (`onChange`) is told after each step.
+ */
+export function sayOnce(
+    progress: GitHubCardProgress,
+    say: (onNotSent: () => void) => Promise<void> | void
+): Promise<void> {
+    const changed = () => progress.onChange?.();
+    if (progress.told) return Promise.resolve();
+    if (progress.sending) return progress.sending;
+    progress.sendFailed = false;
+    const sending = (async () => {
+        try {
+            await say(() => {
+                progress.sendFailed = true;
+                changed();
+            });
+            progress.told = true;
+            progress.sendFailed = false;
+        } catch {
+            progress.sendFailed = true;
+        } finally {
+            progress.sending = undefined;
+            changed();
+        }
+    })();
+    progress.sending = sending;
+    changed();
+    return sending;
 }
 
 /** Cards a person closed with the X, by message, for as long as the page is open. */

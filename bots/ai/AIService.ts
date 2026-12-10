@@ -6613,6 +6613,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             args,
             decision,
             ...(batch ? { batch } : {}),
+            // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
+            // goes to them as it would from a direct call
+            ownersCard: true,
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

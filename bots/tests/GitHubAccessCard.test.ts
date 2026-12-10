@@ -10,7 +10,7 @@ vi.mock('../mcp/outboundGuard', () => ({ checkOutboundUrl: async () => ({ allowe
 vi.mock('@sentry/node', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
 
 import { MCPConnector } from '../mcp/MCPConnector';
-import { GITHUB_ACCESS_KEY, gitHubAccessContent, readGitHubAccess, takeGitHubAccess } from '../mcp/GitHubAccessCard';
+import { GITHUB_ACCESS_KEY, gitHubAccessContent, pluckGitHubAccess, readGitHubAccess, takeGitHubAccess } from '../mcp/GitHubAccessCard';
 
 const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization', case: 'not_let_in', yours: false, partly: true };
 const refused = {
@@ -39,6 +39,20 @@ describe('the card as Orbit sends it', () => {
         const third = { result: { error: 'c', githubAccess: CARD } };
         expect(takeGitHubAccess([third], false)).toBeUndefined();
         expect(third.result).toEqual({ error: 'c' });
+    });
+
+    it('is taken out of an App batch answer under `done` (one answer or one per call), keeping its error and outcome', () => {
+        const one = { result: { error: 'Batch failed', outcome: 'failed', done: { error: 'GitHub said no', githubAccess: CARD } } };
+        expect(takeGitHubAccess([one], true)).toEqual(CARD);
+        expect(one.result).toEqual({ error: 'Batch failed', outcome: 'failed', done: { error: 'GitHub said no' } });
+        const many = { error: 'Batch failed', outcome: 'failed', done: [{ ok: 1 }, { error: 'a', githubAccess: CARD }, { error: 'b', githubAccess: { ...CARD, case: 'read_only' } }] };
+        expect(pluckGitHubAccess(many)).toMatchObject({ case: 'read_only' });
+        expect(many).toEqual({ error: 'Batch failed', outcome: 'failed', done: [{ ok: 1 }, { error: 'a' }, { error: 'b' }] });
+        // Not a card at all: taken out all the same, so the model never reads it
+        const bad = { done: { githubAccess: { repo: 'x' } } };
+        expect(pluckGitHubAccess(bad)).toBeUndefined();
+        expect(bad).toEqual({ done: {} });
+        for (const plain of [null, 'text', [{ type: 'text', text: 'ok' }], { done: 'x' }]) expect(pluckGitHubAccess(plain)).toBeUndefined();
     });
 
     it('in a direct message is a notice with plain words for other chat apps and the field for the game', () => {

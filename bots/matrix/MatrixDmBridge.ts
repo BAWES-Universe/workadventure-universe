@@ -30,7 +30,7 @@ import { tidyTranscript } from '../voice/NoteHearing';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
-import { gitHubAccessContent } from '../mcp/GitHubAccessCard';
+import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
@@ -1527,6 +1527,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return this.stillTheirs(roomId, this.botUserId(botId), matrixUserId);
     }
 
+    /**
+     * The GitHub card (permission card, 7 Dec 2026) for a call the owner approved on a card in their direct chat: a notice in that room,
+     * only while the room is the bot's and theirs alone (asked afresh right before it goes). Never throws.
+     */
+    async sendGitHubAccess(botId: string, roomId: string, matrixUserId: string, card: GitHubAccessCard): Promise<void> {
+        try {
+            const config = await this.deps.getBotConfig(botId).catch(() => null);
+            const notice = gitHubAccessContent(card, await this.botName(botId, config));
+            if (this.saysNothing(botId) || (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) !== true) return;
+            await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, notice));
+        } catch (error) {
+            console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** Whether this room is the direct chat of the bot and this person, which is still only theirs (read from the chat, never taken from the tap). */
     async isDirectRoomOf(botId: string, roomId: string, matrixUserId: string): Promise<boolean> {
         return (await this.directRoomOf(botId, matrixUserId).catch(() => null)) === roomId;
@@ -2611,12 +2626,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 );
                 reply.toolSignInDelivery?.(sent);
             };
-            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, a notice after the reply. Checked like the
-            // Reconnect card: nothing goes once a purge has begun, or when someone else joined the room meanwhile
+            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, a notice after the reply. Its text is made first,
+            // then who is in the room is asked afresh right before it goes (a join that came while the reply was made may still wait in line
+            // behind it): nothing goes once a purge has begun, or when anyone else is in the room
             const sendGitHubAccess = async (): Promise<void> => {
                 if (!reply?.githubAccess) return;
-                if (this.saysNothing(botId) || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                 const notice = gitHubAccessContent(reply.githubAccess, await this.botName(botId, config));
+                if (this.saysNothing(botId) || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
+                if ((await this.isOnlyTheTwoOf(botId, person.matrixUserId, event.room_id)) !== true || this.saysNothing(botId)) return;
                 await out
                     .sendMessage(botUserId, event.room_id, notice)
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error?.message ?? error));

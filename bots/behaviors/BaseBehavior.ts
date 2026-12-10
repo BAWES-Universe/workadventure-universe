@@ -21,6 +21,7 @@ import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
+import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { fileNote, keptTextOf, kindOf, withFileNotes, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFileKeeper';
 
@@ -1813,7 +1814,7 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean }> {
         const {
             botId,
             playerId,
@@ -1848,6 +1849,9 @@ export abstract class BaseBehavior {
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
+        // GitHub's card from the retries' own tool runs: the latest run decides (a run with no refusal leaves none); tools never run again for it
+        let githubAccess: GitHubAccessCard | undefined;
+        let toolsRan = false;
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1893,7 +1897,15 @@ export abstract class BaseBehavior {
                     params.peopleInRoom,
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
+                    if (chunk.githubAccess) {
+                        // A tool in the retry was refused by GitHub: the newest card wins (the reply sends it once).
+                        githubAccess = chunk.githubAccess;
+                        continue;
+                    }
                     if (chunk.reset) {
+                        // Tools run again in this retry: a card from an earlier run no longer says how things stand
+                        toolsRan = true;
+                        githubAccess = undefined;
                         if (abortSignal?.aborted) break;
                         // Tool calls overrode the streamed ack — finalize the current
                         // bubble with the accumulated ack instead of wiping it, then
@@ -2042,7 +2054,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}) };
     }
 
     /**

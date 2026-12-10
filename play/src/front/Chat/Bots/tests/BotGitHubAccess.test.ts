@@ -6,8 +6,12 @@ import {
     BOT_GITHUB_ACCESS_KEY,
     cardWords,
     closeGitHubAccess,
+    gitHubCardProgress,
     gitHubCardView,
     isGitHubAccessClosed,
+    offersOwnCopy,
+    refusedKeyOf,
+    sayOnce,
     parseBotGitHubAccess,
     parseNearbyGitHubAccess,
     readBotGitHubAccess,
@@ -271,3 +275,135 @@ describe("a check that comes too soon", () => {
         expect(pacer.wait(ACCESS_BACKOFF_MS, 5000)).toBe(0);
     });
 });
+
+describe("the refused key a card holds", () => {
+    const refused = { case: "key_refused" as const };
+    const withKey = (state: "key" | "key_unreadable", keyId: string): GitHubAccessLook => ({ ...look(state), keyId });
+
+    it("takes the first key Orbit names, readable or not, and keeps it", () => {
+        expect(refusedKeyOf(refused, withKey("key_unreadable", "A"), undefined)).toBe("A");
+        expect(refusedKeyOf(refused, withKey("key", "B"), "A")).toBe("A");
+        expect(refusedKeyOf(refused, withKey("key", "A"), undefined)).toBe("A");
+        expect(refusedKeyOf({ case: "not_let_in" }, withKey("key", "A"), undefined)).toBeUndefined();
+        expect(refusedKeyOf(refused, look("in"), undefined)).toBeUndefined();
+        expect(refusedKeyOf(refused, undefined, undefined)).toBeUndefined();
+    });
+
+    it("an unreadable key A then a key B saved in another tab: the card shows B as the way in", () => {
+        const card = { case: "key_refused" as const };
+        let refusedKeyId = refusedKeyOf(card, withKey("key_unreadable", "A"), undefined);
+        expect(gitHubCardView(card, withKey("key_unreadable", "A"), { needed: true, saved: false, refusedKeyId })).toBe(
+            "key_refused"
+        );
+        refusedKeyId = refusedKeyOf(card, withKey("key", "B"), refusedKeyId);
+        expect(gitHubCardView(card, withKey("key", "B"), { needed: true, saved: false, refusedKeyId })).toBe("in");
+    });
+});
+
+describe("the own-copy offer", () => {
+    it("is never made for a repository in the person's own account", () => {
+        expect(offersOwnCopy({ yours: true }, undefined)).toBe(false);
+        expect(offersOwnCopy({ yours: false }, undefined)).toBe(true);
+        expect(offersOwnCopy({ yours: false }, { ...look("read_only"), yours: true })).toBe(false);
+        expect(offersOwnCopy({ yours: true }, { ...look("read_only"), yours: false })).toBe(true);
+    });
+});
+
+describe("telling the Brick to carry on", () => {
+    it("is told only once the chat server has the words, and never sent twice", async () => {
+        const progress = gitHubCardProgress(undefined);
+        let deliver: () => void = () => {};
+        const say = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    deliver = resolve;
+                })
+        );
+        const first = sayOnce(progress, say);
+        const second = sayOnce(progress, say);
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(progress.told).toBe(false);
+        expect(progress.sending).toBeDefined();
+        deliver();
+        await Promise.all([first, second]);
+        expect(progress.told).toBe(true);
+        expect(progress.sending).toBeUndefined();
+        await sayOnce(progress, say);
+        expect(say).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the words waiting on the chat's own Retry, then told once that retry sends them", async () => {
+        const progress = gitHubCardProgress(undefined);
+        const seen: string[] = [];
+        progress.onChange = () => seen.push(`${progress.told}/${!!progress.sending}/${progress.sendFailed}`);
+        let retried: () => void = () => {};
+        const sending = sayOnce(
+            progress,
+            (onNotSent) =>
+                new Promise<void>((resolve) => {
+                    onNotSent();
+                    retried = resolve;
+                })
+        );
+        expect(progress.sendFailed).toBe(true);
+        expect(progress.told).toBe(false);
+        // A second tap while the words wait on the chat's Retry sends nothing
+        const again = vi.fn();
+        void sayOnce(progress, again);
+        expect(again).not.toHaveBeenCalled();
+        retried();
+        await sending;
+        expect(progress.told).toBe(true);
+        expect(progress.sendFailed).toBe(false);
+        expect(seen).toContain("false/true/true");
+        expect(seen[seen.length - 1]).toBe("true/false/false");
+    });
+
+    it("words that were dropped are not told, and the person's next tap sends them again", async () => {
+        const progress = gitHubCardProgress(undefined);
+        await sayOnce(progress, () => Promise.reject(new Error("dropped")));
+        expect(progress.told).toBe(false);
+        expect(progress.sendFailed).toBe(true);
+        expect(progress.sending).toBeUndefined();
+        await sayOnce(progress, () => Promise.resolve());
+        expect(progress.told).toBe(true);
+    });
+
+    it("a bubble's send has no answer: it counts as told", async () => {
+        const progress = gitHubCardProgress(undefined);
+        await sayOnce(progress, () => undefined);
+        expect(progress.told).toBe(true);
+    });
+});
+
+describe("a card that gives the dock away", () => {
+    it("keeps where its person got to by message, so it comes back tapped and tells its Brick", async () => {
+        const first = gitHubCardProgress("$card-a");
+        first.needed = true;
+        first.tapped = true;
+        first.refusedKeyId = "A";
+        // Another bot's card takes the dock; card A comes back later
+        const back = gitHubCardProgress("$card-a");
+        expect(back).toBe(first);
+        expect(back.tapped).toBe(true);
+        expect(back.needed).toBe(true);
+        expect(back.refusedKeyId).toBe("A");
+        // Needed and tapped: its first "in" is "in", not "gone", so it tells its Brick
+        expect(gitHubCardView(CARD_CASE, look("in"), { needed: back.needed, saved: back.saved })).toBe("in");
+        await sayOnce(back, () => Promise.resolve());
+        expect(gitHubCardProgress("$card-a").told).toBe(true);
+    });
+
+    it("a card that was already open before anyone tapped still closes by itself", () => {
+        const fresh = gitHubCardProgress("$card-b");
+        expect(gitHubCardView(CARD_CASE, look("in"), { needed: fresh.needed, saved: fresh.saved })).toBe("gone");
+    });
+
+    it("a card with no message id keeps nothing", () => {
+        const one = gitHubCardProgress(undefined);
+        one.tapped = true;
+        expect(gitHubCardProgress(undefined).tapped).toBe(false);
+    });
+});
+
+const CARD_CASE = { case: "not_let_in" as const };

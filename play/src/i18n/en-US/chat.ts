@@ -973,6 +973,8 @@ const chat: BaseTranslation = {
         lineWaiting: "GitHub sent them your request for {name}. {bot} carries on once it's in.",
         lineReadOnly:
             "Your GitHub can read {name} but not change it. {bot} can put the changes in your own copy, so nothing is lost.",
+        lineReadOnlyYours:
+            "Your GitHub can read {name} but not change it. Check its settings on GitHub (it may be archived).",
         lineKeyRefused: "Make a new key that can change {name}, or remove it to use your GitHub sign-in.",
         lineKeyUnreadable:
             "Universe can't read the key saved for {name} any more. Make a new one, or remove it to use your GitHub sign-in.",
@@ -981,6 +983,9 @@ const chat: BaseTranslation = {
         removeFailed: "Couldn't remove the key just now. Try again.",
         lineIn: "{bot} can carry on with the work.",
         lineSent: "Told {bot} to carry on.",
+        lineRetryInChat: "Your message to {bot} didn't go yet. Tap Refresh Chat in your chats to send it.",
+        lineNotSent: "Your message to {bot} didn't go. Tap Carry on to send it again.",
+        sending: "Sending…",
         lineUnknown: "GitHub couldn't be asked just now. You can still let Universe in.",
         letIn: "Let Universe into {name}",
         letInHint: "Opens GitHub. Tick {name} there and save.",
