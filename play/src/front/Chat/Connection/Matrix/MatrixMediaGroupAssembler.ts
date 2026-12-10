@@ -29,6 +29,8 @@ export class MediaGroupAssembler {
     private readonly leads = new Map<string, MatrixChatMessage>();
     /** The gallery a message is kept inside (the ids of those messages are not in the list, so a repeat of one is told by this). */
     private readonly memberOf = new Map<string, MatrixChatMessage>();
+    /** The files of a send that were deleted while it was held or shown: one that comes again (after a sync) is not shown again. */
+    private readonly removed = new Set<string>();
 
     /** `show` gets a gallery that was held while it waited for its last messages. */
     constructor(
@@ -44,7 +46,19 @@ export class MediaGroupAssembler {
 
     /** Whether this message is already kept inside a gallery, or held for one (it came again, for instance after a sync). */
     hasJoined(messageId: string): boolean {
-        return this.memberOf.has(messageId) || this.heldIds.has(messageId);
+        return this.memberOf.has(messageId) || this.heldIds.has(messageId) || this.removed.has(messageId);
+    }
+
+    /**
+     * A message of a send that is held, waiting for its other files, or kept inside a gallery (not its first file, which is in the
+     * list): the room reads it to apply an edit that arrived before the gallery was shown.
+     */
+    find(messageId: string): MatrixChatMessage | undefined {
+        for (const held of this.held.values()) {
+            const file = held.members.find((member) => member.id === messageId);
+            if (file) return file;
+        }
+        return this.memberOf.get(messageId)?.galleryMessages?.find((member) => member.id === messageId);
     }
 
     /** The gallery that keeps this message inside it, when it is not its first file. */
@@ -57,6 +71,7 @@ export class MediaGroupAssembler {
         this.dispose();
         this.leads.clear();
         this.memberOf.clear();
+        this.removed.clear();
     }
 
     /**
@@ -122,14 +137,57 @@ export class MediaGroupAssembler {
     }
 
     /**
-     * A message of a gallery was deleted by someone else, or by its sender in another app: the gallery stops showing it.
-     * Returns that file when the message was one of the gallery's later files.
+     * A file whose deletion was undone, built again from its event: it goes back inside its send (held or shown), unless the send was
+     * deleted since: then it stands alone, where it can be seen, and is not deleted a second time (it would fail again, and again).
+     */
+    addRestored(message: MatrixChatMessage): MatrixChatMessage | undefined {
+        const key = MediaGroupAssembler.key(message);
+        const lead = key === undefined ? undefined : this.leads.get(key);
+        if (lead?.isGone) return message;
+        return this.addLive(message, false);
+    }
+
+    /**
+     * A message of a send was deleted by someone else, or by its sender in another app: the send stops showing it, whether the file is
+     * still held (waiting for the rest of its send) or kept inside a gallery that is shown. Returns that file when it was one of them
+     * (never a gallery's first file, which is in the list and is deleted there). The file is let go: it is in no list.
      */
     forget(messageId: string): MatrixChatMessage | undefined {
+        let file: MatrixChatMessage | undefined;
         const lead = this.memberOf.get(messageId);
-        if (!lead) return undefined;
-        this.memberOf.delete(messageId);
-        return lead.dropFromGroup(messageId);
+        if (lead) {
+            this.memberOf.delete(messageId);
+            file = lead.dropFromGroup(messageId);
+        } else {
+            file = this.dropHeld(messageId);
+        }
+        if (lead || file) this.removed.add(messageId);
+        file?.destroy();
+        return file;
+    }
+
+    /**
+     * A deletion was undone (the server refused it): the file can be shown again. Returns whether it was one this had dropped; the room
+     * then builds the file again from its event and hands it to `addLive`.
+     */
+    undoForget(messageId: string): boolean {
+        return this.removed.delete(messageId);
+    }
+
+    private dropHeld(messageId: string): MatrixChatMessage | undefined {
+        for (const [key, held] of this.held) {
+            const file = held.members.find((member) => member.id === messageId);
+            if (!file) continue;
+            held.members = held.members.filter((member) => member !== file);
+            this.heldIds.delete(messageId);
+            if (held.members.length === 0) {
+                clearTimeout(held.quietTimer);
+                clearTimeout(held.maxTimer);
+                this.held.delete(key);
+            }
+            return file;
+        }
+        return undefined;
     }
 
     dispose() {

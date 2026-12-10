@@ -50,7 +50,9 @@ const matrixRoom = {
     getMember: () => null,
     getLiveTimeline: () => ({ getState: () => undefined }),
     getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
+    findEventById: (id: string) => events.get(id),
 } as unknown as Room;
+const events = new Map<string, MatrixEvent>();
 
 function fileEvent(place: number, total: number, options: { group?: string; sender?: string; name?: string } = {}) {
     const name = options.name ?? `shot-${place + 1}.png`;
@@ -63,9 +65,9 @@ function fileEvent(place: number, total: number, options: { group?: string; send
         [SEND_GROUP_KEY]: group,
         [SEND_TOTAL_KEY]: total,
     };
-    return {
+    const event = {
         getId: () => `$${group}-${place}`,
-        getDate: () => new Date(0),
+        getDate: () => new Date(place * 1000),
         localTimestamp: 5,
         getSender: () => options.sender ?? FRIEND,
         getContent: () => content,
@@ -77,6 +79,22 @@ function fileEvent(place: number, total: number, options: { group?: string; send
         on: () => {},
         off: () => {},
     } as unknown as MatrixEvent;
+    events.set(event.getId() ?? "", event);
+    return event;
+}
+
+function editEvent(targetId: string, body: string) {
+    const content = { msgtype: "m.text", body, "m.new_content": { msgtype: "m.text", body } };
+    return {
+        getRelation: () => ({ rel_type: "m.replace", event_id: targetId }),
+        getOriginalContent: () => content,
+        getSender: () => FRIEND,
+        localTimestamp: 9,
+    } as unknown as MatrixEvent;
+}
+
+function redactionOf(targetId: string) {
+    return { getAssociatedId: () => targetId } as unknown as MatrixEvent;
 }
 
 function roomHolding() {
@@ -92,6 +110,8 @@ function roomHolding() {
         noteBubbles: new Map(),
         noteTranscripts: new Map(),
         inMemoryEventsContent: new Map(),
+        detachedMessages: new Map(),
+        listWork: Promise.resolve(),
         notifyNewMessage,
     });
     return { room, notifyNewMessage };
@@ -173,7 +193,7 @@ describe("files sent together, arriving in a chat one by one", () => {
         const { room } = roomHolding();
         const alone = fileEvent(0, 2, { group: "" });
         // No send name: an ordinary picture
-        (alone.getOriginalContent())[SEND_GROUP_KEY] = undefined;
+        alone.getOriginalContent()[SEND_GROUP_KEY] = undefined;
 
         room["handleNewMessage"](alone);
 
@@ -220,5 +240,98 @@ describe("deleting files that were sent together", () => {
 
         expect(dispose).toHaveBeenCalled();
         expect(get(room.messages)).toHaveLength(0);
+    });
+});
+
+describe("files of a send deleted, edited or refused while the send is still held", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("never shows a file deleted while it waited for the rest of its send", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+
+        room["handleMessageDeletion"]("$send-1-1");
+        room["handleNewMessage"](fileEvent(2, 3));
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        const list = get(room.messages);
+        expect(list).toHaveLength(1);
+        expect(list[0].galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-2"]);
+    });
+
+    it("applies an edit of the first file that arrives while it is held, so the gallery is told about with the edited words", () => {
+        const { room, notifyNewMessage } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 2));
+
+        room["handleMessageModification"](editEvent("$send-1-0", "edited words"));
+        room["handleNewMessage"](fileEvent(1, 2));
+
+        const lead = get(room.messages)[0];
+        expect(get(lead.isModified)).toBe(true);
+        expect(notifyNewMessage).toHaveBeenCalledWith(lead);
+    });
+
+    it("applies an edit to a file kept inside a shown gallery", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 2));
+        room["handleNewMessage"](fileEvent(1, 2));
+
+        room["handleMessageModification"](editEvent("$send-1-1", "later words"));
+
+        expect(get(get(room.messages)[0].galleryMessages?.[1].isModified ?? writable(false))).toBe(true);
+    });
+
+    it("tells the shared files again when a late file joins or a file is deleted, though the list itself did not change", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        let emitted = 0;
+        const stop = room.messages.subscribe(() => emitted++);
+        const before = emitted;
+
+        room["handleNewMessage"](fileEvent(2, 3));
+        const afterLate = emitted;
+        room["handleMessageDeletion"]("$send-1-1");
+
+        stop();
+        expect(afterLate).toBeGreaterThan(before);
+        expect(emitted).toBeGreaterThan(afterLate);
+    });
+
+    it("shows the gallery again when the server refused the deletion of its first file", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 2));
+        room["handleNewMessage"](fileEvent(1, 2));
+        const lead = get(room.messages)[0];
+        let redacted = true;
+        (lead as unknown as { event: { isRedacted: () => boolean } }).event.isRedacted = () => redacted;
+        room["handleMessageDeletion"](lead.id);
+        expect(get(lead.isDeleted)).toBe(true);
+
+        redacted = false;
+        room["onRoomRedactionCancelled"](redactionOf(lead.id));
+
+        expect(get(lead.isDeleted)).toBe(false);
+    });
+
+    it("puts back a file of the gallery whose deletion the server refused", async () => {
+        const { room } = roomHolding();
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        room["handleMessageDeletion"]("$send-1-1");
+        const lead = get(room.messages)[0];
+        expect(lead.galleryMessages).toHaveLength(2);
+
+        room["onRoomRedactionCancelled"](redactionOf("$send-1-1"));
+        await room["listWork"];
+
+        expect(get(room.messages)).toHaveLength(1);
+        expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1", "$send-1-2"]);
     });
 });

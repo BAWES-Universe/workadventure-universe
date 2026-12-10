@@ -435,3 +435,164 @@ describe("joining the messages of a send", () => {
         expect(shownLater).not.toHaveBeenCalled();
     });
 });
+
+describe("files of a send that are deleted, edited or late while the send is held or shown", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        redactEvent.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("drops a file that is deleted while its send is still held: the gallery never shows it", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+
+        expect(assembler.forget(files[1].id)).toBe(files[1]);
+        assembler.addLive(files[2]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        expect(shownLater).toHaveBeenCalledOnce();
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-2"]);
+        // It comes again (a sync): it is not held again
+        expect(assembler.hasJoined(files[1].id)).toBe(true);
+    });
+
+    it("shows nothing when every file of a held send was deleted, and the next file of the send is the first", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.addLive(files[0]);
+        assembler.forget(files[0].id);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        expect(shownLater).not.toHaveBeenCalled();
+
+        // The first of the send was deleted: the file that is left is shown, alone
+        expect(assembler.addLive(files[1])).toBeUndefined();
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        expect(shownLater).toHaveBeenCalledWith(files[1], true);
+        expect(files[1].type).toBe("image");
+    });
+
+    it("lets go of a file that was dropped, held or shown", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        const spies = files.map((file) => vi.spyOn(file, "destroy"));
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        assembler.forget(files[1].id);
+        assembler.addLive(files[2]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        assembler.forget(files[2].id);
+
+        expect(spies[1]).toHaveBeenCalledOnce();
+        expect(spies[2]).toHaveBeenCalledOnce();
+        expect(spies[0]).not.toHaveBeenCalled();
+    });
+
+    it("finds a file held for its gallery, or kept inside one, to edit it", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        expect(assembler.find(files[0].id)).toBe(files[0]);
+        expect(assembler.find(files[1].id)).toBe(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        assembler.addLive(files[2]);
+        expect(assembler.find(files[2].id)).toBe(files[2]);
+        expect(assembler.find("$nowhere")).toBeUndefined();
+    });
+
+    it("deletes a file that comes late for a gallery this session deleted, and keeps it out of the gallery", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].remove();
+        redactEvent.mockClear();
+
+        expect(assembler.addLive(files[2])).toBeUndefined();
+
+        expect(redactEvent.mock.calls.map((call) => (call as unknown as string[])[1])).toEqual(["$g1-2"]);
+        expect(files[0].galleryMessages).toHaveLength(2);
+    });
+
+    it("does not put a file that comes late into a gallery that someone else deleted: it stands alone, where it can be seen", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].markAsRemoved();
+
+        expect(assembler.addLive(files[2])).toBe(files[2]);
+
+        expect(redactEvent).not.toHaveBeenCalled();
+        expect(files[0].galleryMessages).toHaveLength(2);
+    });
+
+    it("tells the room when the files of a shown gallery change, by a late file or a deletion", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        const changed = vi.fn();
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].onMembersChanged = changed;
+
+        assembler.addLive(files[2]);
+        expect(changed).toHaveBeenCalledTimes(1);
+        assembler.forget(files[1].id);
+        expect(changed).toHaveBeenCalledTimes(2);
+    });
+
+    it("puts a late file where it was sent, by its time, and never before the first file", () => {
+        const at = (place: number, ts: number) => {
+            const file = sendFile(place, 4);
+            (file as unknown as { date: Date }).date = new Date(ts);
+            return file;
+        };
+        const files = [at(0, 100), at(1, 200), at(3, 400), at(2, 300)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        assembler.addLive(files[2]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        assembler.addLive(files[3]);
+
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2", "$g1-3"]);
+    });
+
+    it("shows a file again when its deletion was undone, back with its send", () => {
+        const sentAt = (file: MatrixChatMessage, ts: number) => {
+            (file as unknown as { date: Date }).date = new Date(ts);
+            return file;
+        };
+        const files = [sentAt(sendFile(0, 3), 100), sentAt(sendFile(1, 3), 200), sentAt(sendFile(2, 3), 300)];
+        files.forEach((file) => assembler.addLive(file));
+        assembler.forget(files[1].id);
+        expect(files[0].galleryMessages).toHaveLength(2);
+
+        expect(assembler.undoForget(files[1].id)).toBe(true);
+        expect(assembler.undoForget(files[1].id)).toBe(false);
+        const again = sentAt(sendFile(1, 3), 200);
+        expect(assembler.addRestored(again)).toBeUndefined();
+
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+    });
+
+    it("shows a restored file alone, without deleting it again, when its send was deleted meanwhile", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        files.forEach((file) => assembler.addLive(file));
+        files[0].remove();
+        assembler.forget(files[1].id);
+        redactEvent.mockClear();
+
+        assembler.undoForget(files[1].id);
+        const again = sendFile(1, 3);
+
+        expect(assembler.addRestored(again)).toBe(again);
+        expect(redactEvent).not.toHaveBeenCalled();
+    });
+});

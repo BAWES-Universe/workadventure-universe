@@ -202,6 +202,7 @@ export class MatrixChatRoom
     private handleRoomTimelineReset = this.onRoomTimelineReset.bind(this);
     private handleRoomName = this.onRoomName.bind(this);
     private handleRoomRedaction = this.onRoomRedaction.bind(this);
+    private handleRoomRedactionCancelled = this.onRoomRedactionCancelled.bind(this);
     private handleStateEvent = this.onRoomStateEvent.bind(this);
     private handleNewMember = this.onRoomNewMember.bind(this);
     private handleMyMembership = this.onRoomMyMembership.bind(this);
@@ -374,6 +375,7 @@ export class MatrixChatRoom
         this.matrixRoom.on(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.on(RoomEvent.Name, this.handleRoomName);
         this.matrixRoom.on(RoomEvent.Redaction, this.handleRoomRedaction);
+        this.matrixRoom.on(RoomEvent.RedactionCancelled, this.handleRoomRedactionCancelled);
         this.matrixRoom.on(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.on(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.on(RoomStateEvent.NewMember, this.handleNewMember);
@@ -550,6 +552,33 @@ export class MatrixChatRoom
         this.handleDeletion(event);
     }
 
+    /**
+     * The server refused a deletion: the SDK shows the message again, so this does too. Of a gallery whose files were deleted together
+     * (a file at a time) the ones that failed come back and the ones that went stay gone.
+     */
+    private onRoomRedactionCancelled(redactionEvent: MatrixEvent) {
+        const id = redactionEvent.getAssociatedId();
+        if (id === undefined) return;
+        const listed = this.messages.get(id);
+        if (listed) {
+            listed.markAsRestored();
+            return;
+        }
+        this.detachedMessages.get(id)?.markAsRestored();
+        if (!this.mediaGroups.undoForget(id)) return;
+        // A file taken out of its send: built again from its event and put back with the others
+        const event = this.matrixRoom.findEventById(id);
+        if (!event) return;
+        this.enqueueListWork(() => {
+            const file = new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct");
+            this.trackTranscript(file);
+            this.addEventContentInMemory(event);
+            const shown = this.mediaGroups.addRestored(file);
+            if (shown) this.showLiveMessage(shown, false);
+            return Promise.resolve();
+        });
+    }
+
     private handleNewMessage(event: MatrixEvent, isFresh = true) {
         // The list built again after a gap can already hold it: it is never added twice. A file kept inside a gallery (or held for
         // one) comes again as an event already seen.
@@ -630,6 +659,8 @@ export class MatrixChatRoom
         message.onCardsChanged = () => {
             if (this.messages.get(message.id) === message) this.messages.update(message);
         };
+        // The files a gallery holds changed (one came late, or was deleted): what is made from the list (the shared files) is told
+        message.onMembersChanged = message.onCardsChanged;
     }
 
     private trackTranscript(message: MatrixChatMessage) {
@@ -656,7 +687,9 @@ export class MatrixChatRoom
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
                 const newBody = newContent.body;
-                this.messages.get(event_id)?.modifyContent(newBody);
+                // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
+                const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
+                edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -1423,6 +1456,7 @@ export class MatrixChatRoom
         this.matrixRoom.off(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.off(RoomEvent.Name, this.handleRoomName);
         this.matrixRoom.off(RoomEvent.Redaction, this.handleRoomRedaction);
+        this.matrixRoom.off(RoomEvent.RedactionCancelled, this.handleRoomRedactionCancelled);
         this.matrixRoom.off(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.off(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.off(RoomStateEvent.NewMember, this.handleNewMember);

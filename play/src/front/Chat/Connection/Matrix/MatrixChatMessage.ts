@@ -301,20 +301,51 @@ export class MatrixChatMessage implements ChatMessage {
         this.content = { subscribe: gallery.subscribe, set: own.set, update: own.update };
     }
 
-    /** A file of this gallery's send that arrived after the gallery was shown: it goes inside. False when it cannot (not this send, or the send is whole). */
+    /**
+     * A file of this gallery's send that arrived after the gallery was shown: it goes inside. False when it cannot (not this send, the
+     * send is whole, or the gallery was deleted by someone else: then the file stands alone, where it can be seen). When this
+     * session deleted the gallery, the file is deleted too: the person asked for the whole send to go, and it was not all here yet.
+     */
     joinLateFile(member: MatrixChatMessage): boolean {
         const list = this.groupMembers;
         if (!list || member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
         if (get(list).length >= (this.groupTag?.total ?? 0)) return false;
-        list.update((members) => [...members, member]);
+        if (this.deletedByThisSession) {
+            member.remove();
+            member.destroy();
+            return true;
+        }
+        if (get(this.isDeleted)) return false;
+        // In the order the files were sent (a file shown again after a deletion was undone goes back where it was)
+        const sentAt = member.date?.getTime() ?? 0;
+        const current = get(list);
+        let at = current.length - 1;
+        while (at > 0 && (current[at].date?.getTime() ?? 0) > sentAt) at--;
+        list.update((members) => [...members.slice(0, at + 1), member, ...members.slice(at + 1)]);
+        this.onMembersChanged?.();
         return true;
     }
+
+    /** Whether this gallery was deleted from here: a file that comes late is then deleted as well. */
+    private deletedByThisSession = false;
+
+    /** Whether this message was deleted (by anyone, this session included). */
+    get isGone(): boolean {
+        return this.deletedByThisSession || get(this.isDeleted);
+    }
+
+    /**
+     * Told when the files a gallery holds changed (one came late, or one was deleted) without the gallery message changing itself.
+     * The shared files of the chat are made from the list, which does not change then: the room that holds this message sets it to say so.
+     */
+    onMembersChanged: (() => void) | undefined;
 
     /** A later file of this gallery was deleted: the gallery stops showing it. Returns that file. */
     dropFromGroup(messageId: string): MatrixChatMessage | undefined {
         if (this.groupMembers === undefined || messageId === this.id) return undefined;
         const file = get(this.groupMembers).find((member) => member.id === messageId);
         this.groupMembers.update((members) => members.filter((member) => member.id !== messageId));
+        if (file) this.onMembersChanged?.();
         return file;
     }
 
@@ -685,6 +716,7 @@ export class MatrixChatMessage implements ChatMessage {
     remove() {
         // A gallery is deleted whole: every file of the send goes, not only the first
         const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
+        if (this.groupMembers) this.deletedByThisSession = true;
         for (const id of ids) {
             this.room.client.redactEvent(this.room.roomId, id).catch((error) => console.error(error));
         }
@@ -788,6 +820,13 @@ export class MatrixChatMessage implements ChatMessage {
             fileNames: undefined,
         });
         this.isModified.set(true);
+    }
+
+    /** A deletion the server refused is undone (the SDK shows the message again): it is deleted only if its event still says so. */
+    public markAsRestored() {
+        const redacted = this.event.isRedacted();
+        this.isDeleted.set(redacted);
+        if (!redacted) this.deletedByThisSession = false;
     }
 
     public markAsRemoved() {

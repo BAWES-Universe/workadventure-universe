@@ -34,6 +34,7 @@ vi.mock("../MatrixChatMessage", () => ({
 }));
 
 import { MatrixChatRoom } from "../MatrixChatRoom";
+import { MediaGroupAssembler } from "../MatrixMediaGroupAssembler";
 
 /** Only what reading one message on its own touches: a client that fetches and decrypts it. */
 function roomReading() {
@@ -52,6 +53,7 @@ function roomReading() {
         type: "multiple",
         messages: { get: () => undefined },
         detachedMessages: new Map(),
+        mediaGroups: new MediaGroupAssembler(() => undefined),
         members: writable([]),
     });
     return { room, client };
