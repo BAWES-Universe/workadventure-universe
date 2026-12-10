@@ -3946,6 +3946,31 @@ describe('DmReplyService history', () => {
         expect(reply.text).toBe('Not right now.');
     });
 
+    it('hands back that the reply was made from a review\'s notes, so the chat is checked again before it goes', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        const answering = vi.fn(async function* () {
+            yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: 'Two totals differ in the budget.', done: false };
+            yield { content: '', done: true, metadata: { tokensUsed: 1 } };
+        });
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+            aiService: { generateBotResponseStream: answering },
+            conversationMemory: new ConversationMemory(),
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        });
+        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+        const reply = await (service as any).replyNow(BOT, person, 'report so far', [], {});
+        expect(reply.usedReviewNotes).toBe(true);
+        expect(reply.text).toBe('Two totals differ in the budget.');
+    });
+
     it("names a first-time person by their uuid before the model or its tools see them", async () => {
         const { DmReplyService } = await import('../server/DmReplyService');
         const { PersistentMemory } = await import('../memory/PersistentMemory');

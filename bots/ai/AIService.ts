@@ -2621,6 +2621,10 @@ export class AIService {
                                 readForTheGroup = true;
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
                             }
+                            // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
+                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                                yield { content: '', done: false, usedReviewNotes: true };
+                            }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)

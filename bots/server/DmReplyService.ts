@@ -200,6 +200,8 @@ export interface DmReply {
     releaseApp?: () => Promise<void>;
     /** A tool's sign-in expired and this person manages the bot (#1819): the Reconnect card to send after the reply. */
     toolSignIn?: ToolSignInCard;
+    /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
+    usedReviewNotes?: boolean;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
     /**
@@ -659,6 +661,7 @@ export class DmReplyService extends BaseBehavior {
         let completionTokens = 0;
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
+        let usedReviewNotes = false;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
@@ -721,6 +724,10 @@ export class DmReplyService extends BaseBehavior {
                 }
                 if (chunk.toolStepResults) {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
+                    continue;
+                }
+                if (chunk.usedReviewNotes) {
+                    usedReviewNotes = true;
                     continue;
                 }
                 if (chunk.toolSignIn) {
@@ -893,6 +900,7 @@ export class DmReplyService extends BaseBehavior {
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
+            ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
         };
     }
 

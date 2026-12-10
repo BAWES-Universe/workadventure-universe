@@ -220,7 +220,7 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
             if (!review || !fileName) return { error: 'Say which review and which file.' };
             const cannot = args.cannot_read !== undefined ? (reasonOf(args.cannot_read) ?? 'other') : undefined;
             const problems = typeof args.problems === 'number' && Number.isFinite(args.problems) ? Math.max(0, Math.min(99, Math.floor(args.problems))) : 0;
-            const note = word(args.note, 6000);
+            const note = word(args.note, 4800);
             const answer = await context.admin.keepReviewItem(call.botId, userId, review, cannot ? { name: fileName, state: 'unreadable', reason: cannot } : { name: fileName, state: 'reviewed', ...(note ? { note } : {}), findings: problems }, call.chat.ref);
             return sayAnswer(name, answer);
         }

@@ -112,6 +112,13 @@ describe('the review tools', () => {
         expect(admin.beginFileReview).not.toHaveBeenCalled();
     });
 
+    it('cuts a long note at what Orbit takes (4,800) instead of sending one Orbit would refuse', async () => {
+        const { ctx, admin } = context();
+        await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', note: 'x'.repeat(5000), problems: 1 }, ctx);
+        const sent = (admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3] as { note: string };
+        expect(sent.note).toHaveLength(4800);
+    });
+
     it('keep a note as a reviewed file, or an unreadable one, with the problems counted and bounded', async () => {
         const { ctx, admin } = context();
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', note: ' No sign-off  date ', problems: 2.7 }, ctx);

@@ -16,7 +16,7 @@ vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } })
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { AdminApiService } from '../server/AdminApiService';
-import { BRICK_REPORTS_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { REPORT_TOOL, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
@@ -642,5 +642,47 @@ describe('A note in a Brick\'s direct message', () => {
         await bridge.onEvent(message('Hi'));
         expect(client.sendText).toHaveBeenCalledWith(BRICK_USER, ROOM, 'Hello!');
         expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+});
+
+describe('A reply made from a file review\'s notes', () => {
+    beforeEach(() => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    });
+    const BOB = '@bob:matrix.test';
+    const NOTES = 'In "Budget.xlsx": the total on the Summary tab is wrong.';
+
+    it('is sent as it is while the person is still alone with the Brick', async () => {
+        const { bridge, client, deps } = makeBridge();
+        deps.reply.mockResolvedValue({ text: NOTES, media: [], usedReviewNotes: true });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Report so far'));
+        expect(JSON.stringify(client.sendText.mock.calls)).toContain('Budget.xlsx');
+    });
+
+    it('is never read out where someone joined while the Brick wrote it: one fixed line goes instead', async () => {
+        const { bridge, client, deps } = makeBridge();
+        deps.reply.mockImplementation(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return { text: NOTES, media: [], usedReviewNotes: true, roomLink: { name: 'Room', url: 'https://example.test/room' } as never };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Report so far'));
+        const sent = JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls]);
+        expect(sent).not.toContain('Budget.xlsx');
+        expect(sent).not.toContain('example.test/room');
+        expect(sent).toContain(SOMEONE_JOINED_REVIEW_LINE);
+    });
+
+    it('a reply that did not use review notes is not changed by someone joining', async () => {
+        const { bridge, client, deps } = makeBridge();
+        deps.reply.mockImplementation(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return { text: 'Hello!', media: [] };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Hi'));
+        expect(JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls])).toContain('Hello!');
     });
 });

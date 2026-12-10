@@ -621,6 +621,9 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
     return event.type === 'm.room.member' && event.state_key === userId && Boolean(event.content?.displayname || event.content?.avatar_url);
 }
 
+/** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
+export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
+
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
     /** Settable for tests: how long a non-strict room lookup waits for the store to come back. */
@@ -2638,6 +2641,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // An empty answer does not take the manager's Reconnect card with it
                 if (reply && !reply.failed) await sendSignIn();
                 return;
+            }
+            // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
+            // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
+            if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                reply.media = [];
+                reply.artifacts = undefined;
+                reply.roomLink = undefined;
+                reply.ideas = undefined;
+                reply.bricks = undefined;
             }
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
