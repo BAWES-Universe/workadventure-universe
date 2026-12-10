@@ -128,6 +128,18 @@ describe('the ask-first card', () => {
         expect(words.lines.filter((l) => l.label === 'May change things')).toHaveLength(1);
     });
 
+    it('look-alike quote marks (full-width, curly, low, angle, prime, corner) never close the quotation either', () => {
+        const marks = ['\uff02', '\u201c', '\u201d', '\u201e', '\u201f', '\u2018', '\u2019', '\u201a', '\u201b', '\u2033', '\u2036', '\u02ee', '\u00ab', '\u00bb', '\u2039', '\u203a', '\u275d', '\u275e', '\u301d', '\u301e', '\u301f', '\uff07', '`', '\u00b4'];
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, job: `a${marks.join('')}b`, details: `x${marks.join(' ')}y` })!;
+        for (const label of ['Job', 'What it will do']) {
+            const text = words.lines.find((l) => l.label === label)!.text;
+            expect(text.startsWith('"') && text.endsWith('"')).toBe(true);
+            const inside = text.slice(1, -1);
+            for (const mark of marks) expect(inside).not.toContain(mark);
+            expect(inside).not.toContain('"');
+        }
+    });
+
     it('shows ALL of what is sent: a job text longer than the card takes is not a card at all', async () => {
         expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX) })).not.toBeNull();
         expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX + 1) })).toBeNull();
