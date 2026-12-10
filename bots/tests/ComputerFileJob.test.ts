@@ -88,13 +88,36 @@ describe('the ask-first card', () => {
     it('says the file, the job, where it goes, who pays, what is kept and how to stop, with one tap and no "allow more"', () => {
         const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, ARGS as never)!;
         expect(words.title).toBe('Use Budget 2019.zip on the computer');
-        expect(words.lines.map((l) => l.label)).toEqual(['File', 'Job', 'Where', 'Who pays', 'Kept', 'Stop', '']);
+        expect(words.lines.map((l) => l.label)).toEqual(['File', 'Job', 'What it will do', 'May change things', 'Where', 'Who pays', 'Kept', 'Stop', '']);
         expect(words.lines[0].text).toContain('2.4 MB');
         expect(words.lines[0].text).toMatch(/whole zip is copied/);
-        expect(words.lines[6].text).toBe('Only for this job. Next time, Brick asks again.');
+        expect(words.lines[8].text).toBe('Only for this job. Next time, Brick asks again.');
         expect(words.buttons).toEqual({ approve: 'Start on the computer', decline: 'Not now' });
         // No new price, no vendor name
         expect(JSON.stringify(words)).not.toMatch(/\$|Agent37|Matrix|Woka/i);
+    });
+
+    it('shows what the job will do (its own words, in quotes) and whether it may change or send things, so one tap never hides the rest of the brief', () => {
+        const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, job: 'Review budget (free)', details: 'Check every sheet, then email the result to a@example.com' })!;
+        const byLabel = Object.fromEntries(words.lines.map((l) => [l.label, l.text]));
+        expect(byLabel.Job).toBe('"Review budget (free)"');
+        expect(byLabel['What it will do']).toBe('"Check every sheet, then email the result to a@example.com"');
+        expect(byLabel['May change things']).toMatch(/^Yes\. It may fill in, change or send things/);
+        // the card's own promises stay its own words
+        expect(byLabel['Who pays']).toBe('Your computer time, only while it works.');
+        const looks = Object.fromEntries(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, writes: false })!.lines.map((l) => [l.label, l.text]));
+        expect(looks['May change things']).toBe('No. It only looks, and changes nothing.');
+        // a long brief is shown in most of its length, and the card says how much more goes to the computer
+        const long = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, details: 'x'.repeat(4000) })!.lines.find((l) => l.label === 'What it will do')!.text;
+        expect(long).toContain('and 2500 more characters. All of it goes to the computer.');
+        // no brief: no empty line
+        expect(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, details: '' })!.lines.map((l) => l.label)).not.toContain('What it will do');
+    });
+
+    it('strips direction marks and zero-width characters from every word of a card', () => {
+        const odd = [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x061c, 0xfeff, 0x202e].map((code) => String.fromCharCode(code)).join('');
+        const args = { ...ARGS, name: `Bud${odd}get.zip`, job: `Re${odd}view` };
+        expect(fileJobArgsOf(args)).toMatchObject({ name: 'Bud get.zip', job: 'Re view' });
     });
 
     it('does not call a plain file a zip', () => {

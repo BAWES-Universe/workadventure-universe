@@ -6,7 +6,7 @@
  * saved with, never from anything a document said. Orbit checks the file again when the job is made and again when the copy is made.
  *
  * Rules the approved mock set, and where they are kept:
- *  - owner only, own Brick, own sent file, direct chat only: `runOfferFileTool` (and Orbit, at the start);
+ *  - owner only, own sent file, direct chat only: `runOfferFileTool` looks at what the game knows, and ORBIT decides (`not_owner`, `file_not_yours`, `file_not_dm`) at the start, whatever the game said;
  *  - asked every time, a yes covers one job: the card's heading is `deletesOrSends` (no "allow more"), the start key is made from this tap;
  *  - offered only for a real gap: a file the chat can already read is refused unless the model names what it cannot do (`gap`);
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
