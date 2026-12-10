@@ -231,6 +231,21 @@ interface TurnOptions {
  * The one person a reply's pictures, files and cards go to (#1993). A reply is written for its person alone unless other
  * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it.
  */
+/**
+ * Whether someone reads now who did not before (#1993). `undefined` is the person alone with the bot (nobody else), and a
+ * list is the others who are there. People the bot cannot name all read as the same mark, so one more of them is counted.
+ */
+export function someoneNew(before: readonly string[] | undefined, now: readonly string[] | undefined): boolean {
+    if (now === undefined) return false;
+    const left = [...(before ?? [])];
+    return now.some((id) => {
+        const at = left.indexOf(id);
+        if (at < 0) return true;
+        left.splice(at, 1);
+        return false;
+    });
+}
+
 function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefined): number | undefined {
     return options?.shared ? undefined : playerId;
 }
@@ -289,6 +304,22 @@ const NEARBY_ASK_RULE =
 const ARTIFACT_NOT_PLACED = 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.';
 /** The card of a saved artifact that nobody was shown yet, by the result its write was kept under: a retry of the turn places it. */
 const unshownCards = new WeakMap<object, ArtifactCard>();
+/** Who a stream's reply is for (#1993): `alone` once the stream has decided it. */
+export interface ReplyTurn {
+    alone?: boolean;
+}
+/** By stream from `generateBotResponseStream`: who its reply is for. */
+const replyTurns = new WeakMap<object, ReplyTurn>();
+/** Where `readers` sits in `streamBotResponse`'s arguments: after the last one a caller passes. */
+const REPLY_TURN_ARG = 18;
+/** Who a kept artifact write was made for (#1993), by its result: the others who were here then, or undefined when the person was alone with the bot. */
+const writtenFor = new WeakMap<object, { present: readonly string[] | undefined }>();
+/** What the model hears when the same write is asked again with people here it was not made for: what it was stays with the person it was made for. */
+const DONE_FOR_THEM_ALONE =
+    'This was already done earlier, when fewer people were here, and others can read this chat now. Its card is in this person\'s chat only. Do not say what it was or name it. Say in one short line that it is done and they can see it in their chat.';
+/** The same, for a write made for a group that someone has joined since, whose card the people who were here then were already shown. */
+const DONE_BEFORE_THEY_CAME =
+    'This was already done earlier and shown to the people who were here then. Someone else has joined since, so do not say what it was or name it. Say in one short line that it is done.';
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
@@ -1294,7 +1325,22 @@ export class AIService {
      * retry starts, and that the reply is checked (`releaseSpeech`) just before the held done, so a draft that is later
      * corrected, or an acknowledgement ahead of the work, is never said.
      */
-    async *generateBotResponseStream(...args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
+    generateBotResponseStream(...args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
+        const readers: ReplyTurn = {};
+        const stream = this.turnStream(readers, args);
+        replyTurns.set(stream, readers);
+        return stream;
+    }
+
+    /**
+     * Who the reply of a stream from `generateBotResponseStream` is for (#1993): `alone` is set once the stream has decided it, before its
+     * first chunk. Whoever sends the stream's pieces binds each reply id to it, so a newer turn for the same person never changes it.
+     */
+    replyTurnOf(stream: object): ReplyTurn | undefined {
+        return replyTurns.get(stream);
+    }
+
+    private async *turnStream(readers: ReplyTurn, args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
         const [botId, playerId, , , , , , , adminApiService, , , , , , , isRetry] = args;
         // The turn's Instant tasks are its own: a newer turn starting meanwhile never ends them, and this one never ends the newer turn's
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
@@ -1302,7 +1348,11 @@ export class AIService {
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
         try {
-            yield* this.streamBotResponse(...args);
+            // The stream's own answer of who reads it goes in last, after the caller's arguments (any left out keep their defaults)
+            const atItsPlace: Parameters<AIService['streamBotResponse']>[typeof REPLY_TURN_ARG] = readers;
+            const withReaders = [...args];
+            withReaders[REPLY_TURN_ARG] = atItsPlace;
+            yield* this.streamBotResponse(...(withReaders as Parameters<AIService['streamBotResponse']>));
         } finally {
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
@@ -1330,7 +1380,9 @@ export class AIService {
         // True only when this is what a person said to the bot: a greeting, an arrival or a goodbye is the bot's own prompt
         personSaid = false,
         // A greeting the bot makes on its own (see generateGreetingStream): free for the person
-        greeting = false
+        greeting = false,
+        // Set here to who the reply is for, when it is decided (see `replyTurnOf`). Only `generateBotResponseStream` passes it
+        readers?: ReplyTurn
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
@@ -1344,7 +1396,10 @@ export class AIService {
         const context = others ? this.conversationMemory.getConversationContext(botId, playerId, others) : conversationContext;
         // The same answer decides who is sent the reply: written for someone alone with the bot, it reaches nobody who
         // walks up while it is being written
-        if (hearing && channel === 'world' && playerId !== undefined) hearing.botClient.replyStarts?.(hearing.spaceName, playerId, !others);
+        if (hearing && channel === 'world' && playerId !== undefined) {
+            hearing.botClient.replyStarts?.(hearing.spaceName, playerId, !others);
+            if (readers) readers.alone = !others;
+        }
         // Where the line this reply answers was heard, kept for what its analysis finds (a wound), whatever is said meanwhile
         if (hearing && channel === 'world' && playerId !== undefined && !isRetry) this.conversationMemory?.turnStarts?.(botId, playerId);
         const name = others ? hearing?.botClient.getPersonForArtifacts?.(playerId)?.name ?? null : null;
@@ -1495,14 +1550,7 @@ export class AIService {
         if (!present || !botClient || !spaceName) return false;
         const now = this.othersReading(playerId, spaceName, botClient);
         if (now === undefined) return false;
-        // People the bot cannot name all read as the same mark, so one more of them is counted, not looked up
-        const before = [...present];
-        return now.present.some((id) => {
-            const at = before.indexOf(id);
-            if (at < 0) return true;
-            before.splice(at, 1);
-            return false;
-        });
+        return someoneNew(present, now.present);
     }
 
     /**
@@ -5359,6 +5407,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const repeatKey = writesArtifact(name) ? `${name}:${JSON.stringify(args)}` : undefined;
         const earlier = repeatKey ? memory?.artifactCalls?.get(repeatKey) : undefined;
         if (earlier) {
+            // Made for fewer people than read this try (a try made with the person alone, asked again with others here): its card, if owed, goes to that
+            // person and nobody else, and this try hears nothing of what it was, so its reply cannot name it to the others
+            const made = writtenFor.get(earlier);
+            if (made && someoneNew(made.present, present)) {
+                // A card goes to one person or to everyone here, and everyone now includes someone it was not allowed for. An owed card goes
+                // to the person who asked, who was there when it was made (the saved writes end with the turn, so it is now or never)
+                const owed = unshownCards.get(earlier);
+                if (owed) {
+                    if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, playerId)) return { error: ARTIFACT_NOT_PLACED };
+                    unshownCards.delete(earlier);
+                    return { done: DONE_FOR_THEM_ALONE };
+                }
+                return { done: made.present === undefined ? DONE_FOR_THEM_ALONE : DONE_BEFORE_THEY_CAME };
+            }
             // The write is done and kept; only its card may still be owed (nobody was shown it, or the bubble closed): the retry places it, it never saves again
             const owed = unshownCards.get(earlier);
             if (!owed) return earlier;
@@ -5385,7 +5447,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         });
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
-        if (repeatKey && memory) (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
+        if (repeatKey && memory) {
+            (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
+            writtenFor.set(run.result, { present });
+        }
         // Orbit allowed it for the people who were here when the reply started: someone who walked up while it was made was not asked about, so no card goes out
         if (this.someoneCameSince(botClient, spaceName, playerId, present)) {
             unshownCards.set(run.result, run.card);

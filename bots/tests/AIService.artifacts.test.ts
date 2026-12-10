@@ -272,6 +272,73 @@ describe('artifact tools in AIService', () => {
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
     });
 
+    it('never shows the bubble a write made for the person alone when the turn is asked again with others there (#1993)', async () => {
+        const client = botClient();
+        // The card could not be placed at first: the bot was not in the bubble
+        client.isInSpace.mockReturnValueOnce(false);
+        const memory: Record<string, unknown> = {};
+        const orbit = admin();
+        const ai = service(memory);
+        const call = (present?: readonly string[]) =>
+            ai['executeToolCalls']([make], client as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, present);
+        // Made while the person was alone with the bot
+        const [alone] = await call();
+        expect(alone.result).toHaveProperty('notShown');
+        // The turn is asked again (a repeat), and someone else is here now
+        const [group] = await call(['uuid-2']);
+        // The card goes to the person it was made for, and to nobody else
+        expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendChatMessage).toHaveBeenCalledWith('bubble-1', '::artifact:art-1:1:app::Quests board', 7);
+        // The try the others read hears nothing of what it was, so it cannot name it to them
+        expect(JSON.stringify(group.result)).not.toContain('Quests board');
+        expect(JSON.stringify(group.result)).not.toContain('art-1');
+        expect(group.result).toHaveProperty('done');
+        // Nothing is saved again
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a repeat with what it did when the same people, or fewer, read it again', async () => {
+        const memory: Record<string, unknown> = {};
+        const orbit = admin();
+        const ai = service(memory);
+        // Nobody walks up while each try runs
+        vi.spyOn(ai as never, 'someoneCameSince' as never).mockReturnValue(false as never);
+        const call = (present?: readonly string[]) =>
+            ai['executeToolCalls']([make], botClient() as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, present);
+        const [first] = await call(['uuid-2', 'uuid-3']);
+        expect((await call(['uuid-2', 'uuid-3']))[0].result).toEqual(first.result);
+        expect((await call(['uuid-2']))[0].result).toEqual(first.result);
+        expect((await call())[0].result).toEqual(first.result);
+        // One more person than it was made for: it is not named to them
+        expect(JSON.stringify((await call(['uuid-2', 'uuid-4']))[0].result)).not.toContain('Quests board');
+    });
+
+    it('gives an owed card made for a group to the person who asked, and names nothing, when someone has joined since (#1993)', async () => {
+        const client = botClient();
+        const memory: Record<string, unknown> = {};
+        const orbit = admin();
+        const ai = service(memory);
+        const came = vi.spyOn(ai as never, 'someoneCameSince' as never);
+        // Made for A and B; C walked up while it was saved, so its card was held back
+        came.mockReturnValueOnce(true as never);
+        const call = (present?: readonly string[]) =>
+            ai['executeToolCalls']([make], client as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, present);
+        const [held] = await call(['uuid-2']);
+        expect(held.result).toHaveProperty('notShown');
+        came.mockReturnValue(false as never);
+        // Asked again with A, B and C: C was not asked about, so the card goes to A (who was there) and to nobody else, and the try
+        // C reads hears nothing of what it was
+        const [withNewcomer] = await call(['uuid-2', 'uuid-3']);
+        expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendChatMessage).toHaveBeenCalledWith('bubble-1', '::artifact:art-1:1:app::Quests board', 7);
+        expect(JSON.stringify(withNewcomer.result)).not.toContain('Quests board');
+        expect(withNewcomer.result).toHaveProperty('done');
+        // Placed once, never saved again
+        await call(['uuid-2', 'uuid-3']);
+        expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
+        expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
+    });
+
     it('leaves the results of a same-named MCP tool alone when artifacts are off', async () => {
         vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
         const ai = service();
