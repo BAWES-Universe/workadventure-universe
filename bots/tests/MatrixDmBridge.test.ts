@@ -4882,6 +4882,44 @@ describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
             expect(cardsSent()).toHaveLength(1);
         });
 
+        it('lets a later leave count again once a join taken in is not handled here after all (given up on, another server\'s, or too old)', async () => {
+            const carol = '@carol:matrix.test';
+            const join = (id: string) => ({ type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: id, content: { membership: 'join' } }) as any;
+            const leave = (id: string) => ({ type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: id, content: { membership: 'leave' } }) as any;
+            // Her leave lands while Matrix answers; it counts only when no join of hers still waits here
+            const cardAfterLeave = async (id: string) => {
+                client.getJoinedMembers.mockImplementationOnce(async () => {
+                    await (bridge as any).onMembership(leave(id));
+                    return [ALICE, BOT_USER, carol];
+                });
+                await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            };
+            const queued = () => (bridge as any).queuedJoins.size;
+            // Given up on (never handled): forgotten through the notice of it
+            bridge.seen(join('$j1'));
+            await bridge.onGaveUp(join('$j1'), 'tries').catch(() => undefined);
+            expect(queued()).toBe(0);
+            await cardAfterLeave('$l1');
+            expect(cardsSent()).toHaveLength(1);
+            // Another server has it now: the router says so
+            bridge.seen(join('$j2'));
+            bridge.forget(join('$j2'));
+            expect(queued()).toBe(0);
+            // Too old: let go by the next look over, as later joins are taken in
+            vi.useFakeTimers();
+            try {
+                vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
+                bridge.seen(join('$j3'));
+                vi.setSystemTime(new Date('2026-12-11T10:02:00Z'));
+                bridge.seen({ ...join('$other'), room_id: '!elsewhere:matrix.test' });
+                expect((bridge as any).queuedJoins.has(ROOM)).toBe(false);
+            } finally {
+                vi.useRealTimers();
+            }
+            await cardAfterLeave('$l3');
+            expect(cardsSent()).toHaveLength(2);
+        });
+
         it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
             client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
             await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);

@@ -293,6 +293,8 @@ const ACCESS_CACHE_MAX = 5000;
 const NOTE_REPEAT_MS = 10 * 60 * 1000;
 /** How long a join taken in is kept as waiting for its turn: the router closes an event that waited longer than a day. */
 const QUEUED_JOIN_KEPT_MS = 24 * 60 * 60 * 1000;
+/** How often the joins taken in are looked over for ones that waited too long. */
+const QUEUED_JOIN_SWEEP_MS = 60 * 1000;
 /** A resting bot says its in-character "not now" at most this often in one chat: one short AI call. */
 const RESTING_LINE_REPEAT_MS = 6 * 60 * 60 * 1000;
 /** Most chats whose last note time is remembered; the oldest are dropped first. */
@@ -696,6 +698,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * longest an event waits before the router closes it.
      */
     private queuedJoins = new Map<string, Map<string, Map<string, number>>>();
+    private queuedJoinsSweptAt = 0;
     /** By bot and person: the room of their direct chat, so a line for it needs no message from them first (#1993). */
     private directRooms = new Map<string, string>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
@@ -2004,11 +2007,32 @@ export class MatrixDmBridge implements MatrixEventHandler {
         this.roomMembers.get(event.room_id)?.add(event.state_key);
         for (const look of this.memberLooks.get(event.room_id) ?? []) look.set(event.state_key, true);
         if (typeof event.event_id !== 'string') return;
+        this.sweepQueuedJoins();
         let room = this.queuedJoins.get(event.room_id);
         if (!room) this.queuedJoins.set(event.room_id, (room = new Map()));
         let joins = room.get(event.state_key);
         if (!joins) room.set(event.state_key, (joins = new Map()));
         if (!joins.has(event.event_id)) joins.set(event.event_id, Date.now());
+    }
+
+    /** An event this server will not handle after all (another server has it, or it was closed): a join of it no longer waits here. */
+    forget(event: MatrixEvent): void {
+        if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
+        this.joinHandled(event);
+    }
+
+    /** Lets go of joins that waited longer than any event can (at most once a minute, as joins are taken in): none builds up. */
+    private sweepQueuedJoins(now = Date.now()): void {
+        if (now - this.queuedJoinsSweptAt < QUEUED_JOIN_SWEEP_MS) return;
+        this.queuedJoinsSweptAt = now;
+        const oldest = now - QUEUED_JOIN_KEPT_MS;
+        for (const [roomId, room] of this.queuedJoins) {
+            for (const [member, joins] of room) {
+                for (const [eventId, at] of joins) if (at < oldest) joins.delete(eventId);
+                if (joins.size === 0) room.delete(member);
+            }
+            if (room.size === 0) this.queuedJoins.delete(roomId);
+        }
     }
 
     /** Whether a join of this member was taken in and still waits for its turn (newer than anything of theirs being handled now). */
@@ -3013,6 +3037,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * PROVED (`answered`: the link from the event to the reply Matrix took): it is only reported. Anything unsure counts as not answered, so the person gets the line.
      */
     async onGaveUp(event: MatrixEvent, why: ClosedWhy, delivery?: NoticeDelivery): Promise<NoticeOutcome | void> {
+        // Never handled: a join of it no longer waits (Opus L1 on d7fd6b5d)
+        this.forget(event);
         const outcome = await this.tellGaveUp(event, why, delivery);
         // Without the outbox the note is sent once, as before, and nothing is answered
         return delivery ? outcome : undefined;

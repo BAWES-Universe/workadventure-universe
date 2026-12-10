@@ -69,6 +69,8 @@ export interface MatrixEventHandler {
      * for one person alone), not only once the join's turn comes. Quick, never throws; the event is still handled in its order with `onEvent`.
      */
     seen?(event: MatrixEvent): void;
+    /** An event it was told of with `seen` that this server will not handle (another server has it now, or it was closed or given back). Quick, never throws. */
+    forget?(event: MatrixEvent): void;
 }
 
 const RECENT_TXN_LIMIT = 1000;
@@ -321,7 +323,15 @@ export function createMatrixAppServiceRouter(
      * finding 4), within its own deadline (finding 5). One the store did not confirm makes `settle` answer false (CodeRabbit on ea88b4c1, finding 5); one this acquisition's own gate had
      * closed as stale, whose answer was lost, is told to the person here (finding 9).
      */
+    const forget = (event: MatrixEvent): void => {
+        try {
+            handler.forget?.(event);
+        } catch {
+            // Only an early look's bookkeeping
+        }
+    };
     const yieldOne = (event: MatrixEvent, entry: InboxEntry): Promise<void> => {
+        forget(event);
         const run = (entry.yieldBack?.() ?? Promise.resolve('given' as const))
             .catch(() => 'unsure' as const)
             .then(async (how) => {
@@ -356,7 +366,10 @@ export function createMatrixAppServiceRouter(
             // still held; a store that does not answer is not a yes
             if (entry?.turn) {
                 const turn = await entry.turn().catch(() => 'wait' as const);
-                if (turn === 'gone') return;
+                if (turn === 'gone') {
+                    forget(event);
+                    return;
+                }
                 // Taken in more than a day ago while it waited (CodeRabbit on 68379005, finding 9): the gate closed it, it never runs late, and the person is told to send it again
                 if (turn === 'stale') {
                     askAgain(event.room_id, true);
