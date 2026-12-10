@@ -26,6 +26,7 @@ import {
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
+import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type { ChatMessage, ChatMessageContent, ChatMessageType, ChatUser, SharedFileInfo } from "../ChatConnection";
@@ -319,6 +320,53 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private getMessageContent(): ChatMessageContent {
+        const content = this.readMessageContent();
+        // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
+        if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
+        const original = this.event.getOriginalContent();
+        const forwarded = readForwarded(original);
+        if (!forwarded) return content;
+        // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
+        // something else, and then two people (one here, one in another app) would read different words from one event. Then only the plain words are shown.
+        if (this.type === "text") {
+            // Our own forwards carry no HTML form: another app's HTML form would show Element's readers other words than the field says here
+            if (
+                original.formatted_body !== undefined ||
+                original.body !== forwardFallbackBody(forwarded.note, forwarded.words, "")
+            ) {
+                return content;
+            }
+        } else if (typeof original.filename === "string" && original.body !== forwarded.note) {
+            // A file with a caption: the caption is the note, as it was written. (A file without one, a later file of several or a voice message, shows the note only from the field: its words are not in the Matrix event by design.)
+            return content;
+        }
+        // The forwarded words and the sender's note are drawn from `forwarded`: the body holds none (a file keeps its name,
+        // so no caption shows under it as well)
+        return { ...content, body: this.type === "text" ? "" : content.filename ?? "", forwarded };
+    }
+
+    /**
+     * Whether Forward is offered: on what a person can read or play, not on a bot's steps line, a card that waits for an answer
+     * or a button, a status note or a notice, which are controls. Not on a message that has not been decrypted, or was deleted.
+     */
+    get forwardable(): boolean {
+        if (this.event.isDecryptionFailure() || this.event.isRedacted()) return false;
+        if (this.event.getOriginalContent().msgtype === "m.notice") return false;
+        return !(
+            this.botStatus ||
+            this.replyLimit ||
+            this.toolSignIn ||
+            this.brickOffer ||
+            this.appOffer ||
+            this.newJobOffer ||
+            this.guestChat.length > 0 ||
+            this.transcriptNotice ||
+            get(this.steps) ||
+            get(this.ask)
+        );
+    }
+
+    private readMessageContent(): ChatMessageContent {
         const unsigned = this.event.getUnsigned();
         const relation = unsigned["m.relations"];
         if (this.event.isDecryptionFailure()) {
@@ -353,6 +401,8 @@ export class MatrixChatMessage implements ChatMessage {
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
                         : withoutReplyFallback(content.body) ?? "",
+                // What Forward sends on: the words without the quoted lines and without HTML
+                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.

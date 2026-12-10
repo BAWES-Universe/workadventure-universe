@@ -32,6 +32,7 @@ import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '..
 import { reportSentText } from '../ai/ReportTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
+import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
 export const DM_SPACE_NAME = 'matrix-dm';
@@ -621,8 +622,10 @@ export class DmReplyService extends BaseBehavior {
             lastSaid.spaceName === DM_SPACE_NAME &&
             sameFiles;
         if (!alreadyKept) {
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note);
-            if (!hooks.note) memory.extractPersonalInfo(botId, playerId, text, DM_SPACE_NAME);
+            // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
+            const own = withoutForwardedMaterial(text);
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text);
+            if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
         // A first message creates the memory after the uuid was set, so it starts as "temp-<id>": name it now, before

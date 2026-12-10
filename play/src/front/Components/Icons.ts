@@ -17,6 +17,7 @@ export { default as IconSquarePlus } from "~icons/tabler/square-plus";
 export { default as IconArrowLeft } from "~icons/tabler/arrow-left";
 export { default as IconLogin } from "~icons/tabler/login";
 export { default as IconArrowBackUp } from "~icons/tabler/arrow-back-up";
+export { default as IconArrowForwardUp } from "~icons/tabler/arrow-forward-up";
 export { default as IconArrowDown } from "~icons/tabler/arrow-down";
 export { default as IconArrowUp } from "~icons/tabler/arrow-up";
 export { default as IconMoodSmile } from "~icons/tabler/mood-smile";
