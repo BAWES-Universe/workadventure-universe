@@ -362,7 +362,7 @@
                         <ReplyCards
                             segments={replyCards.segments}
                             {content}
-                            botName={sender?.username ?? "Brick"}
+                            botName={sender?.username ?? ""}
                             messageId={id}
                             on:updateMessageBody={updateMessageBody}
                         />

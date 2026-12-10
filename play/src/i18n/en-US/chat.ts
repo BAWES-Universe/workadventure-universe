@@ -674,19 +674,22 @@ const chat: BaseTranslation = {
     // A Brick's reply with cards (a shortlist with pictures). What a tap sends is a plain sentence, in the person's own words.
     replyCards: {
         listTitle: "{count} choices",
-        hint: "Picking sends your choice to {name}",
-        open: "Open",
-        openLabel: "Open {title} on {site}",
-        pick: "Pick",
-        pickLabel: "Pick {title}",
-        compare: "Ask {name} to compare",
+        // One line above the choices, so each button can stay short. {name} is the Brick's own name from its profile.
+        sharedLine: "Choosing sends your preference to {name}. It won't place an order.",
+        // The title and the shop are one link. Its spoken name says where it goes.
+        linkLabel: "{title} at {shop}, opens outside Universe",
+        linkLabelNoShop: "{title}, opens outside Universe",
+        pick: "I prefer this",
+        pickLabel: "I prefer the {title}, sends a message to {name}",
+        compare: "Ask {name} to compare these {count}",
+        compareLabel: "Ask {name} to compare these {count}, sends a message",
         showText: "Show as text",
         showCards: "Show cards",
         sending: "Sending…",
         sent: "Sent",
         failed: "Could not send. Tap to try again.",
         gone: "This list is out of date",
-        // What a tap on Pick sends, and what a tap on "Ask to compare" sends
+        // What a tap on "I prefer this" sends, and what a tap on "Ask to compare" sends
         pickWords: "I prefer the {title}.",
         pickFromWords: "I prefer the {title} from {source}.",
         compareWords: "Compare the {titles}.",
