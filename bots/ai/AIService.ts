@@ -4380,8 +4380,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // A run is one Brick's on one key: a refusal in a stranger's chat is no part of what its owner is told
         const run = `${botId}:${keyId}`;
         const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
+        // The run is the owner's: a reply that worked for anyone else, a visitor of a Brick standing in a room, says nothing about it
+        const talker = this.whoTalked(botId, playerId, channel);
+        const owner = this.ownerRefOf(botId);
+        // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
+        // id for its owner, and by the uuid Orbit sends with it: either one is the owner
+        const askerIsOwner = !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId));
         if (!lastCall.failed && !emptyAnswer) {
-            this.refusalRuns.note(run, 'worked');
+            if (askerIsOwner) this.refusalRuns.note(run, 'worked');
             this.keyFailures.delete(asked);
             return undefined;
         }
@@ -4391,20 +4397,18 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             this.keyFailures.delete(asked);
             return undefined;
         }
-        const talker = this.whoTalked(botId, playerId, channel);
-        const owner = this.ownerRefOf(botId);
-        // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
-        // id for its owner, and by the uuid Orbit sends with it: either one is the owner
-        const askerIsOwner = !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId));
         // Only the owner's own chat counts toward "told once", and only the model refusing the request; anything else leaves the run as it is
         const noticeNow = askerIsOwner ? this.refusalRuns.note(run, isRefusal(reason) ? 'refused' : 'other') : false;
+        // What a send that ends later is told about: this run of the key, not one that began after it was replaced
+        const runId = this.refusalRuns.runOf(run);
         const failure: KeyFailure = {
             reason,
             provider: providerLabelOf(config.settings?.kind),
             model: modelNameOf(config.model),
             askerIsOwner,
             noticeNow,
-            noticeSent: () => this.refusalRuns.told(run),
+            noticeSent: () => this.refusalRuns.told(run, runId),
+            noticeFailed: () => this.refusalRuns.release(run, runId),
         };
         // Moved to the end so the oldest is the one forgotten
         this.keyFailures.delete(asked);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     RefusalRuns,
+    RESERVE_MS,
     failReasonOf,
     hasWayOut,
     isRefusal,
@@ -90,12 +91,43 @@ describe('RefusalRuns', () => {
 
     it('keeps the notice owed while it did not reach the owner: the next refusal asks for it again', () => {
         const runs = new RefusalRuns();
-        expect([1, 2, 3, 4, 5].map(() => runs.note('k', 'refused'))).toEqual([false, false, true, true, true]);
+        // Each notice that did not go is let go, so the next refusal is asked to send it again
+        expect([1, 2, 3, 4, 5].map(() => { const now = runs.note('k', 'refused'); if (now) runs.release('k'); return now; })).toEqual([false, false, true, true, true]);
         runs.told('k');
         expect(runs.note('k', 'refused')).toBe(false);
         // A reply that worked starts it over, told or not
         runs.note('k', 'worked');
         expect([1, 2, 3].map(() => runs.note('k', 'refused'))).toEqual([false, false, true]);
+    });
+
+    it('reserves the notice while it is being sent: a second chat refusing at the same moment is not asked to send it too, until it is let go or the wait lapses', () => {
+        const runs = new RefusalRuns();
+        runs.note('k', 'refused', 0);
+        runs.note('k', 'refused', 0);
+        expect(runs.note('k', 'refused', 0)).toBe(true);
+        expect(runs.note('k', 'refused', 1000)).toBe(false);
+        runs.release('k');
+        expect(runs.note('k', 'refused', 2000)).toBe(true);
+        // A chat that never answers does not keep the owner from ever being told
+        expect(runs.note('k', 'refused', 2000 + RESERVE_MS - 1)).toBe(false);
+        expect(runs.note('k', 'refused', 2000 + RESERVE_MS)).toBe(true);
+    });
+
+    it('ignores an acknowledgement for a run that has been replaced: a reply worked and refusals began again meanwhile', () => {
+        const runs = new RefusalRuns();
+        for (let i = 0; i < 3; i++) runs.note('k', 'refused');
+        const old = runs.runOf('k');
+        runs.note('k', 'worked');
+        for (let i = 0; i < 3; i++) runs.note('k', 'refused');
+        expect(runs.runOf('k')).not.toBe(old);
+        runs.told('k', old);
+        runs.release('k', old);
+        // The old send's release did not let go of the new run's reservation, and its told did not mark the new run told
+        expect(runs.note('k', 'refused')).toBe(false);
+        runs.release('k', runs.runOf('k'));
+        expect(runs.note('k', 'refused')).toBe(true);
+        runs.told('k', runs.runOf('k'));
+        expect(runs.note('k', 'refused')).toBe(false);
     });
 
     it('starts again after a reply that worked', () => {

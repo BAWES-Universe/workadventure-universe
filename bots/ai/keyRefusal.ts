@@ -13,6 +13,8 @@ export type KeyFailReason = (typeof KEY_FAIL_REASONS)[number];
 
 /** Replies in a row the model must refuse before the owner is told (once). The same number Orbit uses for "Refusing requests". */
 export const REFUSALS_BEFORE_NOTICE = 3;
+/** A notice being sent holds its place this long: a chat that never answers does not keep the owner from ever being told. */
+export const RESERVE_MS = 60_000;
 
 /**
  * The reason a failed reply gets, from what the provider answered: 401/403 the key was turned down; 402 out of credit; 404 no such model for
@@ -88,6 +90,8 @@ export interface KeyFailure {
     noticeNow: boolean;
     /** The chat calls this once the notice really reached the owner: only then is the run counted as told (a send that failed stays eligible). */
     noticeSent?: () => void;
+    /** The chat calls this when the notice did not go (the send failed or was suppressed, or the room is no longer the owner's alone): it stays owed. */
+    noticeFailed?: () => void;
 }
 
 /** One plain line for a reason, in the mock's words. `provider` is the key's own provider. */
@@ -114,28 +118,47 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
  * kept apart from the count: a notice that did not reach the chat stays owed, and the next refusal asks for it again.
  */
 export class RefusalRuns {
-    private readonly runs = new Map<string, { count: number; told: boolean }>();
+    private readonly runs = new Map<string, { id: number; count: number; told: boolean; reservedAt?: number }>();
+    private nextId = 1;
 
-    /** Notes how one reply on a key ended. True when the run is at its third refusal or beyond and the owner is not known to have been told: the moment to tell them. */
-    note(keyId: string, outcome: 'refused' | 'worked' | 'other'): boolean {
+    /**
+     * Notes how one reply on a key ended. True when the run is at its third refusal or beyond, the owner is not known to have been told, and no send of the
+     * notice is already under way: the moment to tell them. Saying yes reserves the notice, so two chats of the owner refusing at once send one (the reservation
+     * is let go when the send fails or is suppressed, and lapses on its own after `RESERVE_MS` should the chat never answer).
+     */
+    note(keyId: string, outcome: 'refused' | 'worked' | 'other', now = Date.now()): boolean {
         if (!keyId) return false;
         if (outcome === 'worked') {
             this.runs.delete(keyId);
             return false;
         }
         if (outcome === 'other') return false;
-        const run = this.runs.get(keyId) ?? { count: 0, told: false };
+        const run = this.runs.get(keyId) ?? { id: this.nextId++, count: 0, told: false };
         run.count += 1;
         // Moved to the end so the oldest key is the one forgotten
         this.runs.delete(keyId);
         this.runs.set(keyId, run);
         if (this.runs.size > 500) this.runs.delete(this.runs.keys().next().value as string);
-        return run.count >= REFUSALS_BEFORE_NOTICE && !run.told;
+        if (run.count < REFUSALS_BEFORE_NOTICE || run.told) return false;
+        if (run.reservedAt !== undefined && now - run.reservedAt < RESERVE_MS) return false;
+        run.reservedAt = now;
+        return true;
     }
 
-    /** The notice reached the owner: no more are owed until a reply works and three more are refused. */
-    told(keyId: string): void {
+    /** Which run of this key is on now: an acknowledgement for a run that has since been replaced (a reply worked and refusals began again) is not for the new one. */
+    runOf(keyId: string): number | undefined {
+        return this.runs.get(keyId)?.id;
+    }
+
+    /** The notice reached the owner: no more are owed until a reply works and three more are refused. Ignored for a run that is no longer the key's. */
+    told(keyId: string, runId?: number): void {
         const run = this.runs.get(keyId);
-        if (run) run.told = true;
+        if (run && (runId === undefined || run.id === runId)) run.told = true;
+    }
+
+    /** The notice did not go (the send failed, or the chat was no longer the owner's alone): it stays owed, and the next refusal asks for it again. */
+    release(keyId: string, runId?: number): void {
+        const run = this.runs.get(keyId);
+        if (run && (runId === undefined || run.id === runId)) run.reservedAt = undefined;
     }
 }

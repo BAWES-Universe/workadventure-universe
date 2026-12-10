@@ -1890,24 +1890,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string): Promise<boolean> {
         const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
-        const sent = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'reply', ...card }))).then(
-            () => true,
-            (error) => {
-                console.warn(`[MatrixDmBridge] Could not send the key-refused card in ${roomId}:`, error?.message ?? error);
-                return false;
-            }
-        );
-        if (sent && failure.noticeNow && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true) {
-            // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
-            // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
-            const told = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, keyRefusedContent({ kind: 'notice', ...card }))).then(
-                () => true,
+        // A send counts only when the homeserver gave back an event id: a send held back (the Brick is being purged, or a room is being cleared) gives none
+        const send = (content: Record<string, unknown>, what: string): Promise<boolean> =>
+            this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
+                (eventId) => !!eventId,
                 (error) => {
-                    console.warn(`[MatrixDmBridge] Could not send the key-refused notice in ${roomId}:`, error?.message ?? error);
+                    console.warn(`[MatrixDmBridge] Could not send the key-refused ${what} in ${roomId}:`, error?.message ?? error);
                     return false;
                 }
             );
-            if (told) failure.noticeSent?.();
+        const sent = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
+        if (!failure.noticeNow) return sent;
+        // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
+        // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
+        if (sent && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && (await send(keyRefusedContent({ kind: 'notice', ...card }), 'notice'))) {
+            failure.noticeSent?.();
+        } else {
+            failure.noticeFailed?.();
         }
         return sent;
     }
@@ -2297,12 +2296,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await this.rememberWaiting(botId, event, attempts, hooks?.arrived);
                 return;
             }
-            if (batch?.troubleSent) return;
+            if (batch?.troubleSent) {
+                failure?.noticeFailed?.();
+                return;
+            }
             if (batch) batch.troubleSent = true;
             // The owner of a Brick on their own key is told why it could not answer, with the way out (key-refused message); anyone else gets the plain note
             // ...and only while the room is still theirs alone, asked of the homeserver right before it goes in: what the bot was last told is not enough,
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
+            if (!forOwner) failure?.noticeFailed?.();
             const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;

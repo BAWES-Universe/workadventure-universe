@@ -159,6 +159,7 @@ describe("AIService – why a reply on a person's own key failed", () => {
             askerIsOwner: true,
             noticeNow: false,
             noticeSent: expect.any(Function),
+            noticeFailed: expect.any(Function),
         });
     });
 
@@ -278,7 +279,10 @@ describe("AIService – why a reply on a person's own key failed", () => {
         const owed: boolean[] = [];
         for (let i = 0; i < 5; i++) {
             await ask(service);
-            owed.push(service.takeKeyFailure("bot-1", 42).noticeNow);
+            const failure = service.takeKeyFailure("bot-1", 42);
+            owed.push(failure.noticeNow);
+            // The chat could not send it (or the room was no longer theirs alone): it lets the notice go, so it stays owed
+            failure.noticeFailed();
         }
         // Never delivered (noticeSent not called): asked for again each time from the third
         expect(owed).toEqual([false, false, true, true, true]);
@@ -314,6 +318,59 @@ describe("AIService – why a reply on a person's own key failed", () => {
         // Brick A's owner is on their own first refusal of A, not the fifth
         expect((await as("bot-1", 42))?.noticeNow).toBe(false);
         expect((await as("bot-2", 42))?.noticeNow).toBe(true);
+    });
+
+    it("a reply that worked for a visitor of the Brick does not clear the owner's run of refusals", async () => {
+        const { admin, memory } = buildMocks();
+        memory.getMemory.mockImplementation((_bot: string, player: number) => ({ userUuid: player === 99 ? "stranger-uuid" : "test-uuid" }));
+        admin.getBotAiCredentials.mockResolvedValue(ownKey());
+        const service = new AIService(memory, admin, "http://admin.local");
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "test-uuid" });
+        const as = async (player: number) => {
+            await drain(service.generateBotResponseStream("bot-1", player, "hello", "You are a bot.", "key-abc", "space-1", "", undefined, undefined, undefined, undefined, "dm"));
+            return service.takeKeyFailure("bot-1", player);
+        };
+        mockGenerateStream.mockImplementation(status(400));
+        expect((await as(42))?.noticeNow).toBe(false);
+        expect((await as(42))?.noticeNow).toBe(false);
+        // A visitor is answered well meanwhile: that is not the owner's chat getting through
+        mockGenerateStream.mockImplementation(async function* () {
+            yield { content: "hi there", done: false };
+            yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
+        });
+        expect(await as(99)).toBeUndefined();
+        mockGenerateStream.mockImplementation(status(400));
+        expect((await as(42))?.noticeNow).toBe(true);
+    });
+
+    it("an acknowledgement for a run that has been replaced is ignored: a reply worked and refusals began again while the notice was being sent", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        let third: any;
+        for (let i = 0; i < 3; i++) {
+            await ask(service);
+            third = service.takeKeyFailure("bot-1", 42);
+        }
+        expect(third.noticeNow).toBe(true);
+        // The owner's next reply works, then three more are refused: a new run, whose notice is owed
+        mockGenerateStream.mockImplementation(async function* () {
+            yield { content: "fine", done: false };
+            yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
+        });
+        await ask(service);
+        service.takeKeyFailure("bot-1", 42);
+        mockGenerateStream.mockImplementation(status(400));
+        let again: any;
+        for (let i = 0; i < 3; i++) {
+            await ask(service);
+            again = service.takeKeyFailure("bot-1", 42);
+        }
+        expect(again.noticeNow).toBe(true);
+        // The first notice's delivery finally lands: it is not the new run's
+        third.noticeSent();
+        again.noticeFailed();
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42).noticeNow).toBe(true);
     });
 
     it("a busy provider in between neither counts nor breaks the run", async () => {

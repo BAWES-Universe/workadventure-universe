@@ -3359,7 +3359,8 @@ describe('MatrixDmBridge', () => {
         it('asks for the members again right before the notice, which is a second send: a third person who joined after the card gets no notice, and it stays owed', async () => {
             await bridge.onEvent(invite());
             const noticeSent = vi.fn();
-            deps.reply.mockImplementationOnce(async () => ({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent }) }));
+            const noticeFailed = vi.fn();
+            deps.reply.mockImplementationOnce(async () => ({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) }));
             // Two members when the card is checked; a third joins as the card goes, so by the time the notice would go there are three
             client.sendMessage.mockImplementationOnce(async () => {
                 client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
@@ -3368,6 +3369,26 @@ describe('MatrixDmBridge', () => {
             await bridge.onEvent(message('hello?'));
             expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
             expect(noticeSent).not.toHaveBeenCalled();
+            // It lets the notice go, so the next refusal is asked to send it again
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('counts a send that gave no event id (held back, the room being cleared) as not delivered, for the card and for the notice', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            // The card goes; the notice is held back and comes back with nothing
+            client.sendMessage.mockResolvedValueOnce('$card').mockResolvedValueOnce(undefined as any);
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+            // The card itself held back: no notice, and still owed
+            client.sendMessage.mockReset();
+            client.sendMessage.mockResolvedValueOnce(undefined as any).mockResolvedValue('$ok');
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(2);
         });
 
         it('marks the notice as told only when it reached the chat, so a failed one stays owed', async () => {
