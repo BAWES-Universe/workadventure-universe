@@ -78,6 +78,7 @@ describe("a message read on its own, outside the loaded conversation", () => {
         const message = (await room.getMessageById("$old")) as unknown as { body: string };
         room["handleMessageModification"]({
             getRelation: () => ({ event_id: "$old" }),
+            getSender: () => "@someone:matrix.test",
             getOriginalContent: () => ({ "m.new_content": { body: "Meet at the lobby" } }),
         } as never);
         expect(message.body).toBe("Meet at the lobby");
