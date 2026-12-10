@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HIDDEN, StreamHider, hideSecrets, hideSecretsInContent, holdsSecret } from '../server/hideSecretsInChat';
+
+// The tests of this file read long texts in one go and take about a minute on a CI runner. A test that runs without a pause keeps the worker from answering the test runner, which gives up after 60 seconds
+// ("Timeout calling onTaskUpdate", with every test passed): a pause after each test lets the runner's messages through.
+afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 // Every key, token and code below is MADE UP (frames of the 6 Dec "tell once" mock use made-up names too): no real credential is in this file.
 
