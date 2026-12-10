@@ -16,6 +16,8 @@
     export let closeLabel: string | undefined = undefined;
     /** The buttons stay in view at the foot of a sheet that scrolls, on a small phone */
     export let stickyButtons = false;
+    /** A sheet whose list fills it (Forward): it takes the room it can, and its list scrolls inside it */
+    export let fill = false;
 
     let sheet: HTMLDivElement | undefined;
 
@@ -79,6 +81,7 @@
         aria-label={title}
         tabindex="-1"
         class="sh-sheet u-surface text-white"
+        class:fill
         data-testid={testId}
         on:click|stopPropagation
     >
@@ -138,6 +141,9 @@
     }
     .sh-sheet {
         position: relative;
+    }
+    .sh-sheet.fill {
+        height: min(100%, 680px);
     }
     /* Takes no room, and stays at the top of the sheet while a long sheet scrolls under it */
     .sh-xrow {

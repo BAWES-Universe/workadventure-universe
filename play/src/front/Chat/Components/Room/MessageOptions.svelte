@@ -6,19 +6,22 @@
     import { DESKTOP_QUICK_REACTIONS, areAllPhotos } from "./MessageActions/messageActions";
     import {
         availableActions,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
         saveMessageFiles,
     } from "./MessageActions/availableActions";
     import MessageMoreMenu from "./MessageActions/MessageMoreMenu.svelte";
-    import { IconArrowBackUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
+    import { IconArrowBackUp, IconArrowForwardUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
 
     /** The bar shown over a message on hover or keyboard focus: quick reactions, React, Reply and More. */
     export let message: ChatMessage;
     export let messageRef: HTMLDivElement | undefined;
     /** True while the "More" menu or the emoji picker is open, so the bar stays visible. */
     export let open = false;
+    /** Forward's arrow is in the bar. When the bar has no room for it, Forward is the first row of "More". */
+    export let forwardInBar = true;
 
     const actions = availableActions(message);
 
@@ -27,9 +30,10 @@
     let closePicker: (() => void) | undefined;
 
     $: files = $actions.files;
+    $: forwardInMore = $actions.forward && !forwardInBar;
     $: hasMore =
+        forwardInMore ||
         $actions.copyText !== undefined ||
-        $actions.sendTo !== undefined ||
         $actions.pin !== undefined ||
         $actions.edit ||
         $actions.delete;
@@ -52,6 +56,7 @@
             MessageMoreMenu,
             {
                 message,
+                withForward: forwardInMore,
                 trigger: moreButton,
                 onClose: () => closeMore?.(),
             },
@@ -112,6 +117,17 @@
             data-testid="replyToMessageButton"
         >
             <IconArrowBackUp font-size={18} />
+        </button>
+    {/if}
+    {#if $actions.forward && forwardInBar}
+        <button
+            class="bar-button"
+            title={$LL.chat.forward.action()}
+            aria-label={$LL.chat.forward.action()}
+            on:click={() => forwardMessage(message)}
+            data-testid="forwardMessageButton"
+        >
+            <IconArrowForwardUp font-size={18} />
         </button>
     {/if}
     {#if files.length > 0}
