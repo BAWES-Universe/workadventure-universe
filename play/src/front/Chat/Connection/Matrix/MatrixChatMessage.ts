@@ -4,7 +4,7 @@ import type { Writable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
-import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
@@ -84,6 +84,8 @@ export class MatrixChatMessage implements ChatMessage {
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
+    /** A Brick's message in a direct chat (reply cards, F9): drawn without anything that asks an outside site for a picture. */
+    readonly brickDirect: boolean;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
@@ -115,6 +117,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
         this.id = event.getId() ?? uuidv4();
+        this.brickDirect = isDirect && botIdFromChatId(event.getSender()) !== undefined;
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         this.botStatus = cards.botStatus;

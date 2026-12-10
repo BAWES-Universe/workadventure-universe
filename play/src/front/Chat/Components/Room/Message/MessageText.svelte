@@ -1,14 +1,16 @@
 <script lang="ts">
     import type { Readable, Unsubscriber } from "svelte/store";
     import { Marked } from "marked";
-    import { onDestroy, onMount, createEventDispatcher } from "svelte";
+    import { getContext, hasContext, onDestroy, onMount, createEventDispatcher } from "svelte";
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
+    import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
+    import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     export let content: Readable<ChatMessageContent>;
     export let hasDepth: false;
 
@@ -16,13 +18,22 @@
         updateMessageBody: void;
     }>();
 
+    // A Brick's text in a direct chat: nothing in it asks an outside site for a picture on its own (reply cards, F9).
+    const brick = hasContext(MESSAGE_SENDER_CONTEXT)
+        ? getContext<MessageSenderInfo>(MESSAGE_SENDER_CONTEXT).brickDirect === true
+        : false;
+
     function configured(marked: Marked): Marked {
         // Custom renderer for links
         const renderer = new marked.Renderer();
         renderer.link = (href: string, title: string, text: string) => {
             const titleAttr = title ? `title="${title}"` : "";
-            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${text}</a>`;
+            // A picture inside a link is already drawn as a link: keep only its words, so links never nest
+            const words = brick ? text.replace(/<\/?a\b[^>]*>/gi, "") : text;
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${words}</a>`;
         };
+        // A picture a Brick writes is a link to it, never a request for it
+        if (brick) renderer.image = brickImageLink;
 
         // Apply the custom renderer and enable line breaks
         marked.use({
@@ -130,7 +141,7 @@
     bind:this={bubble}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body">{@html sanitizeHTML(html)}</div>
+    <div class="message-body">{@html brick ? sanitizeBrickHTML(html) : sanitizeHTML(html)}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {

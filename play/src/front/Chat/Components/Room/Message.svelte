@@ -115,6 +115,7 @@
         isMine: isMyMessage,
         messageId: id,
         sentAt: date ?? undefined,
+        brickDirect: message.brickDirect === true,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -343,7 +344,12 @@
                                 content={shownContent}
                             />
                         {/if}
-                        <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                        <LinkPreview
+                            body={$content?.body}
+                            mine={isMyMessage}
+                            alone={shownBody === ""}
+                            brick={message.brickDirect === true}
+                        />
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
