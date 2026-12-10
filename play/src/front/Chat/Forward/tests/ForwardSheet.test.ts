@@ -370,7 +370,7 @@ describe("the Forward sheet", () => {
             files: [],
             document: { id: "d1", version: 2, title: "Trip plan", link: "https://orbit.test/a/d1" },
         };
-        const opened = (openScope: string, owner = true, published: unknown = null) => ({
+        const opened = (openScope: string, owner = true, published: unknown = null, followsLatest = false) => ({
             artifact: {
                 id: "d1",
                 title: "Trip plan",
@@ -382,6 +382,7 @@ describe("the Forward sheet", () => {
                 chatKind: null,
                 expiresAt: null,
                 published,
+                followsLatest,
             },
             version: { number: 2 },
             you: { owner, change: owner, manage: owner, copy: owner },
@@ -389,10 +390,11 @@ describe("the Forward sheet", () => {
 
         it("waits for who can open it before it can be sent, and shows its title at the foot", async () => {
             const r = rooms();
-            artifacts.opened = opened("link");
+            // An older page whose link shows every change right away
+            artifacts.opened = opened("link", true, null, true);
             await show(document1, [r.sara]);
             expect(q("forwardPreview")?.textContent).toContain("Trip plan");
-            expect(rowFor("Sara")?.textContent).toContain("Opens in Universe. Shows the latest version.");
+            expect(rowFor("Sara")?.textContent).toContain("Opens in Universe. Shows every change right away.");
         });
 
         it("goes only where its link would open: a Just you document cannot be ticked for someone else", async () => {
@@ -414,6 +416,13 @@ describe("the Forward sheet", () => {
             await settle();
             expect(r.email.sendForwardOrThrow).toHaveBeenCalledTimes(1);
             expect(r.sara.sendForwardOrThrow).not.toHaveBeenCalled();
+        });
+
+        it("opens for the receiver what the owner published, and not for someone else's document with nothing published", async () => {
+            const r = rooms();
+            artifacts.opened = opened("link", true, { version: 2, at: "2026-12-01T00:00:00Z" });
+            await show(document1, [r.sara]);
+            expect(rowFor("Sara")?.textContent).toContain("Opens in Universe. Shows what you published.");
         });
 
         it("says nothing is published when a public document has no published version", async () => {

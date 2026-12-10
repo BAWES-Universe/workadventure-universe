@@ -101,9 +101,16 @@
             owner: you.owner,
             receiver,
             published: artifact.published,
+            followsLatest: artifact.followsLatest,
             latest: artifact.version,
         });
-        const usable = mayOfferSendTo({ owner: you.owner, openScope: artifact.openScope }) && choice.usable;
+        const usable =
+            mayOfferSendTo({
+                owner: you.owner,
+                openScope: artifact.openScope,
+                published: artifact.published,
+                followsLatest: artifact.followsLatest,
+            }) && choice.usable;
         if (usable) return { usable, line: sendLinkWords(choice.line, row.title, words.chat.sendTo) };
         return {
             usable,
