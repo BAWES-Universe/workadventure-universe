@@ -2277,6 +2277,8 @@ export class BotClient {
                 // Moved to the end each piece, so the one let go of is the one that has been quiet longest, not a reply still being written
                 hiders.delete(key);
                 hiders.set(key, hider);
+                // The reply began when its first piece came, even if the hider holds that piece back: a spoken reply that is overtaken is judged from this time
+                if (this.speech && steps === undefined && !isError && !isGreetingReply(responseId)) this.speech.begin(responseId);
                 token = hider.push(token);
                 if (!token && !isFinal && !isError && !reset) return;
             }

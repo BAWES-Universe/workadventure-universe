@@ -222,6 +222,10 @@ export const outputFolderOf = (jobId: string): string => `Outputs/${jobId}`;
 export const WATCH_RULE =
     'The person may be watching your screen. Keep the page you are working on in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone) or open a progress page you made. Never leave a blank tab in front.';
 
+/** The same for a job that is only to look: it never opens a page of its own, which would be making something. */
+export const WATCH_RULE_LOOK_ONLY =
+    'The person may be watching your screen. Keep the page you are looking at in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone). Never leave a blank tab in front.';
+
 /** The first turn of a job: the job in the person's words, and how to say how it ended. */
 export function jobPrompt(job: { jobId: string; title: string; brief: string | null; writes: boolean }): string {
     return [
@@ -237,7 +241,8 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         ...(job.writes
             ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it. In a Markdown file, write each paragraph on one line and never wrap lines by hand at a width, and write lines that must stay apart as a list (one item per line) or with two spaces at the end of each line.`]
             : []),
-        `- ${WATCH_RULE}`,
+        // A look-only job makes nothing, not even a page of its own: it brings forward the page it is on, or the Home page
+        `- ${job.writes ? WATCH_RULE : WATCH_RULE_LOOK_ONLY}`,
         '- When the job is finished, end your reply with [[done]].',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',
         '- Keep your replies short. Do not repeat what you did. Never write a password, key or number the person gave you in your reply.',

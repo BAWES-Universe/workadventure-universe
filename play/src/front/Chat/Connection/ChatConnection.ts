@@ -270,6 +270,11 @@ export interface ChatMessage {
     steps?: Readable<BotSteps | undefined>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
+    /**
+     * Whether Forward is offered on this message: true for words, pictures, files, voice notes and documents; not for a
+     * steps line, an App card, a status note or any notice, which are controls and not content.
+     */
+    readonly forwardable?: boolean;
     /** Whether reactions on this message reach the other people in the chat. */
     canReact: Readable<boolean>;
     /** Whether a reply to this message is sent as a reply (with its quote) to the other people in the chat. */
@@ -325,6 +330,16 @@ export type ChatMessageContent = {
     mediaFailed?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
     mediaGone?: boolean;
+    /**
+     * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
+     * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
+     */
+    forwarded?: { note: string; words: string };
+    /**
+     * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
+     * the plain copy another app shows holds no tags.
+     */
+    plainBody?: string;
     /** What a bot heard in a voice message (shown inside the note's bubble), once it was asked to listen. */
     transcript?: NoteTranscript;
 };
