@@ -168,6 +168,12 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             } else if (request.url === '/missing') {
                 response.writeHead(404);
                 response.end('no');
+            } else if (request.url === '/large') {
+                response.writeHead(200);
+                response.end(Buffer.alloc(200 * 1024, 7));
+            } else if (request.url === '/missing-large') {
+                response.writeHead(404);
+                response.end(Buffer.alloc(200 * 1024, 7));
             } else {
                 response.writeHead(200);
                 response.end(request.headers['user-agent'] ?? '');
@@ -202,6 +208,43 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
     it('fails an answer past its size cap, with the code callers already treat as final', async () => {
         const response = await pinnedFetch(at('/big'), { maxBytes: 1000 }, deps);
         await expect(response.arrayBuffer()).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+    });
+
+    /** Fails the test if anything throws outside a caller while `run` and a short wait after it go on (Opus delta of #2233: such a throw shuts the bot server down). */
+    async function withoutStrayErrors(run: () => Promise<void>) {
+        const stray: unknown[] = [];
+        const onStray = (error: unknown) => stray.push(error);
+        process.on('uncaughtException', onStray);
+        process.on('unhandledRejection', onStray);
+        try {
+            await run();
+            await new Promise((done) => setTimeout(done, 300));
+        } finally {
+            process.off('uncaughtException', onStray);
+            process.off('unhandledRejection', onStray);
+        }
+        expect(stray).toEqual([]);
+    }
+
+    it('lets a reader cancel while data is still on its way, with nothing thrown outside the caller', async () => {
+        await withoutStrayErrors(async () => {
+            const response = await pinnedFetch(at('/large'), {}, deps);
+            const reader = response.body!.getReader();
+            await reader.read();
+            await reader.cancel();
+        });
+        await withoutStrayErrors(async () => {
+            const response = await pinnedFetch(at('/large'), {}, deps);
+            await response.body!.cancel();
+        });
+    });
+
+    it('reads an error answer that has a body without bringing anything down', async () => {
+        await withoutStrayErrors(async () => {
+            await expect(ourFetch.read(at('/missing'), {}, deps)).rejects.toMatchObject({ response: { status: 404 } });
+            await expect(ourFetch.read(at('/missing-large'), {}, deps)).rejects.toMatchObject({ response: { status: 404 } });
+            await expect(ourFetch.read(at('/large'), { maxBytes: 1000 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+        });
     });
 
     it('sends the same bot name as page reads, so sites that refuse a nameless request still answer', async () => {

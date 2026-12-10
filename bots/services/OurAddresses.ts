@@ -18,7 +18,7 @@
 import http from 'http';
 import https from 'https';
 import { lookup as dnsLookup } from 'dns/promises';
-import { Readable, Transform } from 'stream';
+import { Readable } from 'stream';
 import { isPublicAddress } from '../ai/ownComputerFetch';
 
 /**
@@ -109,19 +109,6 @@ export interface PinnedFetchInit {
     maxBytes?: number;
 }
 
-/** Passes the answer through and fails it once it grows past the cap. */
-function capped(limit: number): Transform {
-    let size = 0;
-    return new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-            size += chunk.length;
-            // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
-            if (size > limit) callback(Object.assign(new Error(`[OurAddresses] Answer is larger than ${limit} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
-            else callback(null, chunk);
-        },
-    });
-}
-
 /**
  * A GET to `raw`, connected only to the public addresses its name was checked to have. Redirects come back with no
  * body (their connection is closed at once). The call has its own time limit and size cap, so no caller can forget them.
@@ -188,15 +175,30 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
                 resolve(new Response(null, { status, statusText: response.statusMessage, headers: responseHeaders }));
                 return;
             }
-            const body = response.pipe(capped(maxBytes));
-            response.on('error', (error) => body.destroy(error));
-            // A reader that cancels, an answer past the cap, or the end of the answer closes the connection and stops the clock
-            body.on('close', () => {
-                clearTimeout(timer);
-                response.destroy();
-            });
+            // The end of the answer, a reader that cancels, or an error stops the clock
+            response.on('close', () => clearTimeout(timer));
+            // The size cap is a web stream step, so a reader that cancels while data is still on its way is an ordinary
+            // cancel (it reaches the connection and closes it), never an error thrown outside any caller
+            let read = 0;
+            const body = (Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>).pipeThrough(
+                new TransformStream<Uint8Array, Uint8Array>({
+                    transform(chunk, controller) {
+                        read += chunk.byteLength;
+                        if (read > maxBytes) {
+                            response.destroy();
+                            // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
+                            controller.error(Object.assign(new Error(`[OurAddresses] Answer is larger than ${maxBytes} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
+                            return;
+                        }
+                        controller.enqueue(chunk);
+                    },
+                    flush() {
+                        clearTimeout(timer);
+                    },
+                })
+            );
             resolve(
-                new Response(Readable.toWeb(body) as unknown as ReadableStream, {
+                new Response(body, {
                     status,
                     statusText: response.statusMessage,
                     headers: responseHeaders,
