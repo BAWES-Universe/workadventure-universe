@@ -182,6 +182,9 @@ export function byteLength(text: string): number {
     return encoder.encode(text).length;
 }
 
+/** A scheme separator or a "www." start anywhere in words (any scheme, any case): what a chat turns into a link */
+const WEB_ADDRESS = /:\/\/|\bwww\./i;
+
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
     if (typeof value !== "string") throw new CardRejected("bad_type");
@@ -191,6 +194,8 @@ export function readText(value: unknown, maxChars: number): string {
         throw new CardRejected("too_long");
     }
     if (FORBIDDEN.test(value) || INVISIBLE.test(value) || looksLikeMarkup(value)) throw new CardRejected("bad_text");
+    // A web address belongs in `link` only: words a tap later sends as the person's own message must never carry one
+    if (WEB_ADDRESS.test(value)) throw new CardRejected("bad_text");
     if (graphemeLength(value) > maxChars) throw new CardRejected("too_long");
     return value;
 }
