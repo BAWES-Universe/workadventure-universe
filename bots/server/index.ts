@@ -45,6 +45,7 @@ import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
+import { linkOfStore } from '../services/ChatFiles';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -272,7 +273,7 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay) });
+    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: (store) => linkOfStore(store) });
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
