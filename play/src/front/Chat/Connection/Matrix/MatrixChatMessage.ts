@@ -8,6 +8,7 @@ import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus"
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -126,6 +127,7 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
     toolSignIn: BotToolSignIn | undefined;
+    githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -175,6 +177,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.roomLink = cards.roomLink;
         this.replyLimit = cards.replyLimit;
         this.toolSignIn = cards.toolSignIn;
+        this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
@@ -387,6 +390,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
@@ -424,6 +428,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: this.roomLink,
             replyLimit: this.replyLimit,
             toolSignIn: this.toolSignIn,
+            githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,

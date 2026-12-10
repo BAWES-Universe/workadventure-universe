@@ -253,6 +253,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "Schlüssel für {repo}",
+                repoKeyLine: "Nur für dieses Repository, als {login}. Unter Verschluss.",
+                repoKeyLineNoLogin: "Nur für dieses Repository. Unter Verschluss.",
+                removeRepoKey: "Entfernen",
+                repoKeyRemoveFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",
+            },
             lead: "Verbinde eine App einmal. Dann wähle, welche deiner Bricks und Bots sie nutzen dürfen.",
             directory: {
                 searchCount: "{count} Apps durchsuchen",
@@ -609,6 +616,68 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     audioFile: {
         cantLoad: "Diese Datei konnte nicht geladen werden. Öffne den Chat erneut, um es noch einmal zu versuchen.",
+    },
+    githubAccess: {
+        titleNotLetIn: "Universe hat keinen Zugang zu {name}",
+        titleReadOnly: "Du kannst {name} nur lesen",
+        titleKeyRefused: "Der Schlüssel für {name} kann das nicht",
+        titleWaiting: "Die Inhaber von {account} wurden gefragt",
+        titleIn: "{name} ist jetzt freigegeben",
+        lineYours: "Es ist dein eigenes GitHub, du kannst Universe also selbst Zugang geben.",
+        lineOrg:
+            "Die Inhaber von {account} können Universe auf GitHub Zugang geben. Wenn du keiner bist, schickt GitHub ihnen deine Anfrage.",
+        linePartly: "Universe ist in {account}, aber {name} ist noch nicht angehakt.",
+        lineWaiting:
+            "GitHub hat ihnen deine Anfrage für {name} geschickt. {bot} macht weiter, sobald es freigegeben ist.",
+        lineReadOnly:
+            "Dein GitHub kann {name} lesen, aber nicht ändern. {bot} kann die Änderungen in deine eigene Kopie legen, so geht nichts verloren.",
+        lineReadOnlyYours:
+            "Dein GitHub kann {name} lesen, aber nicht ändern. Prüfe die Einstellungen auf GitHub (vielleicht ist es archiviert).",
+        lineKeyRefused:
+            "Erstelle einen neuen Schlüssel, der {name} ändern kann, oder entferne ihn, um deine GitHub-Anmeldung zu nutzen.",
+        lineKeyUnreadable:
+            "Universe kann den für {name} gespeicherten Schlüssel nicht mehr lesen. Erstelle einen neuen oder entferne ihn, um deine GitHub-Anmeldung zu nutzen.",
+        removeKey: "Schlüssel entfernen, meine GitHub-Anmeldung nutzen",
+        removingKey: "Wird entfernt…",
+        removeFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",
+        lineIn: "{bot} kann mit der Arbeit weitermachen.",
+        lineSent: "{bot} wurde gesagt, dass es weitermachen kann.",
+        lineRetryInChat:
+            "Deine Nachricht an {bot} ist noch nicht raus. Tippe in deinen Chats auf „Refresh Chat“, um sie zu senden.",
+        lineNotSent: "Deine Nachricht an {bot} ist nicht raus. Tippe auf Weitermachen, um sie noch mal zu senden.",
+        sending: "Wird gesendet…",
+        lineUnknown: "GitHub konnte gerade nicht gefragt werden. Du kannst Universe trotzdem Zugang geben.",
+        letIn: "Universe Zugang zu {name} geben",
+        letInHint: "Öffnet GitHub. Hake dort {name} an und speichere.",
+        useKey: "Einen Schlüssel nur für {name} nutzen",
+        newKey: "Neuen Schlüssel für {name} erstellen",
+        keyStep1: "Erstelle einen Schlüssel auf GitHub",
+        keyStep1Line: "Alles ist ausgefüllt. Wähle unter „Repository access“ {name}, dann „Generate“.",
+        openGitHub: "GitHub öffnen",
+        keyStep2: "Füge den Schlüssel hier ein",
+        keyLocked: "Universe hält den Schlüssel unter Verschluss. {bot} nutzt ihn nur für {name} und sieht ihn nie.",
+        saveKey: "Schlüssel speichern",
+        savingKey: "Prüfe mit GitHub…",
+        keyRefused: "GitHub hat diesen Schlüssel nicht angenommen. Kopiere ihn noch einmal von GitHub.",
+        keyNotThisRepo: "Dieser Schlüssel reicht nicht bis {name}. Wähle es beim Erstellen unter „Repository access“.",
+        keyReadOnly: "Dieser Schlüssel kann {name} nur lesen. Sein GitHub-Konto muss es ändern dürfen.",
+        keyFailed: "Der Schlüssel konnte gerade nicht gespeichert werden. Versuch es noch mal.",
+        keyNotOneRepo:
+            "Dieser Schlüssel reicht an alles, was dein Konto kann. Erstelle einen feingranularen Schlüssel (beginnt mit github_pat_) nur für {name}.",
+        keyTooMany: "Universe hat schon viele solche Schlüssel. Entferne zuerst einen unter Apps, GitHub.",
+        keyMoved: "{name} wurde auf GitHub umbenannt oder verschoben. Bitte {bot}, den neuen Namen zu nutzen.",
+        copyLink: "Link zum Senden kopieren",
+        copied: "Link kopiert",
+        ownCopy: "Meine eigene Kopie machen",
+        carryOn: "Weitermachen",
+        notNow: "Nicht jetzt",
+        checking: "Prüfe GitHub…",
+        saidInNow: "{bot}, {repo} ist jetzt freigegeben. Mach bitte weiter.",
+        saidOwnCopy: "{bot}, leg die Änderungen bitte in meine eigene Kopie von {repo}.",
+        saidInNowNearby: "{bot}, es ist jetzt freigegeben. Mach bitte weiter.",
+        saidOwnCopyNearby: "{bot}, leg die Änderungen bitte in meine eigene Kopie.",
+        onlyYou: "Nur du siehst diese Karte. {bot} gehört dir.",
+        close: "Schließen",
     },
 };
 

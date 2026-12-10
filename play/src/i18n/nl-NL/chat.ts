@@ -273,6 +273,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "Sleutel voor {repo}",
+                repoKeyLine: "Alleen voor deze repository, als {login}. Achter slot.",
+                repoKeyLineNoLogin: "Alleen voor deze repository. Achter slot.",
+                removeRepoKey: "Verwijderen",
+                repoKeyRemoveFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
+            },
             lead: "Koppel een App één keer. Kies daarna welke van je Bricks en bots hem mogen gebruiken.",
             directory: {
                 searchCount: "Zoek in {count} Apps",
@@ -626,6 +633,67 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     audioFile: {
         cantLoad: "Dit bestand kon niet worden geladen. Open de chat opnieuw om het nog eens te proberen.",
+    },
+    githubAccess: {
+        titleNotLetIn: "Universe heeft geen toegang tot {name}",
+        titleReadOnly: "Je kunt {name} alleen lezen",
+        titleKeyRefused: "De sleutel voor {name} kan dit niet",
+        titleWaiting: "De eigenaars van {account} zijn gevraagd",
+        titleIn: "{name} is nu toegankelijk",
+        lineYours: "Het is je eigen GitHub, dus je kunt Universe zelf toegang geven.",
+        lineOrg:
+            "Eigenaars van {account} kunnen Universe toegang geven op GitHub. Ben je er geen, dan stuurt GitHub ze je verzoek.",
+        linePartly: "Universe zit in {account}, maar {name} is nog niet aangevinkt.",
+        lineWaiting: "GitHub heeft ze je verzoek voor {name} gestuurd. {bot} gaat verder zodra het toegankelijk is.",
+        lineReadOnly:
+            "Je GitHub kan {name} lezen maar niet wijzigen. {bot} kan de wijzigingen in je eigen kopie zetten, zodat niets verloren gaat.",
+        lineReadOnlyYours:
+            "Je GitHub kan {name} lezen maar niet wijzigen. Controleer de instellingen op GitHub (misschien is het gearchiveerd).",
+        lineKeyRefused:
+            "Maak een nieuwe sleutel die {name} kan wijzigen, of verwijder hem om je GitHub-aanmelding te gebruiken.",
+        lineKeyUnreadable:
+            "Universe kan de sleutel voor {name} niet meer lezen. Maak een nieuwe, of verwijder hem om je GitHub-aanmelding te gebruiken.",
+        removeKey: "Sleutel verwijderen, mijn GitHub-aanmelding gebruiken",
+        removingKey: "Verwijderen…",
+        removeFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
+        lineIn: "{bot} kan verder met het werk.",
+        lineSent: "{bot} is verteld verder te gaan.",
+        lineRetryInChat:
+            "Je bericht aan {bot} is nog niet verstuurd. Tik in je chats op ‘Refresh Chat’ om het te versturen.",
+        lineNotSent: "Je bericht aan {bot} is niet verstuurd. Tik op Doorgaan om het opnieuw te sturen.",
+        sending: "Versturen…",
+        lineUnknown: "GitHub kon nu niet worden gevraagd. Je kunt Universe toch toegang geven.",
+        letIn: "Universe toegang geven tot {name}",
+        letInHint: "Opent GitHub. Vink daar {name} aan en sla op.",
+        useKey: "Een sleutel alleen voor {name} gebruiken",
+        newKey: "Een nieuwe sleutel voor {name} maken",
+        keyStep1: "Maak een sleutel op GitHub",
+        keyStep1Line: "Alles is ingevuld. Kies onder ‘Repository access’ {name}, dan ‘Generate’.",
+        openGitHub: "GitHub openen",
+        keyStep2: "Plak de sleutel hier",
+        keyLocked: "Universe bewaart de sleutel achter slot. {bot} gebruikt hem alleen voor {name} en ziet hem nooit.",
+        saveKey: "Sleutel opslaan",
+        savingKey: "Controleren met GitHub…",
+        keyRefused: "GitHub heeft deze sleutel niet geaccepteerd. Kopieer hem opnieuw van GitHub.",
+        keyNotThisRepo: "Deze sleutel bereikt {name} niet. Kies het onder ‘Repository access’ als je de sleutel maakt.",
+        keyReadOnly: "Deze sleutel kan {name} alleen lezen. Het GitHub-account ervan moet het kunnen wijzigen.",
+        keyFailed: "Kon de sleutel nu niet opslaan. Probeer het opnieuw.",
+        keyNotOneRepo:
+            "Deze sleutel bereikt alles wat je account kan. Maak een fijnmazige sleutel (begint met github_pat_) alleen voor {name}.",
+        keyTooMany: "Universe bewaart al veel sleutels zoals deze. Verwijder er eerst een onder Apps, GitHub.",
+        keyMoved: "{name} is hernoemd of verplaatst op GitHub. Vraag {bot} de nieuwe naam te gebruiken.",
+        copyLink: "Een link kopiëren om ze te sturen",
+        copied: "Link gekopieerd",
+        ownCopy: "Mijn eigen kopie maken",
+        carryOn: "Doorgaan",
+        notNow: "Niet nu",
+        checking: "GitHub controleren…",
+        saidInNow: "{bot}, {repo} is nu toegankelijk. Ga alsjeblieft verder.",
+        saidOwnCopy: "{bot}, zet de wijzigingen alsjeblieft in mijn eigen kopie van {repo}.",
+        saidInNowNearby: "{bot}, het is nu toegankelijk. Ga alsjeblieft verder.",
+        saidOwnCopyNearby: "{bot}, zet de wijzigingen alsjeblieft in mijn eigen kopie.",
+        onlyYou: "Alleen jij ziet deze kaart. {bot} is van jou.",
+        close: "Sluiten",
     },
 };
 

@@ -495,6 +495,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "Chave para {repo}",
+                repoKeyLine: "Usada só para este repositório, como {login}. Guardada trancada.",
+                repoKeyLineNoLogin: "Usada só para este repositório. Guardada trancada.",
+                removeRepoKey: "Remover",
+                repoKeyRemoveFailed: "Não foi possível remover a chave agora. Tente de novo.",
+            },
             lead: "Conecte um App uma única vez. Depois escolha quais dos seus Bricks e bots podem usá-lo.",
             directory: {
                 searchCount: "Pesquisar entre {count} Apps",
@@ -846,6 +853,66 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     audioFile: {
         cantLoad: "Não foi possível carregar este arquivo. Reabra o chat para tentar novamente.",
+    },
+    githubAccess: {
+        titleNotLetIn: "O Universe não tem acesso a {name}",
+        titleReadOnly: "Você só pode ler {name}",
+        titleKeyRefused: "A chave de {name} não pode fazer isso",
+        titleWaiting: "Pedido enviado aos donos de {account}",
+        titleIn: "{name} está liberado agora",
+        lineYours: "É o seu próprio GitHub, então você mesmo pode liberar o Universe.",
+        lineOrg:
+            "Os donos de {account} podem liberar o Universe no GitHub. Se você não é um deles, o GitHub envia seu pedido a eles.",
+        linePartly: "O Universe está em {account}, mas {name} ainda não foi marcado.",
+        lineWaiting: "O GitHub enviou seu pedido para {name}. {bot} continua assim que estiver liberado.",
+        lineReadOnly:
+            "Seu GitHub pode ler {name}, mas não alterá-lo. {bot} pode colocar as mudanças na sua própria cópia, então nada se perde.",
+        lineReadOnlyYours:
+            "Seu GitHub pode ler {name}, mas não alterá-lo. Confira as configurações dele no GitHub (talvez esteja arquivado).",
+        lineKeyRefused: "Crie uma chave nova que possa alterar {name}, ou remova-a para usar seu login do GitHub.",
+        lineKeyUnreadable:
+            "O Universe não consegue mais ler a chave salva para {name}. Crie uma nova, ou remova-a para usar seu login do GitHub.",
+        removeKey: "Remover a chave, usar meu login do GitHub",
+        removingKey: "Removendo…",
+        removeFailed: "Não foi possível remover a chave agora. Tente de novo.",
+        lineIn: "{bot} pode continuar o trabalho.",
+        lineSent: "{bot} foi avisado para continuar.",
+        lineRetryInChat:
+            'Sua mensagem para {bot} ainda não foi. Toque em "Atualizar Chat" nas suas conversas para enviá-la.',
+        lineNotSent: "Sua mensagem para {bot} não foi. Toque em Continuar para enviar de novo.",
+        sending: "Enviando…",
+        lineUnknown: "Não foi possível consultar o GitHub agora. Você ainda pode liberar o Universe.",
+        letIn: "Liberar o Universe em {name}",
+        letInHint: "Abre o GitHub. Marque {name} lá e salve.",
+        useKey: "Usar uma chave só para {name}",
+        newKey: "Criar uma chave nova para {name}",
+        keyStep1: "Crie uma chave no GitHub",
+        keyStep1Line: 'Tudo já está preenchido. Em "Repository access", escolha {name} e depois "Generate".',
+        openGitHub: "Abrir o GitHub",
+        keyStep2: "Cole a chave aqui",
+        keyLocked: "O Universe guarda a chave trancada. {bot} a usa só para {name} e nunca a vê.",
+        saveKey: "Salvar chave",
+        savingKey: "Verificando com o GitHub…",
+        keyRefused: "O GitHub não aceitou esta chave. Copie-a de novo do GitHub.",
+        keyNotThisRepo: 'Esta chave não alcança {name}. Escolha-o em "Repository access" ao criar a chave.',
+        keyReadOnly: "Esta chave só pode ler {name}. A conta do GitHub dela precisa poder alterá-lo.",
+        keyFailed: "Não foi possível salvar a chave agora. Tente de novo.",
+        keyNotOneRepo:
+            "Esta chave alcança tudo o que sua conta alcança. Crie uma chave refinada (começa com github_pat_) só para {name}.",
+        keyTooMany: "O Universe já guarda muitas chaves assim. Remova uma primeiro em Apps, GitHub.",
+        keyMoved: "{name} foi renomeado ou movido no GitHub. Peça a {bot} para usar o novo nome.",
+        copyLink: "Copiar um link para enviar a eles",
+        copied: "Link copiado",
+        ownCopy: "Fazer minha própria cópia",
+        carryOn: "Continuar",
+        notNow: "Agora não",
+        checking: "Verificando o GitHub…",
+        saidInNow: "{bot}, {repo} está liberado agora. Pode continuar, por favor.",
+        saidOwnCopy: "{bot}, coloque as mudanças na minha própria cópia de {repo}, por favor.",
+        saidInNowNearby: "{bot}, está liberado agora. Pode continuar, por favor.",
+        saidOwnCopyNearby: "{bot}, coloque as mudanças na minha própria cópia, por favor.",
+        onlyYou: "Só você vê este cartão. {bot} é seu.",
+        close: "Fechar",
     },
 };
 

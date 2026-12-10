@@ -11,7 +11,8 @@ vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {
         PUSHER_URL: "http://pusher.example.com",
         MATRIX_ADMIN_USER: "admin",
-        MATRIX_DOMAIN: "domain",
+        // Bots are on the game's own Matrix server
+        MATRIX_DOMAIN: "matrix.test",
     };
 });
 vi.mock("../../../Stores/ChatStore.ts", async () => {
