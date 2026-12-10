@@ -21,6 +21,7 @@ function fakeEvent(
         getDate: () => new Date(0),
         getSender: () => "@alice:matrix.test",
         getOriginalContent: () => content,
+        getContent: () => content,
         getUnsigned: () => ({}),
         isDecryptionFailure: () => options.decryptionFailure === true,
         isRedacted: () => options.redacted === true,
@@ -214,10 +215,12 @@ describe("the plain words of a reply", () => {
         );
     });
 
-    const asReplyToLoaded = (quotedBody: string, body: string) => {
+    const asReplyToLoaded = (quotedBody: string, body: string, editedTo?: string) => {
         const event = fakeEvent({ msgtype: "m.text", body });
         Object.assign(event, { replyEventId: "$earlier" });
         const earlier = fakeEvent({ msgtype: "m.text", body: quotedBody });
+        if (editedTo !== undefined)
+            Object.assign(earlier, { getContent: () => ({ msgtype: "m.text", body: editedTo }) });
         const room = { ...fakeRoom, findEventById: () => earlier } as unknown as Room;
         return get(new MatrixChatMessage(event, room).content).plainBody;
     };
@@ -236,6 +239,17 @@ describe("the plain words of a reply", () => {
 
     it("fall back to the user-id rule when the loaded message does not match the quote exactly", () => {
         expect(asReplyToLoaded("one\ntwo", "> <@bob:matrix.test> one\n\nmine")).toBe("mine");
+    });
+
+    it("leave out the quote of a message that was edited after, whichever of its two texts the quote shows", () => {
+        // the quote shows the edited text, which has more lines than the first text
+        expect(asReplyToLoaded("s1", "> <@bob:matrix.test> s1\n> s2 secret\n\nmine", "s1\ns2 secret")).toBe("mine");
+        expect(asReplyToLoaded("s1", "> <Bob> s1\n> s2 secret\n\nmine", "s1\ns2 secret")).toBe("mine");
+        // the quote shows the text from before the edit
+        expect(asReplyToLoaded("s1", "> <Bob> s1\n\nmine", "something else")).toBe("mine");
+        // neither text fits (a longer or other quote): the user-id rule decides, never a cut inside the quote
+        expect(asReplyToLoaded("s1", "> <@bob:matrix.test> s1\n> s2 secret\n\nmine")).toBe("mine");
+        expect(asReplyToLoaded("s1", "> <Bob> s1\n> s2 secret\n\nmine")).toBe("> <Bob> s1\n> s2 secret\n\nmine");
     });
 
     // Accepted: with no loaded message the body alone cannot tell a second quote block from the reply's own words

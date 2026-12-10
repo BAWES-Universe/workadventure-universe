@@ -69,15 +69,18 @@ function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefin
     for (let i = 1; i < quoted.length; i++) {
         if (lines[i] !== `> ${quoted[i]}` && !(quoted[i] === "" && lines[i] === ">")) return undefined;
     }
-    let first = quoted.length;
-    if (lines[first] === "") first++;
-    return lines.slice(first).join("\n");
+    const first = quoted.length;
+    // The quote ends at a blank line or at the end of the body: else it is longer than this message's text (it was edited) and is not cut here
+    if (first < lines.length && lines[first] !== "") return undefined;
+    return lines.slice(first + 1).join("\n");
 }
 
-function withoutReplyFallback(body: unknown, quotedBody?: unknown): string | undefined {
+function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
     if (typeof body !== "string") return undefined;
-    const exact = withoutLoadedQuote(body, quotedBody);
-    if (exact !== undefined) return exact;
+    for (const quotedBody of quotedBodies) {
+        const exact = withoutLoadedQuote(body, quotedBody);
+        if (exact !== undefined) return exact;
+    }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
@@ -542,8 +545,9 @@ export class MatrixChatMessage implements ChatMessage {
      */
     private withoutQuote(body: unknown): string | undefined {
         const replyEventId = this.event.replyEventId;
-        const quoted = replyEventId ? this.room.findEventById(replyEventId)?.getOriginalContent()?.body : undefined;
-        return withoutReplyFallback(body, quoted);
+        const target = replyEventId ? this.room.findEventById(replyEventId) : undefined;
+        // Other apps quote the words as they read now (edited), a reply sent before the edit quotes the first ones
+        return withoutReplyFallback(body, [target?.getContent()?.body, target?.getOriginalContent()?.body]);
     }
 
     private getQuotedMessage() {
