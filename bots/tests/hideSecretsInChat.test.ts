@@ -1988,4 +1988,23 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             }
         }
     });
+
+    it('L30 (Opus): a label written inside quotes, with its value outside them, hides the value, whole and in every stream', () => {
+        const shapes = [
+            "'the password is' abc12xyz9 ok",
+            '"the password is" abc12xyz9 ok',
+            '"password:"\n"abc12xyz9" ok',
+            "'pass:' abc12xyz9 ok",
+            `"password:"${' '.repeat(300)}\n"abc12xyz9" ok`,
+            `curl -H "X-T: v" "password:"\n"abc12xyz9" ok`,
+            `curl -H 'X-T: v' 'the password is' abc12xyz9 ok`,
+        ];
+        for (const text of shapes) {
+            expect(hideSecrets(text), text).not.toContain('abc12xyz9');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toContain('abc12xyz9');
+        }
+        // (a quote that opens the value is read as before; a plain word after a quoted label is not a password)
+        expect(hideSecrets('"password": "abc12 xyz9 more" ok')).toBe(`"password": "${HIDDEN}" ok`);
+        expect(hideSecrets("'the password is' required here")).toBe("'the password is' required here");
+    });
 });

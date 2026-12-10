@@ -79,6 +79,8 @@ const CREDENTIAL_WORD =
     '(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
 /** What may follow a label's colon before its value: up to three blanks or line ends, or any number of blanks and tabs when a line end comes after them (the value is on the next line). */
 const GAP = '(?:\\s{0,3}|[ \\t]*\\r?\\n\\s{0,3})';
+/** The quote that closes a label which was written inside quotes (`'the password is' abc12xyz9`, `"password:"` and the value on the next line): only when a blank follows it, and only after the reading without it has failed (lazy), so a quote that opens the value is read as before. */
+const LABEL_CLOSE = '(?:["\'`”’](?=\\s)){0,1}?';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
     `(?:\\s{0,3}(?:[:=]|->|=>)${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
@@ -153,7 +155,7 @@ const QUOTED_BODIES = Object.entries(OWN_CLOSERS)
 const PASSWORD_BODY = `(?:${QUOTED_BODIES}|(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`;
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)${GAP}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)${LABEL_CLOSE}${GAP}|\\s{0,3}\\|\\s{0,3}|\\s+is${LABEL_CLOSE}\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -175,7 +177,7 @@ const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run)
  * and never a count, a fraction or a date.
  */
 const PASSWORD_SHORT = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]${GAP}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]${LABEL_CLOSE}${GAP}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -393,7 +395,9 @@ class QuotedPasswordWatch {
             this.trailRead = 0;
         }
         for (let at = this.trailRead; at < text.length; at++) {
-            if (/\s/.test(text[at])) {
+            // (a quick test for the common characters: a regular expression per character was most of the cost of reading a long text)
+            const code = text.charCodeAt(at);
+            if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && /\s/.test(text[at]))) {
                 if (this.trailFrom < 0) this.trailFrom = at;
             } else this.trailFrom = -1;
         }
