@@ -151,6 +151,7 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
     let port = 0;
     let endlessSent = 0;
     let endlessClosed = false;
+    let largeClosed = false;
     beforeAll(async () => {
         server = http.createServer((request, response) => {
             if (request.url === '/endless-redirect') {
@@ -190,6 +191,13 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             } else if (request.url === '/gzip-bomb') {
                 response.writeHead(200, { 'content-encoding': 'gzip' });
                 response.end(zlib.gzipSync(Buffer.alloc(5 * 1024 * 1024, 0)));
+            } else if (request.url === '/forbidden-br') {
+                response.writeHead(403, { 'content-encoding': 'br' });
+                response.end(zlib.brotliCompressSync(Buffer.from('no entry')));
+            } else if (request.url === '/large-tracked') {
+                response.on('close', () => { largeClosed = true; });
+                response.writeHead(200);
+                response.end(Buffer.alloc(200 * 1024, 7));
             } else if (request.url === '/large') {
                 response.writeHead(200);
                 response.end(Buffer.alloc(200 * 1024, 7));
@@ -299,15 +307,50 @@ describe('pinnedFetch limits (Opus read of #2233)', () => {
             const started = Date.now();
             await expect(pinnedFetch(`http://slow.example.test:${countingPort}/`, { timeoutMs: 50 }, slow)).rejects.toMatchObject({ name: 'TimeoutError' });
             expect(Date.now() - started).toBeLessThan(300);
+            // A cancel settles the call while the lookup is still pending; releasing the lookup afterwards opens nothing
+            let release: (found: { address: string; family: number }[]) => void = () => undefined;
+            let released = false;
+            const held = { ...deps, lookup: () => new Promise<{ address: string; family: number }[]>((done) => { release = done; }) };
             const controller = new AbortController();
-            setTimeout(() => controller.abort(), 30);
-            await expect(pinnedFetch(`http://slow.example.test:${countingPort}/`, { signal: controller.signal }, slow)).rejects.toMatchObject({ name: 'AbortError' });
-            // The late lookups answer now; neither may connect
+            const call = pinnedFetch(`http://held.example.test:${countingPort}/`, { signal: controller.signal }, held);
+            setTimeout(() => controller.abort(), 20);
+            await expect(call.catch((error: Error) => { expect(released).toBe(false); throw error; })).rejects.toMatchObject({ name: 'AbortError' });
+            released = true;
+            release([{ address: '127.0.0.1', family: 4 }]);
+            // The late lookups answer now; none may connect
             await new Promise((done) => setTimeout(done, 600));
             expect(connected).toBe(0);
         } finally {
             counting.close();
         }
+    });
+
+    it('looks nothing up for a call cancelled before it starts, and leaves no failure unhandled', async () => {
+        await withoutStrayErrors(async () => {
+            const lookup = vi.fn(() => Promise.reject(new Error('ENOTFOUND')));
+            const controller = new AbortController();
+            controller.abort();
+            await expect(pinnedFetch('http://never.example.test/', { signal: controller.signal }, { ...deps, lookup })).rejects.toMatchObject({ name: 'AbortError' });
+            expect(lookup).not.toHaveBeenCalled();
+        });
+    });
+
+    it('keeps the status of an error answer in a coding it cannot decode', async () => {
+        await withoutStrayErrors(async () => {
+            const answer = await pinnedFetch(at('/forbidden-br'), {}, deps);
+            expect(answer.status).toBe(403);
+            await expect(ourFetch.read(at('/forbidden-br'), {}, deps)).rejects.toMatchObject({ response: { status: 403 } });
+        });
+    });
+
+    it('counts the bytes on the wire before anything is queued: past the cap the connection closes even with no reader', async () => {
+        await withoutStrayErrors(async () => {
+            const response = await pinnedFetch(at('/large-tracked'), { maxBytes: 1000 }, deps);
+            // Nobody reads the body; the counter on the connection itself still stops it
+            await new Promise((done) => setTimeout(done, 300));
+            expect(largeClosed).toBe(true);
+            await expect(response.arrayBuffer()).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+        });
     });
 
     it('fails the call, not the bot server, when an answer cannot be turned into a Response', async () => {
