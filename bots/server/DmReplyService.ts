@@ -27,6 +27,7 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
+import { brickBrief, brickHelloFor } from '../ai/NewBrickBrief';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -77,6 +78,11 @@ export interface OfferedBrick {
     name: string;
     line: string;
     instructions: string;
+    /** What the suggesting Brick wrote for the same fields a made Brick always has (NewBrickBrief.ts); empty from a card of before them. */
+    known: string;
+    first: string;
+    show: string;
+    hello: string;
 }
 
 /** A Brick's words once it made the Brick it suggested (#1996): fixed, so no model is asked. For memory and other chat apps; the game shows its own. */
@@ -536,10 +542,15 @@ export class DmReplyService extends BaseBehavior {
             };
             if (!admin) return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             try {
+                // The same brief and hello as a Brick made by the AI: who made it and when, what it knows, what it does and shows first
+                const job = { line: offered.line, instructions: offered.instructions, known: offered.known, first: offered.first, show: offered.show };
+                const names = { name: offered.name, maker: config.name ?? '', person: person.name ?? '' };
+                const whole = !!(job.line && job.instructions && job.known && job.first && job.show);
                 const { made, brick } = await admin.makeBrickFor(botId, person.uuid, {
                     name: offered.name,
                     ...(offered.line ? { description: offered.line } : {}),
-                    ...(offered.instructions ? { chatInstructions: offered.instructions } : {}),
+                    // A card sent before these fields existed has only its line and instructions: made as it always was
+                    ...(whole ? { chatInstructions: brickBrief(job, { maker: names.maker, person: names.person, madeAt: new Date() }), hello: brickHelloFor(offered.hello, job, names) } : offered.instructions ? { chatInstructions: offered.instructions } : {}),
                 });
                 void admin.answerBrickOffer(botId, person.uuid, offered.topic, 'made');
                 // Remembered in plain words: the link is for the game, not something to repeat later

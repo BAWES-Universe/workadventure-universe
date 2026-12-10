@@ -835,12 +835,12 @@ export class MatrixChatRoom
      * carries the Brick the card described, so the bot server makes exactly that one without asking the AI.
      */
     async sendBrickMake(message: string, offer: BrickOffer): Promise<void> {
-        const { topic, name, line, instructions } = offer;
+        const { topic, name, line, instructions, known, first, show, hello } = offer;
         await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,
-            [BRICK_MAKE_KEY]: { topic, name, line, instructions },
+            [BRICK_MAKE_KEY]: { topic, name, line, instructions, known, first, show, hello },
         } as RoomMessageEventContent);
     }
 

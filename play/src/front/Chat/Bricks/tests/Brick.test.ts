@@ -34,6 +34,7 @@ const card = (over: Record<string, unknown> = {}) => ({
     isDefault: true,
     createdAt: "2026-11-11T10:00:00.000Z",
     hello: null,
+    madeBy: null,
     ...over,
 });
 
@@ -53,6 +54,16 @@ describe("a Brick as Orbit describes it", () => {
         expect(parseBrickCard(card({ enabled: undefined }))?.enabled).toBe(true);
         expect(parseBrickCard(card({ enabled: false }))?.enabled).toBe(false);
         expect(parseBrickCard(card({ isDefault: undefined }))?.isDefault).toBe(false);
+    });
+
+    it("names the Brick that made it, when Orbit says so and the maker is whole", () => {
+        expect(parseBrickCard(card({ madeBy: { id: "maker-1", name: " Brick " } }))?.madeBy).toEqual({
+            id: "maker-1",
+            name: "Brick",
+        });
+        for (const madeBy of [undefined, null, "Brick", {}, { id: "", name: "Brick" }, { id: "m", name: "  " }]) {
+            expect(parseBrickCard(card({ madeBy }))?.madeBy).toBeNull();
+        }
     });
 
     it("has no line and no look when Orbit sends none", () => {

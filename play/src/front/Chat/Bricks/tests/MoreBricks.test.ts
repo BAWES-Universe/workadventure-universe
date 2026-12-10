@@ -158,6 +158,10 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
             name: "Recipe Brick",
             line: "It keeps your recipes in one place",
             instructions: "You keep recipes.",
+            known: "Her mum's recipes are in her notes app.",
+            first: "Ask which recipe to save first",
+            show: "The saved recipes as a short list",
+            hello: "Hi, I'm Recipe Brick. Tap Start and I'll begin.",
         };
         const content = { msgtype: "m.text", body: offer.ask, "universe.brick_offer": offer };
         expect(readBrickOffer(BRICK, content)).toEqual({ ...offer, topic: "recipes" });
@@ -188,6 +192,10 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
                 name: "Recipe Brick",
                 line: "It keeps your recipes in one place",
                 instructions: "You keep recipes.",
+                known: "",
+                first: "",
+                show: "",
+                hello: "",
             },
             LL
         );

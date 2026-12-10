@@ -136,6 +136,7 @@ const brick = (id: string, name: string): BrickCard => ({
     isDefault: id === BRICK,
     createdAt: "2026-11-11T10:00:00.000Z",
     hello: null,
+    madeBy: null,
 });
 
 /** Lets the coalesced look run. */

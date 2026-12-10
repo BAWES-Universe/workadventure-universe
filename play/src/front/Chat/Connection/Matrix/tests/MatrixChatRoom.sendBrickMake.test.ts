@@ -30,6 +30,10 @@ const offer = {
     name: "Recipe Brick",
     line: "It keeps your recipes in one place",
     instructions: "You keep recipes.",
+    known: "Her mum's recipes are in her notes app.",
+    first: "Ask which recipe to save first",
+    show: "The saved recipes as a short list",
+    hello: "Hi, I'm Recipe Brick. Tap Start and I'll begin.",
 };
 
 describe('a tap on "Make it" on a Brick\'s suggestion (#1996)', () => {
@@ -46,6 +50,10 @@ describe('a tap on "Make it" on a Brick\'s suggestion (#1996)', () => {
                 name: "Recipe Brick",
                 line: "It keeps your recipes in one place",
                 instructions: "You keep recipes.",
+                known: "Her mum's recipes are in her notes app.",
+                first: "Ask which recipe to save first",
+                show: "The saved recipes as a short list",
+                hello: "Hi, I'm Recipe Brick. Tap Start and I'll begin.",
             },
         });
     });
