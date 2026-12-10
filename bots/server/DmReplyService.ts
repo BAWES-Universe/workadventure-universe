@@ -30,6 +30,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
@@ -677,6 +678,8 @@ export class DmReplyService extends BaseBehavior {
             steps.finish([{ id, ok: true }]);
             await showStepsNow();
         }
+        // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
             steps.stop();
@@ -688,7 +691,8 @@ export class DmReplyService extends BaseBehavior {
                 botId,
                 playerId,
                 augmented,
-                chatInstructions,
+                // A line the system wrote about a card the person tapped says so in these instructions, which the person cannot type into (their own words can look like it)
+                turnInstructions,
                 config.aiProviderRef,
                 DM_SPACE_NAME,
                 context,
@@ -782,7 +786,7 @@ export class DmReplyService extends BaseBehavior {
                     botId,
                     playerId,
                     playerMessage: augmented,
-                    chatInstructions,
+                    chatInstructions: turnInstructions,
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,

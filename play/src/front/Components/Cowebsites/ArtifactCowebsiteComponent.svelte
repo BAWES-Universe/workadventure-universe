@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import {
@@ -11,6 +11,7 @@
         publishArtifact,
         restoreArtifactVersion,
         shareArtifact,
+        unpublishArtifact,
         type ArtifactOpenScope,
         type ArtifactVersionInfo,
         type OpenedArtifact,
@@ -20,7 +21,7 @@
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
     import type { ArtifactKind } from "../../Artifacts/artifactCard";
-    import { whenLabel } from "../../Artifacts/whenLabel";
+    import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
     import { codeKindOfArtifact, codeLinesOf, coloredCodeBlocks } from "../../FileViewer/codeHighlight";
@@ -47,6 +48,7 @@
         IconCopy,
         IconDownload,
         IconEye,
+        IconEyeOff,
         IconHistory,
         IconLoader,
         IconRefresh,
@@ -116,6 +118,40 @@
     /** The owner pressed Publish and the answer is on its way (game #2115). */
     let publishing = false;
     let publishFailed = false;
+    /** The owner pressed Unpublish and the answer is on its way. */
+    let unpublishing = false;
+    let unpublishFailed = false;
+    /** The Publish changes sheet is open: what changed since the last publish, who sees it, Preview, Unpublish. */
+    let sheetOpen = false;
+    /** A question waiting for a yes: take the page back from visitors, or restore the version showing. */
+    let confirm: "unpublish" | "restore" | undefined;
+    /** Preview of what visitors will see (Published) against the owner's latest (Your changes), with Back and Publish changes. */
+    let previewing: "published" | "changes" | undefined;
+    /** The latest version the owner had in front of them when the preview opened: Publish changes publishes this one, never a newer one that came in meanwhile. */
+    let previewReviewed: number | undefined;
+    /** The owner took the page back from visitors in this window (or an earlier look at the versions says it was once published). */
+    let unpublishedHere = false;
+    /** What the window says it just did: the receipt bar after a publish, and "Published just now" or "Restored just now" in the row. */
+    let receipt: "updated" | "live" | undefined;
+    let justHappened: "published" | "restored" | undefined;
+    let flashTimer: ReturnType<typeof setTimeout> | undefined;
+    /** How long the receipt bar and "just now" stay. */
+    const FLASH_MS = 15_000;
+    /** A visitor with the page open asks this often whether its owner changed what is published. */
+    const VISITOR_POLL_MS = 20_000;
+    /** A newer page was published while this visitor has it open: told with Load update, never swapped by itself. */
+    let updateAvailable: OpenedArtifact | undefined;
+    /** The visitor loaded the update just now: a short "You're on the latest." */
+    let onLatestToast = false;
+    let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    let polling = false;
+    /** The page on show is a visitor's, at the latest it is shown: it is asked about now and then. */
+    let watching = false;
+    /** Its owner took the page back while a visitor had it open. */
+    let offByOwner = false;
+    /** The name the page's owner goes by, kept for the screen that says it is gone. */
+    let lastOwnerName = "";
     let copied: "no" | "yes" | "failed" = "no";
     let copiedTimer: ReturnType<typeof setTimeout> | undefined;
     /** The device has its own share sheet (phones, and most computers): Share sits beside Copy link, like invites. */
@@ -123,6 +159,11 @@
     let menu: HTMLElement | undefined;
     let versionsButton: HTMLButtonElement | undefined;
     let shareButton: HTMLButtonElement | undefined;
+    /** The safe choice of the question that is open (Unpublish, Restore): keyboard focus goes there when it opens, and back to Share when it closes. */
+    let confirmCancel: HTMLButtonElement | undefined;
+    let confirmWasOpen = false;
+    let confirmDialog: HTMLElement | undefined;
+    let confirmReturnTo: HTMLElement | null = null;
     /** How tall the list may be, so it ends above the chat where the chat covers the window. */
     let menuRoom: number | undefined;
     /** The window was asked for room once while the list is open; it is not asked again until the list opens again. */
@@ -253,6 +294,9 @@
         payments.destroy();
         destroyed = true;
         if (copiedTimer) clearTimeout(copiedTimer);
+        if (flashTimer) clearTimeout(flashTimer);
+        if (toastTimer) clearTimeout(toastTimer);
+        if (pollTimer) clearInterval(pollTimer);
         if (receiptTimer) clearTimeout(receiptTimer);
         if (downloadNoteTimer) clearTimeout(downloadNoteTimer);
         renewIn(undefined);
@@ -269,30 +313,129 @@
         opened?.artifact.version ?? 0
     );
     $: isLatest = shown !== undefined && shown.number === latest;
-    $: line = shown
-        ? isLatest
-            ? $LL.chat.artifacts.byVersion({ maker: makerName, version: shown.number })
-            : $LL.chat.artifacts.byVersionOf({ maker: makerName, version: shown.number, count: latest })
-        : makerName
-        ? $LL.chat.artifacts.by({ maker: makerName })
-        : "";
     $: badge = artifactBadge(kind, $LL);
     $: openScope = pendingShare ?? opened?.artifact.openScope;
     // What the owner published (game #2115): people who open it only by its link see this version, not the latest. Told to
     // its owner alone, who is the only one who sees any of what follows.
     $: published = opened?.artifact.published ?? undefined;
-    $: publishedGone = published !== undefined && published.available === false;
-    $: sharedByLink = opened?.artifact.openScope === "link" || opened?.artifact.openScope === "public";
     // "Anyone with the link" is the only way out of "Just you" now: what an older artifact was set to, "Public", opens for
     // the same people (game #2115) and reads the same
     $: sharedByLinkNow = openScope === "link" || openScope === "public";
-    // Whether the link shows anything to a visitor, and so whether it can be copied or shared: a link that was never set to
-    // Public always does, a Public one once something is on it, and neither when the version on it is gone
-    $: linkOpens = sharedByLinkNow && !publishedGone && (openScope === "link" || !!published);
-    // The window says so, with Publish right there, once the latest version is newer than the one people see
-    $: unpublishedChanges = published !== undefined && !publishedGone && published.version < latest;
+    // Where the page stands for people who open it by its link (Publish round 2): published (and whether the latest has
+    // changes that are not), not published at all, or an older page that still shows every change right away.
+    $: publishState = publishStateOf({
+        openScope,
+        published,
+        followsLatest: opened?.artifact.followsLatest,
+        latest,
+    });
+    // Whether the link shows anything to a visitor, and so whether it can be copied or shared. Anyone else is told what was
+    // published, and the owner alone whether that version is still there.
+    $: linkOpens = opened?.you.owner
+        ? publishState.kind === "published" || publishState.kind === "live"
+        : mayOfferSendTo({ owner: false, openScope, published, followsLatest: opened?.artifact.followsLatest });
+    $: unpublishedChanges = publishState.kind === "published" && publishState.changes;
+    $: lastPublished = publishState.kind === "published" ? when(publishState.at) : "";
+    // The line under the name on the Send to sheet: who made it, and where it stands for the people who get its link
+    $: sendLine = ((): string => {
+        const by = $LL.chat.artifacts.by({ maker: makerName });
+        // Only its owner is told what was published
+        if (!opened?.you.owner) return by;
+        const state =
+            publishState.kind === "published"
+                ? publishState.changes
+                    ? $LL.chat.artifacts.unpublishedChanges()
+                    : $LL.chat.artifacts.tagPublished()
+                : publishState.kind === "live"
+                ? $LL.chat.artifacts.liveLink()
+                : publishState.kind === "notPublished"
+                ? $LL.chat.artifacts.notPublishedShort()
+                : $LL.chat.artifacts.justYou();
+        return `${by} · ${state}`;
+    })();
+    $: ownerName = opened?.artifact.owner?.name ?? makerName;
+    $: if (ownerName) lastOwnerName = ownerName;
+    // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
+    $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
+    $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
+    $: line = ((): string => {
+        if (!shown) return makerName ? $LL.chat.artifacts.by({ maker: makerName }) : "";
+        const by = $LL.chat.artifacts.by({ maker: makerName });
+        let about: string;
+        if (justHappened === "restored") about = $LL.chat.artifacts.restoredNow();
+        else if (justHappened === "published")
+            about = $LL.chat.artifacts.publishedWhen({ when: $LL.chat.artifacts.justNow() });
+        else if (opened?.you.owner && publishState.kind === "notPublished" && everPublished) {
+            about = $LL.chat.artifacts.notPublishedShort();
+        } else {
+            const at = when(opened?.artifact.updatedAt);
+            about = !at
+                ? ""
+                : visitorView
+                ? $LL.chat.artifacts.publishedWhen({ when: at })
+                : $LL.chat.artifacts.edited({ when: at });
+        }
+        return about ? `${by} · ${about}` : by;
+    })();
+    // The question (Unpublish, Restore) takes keyboard focus when it opens, and gives it back to where it was when it closes
+    // (Share if that is gone). Focus is only given back when it was in the question: a question that closes while the person is
+    // elsewhere does not pull it into the window.
+    $: if (!!confirm !== confirmWasOpen) {
+        confirmWasOpen = !!confirm;
+        if (confirm) {
+            // (Nothing focused means the page itself holds it: there is nothing to go back to but Share)
+            const was = document.activeElement;
+            confirmReturnTo = was instanceof HTMLElement && was !== document.body ? was : null;
+            void tick().then(() => {
+                if (!destroyed && confirm) confirmCancel?.focus();
+            });
+        } else {
+            const hadFocus = !!confirmDialog && confirmDialog.contains(document.activeElement);
+            const back = confirmReturnTo;
+            confirmReturnTo = null;
+            void tick().then(() => {
+                if (destroyed || !hadFocus) return;
+                (back?.isConnected ? back : shareButton)?.focus();
+            });
+        }
+    }
+
+    /** Escape closes the question, and Tab stays between its buttons: the page behind it is not reached while it is open. */
+    function confirmKeydown(event: KeyboardEvent) {
+        if (event.key === "Escape") {
+            event.stopPropagation();
+            confirm = undefined;
+            return;
+        }
+        if (event.key !== "Tab" || !confirmDialog) return;
+        const buttons = [...confirmDialog.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+        if (buttons.length === 0) return;
+        const active = document.activeElement;
+        if (event.shiftKey && active === buttons[0]) {
+            event.preventDefault();
+            buttons[buttons.length - 1].focus();
+        } else if (!event.shiftKey && active === buttons[buttons.length - 1]) {
+            event.preventDefault();
+            buttons[0].focus();
+        }
+    }
+
+    // What was just published is told only while it is the page on show: when a newer version came in meanwhile (a preview opened
+    // on one, and published it), the page on show has changes that wait, and its bar says so instead of "it is out now"
+    // (and while the link still opens something: switched to "Just you" it is not out any more)
+    $: receiptHolds = !!receipt && !unpublishedChanges && linkOpens;
+    // The owner's bars (one at a time): the page is viewed as it is now, and either was just published, or has changes that wait, or is not out yet
     $: showPublishBar =
-        phase === "ready" && !!opened?.you.owner && sharedByLink && unpublishedChanges && isLatest && !shareOpen;
+        phase === "ready" &&
+        !!opened?.you.owner &&
+        isLatest &&
+        !previewing &&
+        !shareOpen &&
+        !sheetOpen &&
+        !confirm &&
+        !receiptHolds &&
+        (unpublishedChanges || publishState.kind === "notPublished");
+    $: showReceipt = phase === "ready" && !!opened?.you.owner && receiptHolds && isLatest && !previewing;
     // "People in this chat" only while the owner is in the nearby chat it was made in, naming who is in it now;
     // otherwise the same choice reads "Just you", the only one who can open it then
     $: inItsChat =
@@ -313,7 +456,12 @@
     $: canSendTo =
         kind === "markdown" &&
         !!opened &&
-        mayOfferSendTo({ owner: opened.you.owner, openScope: opened.artifact.openScope });
+        mayOfferSendTo({
+            owner: opened.you.owner,
+            openScope: opened.artifact.openScope,
+            published: opened.artifact.published,
+            followsLatest: opened.artifact.followsLatest,
+        });
     $: if (!textReady) downloadOpen = false;
 
     // Open when the window starts, and again whenever a version other than the one showing is asked for.
@@ -340,7 +488,7 @@
         void loadText(number);
     }
 
-    async function load(version: number | undefined) {
+    async function load(version: number | undefined): Promise<boolean> {
         const mine = ++request;
         const choicesBefore = choicesNow();
         // A renewal of the version on show that is still on its way is out of date from the moment another opening starts:
@@ -351,12 +499,13 @@
         // A version on show (if any) lost its renewal: it is set up again if this opening does not come on show
         renewalDropped = true;
         switchFailed = false;
-        // A failed restore was about the version that was showing
+        // A failed restore, and a question about restoring, were about the version that was showing
         restoreFailed = false;
+        if (confirm === "restore") confirm = undefined;
         phase = "opening";
         try {
             const answer = await fetchArtifact(id, actualCowebsite.chat, version);
-            if (destroyed || mine !== request) return;
+            if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
@@ -378,25 +527,41 @@
             // What the window shows is now a concrete version, so a card for it can show as open.
             if ($versionStore !== answer.version.number) versionStore.set(answer.version.number);
             watchAddress(answer.version);
+            updateAvailable = undefined;
+            offByOwner = false;
             phase = "ready";
+            return true;
         } catch (error) {
-            if (destroyed || mine !== request) return;
+            if (destroyed || mine !== request) return false;
             failure = failureOf(error);
             if (failure === "private") {
                 // Its owner made it "Just you" while it was open here: what was showing goes too
                 putAway("private");
-                return;
+                return false;
+            }
+            if (opened && failure === "gone" && version === undefined && visitorView) {
+                // A visitor's refresh to the latest that finds the page gone: it is taken back, as the next look would say
+                putAway("gone");
+                return false;
             }
             if (opened) {
                 // Another version could not be opened: keep the one showing, and say so.
                 switchFailed = true;
                 versionStore.set(opened.version.number);
+                // A preview side that could not be opened is not the one selected: the page on show is
+                if (previewing) {
+                    previewing =
+                        publishState.kind === "published" && opened.version.number === publishState.version
+                            ? "published"
+                            : "changes";
+                }
                 phase = "ready";
                 // A renewal of the one showing that was due or on its way was dropped when this opening started: look after it again
                 lookAfterRenewal();
-                return;
+                return false;
             }
             phase = "failed";
+            return false;
         }
     }
 
@@ -419,6 +584,9 @@
     /** This person can no longer open it: what was showing is put away, and the window says why. */
     function putAway(why: "gone" | "private") {
         request++;
+        // Someone who had it open from its link, and it is gone: its owner took it back (the screen says so, not "can't open")
+        offByOwner = why === "gone" && visitorView;
+        updateAvailable = undefined;
         forgetAddress();
         opened = undefined;
         shownNumber = undefined;
@@ -426,11 +594,16 @@
         menuOpen = false;
         shareOpen = false;
         downloadOpen = false;
+        sheetOpen = false;
+        confirm = undefined;
+        previewing = undefined;
+        previewReviewed = undefined;
         failure = why;
         phase = "failed";
     }
 
     function retry() {
+        offByOwner = false;
         forgetAddress();
         opened = undefined;
         shownNumber = undefined;
@@ -535,8 +708,13 @@
             ...answer,
             artifact: {
                 ...answer.artifact,
-                ...(sharedSince ? { openScope: opened.artifact.openScope } : {}),
-                ...(publishedSince ? { published: opened.artifact.published } : {}),
+                // `followsLatest` goes with both: a share change or a publish (or an Unpublish) writes it along with them
+                ...(sharedSince
+                    ? { openScope: opened.artifact.openScope, followsLatest: opened.artifact.followsLatest }
+                    : {}),
+                ...(publishedSince
+                    ? { published: opened.artifact.published, followsLatest: opened.artifact.followsLatest }
+                    : {}),
             },
         };
     }
@@ -566,7 +744,8 @@
 
     // The list drops down from the button. On a phone the window sits behind the chat, so the list ends above the chat,
     // and is measured again as the window or the chat moves.
-    $: if ((menuOpen || shareOpen) && menu) measureMenu(panelHeight, $windowSize.height, $chatOwnSheetHeightStore);
+    $: if ((menuOpen || shareOpen || sheetOpen) && menu)
+        measureMenu(panelHeight, $windowSize.height, $chatOwnSheetHeightStore);
 
     function measureMenu(_panelHeight: number, viewportHeight: number, chatHeight: number) {
         const panel = menu?.parentElement;
@@ -585,7 +764,8 @@
 
     // A tap anywhere else puts the list away. A tap inside the app does not reach the game, so it leaves the list open.
     function onPointerDown(event: PointerEvent) {
-        if (!menuOpen && !shareOpen && !downloadOpen) return;
+        // A question waiting for a yes is answered with its own buttons, or by a tap on the dimmed page behind it
+        if ((!menuOpen && !shareOpen && !downloadOpen && !sheetOpen) || confirm) return;
         const target = event.target;
         if (
             target instanceof Node &&
@@ -600,6 +780,7 @@
         menuOpen = false;
         shareOpen = false;
         downloadOpen = false;
+        sheetOpen = false;
     }
 
     // A document with no table and nobody to send it to has one file to give, so a tap on Download gives it. Otherwise the person chooses.
@@ -613,6 +794,7 @@
         if (!downloadOpen) return;
         menuOpen = false;
         shareOpen = false;
+        sheetOpen = false;
     }
 
     /**
@@ -633,9 +815,15 @@
                       openScope: opened.artifact.openScope,
                       owner: opened.you.owner,
                       published: opened.artifact.published,
+                      followsLatest: opened.artifact.followsLatest,
                       latest,
                   }
                 : undefined,
+            about: {
+                title: title ?? "",
+                line: sendLine,
+                badge,
+            },
         });
     }
 
@@ -687,6 +875,8 @@
         menuOpen = !menuOpen;
         if (!menuOpen) return;
         shareOpen = false;
+        sheetOpen = false;
+        confirm = undefined;
         downloadOpen = false;
         roomAsked = false;
         menuRoom = undefined;
@@ -707,6 +897,8 @@
         shareOpen = !shareOpen;
         if (!shareOpen) return;
         menuOpen = false;
+        sheetOpen = false;
+        confirm = undefined;
         downloadOpen = false;
         roomAsked = false;
         menuRoom = undefined;
@@ -715,14 +907,38 @@
         copied = "no";
     }
 
+    /** A time as the window tells it: "just now", "today 9:12 AM", "yesterday 6:40 PM", or the date. */
+    function when(iso: string | undefined | null): string {
+        return publishWhen(iso, $locale, {
+            today: $LL.chat.artifacts.today(),
+            yesterday: $LL.chat.artifacts.yesterday(),
+            justNow: $LL.chat.artifacts.justNow(),
+        });
+    }
+
+    /** What the window says it just did, for a little while: the receipt bar, "Published just now", "Restored just now". */
+    function flash(what: "published" | "restored", bar?: "updated" | "live") {
+        justHappened = what;
+        receipt = bar;
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => {
+            justHappened = undefined;
+            receipt = undefined;
+        }, FLASH_MS);
+    }
+
     // Publishes the version the owner has on show, and only while it is the latest (`isLatest`): a newer one made meanwhile
-    // (a bot's, say) has to be opened first (Back to latest), so nothing is ever published unseen. The buttons name that same
-    // version. Only the owner has them; Orbit checks it again.
-    function publish() {
-        if (!opened || publishing || pendingShare || !isLatest) return;
+    // (a bot's, say) has to be opened first (Back to latest), so nothing is ever published unseen. Only the owner has it, and never
+    // their Brick; Orbit checks it again. `copyAfter`: "Publish and copy link" copies the link once it is out.
+    function publish(copyAfter = false) {
+        // From the preview the page shown may be the published one: what goes out is the latest the sheet listed when the
+        // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first
+        if (!opened || publishing || unpublishing || pendingShare || !(isLatest || previewing)) return;
+        const first = publishState.kind !== "published";
+        const number = previewing ? previewReviewed ?? latest : opened.version.number;
         publishing = true;
         publishFailed = false;
-        void publishArtifact(id, opened.version.number, actualCowebsite.chat).then(
+        void publishArtifact(id, number, actualCowebsite.chat).then(
             (artifact) => {
                 if (destroyed) return;
                 publishing = false;
@@ -735,8 +951,20 @@
                         // Only what was published: who can open it is not this answer's to say, and a choice made while
                         // it was on its way would be written over by it
                         published: artifact.published ? { ...artifact.published, available: true } : null,
+                        followsLatest: artifact.followsLatest ?? false,
                     },
                 };
+                sheetOpen = false;
+                shareOpen = false;
+                flash("published", first ? "live" : "updated");
+                if (previewing) {
+                    previewing = undefined;
+                    previewReviewed = undefined;
+                    versionStore.set(latest);
+                }
+                // A copy that failed earlier (in Share) is not this publish's: only "Publish and copy link" makes a copy now
+                copied = "no";
+                if (copyAfter) copyLink();
             },
             (error) => {
                 if (destroyed) return;
@@ -745,6 +973,76 @@
                 publishFailed = true;
             }
         );
+    }
+
+    // Takes the page back from everyone who has its link, at once (also for those with it open). It can be published again.
+    function unpublish() {
+        if (!opened || unpublishing || publishing || pendingShare) return;
+        // Yes is disabled while this runs, and a disabled button drops the keyboard focus to the page: keep it in the question
+        confirmCancel?.focus();
+        unpublishing = true;
+        unpublishFailed = false;
+        void unpublishArtifact(id, actualCowebsite.chat).then(
+            (artifact) => {
+                if (destroyed) return;
+                unpublishing = false;
+                confirm = undefined;
+                if (!opened) return;
+                publishedChoices++;
+                unpublishedHere = true;
+                opened = {
+                    ...opened,
+                    artifact: { ...opened.artifact, published: artifact.published ?? null, followsLatest: false },
+                };
+                sheetOpen = false;
+                previewing = undefined;
+                previewReviewed = undefined;
+                receipt = undefined;
+                justHappened = undefined;
+            },
+            (error) => {
+                if (destroyed) return;
+                unpublishing = false;
+                console.warn("Could not unpublish an artifact", error);
+                unpublishFailed = true;
+            }
+        );
+    }
+
+    /** The Publish changes sheet: what changed since the last publish is read from the versions. */
+    function openSheet() {
+        if (!isLatest) return;
+        sheetOpen = true;
+        shareOpen = false;
+        menuOpen = false;
+        downloadOpen = false;
+        publishFailed = false;
+        unpublishFailed = false;
+        roomAsked = false;
+        menuRoom = undefined;
+        void loadVersions();
+    }
+
+    // Preview: the page as visitors see it (Published) beside the owner's latest (Your changes), then Back or Publish changes.
+    function startPreview() {
+        if (publishState.kind !== "published") return;
+        sheetOpen = false;
+        showPreview("published");
+    }
+
+    function showPreview(which: "published" | "changes") {
+        if (publishState.kind !== "published") return;
+        previewing = which;
+        // Set when the preview opens (the sheet had listed the versions by then); switching sides keeps it
+        if (previewReviewed === undefined) previewReviewed = latest;
+        versionStore.set(which === "published" ? publishState.version : previewReviewed);
+    }
+
+    function endPreview() {
+        previewing = undefined;
+        previewReviewed = undefined;
+        versionStore.set(latest);
+        sheetOpen = true;
     }
 
     // Saved at once, one choice at a time: the list shows the choice while it is on its way, and goes back if it fails.
@@ -769,6 +1067,9 @@
                     artifact: {
                         ...opened.artifact,
                         openScope: artifact.openScope,
+                        // A link that is shared from now on opens nothing until it is published (and "Just you" has nothing to follow)
+                        followsLatest: artifact.followsLatest ?? false,
+                        published: artifact.published !== undefined ? artifact.published : opened.artifact.published,
                     },
                 };
                 // To or from "Just you" its files move, and the address they had stops: the version on show is opened
@@ -824,7 +1125,8 @@
     }
 
     function pickVersion(number: number) {
-        menuOpen = false;
+        // The owner's list stays open: Restore sits on the row that is picked. Anyone else goes straight to the page.
+        if (!opened?.you.owner) menuOpen = false;
         versionStore.set(number);
     }
 
@@ -832,16 +1134,25 @@
         versionStore.set(latest);
     }
 
-    // The version showing becomes the latest again, as a new version made from it: the window then shows that one.
+    // Restore asks first (the version's own title shows): the version showing becomes the latest again, as a new version made
+    // from it. Nothing changes for visitors until the owner publishes.
+    function askRestore() {
+        if (!opened || restoring || isLatest) return;
+        confirm = "restore";
+        restoreFailed = false;
+    }
+
     function restoreShown() {
         if (!opened || restoring) return;
         const number = opened.version.number;
+        confirmCancel?.focus();
         restoring = true;
         restoreFailed = false;
         void restoreArtifactVersion(id, number, actualCowebsite.chat).then(
             (answer) => {
                 if (destroyed) return;
                 restoring = false;
+                confirm = undefined;
                 if ($versionStore !== number) {
                     // The person went on to another version meanwhile and stays there; the list shows the new one.
                     if (menuOpen) void loadVersions();
@@ -852,16 +1163,60 @@
                 // restore was on its way is put away, as picking a version does.
                 menuOpen = false;
                 versions = undefined;
+                flash("restored");
                 versionStore.set(answer.version.number);
             },
             (error) => {
                 console.warn("Could not restore a version of an artifact", error);
                 if (destroyed) return;
                 restoring = false;
-                // Said only over the version it was about
+                // Said only over the version it was about, and in the question that was asked
                 if ($versionStore === number) restoreFailed = true;
             }
         );
+    }
+
+    // A visitor with the page open: asked now and then whether its owner published something else, and only told (Load update).
+    $: watching = phase === "ready" && !!opened && !opened.you.owner && !opened.you.inChat && isLatest;
+    $: setPolling(watching);
+
+    function setPolling(on: boolean) {
+        if (on && !pollTimer) pollTimer = setInterval(() => void lookForUpdate(), VISITOR_POLL_MS);
+        else if (!on && pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = undefined;
+        }
+    }
+
+    async function lookForUpdate() {
+        if (polling || destroyed || !opened || shownNumber === undefined || document.hidden) return;
+        polling = true;
+        const number = shownNumber;
+        // An opening of the same number made since (the page was reloaded meanwhile) is not what this look was about
+        const openingAtStart = opening;
+        try {
+            const answer = await fetchArtifact(id, actualCowebsite.chat);
+            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
+            updateAvailable = answer.version.number !== number ? answer : undefined;
+        } catch (error) {
+            if (destroyed || shownNumber !== number || opening !== openingAtStart) return;
+            const why = failureOf(error);
+            // A look that could not be made is not news: the next one tries again
+            if (why !== "offline") putAway(why);
+        } finally {
+            // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second look waits for it
+            polling = false;
+        }
+    }
+
+    async function loadUpdate() {
+        updateAvailable = undefined;
+        // "You're on the latest" is only said when the newest version really came on show: a failed opening keeps the old one
+        const loaded = await load(undefined);
+        if (!loaded || destroyed || phase !== "ready") return;
+        onLatestToast = true;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => (onLatestToast = false), 4000);
     }
 
     function retryText() {
@@ -892,7 +1247,7 @@
 >
     <OpenHereRow name={title} {line}>
         <span slot="icon"><OpenHereItemIcon {badge} /></span>
-        {#if phase === "ready" && opened}
+        {#if phase === "ready" && opened && !previewing}
             <button
                 type="button"
                 class="open-here-action"
@@ -948,9 +1303,31 @@
         {/if}
     </OpenHereRow>
 
-    {#if phase === "ready" && opened && !isLatest}
+    {#if phase === "ready" && opened && previewing}
+        <div class="preview-bar" data-testid="artifactPreviewBar">
+            <span>{$LL.chat.artifacts.previewBar()}</span>
+            <span class="seg" role="radiogroup" aria-label={$LL.chat.artifacts.previewBar()}>
+                <button
+                    type="button"
+                    role="radio"
+                    class:on={previewing === "published"}
+                    aria-checked={previewing === "published"}
+                    data-testid="artifactPreviewPublished"
+                    on:click={() => showPreview("published")}>{$LL.chat.artifacts.previewPublished()}</button
+                >
+                <button
+                    type="button"
+                    role="radio"
+                    class:on={previewing === "changes"}
+                    aria-checked={previewing === "changes"}
+                    data-testid="artifactPreviewChanges"
+                    on:click={() => showPreview("changes")}>{$LL.chat.artifacts.previewChanges()}</button
+                >
+            </span>
+        </div>
+    {:else if phase === "ready" && opened && !isLatest}
         <div class="old-note" data-testid="artifactOldNote">
-            <span>{$LL.chat.artifacts.oldVersionNote({ version: opened.version.number, latest })}</span>
+            <span>{$LL.chat.artifacts.oldVersionNote()}</span>
             <span class="old-actions">
                 <button type="button" class="quiet" on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button>
                 {#if opened.you.owner}
@@ -959,39 +1336,93 @@
                         class="quiet"
                         disabled={restoring}
                         data-testid="artifactRestore"
-                        on:click={restoreShown}
+                        on:click={askRestore}
                         >{#if restoring}<IconLoader font-size="16" class="spin" />{/if}
-                        {$LL.chat.artifacts.restoreThis()}</button
+                        {$LL.chat.artifacts.restore()}</button
                     >
                 {/if}
             </span>
         </div>
+    {:else if showReceipt}
+        <div class="old-note" role="status" data-testid="artifactReceipt">
+            <span
+                ><span class="ok"
+                    ><IconCheck font-size="18" />
+                    {receipt === "live" ? $LL.chat.artifacts.live() : $LL.chat.artifacts.updated()}</span
+                >
+                · {$LL.chat.artifacts.anyoneSees()}</span
+            >
+            {#if link}
+                <span class="old-actions">
+                    <button type="button" class="go publish-pill" data-testid="artifactReceiptCopy" on:click={copyLink}>
+                        {#if copied === "yes"}<IconCheck font-size="18" />
+                            {$LL.chat.artifacts.linkCopied()}{:else}<IconCopy font-size="18" />
+                            {$LL.chat.artifacts.copyLink()}{/if}
+                    </button>
+                </span>
+            {/if}
+            {#if link && copied === "failed"}
+                <!-- The clipboard said no (Publish and copy link, or Copy link here): the link is there to copy by hand -->
+                <p class="receipt-fail" role="alert">{$LL.chat.artifacts.copyFailed()}</p>
+                <code class="link-text receipt-fail" data-testid="artifactReceiptLinkText">{link}</code>
+            {/if}
+        </div>
+    {:else if showPublishBar}
+        {#if unpublishedChanges}
+            <div class="old-note" data-testid="artifactUnpublished">
+                <span
+                    ><span class="dot" /><b>{$LL.chat.artifacts.unpublishedChanges()}</b> · {$LL.chat.artifacts.lastPublished(
+                        {
+                            when: lastPublished,
+                        }
+                    )}</span
+                >
+                <span class="old-actions">
+                    <button type="button" class="go publish-pill" data-testid="artifactPublishBar" on:click={openSheet}
+                        >{$LL.chat.artifacts.publish()}</button
+                    >
+                </span>
+            </div>
+        {:else}
+            <div class="old-note" data-testid="artifactNotPublished">
+                <span
+                    >{#if everPublished}{$LL.chat.artifacts.notPublishedBar()}{:else}<b
+                            >{$LL.chat.artifacts.notPublishedYet()}</b
+                        >{/if}</span
+                >
+                <span class="old-actions">
+                    <button
+                        type="button"
+                        class="go publish-pill"
+                        disabled={publishing || !!pendingShare}
+                        data-testid="artifactPublishBar"
+                        on:click={() => publish()}
+                        >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
+                        {$LL.chat.artifacts.publish()}</button
+                    >
+                </span>
+            </div>
+        {/if}
     {/if}
 
-    {#if showPublishBar && published}
-        <div class="old-note" data-testid="artifactUnpublished">
-            <span>{$LL.chat.artifacts.publishBar({ version: published.version, latest })}</span>
+    {#if phase === "ready" && opened && updateAvailable && !opened.you.owner}
+        <div class="old-note" role="status" data-testid="artifactUpdateAvailable">
+            <span><b>{$LL.chat.artifacts.updatedBy({ owner: ownerName })}</b></span>
             <span class="old-actions">
-                <button
-                    type="button"
-                    class="go publish-pill"
-                    disabled={publishing || !!pendingShare}
-                    data-testid="artifactPublishBar"
-                    on:click={publish}
-                    >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
-                    {$LL.chat.artifacts.publish()}</button
+                <button type="button" class="go publish-pill" data-testid="artifactLoadUpdate" on:click={loadUpdate}
+                    >{$LL.chat.artifacts.loadUpdate()}</button
                 >
             </span>
         </div>
     {/if}
 
-    {#if publishFailed && !shareOpen}
+    {#if publishFailed && !shareOpen && !sheetOpen}
         <div class="old-note" role="alert" data-testid="artifactPublishFailed">
             <span>{$LL.chat.artifacts.publishFailed()}</span>
         </div>
     {/if}
 
-    {#if restoreFailed}
+    {#if restoreFailed && !confirm}
         <div class="old-note" role="alert" data-testid="artifactRestoreFailed">
             <span>{$LL.chat.artifacts.restoreFailed()}</span>
         </div>
@@ -1008,6 +1439,12 @@
             <div class="state" role="status">
                 <IconLoader font-size="28" class="spin" />
                 <span>{$LL.chat.artifacts.opening()}</span>
+            </div>
+        {:else if phase === "failed" && offByOwner}
+            <div class="state" role="alert" data-testid="artifactOff">
+                <IconEyeOff font-size="34" />
+                <b>{$LL.chat.artifacts.offTitle()}</b>
+                <span>{$LL.chat.artifacts.offBody({ owner: lastOwnerName })}</span>
             </div>
         {:else if phase === "failed"}
             <div class="state" role="alert" data-testid="artifactFailed" data-failure={failure}>
@@ -1146,6 +1583,30 @@
         {/if}
     </div>
 
+    {#if onLatestToast}
+        <div class="toast" role="status" data-testid="artifactOnLatest">
+            <IconCheck font-size="18" />
+            {$LL.chat.artifacts.onLatest()}
+        </div>
+    {/if}
+
+    {#if previewing && phase === "ready"}
+        <div class="foot" data-testid="artifactPreviewFooter">
+            <button type="button" class="quiet" data-testid="artifactPreviewBack" on:click={endPreview}
+                >{$LL.chat.artifacts.back()}</button
+            >
+            <button
+                type="button"
+                class="go"
+                disabled={publishing}
+                data-testid="artifactPreviewPublish"
+                on:click={() => publish()}
+                >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
+                {$LL.chat.artifacts.publishChanges()}</button
+            >
+        </div>
+    {/if}
+
     {#if downloadOpen}
         <div class="menu download-menu" bind:this={downloadMenu} data-testid="artifactDownloadMenu">
             <button
@@ -1196,14 +1657,80 @@
         </div>
     {/if}
 
-    {#if menuOpen || shareOpen}
+    {#if menuOpen || shareOpen || sheetOpen}
         <div
             class="menu"
+            class:wide={sheetOpen || (menuOpen && !!opened?.you.owner)}
             bind:this={menu}
             style:max-height={menuRoom !== undefined ? `${menuRoom}px` : undefined}
-            data-testid={shareOpen ? "artifactShareMenu" : "artifactVersionMenu"}
+            data-testid={sheetOpen ? "artifactPublishSheet" : shareOpen ? "artifactShareMenu" : "artifactVersionMenu"}
         >
-            {#if shareOpen}
+            {#if sheetOpen}
+                <b class="menu-title">{$LL.chat.artifacts.publishChanges()}</b>
+                {#if publishState.kind === "published"}
+                    <p class="p dim">{$LL.chat.artifacts.lastPublished({ when: lastPublished })}</p>
+                    <div class="sec">{$LL.chat.artifacts.changedSince()}</div>
+                    {#if versionsFailed}
+                        <p class="menu-note">{$LL.chat.artifacts.cantReach()}</p>
+                    {:else if !versions}
+                        <p class="menu-note">{$LL.chat.artifacts.loadingVersions()}</p>
+                    {:else}
+                        {#each changesSince(versions, publishState.version) as change (change.number)}
+                            <div class="li" data-testid="artifactChangeRow">
+                                <span class="vnum">✎</span>
+                                <span
+                                    >{change.summary ?? $LL.chat.artifacts.changeNoSummary()}<small
+                                        >{change.askedByName
+                                            ? $LL.chat.artifacts.changeMadeAsked({
+                                                  maker: makerName,
+                                                  name: change.askedByName,
+                                              })
+                                            : $LL.chat.artifacts.changeMade({ maker: makerName })}</small
+                                    ></span
+                                >
+                            </div>
+                        {/each}
+                    {/if}
+                    <div class="sec">{$LL.chat.artifacts.whoSees()}</div>
+                    <p class="p">{$LL.chat.artifacts.whoSeesBody()}</p>
+                {/if}
+                <p class="menu-note">{$LL.chat.artifacts.onlyYouPublish({ maker: makerName })}</p>
+                <div class="acts">
+                    <button type="button" class="glass" data-testid="artifactPreview" on:click={startPreview}
+                        ><IconEye font-size="18" /> {$LL.chat.artifacts.preview()}</button
+                    >
+                    {#if isLatest}
+                        <button
+                            type="button"
+                            class="go"
+                            disabled={publishing}
+                            data-testid="artifactPublishChanges"
+                            on:click={() => publish()}
+                            >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
+                            {$LL.chat.artifacts.publishChanges()}</button
+                        >
+                    {:else}
+                        <!-- A newer version came in while the sheet was open: it is opened first, so nothing goes out unseen -->
+                        <button
+                            type="button"
+                            class="go"
+                            data-testid="artifactPublishOpenLatestSheet"
+                            on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
+                        >
+                    {/if}
+                </div>
+                {#if publishFailed}
+                    <p class="menu-note" role="alert" data-testid="artifactPublishFailedMenu">
+                        {$LL.chat.artifacts.publishFailed()}
+                    </p>
+                {/if}
+                <button
+                    type="button"
+                    class="quiet danger start"
+                    data-testid="artifactUnpublish"
+                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                >
+            {:else if shareOpen}
                 <b class="menu-title" id="artifact-open-scope-{id}">{$LL.chat.artifacts.whoCanOpen()}</b>
                 <div class="choices" role="radiogroup" aria-labelledby="artifact-open-scope-{id}">
                     {#if inItsChat}
@@ -1277,86 +1804,73 @@
                     </button>
                 </div>
                 {#if sharedByLinkNow}
-                    {#if publishedGone}
-                        <div class="publish-box" data-testid="artifactPublishedGone">
-                            <b class="unavailable">{$LL.chat.artifacts.linkGone()}</b>
-                            <small>{$LL.chat.artifacts.linkGoneHelp()}</small>
-                            {#if isLatest}
-                                <button
-                                    type="button"
-                                    class="go publish-full"
-                                    disabled={publishing || !!pendingShare}
-                                    data-testid="artifactPublish"
-                                    on:click={publish}>{$LL.chat.artifacts.linkShow({ version: latest })}</button
-                                >
-                            {:else}
-                                <button
-                                    type="button"
-                                    class="go publish-full"
-                                    data-testid="artifactPublishOpenLatest"
-                                    on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
-                                >
-                            {/if}
-                        </div>
-                    {:else if published}
+                    {#if publishState.kind === "published"}
                         <div class="publish-box" data-testid="artifactPublished">
-                            <b>{$LL.chat.artifacts.linkPinned({ version: published.version })}</b>
-                            {#if published.version < latest}
-                                <small>{$LL.chat.artifacts.linkNewer()}</small>
-                                {#if isLatest}
-                                    <button
-                                        type="button"
-                                        class="glass publish-full"
-                                        disabled={publishing || !!pendingShare}
-                                        data-testid="artifactPublish"
-                                        on:click={publish}
-                                        >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
-                                        {$LL.chat.artifacts.linkShow({ version: latest })}</button
-                                    >
-                                {:else}
-                                    <button
-                                        type="button"
-                                        class="glass publish-full"
-                                        data-testid="artifactPublishOpenLatest"
-                                        on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
-                                    >
-                                {/if}
-                            {/if}
-                        </div>
-                    {:else if openScope === "public"}
-                        <!-- Set to Public before it went away (game #2115): nothing was ever put on the link, so it opens nothing -->
-                        <div class="publish-box" data-testid="artifactNotPublished">
-                            <b class="unavailable">{$LL.chat.artifacts.linkEmpty()}</b>
-                            <small>{$LL.chat.artifacts.linkEmptyHelp()}</small>
-                            {#if isLatest}
+                            <b
+                                ><span class="ok"
+                                    ><IconCheck font-size="18" />
+                                    {$LL.chat.artifacts.publishedCheck({ when: lastPublished })}</span
+                                ></b
+                            >
+                            <small>{$LL.chat.artifacts.shareNote()}</small>
+                            {#if opened?.you.owner}
                                 <button
                                     type="button"
-                                    class="go publish-full"
-                                    disabled={publishing || !!pendingShare}
-                                    data-testid="artifactPublish"
-                                    on:click={publish}>{$LL.chat.artifacts.linkOpenOn({ version: latest })}</button
-                                >
-                            {:else}
-                                <button
-                                    type="button"
-                                    class="go publish-full"
-                                    data-testid="artifactPublishOpenLatest"
-                                    on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
+                                    class="quiet danger start"
+                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    data-testid="artifactUnpublishShare"
+                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                                 >
                             {/if}
                         </div>
-                    {:else}
+                    {:else if publishState.kind === "live"}
                         <div class="publish-box" data-testid="artifactLinkFollows">
-                            <b>{$LL.chat.artifacts.linkFollows()}</b>
+                            <b><span class="live-tag">● {$LL.chat.artifacts.liveLink()}</span></b>
+                            <small>{$LL.chat.artifacts.liveBody()}</small>
                             {#if isLatest}
                                 <button
                                     type="button"
                                     class="glass publish-full"
                                     disabled={publishing || !!pendingShare}
                                     data-testid="artifactPublish"
-                                    on:click={publish}
+                                    on:click={() => publish()}
                                     >{#if publishing}<IconLoader font-size="16" class="spin" />{/if}
-                                    {$LL.chat.artifacts.linkKeep({ version: latest })}</button
+                                    {$LL.chat.artifacts.switchPublish()}</button
+                                >
+                                <small>{$LL.chat.artifacts.switchHelp()}</small>
+                            {/if}
+                            {#if opened?.you.owner}
+                                <button
+                                    type="button"
+                                    class="quiet danger start"
+                                    disabled={publishing || unpublishing || !!pendingShare}
+                                    data-testid="artifactUnpublishShare"
+                                    on:click={() => (confirm = "unpublish")}>{$LL.chat.artifacts.unpublish()}</button
+                                >
+                            {/if}
+                        </div>
+                    {:else}
+                        <div class="publish-box" data-testid="artifactNotPublished">
+                            <b>{$LL.chat.artifacts.notPublishedYet()}</b>
+                            <small>{$LL.chat.artifacts.firstBody()}</small>
+                            {#if isLatest}
+                                <button
+                                    type="button"
+                                    class="go publish-full"
+                                    disabled={publishing || !!pendingShare}
+                                    data-testid="artifactPublish"
+                                    on:click={() => publish(true)}
+                                    >{#if publishing}<IconLoader font-size="16" class="spin" />{:else}<IconCopy
+                                            font-size="18"
+                                        />{/if}
+                                    {$LL.chat.artifacts.publishAndCopy()}</button
+                                >
+                            {:else}
+                                <button
+                                    type="button"
+                                    class="go publish-full"
+                                    data-testid="artifactPublishOpenLatest"
+                                    on:click={backToLatest}>{$LL.chat.artifacts.backToLatest()}</button
                                 >
                             {/if}
                         </div>
@@ -1404,13 +1918,27 @@
                         <p class="menu-note" role="alert">{$LL.chat.artifacts.copyFailed()}</p>
                         <code class="link-text" data-testid="artifactLinkText">{link}</code>
                     {/if}
+                    {#if unpublishedChanges}
+                        <div class="draft" data-testid="artifactDraftLine">
+                            <span class="dot" />{$LL.chat.artifacts.notYet()} ·
+                            <button
+                                type="button"
+                                class="textlink"
+                                data-testid="artifactDraftPublish"
+                                on:click={openSheet}>{$LL.chat.artifacts.publishChanges()}</button
+                            >
+                        </div>
+                    {/if}
+                    {#if inItsChat && publishState.kind === "published"}
+                        <p class="menu-note">{$LL.chat.artifacts.chatNote()}</p>
+                    {/if}
                 {:else if openScope === "chat" && inItsChat}
                     <p class="menu-note">{$LL.chat.artifacts.openChatNote()}</p>
                 {:else if openScope === "me" && inItsChat}
                     <p class="menu-note" data-testid="artifactJustYouNote">{$LL.chat.artifacts.justYouNote()}</p>
                 {/if}
             {:else}
-                <b class="menu-title">{$LL.chat.artifacts.versions()}</b>
+                <b class="menu-title">{$LL.chat.artifacts.history()}</b>
                 {#if versionsFailed}
                     <p class="menu-note">{$LL.chat.artifacts.cantReach()}</p>
                 {:else if !versions}
@@ -1421,29 +1949,127 @@
                             type="button"
                             class="menu-row"
                             class:picked={opened?.version.number === version.number}
+                            data-testid="artifactVersionRow"
                             on:click={() => pickVersion(version.number)}
                         >
                             <span class="vnum">{version.number}</span>
                             <span class="menu-text">
                                 <b>
-                                    {version.number === latest
-                                        ? $LL.chat.artifacts.versionLatest({ version: version.number })
-                                        : $LL.chat.artifacts.versionRow({ version: version.number })}
+                                    {$LL.chat.artifacts.versionRow({ version: version.number })}
+                                    {#if publishState.kind === "published" && publishState.version === version.number}<span
+                                            class="tag on">{$LL.chat.artifacts.tagPublished()}</span
+                                        >{:else if version.number === latest}<span class="tag"
+                                            >{$LL.chat.artifacts.tagCurrent()}</span
+                                        >{/if}
                                 </b>
                                 {#if version.summary}<small>{version.summary}</small>{/if}
+                                {#if version.title && version.title !== title}<small>{version.title}</small>{/if}
                                 <small>
-                                    {version.askedByName
-                                        ? $LL.chat.artifacts.askedAt({
-                                              name: version.askedByName,
-                                              time: whenLabel(version.createdAt),
-                                          })
-                                        : $LL.chat.artifacts.madeAt({ time: whenLabel(version.createdAt) })}
+                                    {#if version.publishedAt && !(publishState.kind === "published" && publishState.version === version.number)}
+                                        {$LL.chat.artifacts.wasPublished({ when: when(version.publishedAt) })}
+                                    {:else if version.askedByName}
+                                        {$LL.chat.artifacts.askedAt({
+                                            name: version.askedByName,
+                                            time: when(version.createdAt),
+                                        })}
+                                    {:else}
+                                        {$LL.chat.artifacts.madeAt({ time: when(version.createdAt) })}
+                                    {/if}
                                 </small>
                             </span>
                         </button>
+                        {#if opened?.you.owner && opened.version.number === version.number && version.number !== latest}
+                            <div class="exp">
+                                <button
+                                    type="button"
+                                    class="glass"
+                                    disabled={restoring}
+                                    data-testid="artifactRestoreRow"
+                                    on:click={askRestore}>{$LL.chat.artifacts.restore()}</button
+                                >
+                                <small
+                                    >{publishState.kind === "live"
+                                        ? $LL.chat.artifacts.restoreHelpLive()
+                                        : $LL.chat.artifacts.restoreHelp()}</small
+                                >
+                            </div>
+                        {/if}
                     {/each}
-                    <p class="menu-note">{$LL.chat.artifacts.versionsNote()}</p>
                 {/if}
+            {/if}
+        </div>
+    {/if}
+
+    {#if confirm && opened}
+        <div class="scrim" role="presentation" on:click={() => (confirm = undefined)} />
+        <!-- The dialog keeps Tab inside and closes on Esc, as a modal dialog should. -->
+        <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+        <div
+            class="menu dialog wide"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="artifact-confirm-title-{id}"
+            bind:this={confirmDialog}
+            on:keydown={confirmKeydown}
+            data-testid={confirm === "restore" ? "artifactRestoreConfirm" : "artifactUnpublishConfirm"}
+        >
+            {#if confirm === "restore"}
+                <b class="dialog-title" id="artifact-confirm-title-{id}"
+                    >{$LL.chat.artifacts.restoreTitle({ version: opened.version.number })}</b
+                >
+                <div class="thumb">
+                    <i>{opened.version.title ?? title}</i>
+                    <span
+                        ><b>{opened.version.title ?? title}</b><small
+                            >{$LL.chat.artifacts.versionRow({ version: opened.version.number })} · {when(
+                                opened.version.createdAt
+                            )}</small
+                        ></span
+                    >
+                </div>
+                <p class="p">
+                    {publishState.kind === "live"
+                        ? $LL.chat.artifacts.restoreBodyLive()
+                        : $LL.chat.artifacts.restoreBody()}
+                </p>
+                {#if restoreFailed}<p class="menu-note" role="alert" data-testid="artifactRestoreFailed">
+                        {$LL.chat.artifacts.restoreFailed()}
+                    </p>{/if}
+                <div class="acts">
+                    <button type="button" class="quiet" bind:this={confirmCancel} on:click={() => (confirm = undefined)}
+                        >{$LL.chat.artifacts.cancel()}</button
+                    >
+                    <button
+                        type="button"
+                        class="go"
+                        disabled={restoring}
+                        data-testid="artifactRestoreYes"
+                        on:click={restoreShown}
+                        >{#if restoring}<IconLoader font-size="16" class="spin" />{/if}
+                        {$LL.chat.artifacts.restore()}</button
+                    >
+                </div>
+            {:else}
+                <b class="dialog-title" id="artifact-confirm-title-{id}">{$LL.chat.artifacts.unpublishTitle()}</b>
+                <p class="p">{$LL.chat.artifacts.unpublishBody()}</p>
+                <p class="p dim">{$LL.chat.artifacts.unpublishStill()}</p>
+                {#if unpublishFailed}
+                    <p class="menu-note" role="alert">{$LL.chat.artifacts.unpublishFailed()}</p>
+                {/if}
+                <div class="acts">
+                    <button type="button" class="quiet" bind:this={confirmCancel} on:click={() => (confirm = undefined)}
+                        >{$LL.chat.artifacts.cancel()}</button
+                    >
+                    <button
+                        type="button"
+                        class="quiet danger"
+                        disabled={unpublishing}
+                        data-testid="artifactUnpublishYes"
+                        on:click={unpublish}
+                        >{#if unpublishing}<IconLoader font-size="16" class="spin" />{/if}
+                        {$LL.chat.artifacts.unpublish()}</button
+                    >
+                </div>
             {/if}
         </div>
     {/if}
@@ -1690,10 +2316,6 @@
         color: rgba(255, 255, 255, 0.72);
         font-size: 13px;
     }
-    .publish-box .unavailable {
-        color: #fdba74;
-        font-size: 14px;
-    }
     .go.publish-full,
     .glass.publish-full {
         width: 100%;
@@ -1719,6 +2341,10 @@
     .old-note > span:first-child {
         flex: 1;
         min-width: 180px;
+    }
+    .old-note .receipt-fail {
+        flex-basis: 100%;
+        margin: 0;
     }
     .old-actions {
         display: flex;
@@ -1951,5 +2577,268 @@
         font-size: 12px;
         overflow-wrap: anywhere;
         user-select: all;
+    }
+
+    /* Publish (round 2): the bars, the sheet, the preview, the questions and the visitor's notices */
+    .dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-inline-end: 6px;
+        border-radius: 50%;
+        background: #fbbf24;
+    }
+    .ok {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #86efac;
+        font-weight: 700;
+    }
+    .live-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: rgba(251, 191, 36, 0.16);
+        color: #fcd34d;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    .tag {
+        display: inline-flex;
+        align-items: center;
+        margin-inline-start: 6px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.7);
+        font-size: 11px;
+        font-weight: 700;
+        vertical-align: 1px;
+    }
+    .tag.on {
+        background: rgba(74, 222, 128, 0.16);
+        color: #86efac;
+    }
+    .menu.wide {
+        width: min(400px, calc(100% - 16px));
+    }
+    .menu > * {
+        flex-shrink: 0;
+    }
+    .menu.dialog {
+        top: 120px;
+        z-index: 8;
+    }
+    .dialog-title {
+        padding: 4px 6px;
+        font-size: 17px;
+    }
+    .scrim {
+        position: absolute;
+        inset: 0;
+        z-index: 7;
+        background: rgba(5, 4, 10, 0.55);
+    }
+    .sec {
+        margin: 10px 4px 0;
+        font-size: 12px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.55);
+    }
+    .li {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 6px 4px;
+        font-size: 13px;
+    }
+    .li .vnum {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        font-size: 12px;
+    }
+    .li small {
+        display: block;
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.55);
+    }
+    .p {
+        margin: 2px 6px;
+        font-size: 13px;
+        line-height: 1.4;
+        color: rgba(255, 255, 255, 0.8);
+    }
+    .p.dim {
+        color: rgba(255, 255, 255, 0.6);
+    }
+    .acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+    }
+    .acts > * {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+    .start {
+        align-self: flex-start;
+        margin-top: 8px;
+    }
+    .quiet.danger {
+        border-color: rgba(248, 113, 113, 0.45);
+        color: #fca5a5;
+    }
+    .draft {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 0;
+        margin: 8px 4px 0;
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.8);
+    }
+    .textlink {
+        margin-inline-start: 4px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #c4b5fd;
+        font: inherit;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+    }
+    .exp {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 2px 0 6px;
+        margin-inline-start: 50px;
+    }
+    .exp small {
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.55);
+    }
+    .exp .glass {
+        flex: none;
+        align-self: flex-start;
+        min-height: 40px;
+        padding: 0 18px;
+    }
+    .thumb {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 6px 0;
+        padding: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    .thumb i {
+        display: grid;
+        flex: none;
+        place-items: center;
+        box-sizing: border-box;
+        width: 88px;
+        height: 56px;
+        padding: 4px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #4f7cff, #7aa8ff);
+        color: #fff;
+        font: 700 10px/1.2 inherit;
+        font-style: normal;
+        text-align: center;
+    }
+    .thumb b {
+        display: block;
+        font-size: 14px;
+    }
+    .thumb small {
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.6);
+    }
+    .preview-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 12px;
+        border-bottom: 1px solid rgba(56, 189, 248, 0.35);
+        background: rgba(56, 189, 248, 0.12);
+        font-size: 13px;
+    }
+    .seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 3px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.35);
+    }
+    .seg button {
+        min-height: 36px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.7);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .seg button.on {
+        background: linear-gradient(135deg, #8629fc, #4156f6);
+        color: #fff;
+    }
+    .foot {
+        position: absolute;
+        inset-inline: 0;
+        bottom: 0;
+        z-index: 6;
+        display: flex;
+        gap: 8px;
+        padding: 12px;
+        padding-bottom: max(12px, env(safe-area-inset-bottom));
+        background: linear-gradient(180deg, rgba(10, 8, 20, 0), rgba(10, 8, 20, 0.96) 30%);
+    }
+    .foot > * {
+        flex: 1;
+        justify-content: center;
+    }
+    .foot .quiet {
+        background: rgba(30, 27, 45, 0.96);
+    }
+    .toast {
+        position: absolute;
+        inset-inline: 12px;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 7;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: fit-content;
+        max-width: calc(100% - 24px);
+        margin-inline: auto;
+        padding: 10px 16px;
+        border: 1px solid rgba(74, 222, 128, 0.45);
+        border-radius: 999px;
+        background: rgba(42, 38, 64, 0.97);
+        color: #fff;
+        font-size: 13px;
+        pointer-events: none;
     }
 </style>
