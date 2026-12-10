@@ -1401,10 +1401,6 @@ export class ProximityChatRoom implements ChatRoom {
     }
 
     /**
-     * This person left the bubble: a card still waiting there can no longer be answered, so it leaves the chat. The bot
-     * shows it again if the person comes back before it closes. Cards that ended stay where they were asked.
-     */
-    /**
      * A bot's GitHub card is for the stay it came in (CodeRabbit on db226c08): once the bubble ends it goes, so it is never shown in a
      * later bubble, nor does its "Carry on" go to the people of another one.
      */
@@ -1413,6 +1409,10 @@ export class ProximityChatRoom implements ChatRoom {
         this.gitHubAccessCards.clear();
     }
 
+    /**
+     * This person left the bubble: a card still waiting there can no longer be answered, so it leaves the chat. The bot
+     * shows it again if the person comes back before it closes. Cards that ended stay where they were asked.
+     */
     private dropWaitingAsks(): void {
         for (const [askId, shown] of this.askCards) {
             const message = this.messages.get(shown.messageId);
