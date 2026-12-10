@@ -120,7 +120,6 @@ const abortError = () => Object.assign(new Error('The operation was aborted'), {
 
 /** `work`, unless the time runs out or the signal fires first; a late answer is dropped. */
 function withinLimits<T>(work: Promise<T>, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
-    if (signal?.aborted) return Promise.reject(abortError());
     return new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => finish(() => reject(timeoutError())), timeoutMs);
         const onAbort = () => finish(() => reject(abortError()));
@@ -132,11 +131,13 @@ function withinLimits<T>(work: Promise<T>, timeoutMs: number, signal: AbortSigna
             signal?.removeEventListener('abort', onAbort);
             then();
         }
-        signal?.addEventListener('abort', onAbort, { once: true });
+        // The work is always followed, so its late failure is never left unhandled
         work.then(
             (value) => finish(() => resolve(value)),
             (error: unknown) => finish(() => reject(error))
         );
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 
@@ -160,6 +161,8 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
     const maxBytes = Math.min(init.maxBytes ?? PINNED_MAX_BYTES, PINNED_MAX_BYTES * 4);
     // One clock for the whole call, the lookup included: a slow lookup can't stretch it, and a late answer opens nothing
     const deadline = Date.now() + timeoutMs;
+    // A call cancelled before it starts looks nothing up
+    if (signal?.aborted) throw abortError();
     const found = await withinLimits((deps.lookup ?? defaultLookup)(host), timeoutMs, signal).catch((error: unknown) => {
         if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error;
         throw new RefusedAddressError('unresolved');
@@ -219,28 +222,30 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
                 }
                 const coding = (response.headers['content-encoding'] ?? '').trim().toLowerCase();
                 const decoder = coding === '' || coding === 'identity' ? null : coding === 'gzip' || coding === 'x-gzip' ? 'gzip' : coding === 'deflate' ? 'deflate' : undefined;
-                if (decoder === undefined) throw new Error(`[OurAddresses] Unsupported content coding: ${coding.slice(0, 40)}`);
+                if (decoder === undefined) {
+                    // An error answer keeps its status (its body is not read); a file in a coding we can't decode is refused
+                    if (status < 200 || status >= 300) {
+                        clearTimeout(timer);
+                        response.destroy();
+                        resolve(new Response(null, { status, headers: responseHeaders }));
+                        return;
+                    }
+                    throw new Error(`[OurAddresses] Unsupported content coding: ${coding.slice(0, 40)}`);
+                }
                 // The end of the answer, a reader that cancels, or an error stops the clock
                 response.on('close', () => clearTimeout(timer));
+                // The bytes on the wire are counted as they arrive, before the web stream adapter queues any of them: past the cap
+                // (plus a little for a coding's own bytes, when there is one) the connection is closed. Otherwise the adapter could
+                // hold unchecked data, and a flood that unpacks to nothing (empty gzip members) would be stopped only by the clock.
+                let packed = 0;
+                const packedCap = decoder ? maxBytes + PACKED_OVERHEAD_BYTES : maxBytes;
+                response.on('data', (chunk: Buffer) => {
+                    packed += chunk.length;
+                    if (packed > packedCap) response.destroy(tooLarge(maxBytes));
+                });
+                // Converted only after the counter is in place, so the counter sees each chunk first
                 let stream = Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>;
                 if (decoder) {
-                    // The packed bytes are capped too (the cap plus a little for the coding's own overhead): otherwise a flood
-                    // of data that unpacks to nothing, such as empty gzip members, is stopped only by the clock
-                    let packed = 0;
-                    const packedCap = maxBytes + PACKED_OVERHEAD_BYTES;
-                    stream = stream.pipeThrough(
-                        new TransformStream<Uint8Array, Uint8Array>({
-                            transform(chunk, controller) {
-                                packed += chunk.byteLength;
-                                if (packed > packedCap) {
-                                    response.destroy();
-                                    controller.error(tooLarge(maxBytes));
-                                    return;
-                                }
-                                controller.enqueue(chunk);
-                            },
-                        })
-                    );
                     // The bytes kept are the real file: decoded here, and the cap below counts the decoded bytes
                     stream = stream.pipeThrough(new DecompressionStream(decoder) as unknown as TransformStream<Uint8Array, Uint8Array>);
                     responseHeaders.delete('content-encoding');
