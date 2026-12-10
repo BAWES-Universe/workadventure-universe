@@ -18,8 +18,16 @@ export interface SendToRequest {
         /** The person looking is the document's owner (only the owner is told what was published). */
         owner: boolean;
         published: ArtifactPublished | null | undefined;
+        /** An older page whose link shows every change right away: nothing is published on it, and the link still opens. */
+        followsLatest?: boolean;
         /** The newest version's number. */
         latest: number;
+    };
+    /** The document the sheet is about, as its header shows it: "Launch notes", "By Scout · Unpublished changes". */
+    about?: {
+        title: string;
+        line: string;
+        badge?: { label: string; color: string };
     };
 }
 

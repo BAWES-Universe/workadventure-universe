@@ -6,6 +6,7 @@
     import { showChatDoneToast } from "../Stores/ChatDoneToastStore";
     import { myBricksByChatId } from "../Chat/Bricks/MyBricksStore";
     import AppSheet from "../Chat/Bricks/Apps/AppSheet.svelte";
+    import OpenHereItemIcon from "../Components/EmbedScreens/OpenHereItemIcon.svelte";
     import {
         groupSendTargets,
         receiverOf,
@@ -68,6 +69,7 @@
               owner: request.link.owner,
               receiver,
               published: request.link.published,
+              followsLatest: request.link.followsLatest,
               latest: request.link.latest,
           })
         : undefined;
@@ -83,12 +85,7 @@
     $: who = chosen?.title ?? lastWho;
     // What a retry sends: the parts that failed, less a link that has since become one that would open for nobody
     $: retryParts = failedParts.filter((part) => part !== "link" || linkChoice?.usable === true);
-    $: fileLine =
-        receiver === "myBrick"
-            ? $LL.chat.sendTo.fileBrick({ name: request.fileName })
-            : receiver === "group"
-            ? $LL.chat.sendTo.fileOpensForGroup({ name: request.fileName })
-            : $LL.chat.sendTo.fileOpensFor({ name: request.fileName, who });
+    $: fileLine = $LL.chat.sendTo.fileExact({ name: request.fileName });
     $: linkLine = linkChoice ? sendLinkWords(linkChoice.line, who, $LL.chat.sendTo) : "";
 
     function partName(part: SendPart): string {
@@ -147,6 +144,17 @@
 </script>
 
 <AppSheet {title} {onClose} testId="sendToSheet" closeLabel={step === "pick" ? $LL.chat.sendTo.close() : undefined}>
+    <svelte:fragment slot="header">
+        {#if request.about}
+            <div class="st-about" data-testid="sendToAbout">
+                <OpenHereItemIcon badge={request.about.badge} size={44} />
+                <span class="st-about-text">
+                    <b>{request.about.title}</b>
+                    <small>{request.about.line}</small>
+                </span>
+            </div>
+        {/if}
+    </svelte:fragment>
     {#if step === "pick"}
         <input
             class="st-search"
@@ -247,6 +255,26 @@
 </AppSheet>
 
 <style>
+    .st-about {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .st-about-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+    .st-about-text b {
+        font-size: 18px;
+        overflow-wrap: anywhere;
+    }
+    .st-about-text small {
+        font-size: 14px;
+        color: rgba(255, 255, 255, 0.65);
+    }
     .st-search {
         width: 100%;
         min-height: 44px;
