@@ -279,6 +279,36 @@ describe("the Forward sheet", () => {
         );
     });
 
+    it("names the chats that got nothing too when another chat got only part, and does not say nothing was sent", async () => {
+        const r = rooms();
+        r.sara.sendForwardOrThrow.mockRejectedValueOnce(new PartialForwardError(new Error("offline")));
+        r.trip.sendForwardOrThrow.mockRejectedValueOnce(new Error("offline"));
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await show(words, [r.sara, r.trip]);
+        rowFor("Sara")?.click();
+        rowFor("Family trip")?.click();
+        await settle();
+        sendButton().click();
+        await settle();
+        expect(q("forwardFailed")?.textContent).toBe(
+            "Not forwarded to Family trip. Only part of it was forwarded to Sara. Try again to send the rest."
+        );
+    });
+
+    it("does not send a note that makes the message too long to forward, and says so", async () => {
+        const r = rooms();
+        await show({ kind: "text", words: "a".repeat(22_000), files: [] }, [r.sara]);
+        rowFor("Sara")?.click();
+        await typeNote('"'.repeat(1_000));
+        expect(q("forwardNoteTooLong")?.textContent).toBe(
+            "This message and your note are too long to forward together. Shorten the note."
+        );
+        expect(sendButton().disabled).toBe(true);
+        await typeNote("");
+        expect(q("forwardNoteTooLong")).toBeNull();
+        expect(sendButton().disabled).toBe(false);
+    });
+
     it("sends the note as it was when Send was pressed, to every chat and on every try again", async () => {
         const r = rooms();
         let fail: (error: Error) => void = () => undefined;
@@ -351,7 +381,7 @@ describe("the Forward sheet", () => {
 
     it("does not send words that are too long to travel, and says so", async () => {
         const r = rooms();
-        await show({ kind: "text", words: "é".repeat(13_000), files: [] }, [r.sara]);
+        await show({ kind: "text", words: "é".repeat(12_000), files: [] }, [r.sara]);
         rowFor("Sara")?.click();
         await settle();
         expect(q("forwardTooLong")?.textContent).toBe("This message is too long to forward.");

@@ -214,6 +214,14 @@ describe("Forward into a Matrix chat", () => {
         expect(failing).toHaveBeenCalledTimes(1);
     });
 
+    it("refuses at send time a forward that fits with no note but not with the note it was given", async () => {
+        const { room, sendMessage } = roomSending();
+        await expect(
+            room.sendForwardOrThrow({ kind: "text", words: "a".repeat(22_000), files: [] }, '"'.repeat(1_000))
+        ).rejects.toThrow("too long");
+        expect(sendMessage).not.toHaveBeenCalled();
+    });
+
     it("keeps a forwarded voice message's note as its caption, and its own name when there is none", async () => {
         stubFiles({ "blob:v": "audio/ogg" });
         const { room, sendMessage } = roomSending();

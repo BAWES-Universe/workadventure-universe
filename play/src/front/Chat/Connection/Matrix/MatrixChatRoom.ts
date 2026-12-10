@@ -1159,7 +1159,7 @@ export class MatrixChatRoom
      * first. It is never a reply and never an edit. Rejects when something did not go.
      */
     async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
-        if (wordsTooLong(material)) throw new Error("These words are too long to forward");
+        if (wordsTooLong(material, noteText)) throw new Error("These words and the note are too long to forward");
         const note = cleanNote(noteText);
         const { roomId } = this.matrixRoom;
         // A forward that did not go through is carried on when it is tried again, and it is the same forward: what is already in the chat is not sent a second time (the chat server

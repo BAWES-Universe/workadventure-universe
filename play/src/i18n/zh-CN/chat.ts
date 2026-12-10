@@ -240,6 +240,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         failed: "转发失败,未发送任何内容。请重试。",
         failedPartly: "已转发给 {sent},但未能转发给 {failed}。请重试。",
         incomplete: "只向 {who} 转发了一部分。请重试以发送其余部分。",
+        notForwarded: "未转发给 {who}。",
+        noteTooLong: "此消息和你的备注太长,无法一起转发。请缩短备注。",
         tryAgain: "重试",
         close: "关闭",
         tooLong: "此消息太长,无法转发。",

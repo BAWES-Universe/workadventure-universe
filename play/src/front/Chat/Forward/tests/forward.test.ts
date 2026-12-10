@@ -194,9 +194,19 @@ describe("the forwarded event", () => {
     });
 
     it("measures words in bytes, so a long text in another script is not let through", () => {
-        expect(wordsTooLong({ words: "a".repeat(24_000) })).toBe(false);
-        expect(wordsTooLong({ words: "a".repeat(24_001) })).toBe(true);
-        expect(wordsTooLong({ words: "é".repeat(12_001) })).toBe(true);
+        expect(wordsTooLong({ words: "a".repeat(22_000) })).toBe(false);
+        expect(wordsTooLong({ words: "a".repeat(22_001) })).toBe(true);
+        expect(wordsTooLong({ words: "é".repeat(11_001) })).toBe(true);
+    });
+
+    it("measures the event with the note in it too: words that fit alone can fail to fit with a long note", () => {
+        const words = "a".repeat(22_000);
+        expect(wordsTooLong({ words }, "")).toBe(false);
+        // The note goes in the event twice, and quotation marks are twice their length there
+        expect(wordsTooLong({ words }, '"'.repeat(1_000))).toBe(true);
+        expect(wordsTooLong({ words: "a".repeat(10_000) }, "n".repeat(1_000))).toBe(false);
+        // Only the note as it is sent counts: trimmed, and cut to its limit
+        expect(wordsTooLong({ words }, `${" ".repeat(5_000)}hi`)).toBe(false);
     });
 
     it("measures the event as it is written too: quotation marks and line breaks are twice their length there, in both forms", () => {

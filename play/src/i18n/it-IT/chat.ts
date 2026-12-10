@@ -570,6 +570,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         failed: "Impossibile inoltrare. Non è stato inviato nulla. Riprova.",
         failedPartly: "Inoltrato a {sent}, ma non a {failed}. Riprova.",
         incomplete: "A {who} è stata inoltrata solo una parte. Riprova per inviare il resto.",
+        notForwarded: "Non inoltrato a {who}.",
+        noteTooLong:
+            "Questo messaggio e la tua nota sono troppo lunghi per essere inoltrati insieme. Accorcia la nota.",
         tryAgain: "Riprova",
         close: "Chiudi",
         tooLong: "Questo messaggio è troppo lungo per essere inoltrato.",

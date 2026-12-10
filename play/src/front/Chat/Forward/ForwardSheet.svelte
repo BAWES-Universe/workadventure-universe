@@ -157,9 +157,11 @@
     $: selectedIds = keepTicked(selectedIds, byId, views);
     // Ticked chats that are still in the list, and may take it
     $: chosen = selectedIds.map((id) => byId.get(id)).filter((row): row is SendRow => !!row && !blocked(row, views));
+    // The words alone, and the words with the note as it will be sent (the field and the plain copy hold both)
     const tooLong = wordsTooLong(material);
+    $: noteTooLong = !tooLong && wordsTooLong(material, sentNote ?? note);
     $: waiting = access === "checking";
-    $: canSend = chosen.length > 0 && !sending && !tooLong && !waiting && access !== "unavailable";
+    $: canSend = chosen.length > 0 && !sending && !tooLong && !noteTooLong && !waiting && access !== "unavailable";
 
     function keepTicked(ids: string[], all: Map<string, SendRow>, shown: Map<string, RowView>): string[] {
         const kept = ids.filter((id) => all.has(id) && !shown.get(id)?.blocked);
@@ -236,7 +238,9 @@
                         : $LL.chat.forward.sent({ who: nameList(outcome.sent) });
                 line = [first, incomplete].filter((part) => part !== "").join(" ");
             } else if (incomplete !== "") {
-                line = incomplete;
+                // Some chat got part of it: the chats it did not reach at all are named too, and not as "nothing was sent"
+                const first = notAtAll.length > 0 ? $LL.chat.forward.notForwarded({ who: nameList(notAtAll) }) : "";
+                line = [first, incomplete].filter((part) => part !== "").join(" ");
             }
             // The sheet was closed while it sent: the person still hears that it did not all go
             if (destroyed) {
@@ -301,6 +305,8 @@
         {/if}
         {#if tooLong}
             <p class="fw-bad" role="alert" data-testid="forwardTooLong">{$LL.chat.forward.tooLong()}</p>
+        {:else if noteTooLong}
+            <p class="fw-bad" role="alert" data-testid="forwardNoteTooLong">{$LL.chat.forward.noteTooLong()}</p>
         {:else if waiting}
             <p class="fw-note-line" role="status" data-testid="forwardChecking">{$LL.chat.forward.checking()}</p>
         {:else if access === "unavailable"}

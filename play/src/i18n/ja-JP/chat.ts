@@ -549,6 +549,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         failed: "転送できませんでした。何も送信されていません。もう一度お試しください。",
         failedPartly: "{sent} に転送しましたが、{failed} には転送できませんでした。もう一度お試しください。",
         incomplete: "{who} には一部しか転送されませんでした。残りを送るには、もう一度お試しください。",
+        notForwarded: "{who} には転送されませんでした。",
+        noteTooLong: "このメッセージとメモは長すぎて一緒に転送できません。メモを短くしてください。",
         tryAgain: "もう一度試す",
         close: "閉じる",
         tooLong: "このメッセージは長すぎて転送できません。",
