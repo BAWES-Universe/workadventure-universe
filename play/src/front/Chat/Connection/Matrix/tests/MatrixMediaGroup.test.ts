@@ -761,4 +761,32 @@ describe("sends that disagree, arrive slowly, or are interrupted by a rebuild of
         expect(logged).toHaveBeenCalledTimes(2);
         expect(unhandled).not.toHaveBeenCalled();
     });
+
+    it("cancels every refused deletion of the file even though cancelling takes each out of the pending list", async () => {
+        const pending: { status: string; isRedaction: () => boolean; getAssociatedId: () => string }[] = [
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+        ];
+        const cancelPendingEvent = vi.fn((event: unknown) => {
+            pending.splice(pending.indexOf(event as (typeof pending)[number]), 1);
+        });
+        const refusing = {
+            ...room,
+            getPendingEvents: () => pending,
+            client: { ...room.client, cancelPendingEvent, redactEvent: () => Promise.reject(new Error("refused")) },
+        } as unknown as Room;
+        const file = new MatrixChatMessage(
+            fakeEvent({ msgtype: "m.image", body: "a.png", url: "mxc://matrix.test/a.png" }, "$twice"),
+            refusing
+        );
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        file.remove();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(cancelPendingEvent).toHaveBeenCalledTimes(3);
+        expect(pending).toHaveLength(0);
+    });
 });

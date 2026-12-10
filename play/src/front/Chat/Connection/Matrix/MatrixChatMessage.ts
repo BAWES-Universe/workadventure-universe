@@ -741,7 +741,8 @@ export class MatrixChatMessage implements ChatMessage {
      * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted.
      */
     private cancelUnsentRedaction(messageId: string) {
-        for (const event of this.room.getPendingEvents()) {
+        // A copy: cancelling takes the event out of the list being read
+        for (const event of [...this.room.getPendingEvents()]) {
             if (event.status === EventStatus.NOT_SENT && event.isRedaction() && event.getAssociatedId() === messageId) {
                 this.room.client.cancelPendingEvent(event);
             }
