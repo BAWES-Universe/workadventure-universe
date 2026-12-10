@@ -2569,7 +2569,7 @@ export class BotClient {
      * (#1658). Sent as a private event; the pusher passes it on only when a bot sends it about itself. False when the
      * bot is not in that space, or the connection dropped it, so nothing was sent.
      */
-    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin'; id: string; revision: number; body: string }): boolean {
+    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
         // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)

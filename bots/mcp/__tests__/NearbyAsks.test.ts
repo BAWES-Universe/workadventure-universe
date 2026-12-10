@@ -33,6 +33,18 @@ describe('the surface', () => {
         expect(bot.sendAskEvent).toHaveBeenCalledWith('space', 7, { kind: 'card', id: 'act_1', revision: 2, body: JSON.stringify(ASK) });
     });
 
+    it('gives two GitHub cards sent in the same millisecond rising revisions, so the newer one is kept', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+        const { asks, bot } = setup();
+        const card = { repo: 'acme/tools', account: 'acme', accountType: 'Organization', case: 'not_let_in', yours: false, partly: false } as const;
+        await asks.gitHub('b1', 'space', KHALID, card);
+        await asks.gitHub('b1', 'space', KHALID, { ...card, repo: 'acme/site' });
+        const revisions = bot.sendAskEvent.mock.calls.map((call) => (call as unknown as [string, number, { revision: number }])[2].revision);
+        expect(revisions).toHaveLength(2);
+        expect(revisions[1]).toBeGreaterThan(revisions[0]);
+    });
+
     it('throws for a person who is not in the bubble, so no card is shown to nobody', async () => {
         const { asks, bot } = setup({ inBubble: false });
         await expect(asks.card('b1', 'space', KHALID, ASK)).rejects.toThrow();
