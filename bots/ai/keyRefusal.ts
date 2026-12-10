@@ -118,8 +118,9 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
  * kept apart from the count: a notice that did not reach the chat stays owed, and the next refusal asks for it again.
  */
 export class RefusalRuns {
-    private readonly runs = new Map<string, { id: number; count: number; told: boolean; reservedAt?: number }>();
+    private readonly runs = new Map<string, { id: number; count: number; told: boolean; reservedAt?: number; hold?: number }>();
     private nextId = 1;
+    private nextHold = 1;
 
     /**
      * Notes how one reply on a key ended. True when the run is at its third refusal or beyond, the owner is not known to have been told, and no send of the
@@ -142,6 +143,7 @@ export class RefusalRuns {
         if (run.count < REFUSALS_BEFORE_NOTICE || run.told) return false;
         if (run.reservedAt !== undefined && now - run.reservedAt < RESERVE_MS) return false;
         run.reservedAt = now;
+        run.hold = this.nextHold++;
         return true;
     }
 
@@ -150,15 +152,22 @@ export class RefusalRuns {
         return this.runs.get(keyId)?.id;
     }
 
+    /** The hold the last `true` from `note` took on this key's notice: only the send that took it may let it go (a failure that was told no is not that send). */
+    holdOf(keyId: string): number | undefined {
+        return this.runs.get(keyId)?.hold;
+    }
+
     /** The notice reached the owner: no more are owed until a reply works and three more are refused. Ignored for a run that is no longer the key's. */
     told(keyId: string, runId?: number): void {
         const run = this.runs.get(keyId);
         if (run && (runId === undefined || run.id === runId)) run.told = true;
     }
 
-    /** The notice did not go (the send failed, or the chat was no longer the owner's alone): it stays owed, and the next refusal asks for it again. */
-    release(keyId: string, runId?: number): void {
+    /** The notice did not go (the send failed, or the chat was no longer the owner's alone): it stays owed, and the next refusal asks for it again. Lets go of that hold alone: another send's is left. */
+    release(keyId: string, runId?: number, hold?: number): void {
         const run = this.runs.get(keyId);
-        if (run && (runId === undefined || run.id === runId)) run.reservedAt = undefined;
+        if (!run || (runId !== undefined && run.id !== runId) || (hold !== undefined && run.hold !== hold)) return;
+        run.reservedAt = undefined;
+        run.hold = undefined;
     }
 }

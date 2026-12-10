@@ -4401,14 +4401,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const noticeNow = askerIsOwner ? this.refusalRuns.note(run, isRefusal(reason) ? 'refused' : 'other') : false;
         // What a send that ends later is told about: this run of the key, not one that began after it was replaced
         const runId = this.refusalRuns.runOf(run);
+        // Only the failure that took the hold on the notice can let it go, and only once: one that was told no (a guest's, or a second failure of the owner's
+        // while the first is sending) holds nothing, and must not free what another send owns
+        const hold = noticeNow ? this.refusalRuns.holdOf(run) : undefined;
+        let holding = noticeNow;
         const failure: KeyFailure = {
             reason,
             provider: providerLabelOf(config.settings?.kind),
             model: modelNameOf(config.model),
             askerIsOwner,
             noticeNow,
-            noticeSent: () => this.refusalRuns.told(run, runId),
-            noticeFailed: () => this.refusalRuns.release(run, runId),
+            noticeSent: () => {
+                holding = false;
+                this.refusalRuns.told(run, runId);
+            },
+            noticeFailed: () => {
+                if (!holding) return;
+                holding = false;
+                this.refusalRuns.release(run, runId, hold);
+            },
         };
         // Moved to the end so the oldest is the one forgotten
         this.keyFailures.delete(asked);

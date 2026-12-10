@@ -373,6 +373,40 @@ describe("AIService – why a reply on a person's own key failed", () => {
         expect(service.takeKeyFailure("bot-1", 42).noticeNow).toBe(true);
     });
 
+    it("a failure that did not take the notice hold cannot free it: a guest's refused reply, and the owner's second failure while the first is being sent", async () => {
+        const { admin, memory } = buildMocks();
+        memory.getMemory.mockImplementation((_bot: string, player: number) => ({ userUuid: player === 99 ? "stranger-uuid" : "test-uuid" }));
+        admin.getBotAiCredentials.mockResolvedValue(ownKey());
+        const service = new AIService(memory, admin, "http://admin.local");
+        service.noteBrick("bot-1", { isDefault: false, ownerId: "test-uuid" });
+        const as = async (player: number) => {
+            await drain(service.generateBotResponseStream("bot-1", player, "hello", "You are a bot.", "key-abc", "space-1", "", undefined, undefined, undefined, undefined, "dm"));
+            return service.takeKeyFailure("bot-1", player);
+        };
+        mockGenerateStream.mockImplementation(status(400));
+        await as(42);
+        await as(42);
+        // The third takes the hold, and its notice is being sent
+        const holder = await as(42);
+        expect(holder?.noticeNow).toBe(true);
+        // A guest is refused too, and the owner's next failure comes in the same moment: neither holds anything, and both of them "let go"
+        const guest = await as(99);
+        const second = await as(42);
+        expect(guest?.noticeNow).toBe(false);
+        expect(second?.noticeNow).toBe(false);
+        guest?.noticeFailed?.();
+        second?.noticeFailed?.();
+        // The hold is still the first send's: nobody else is asked to send the notice
+        expect((await as(42))?.noticeNow).toBe(false);
+        // When that send fails it lets go once, and only then is the notice asked for again (a second call of it frees nothing more)
+        holder?.noticeFailed?.();
+        holder?.noticeFailed?.();
+        const again = await as(42);
+        expect(again?.noticeNow).toBe(true);
+        holder?.noticeFailed?.();
+        expect((await as(42))?.noticeNow).toBe(false);
+    });
+
     it("a busy provider in between neither counts nor breaks the run", async () => {
         const { service } = await setup();
         const told: boolean[] = [];

@@ -130,6 +130,23 @@ describe('RefusalRuns', () => {
         expect(runs.note('k', 'refused')).toBe(false);
     });
 
+    it('lets go of a hold only for the send that took it: a release carrying another hold, or one for a hold already let go, leaves the present hold alone', () => {
+        const runs = new RefusalRuns();
+        runs.note('k', 'refused', 0);
+        runs.note('k', 'refused', 0);
+        expect(runs.note('k', 'refused', 0)).toBe(true);
+        const first = runs.holdOf('k');
+        runs.release('k', runs.runOf('k'), first);
+        // Another send takes the hold now; the first one's late release must not free it
+        expect(runs.note('k', 'refused', 1)).toBe(true);
+        const second = runs.holdOf('k');
+        expect(second).not.toBe(first);
+        runs.release('k', runs.runOf('k'), first);
+        expect(runs.note('k', 'refused', 2)).toBe(false);
+        runs.release('k', runs.runOf('k'), second);
+        expect(runs.note('k', 'refused', 3)).toBe(true);
+    });
+
     it('starts again after a reply that worked', () => {
         const runs = new RefusalRuns();
         runs.note('k', 'refused');
