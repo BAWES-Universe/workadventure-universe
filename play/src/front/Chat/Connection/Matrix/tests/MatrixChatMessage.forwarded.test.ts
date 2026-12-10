@@ -214,6 +214,36 @@ describe("the plain words of a reply", () => {
         );
     });
 
+    const asReplyToLoaded = (quotedBody: string, body: string) => {
+        const event = fakeEvent({ msgtype: "m.text", body });
+        Object.assign(event, { replyEventId: "$earlier" });
+        const earlier = fakeEvent({ msgtype: "m.text", body: quotedBody });
+        const room = { ...fakeRoom, findEventById: () => earlier } as unknown as Room;
+        return get(new MatrixChatMessage(event, room).content).plainBody;
+    };
+
+    it("keep a reply's own quote that follows the real one, when the quoted message is loaded", () => {
+        expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine")).toBe(
+            "> quoting carol\n\nmine"
+        );
+        expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n> quoting carol")).toBe("> quoting carol");
+    });
+
+    it("leave out a quote that names its sender by display name, when the quoted message is loaded", () => {
+        expect(asReplyToLoaded("secret", "> <Bob> secret\n\nmine")).toBe("mine");
+        expect(asReplyToLoaded("one\ntwo", "> <Bob> one\n> two\n\nmine")).toBe("mine");
+    });
+
+    it("fall back to the user-id rule when the loaded message does not match the quote exactly", () => {
+        expect(asReplyToLoaded("one\ntwo", "> <@bob:matrix.test> one\n\nmine")).toBe("mine");
+    });
+
+    // Accepted: with no loaded message the body alone cannot tell a second quote block from the reply's own words
+    it("cannot tell the reply's own quote from a second quote block when the quoted message is not loaded", () => {
+        expect(asReply({ msgtype: "m.text", body: "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine" })).toBe("mine");
+        expect(asReply({ msgtype: "m.text", body: "> <Bob> secret\n\nmine" })).toBe("> <Bob> secret\n\nmine");
+    });
+
     it("are nothing for a message that is not a reply: its words are its body as it is", () => {
         expect(
             get(make({ msgtype: "m.text", body: "> a quote the sender typed\n\nhi" }).content).plainBody

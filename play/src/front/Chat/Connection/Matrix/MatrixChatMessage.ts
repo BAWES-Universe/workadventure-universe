@@ -54,8 +54,30 @@ const REACTION_BURST_MS = 300;
  */
 const REPLY_FALLBACK_START = /^> (?:\* )?<@[^>\s]+>/;
 
-function withoutReplyFallback(body: unknown): string | undefined {
+/**
+ * The reply's words when the quoted message is loaded: its own lines are known, so the quote is cut off exactly
+ * ("> <name> first line", then "> " in front of each further line), whatever the name says and whatever the reply's own
+ * words start with. Nothing when the quote is not found in this exact shape.
+ */
+function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefined {
+    if (typeof quotedBody !== "string") return undefined;
+    const quoted = quotedBody.split("\n");
+    const lines = body.split("\n");
+    if (lines.length < quoted.length) return undefined;
+    const head = /^> (?:\* )?<[^>\n]*> /.exec(lines[0]);
+    if (!head || lines[0].slice(head[0].length) !== quoted[0]) return undefined;
+    for (let i = 1; i < quoted.length; i++) {
+        if (lines[i] !== `> ${quoted[i]}` && !(quoted[i] === "" && lines[i] === ">")) return undefined;
+    }
+    let first = quoted.length;
+    if (lines[first] === "") first++;
+    return lines.slice(first).join("\n");
+}
+
+function withoutReplyFallback(body: unknown, quotedBody?: unknown): string | undefined {
     if (typeof body !== "string") return undefined;
+    const exact = withoutLoadedQuote(body, quotedBody);
+    if (exact !== undefined) return exact;
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
@@ -392,7 +414,7 @@ export class MatrixChatMessage implements ChatMessage {
                 return {
                     body: edited,
                     // An edited reply: the quote is not part of its new words (the spec leaves it out of `m.new_content`, but not every client does)
-                    plainBody: this.event.replyEventId ? withoutReplyFallback(edited) : undefined,
+                    plainBody: this.event.replyEventId ? this.withoutQuote(edited) : undefined,
                     url: undefined,
                     urls: undefined,
                     filename: undefined,
@@ -411,9 +433,9 @@ export class MatrixChatMessage implements ChatMessage {
                 body:
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
-                        : withoutReplyFallback(content.body) ?? "",
+                        : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
-                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
+                plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.
@@ -426,7 +448,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.type !== "text") {
             return {
                 // A reply picture whose app sends no HTML form still has the quoted lines in its plain text.
-                body: withoutReplyFallback(content.body) ?? "",
+                body: this.withoutQuote(content.body) ?? "",
                 // Set by loadMediaUrl once the file is fetched.
                 url: undefined,
                 urls: undefined,
@@ -442,7 +464,7 @@ export class MatrixChatMessage implements ChatMessage {
             // it. The words it was sent with stand in while no language is loaded.
             body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
             // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
-            plainBody: this.event.replyEventId ? withoutReplyFallback(content.body) : undefined,
+            plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
@@ -480,7 +502,7 @@ export class MatrixChatMessage implements ChatMessage {
     private getMediaFileName(content: IContent): string | undefined {
         if (typeof content.filename === "string") return content.filename;
         // The body is shown without the quoted lines of a reply, so the name is read from it the same way.
-        return withoutReplyFallback(content.body);
+        return this.withoutQuote(content.body);
     }
 
     public initReactions() {
@@ -512,6 +534,16 @@ export class MatrixChatMessage implements ChatMessage {
     /** From its first reaction on, the message follows Matrix's own count of them, removals included. */
     public followReactions() {
         if (this.relations === undefined) this.initReactions();
+    }
+
+    /**
+     * A reply's words without the quote some apps put in front of them. When the quoted message is loaded its own lines
+     * are cut off exactly; when it is not, only a quote that starts with a user id is recognised.
+     */
+    private withoutQuote(body: unknown): string | undefined {
+        const replyEventId = this.event.replyEventId;
+        const quoted = replyEventId ? this.room.findEventById(replyEventId)?.getOriginalContent()?.body : undefined;
+        return withoutReplyFallback(body, quoted);
     }
 
     private getQuotedMessage() {
