@@ -413,7 +413,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "Kontrolěrujo se, schto móžo toś ten dokument wócyniś…",
         docUnavailable: "Toś ten dokument njamóžoš wót how dalej pósłaś.",
         docJustYou: "Jano ty móžoš toś ten dokument wócyniś, togodla by se za {who} njewócynił.",
-        docChatOnly: "Toś ten dokument mógu jano luźe w klepotaśu wócyniś, w kótaremž jo se napórał, togodla se za {who} njewócyni.",
+        docChatOnly:
+            "Toś ten dokument mógu jano luźe w klepotaśu wócyniś, w kótaremž jo se napórał, togodla se za {who} njewócyni.",
         docNothing: "Hyšći nic njejo wózjawjone, togodla by se za nikogo drugego njewócynił.",
     },
     artifacts: {

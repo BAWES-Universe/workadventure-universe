@@ -499,7 +499,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         checking: "Controleren wie dit document kan openen…",
         docUnavailable: "Je kunt dit document niet vanaf hier doorsturen.",
         docJustYou: "Alleen jij kunt dit document openen, dus het zou niet openen voor {who}.",
-        docChatOnly: "Dit document kan alleen worden geopend door mensen in de chat waarin het is gemaakt, dus het zou niet openen voor {who}.",
+        docChatOnly:
+            "Dit document kan alleen worden geopend door mensen in de chat waarin het is gemaakt, dus het zou niet openen voor {who}.",
         docNothing: "Er is nog niets gepubliceerd, dus het zou voor niemand anders openen.",
     },
     artifacts: {
