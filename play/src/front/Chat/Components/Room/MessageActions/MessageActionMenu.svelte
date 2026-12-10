@@ -10,22 +10,22 @@
         copyText,
         deleteMessage,
         editMessage,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
         saveMessageFiles,
-        sendFileTo,
     } from "./availableActions";
     import { prepareFiles } from "./saveFiles";
     import {
         IconArrowBackUp,
         IconCopy,
         IconDownload,
+        IconArrowForwardUp,
         IconMoodPlus,
         IconPencil,
         IconPin,
         IconPinnedOff,
-        IconSend,
         IconTrash,
     } from "@wa-icons";
 
@@ -227,6 +227,11 @@
                 <span>{$LL.chat.messageActions.reply()}</span><IconArrowBackUp font-size={18} />
             </button>
         {/if}
+        {#if $actions.forward}
+            <button role="menuitem" on:click={() => run(() => forwardMessage(message))} data-testid="menuForwardButton">
+                <span>{$LL.chat.forward.action()}</span><IconArrowForwardUp font-size={18} />
+            </button>
+        {/if}
         {#if $actions.copyText !== undefined}
             {@const text = $actions.copyText}
             <button role="menuitem" on:click={() => run(() => copyText(text))} data-testid="menuCopyTextButton">
@@ -236,12 +241,6 @@
         {#if files.length > 0}
             <button role="menuitem" on:click={() => run(() => saveMessageFiles(files))} data-testid="menuSaveButton">
                 <span>{saveLabel}</span><IconDownload font-size={18} />
-            </button>
-        {/if}
-        {#if $actions.sendTo}
-            {@const file = $actions.sendTo}
-            <button role="menuitem" on:click={() => run(() => sendFileTo(file))} data-testid="menuSendToButton">
-                <span>{$LL.chat.sendTo.title()}</span><IconSend font-size={18} />
             </button>
         {/if}
         {#if $actions.pin}
