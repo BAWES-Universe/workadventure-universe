@@ -83,12 +83,12 @@ function fileEvent(place: number, total: number, options: { group?: string; send
     return event;
 }
 
-function editEvent(targetId: string, body: string) {
+function editEvent(targetId: string, body: string, sender = FRIEND) {
     const content = { msgtype: "m.text", body, "m.new_content": { msgtype: "m.text", body } };
     return {
         getRelation: () => ({ rel_type: "m.replace", event_id: targetId }),
         getOriginalContent: () => content,
-        getSender: () => FRIEND,
+        getSender: () => sender,
         localTimestamp: 9,
     } as unknown as MatrixEvent;
 }
@@ -361,5 +361,44 @@ describe("the list built again after a gap", () => {
         expect(get(room.messages)[0]).toBe(lead);
         room["handleMessageDeletion"]("$send-1-1");
         expect(lead.galleryMessages).toHaveLength(1);
+    });
+});
+
+describe("who can edit the files of a send", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("ignores an edit by someone else of a file that waits for its gallery, or is kept inside one", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+
+        // The sender of the files is FRIEND: Mallory's edits change nothing, held or shown
+        room["handleMessageModification"](editEvent("$send-1-0", "mine now", "@mallory:matrix.test"));
+        room["handleMessageModification"](editEvent("$send-1-1", "mine too", "@mallory:matrix.test"));
+        room["handleNewMessage"](fileEvent(2, 3));
+        room["handleMessageModification"](editEvent("$send-1-2", "and this", "@mallory:matrix.test"));
+
+        const lead = get(room.messages)[0];
+        expect(get(lead.isModified)).toBe(false);
+        lead.galleryMessages?.forEach((file) => expect(get(file.isModified)).toBe(false));
+    });
+
+    it("ignores an edit by someone else of a plain message in the list", () => {
+        const { room } = roomHolding();
+        const alone = fileEvent(0, 2, { group: "" });
+        alone.getOriginalContent()[SEND_GROUP_KEY] = undefined;
+        room["handleNewMessage"](alone);
+        const message = get(room.messages)[0];
+
+        room["handleMessageModification"](editEvent(message.id, "not yours", "@mallory:matrix.test"));
+        expect(get(message.isModified)).toBe(false);
+
+        room["handleMessageModification"](editEvent(message.id, "mine", FRIEND));
+        expect(get(message.isModified)).toBe(true);
     });
 });

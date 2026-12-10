@@ -723,4 +723,42 @@ describe("sends that disagree, arrive slowly, or are interrupted by a rebuild of
         expect(get(files[1].content).body).toBe("hello");
         expect(get(files[0].isModified)).toBe(true);
     });
+
+    it("does not keep the forwarded label on a file whose words were edited, as when the chat is opened again", () => {
+        const forwarded = sendFile(0, 2, { extra: { "universe.forwarded": { from: "Alice" } } });
+        (forwarded as unknown as { content: { update: (f: (c: unknown) => unknown) => void } }).content.update(
+            (content) => ({ ...(content as object), forwarded: { from: "Alice" } })
+        );
+        expect(get(forwarded.content).forwarded).toBeDefined();
+
+        forwarded.modifyWords("edited");
+
+        expect(get(forwarded.content).forwarded).toBeUndefined();
+    });
+
+    it("logs, and does not throw, when cancelling a refused deletion itself fails", async () => {
+        const failing = {
+            ...room,
+            getPendingEvents: () => {
+                throw new Error("no pending events");
+            },
+            client: { ...room.client, redactEvent: () => Promise.reject(new Error("refused")) },
+        } as unknown as Room;
+        const file = new MatrixChatMessage(
+            fakeEvent({ msgtype: "m.image", body: "a.png", url: "mxc://matrix.test/a.png" }, "$solo"),
+            failing
+        );
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const unhandled = vi.fn();
+        process.on("unhandledRejection", unhandled);
+
+        file.remove();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        process.off("unhandledRejection", unhandled);
+        expect(logged).toHaveBeenCalledTimes(2);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
 });

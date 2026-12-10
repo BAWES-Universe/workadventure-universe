@@ -157,6 +157,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "Dataja {fileName} jo pśewjelika {maxFileSize}.",
         notLogged: "Wy musyśo zalogowane byś, aby dataju górjej lodowali.",
         clickToOpen: "Kliknuś, aby wócyniś",
+        gone: "Toś ta dataja njejo wěcej tu",
     },
     needRefresh: "Cas Wašogo zwězanja jo se dokóńcował. Aktualizěrujśo bok, aby se naspjet z chatom zwězali.",
     refresh: "Aktualizěrowaś",
@@ -535,6 +536,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Hyšći žedne artefakty",
         artifactsMore: "Wěcej pokazaś",
         artifactsFailed: "Artefakty njejsu se dali lodowaś.",
+    },
+    audioFile: {
+        cantLoad: "Toś ta dataja njejo se dała zacytaś. Wócyń chat znowa a wopytaj hyšći raz.",
     },
 };
 

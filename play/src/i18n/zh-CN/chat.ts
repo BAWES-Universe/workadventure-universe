@@ -363,6 +363,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "显示更多",
         artifactsFailed: "无法加载工件。",
     },
+    file: {
+        gone: "此文件已不存在",
+    },
+    audioFile: {
+        cantLoad: "无法加载此文件。请重新打开聊天后再试。",
+    },
 };
 
 export default chat;

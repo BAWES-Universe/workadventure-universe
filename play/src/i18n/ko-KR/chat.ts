@@ -201,6 +201,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} 파일이 너무 큽니다. 최대 크기: {maxFileSize}.",
         notLogged: "파일을 업로드하려면 로그인해야 합니다.",
         clickToOpen: "클릭하여 열기",
+        gone: "이 파일은 더 이상 없습니다",
     },
     needRefresh: "연결이 만료되었습니다. 채팅에 다시 연결하려면 페이지를 새로고침해야 합니다.",
     refresh: "새로고침",
@@ -853,6 +854,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "아직 아티팩트가 없습니다",
         artifactsMore: "더 보기",
         artifactsFailed: "아티팩트를 불러오지 못했습니다.",
+    },
+    audioFile: {
+        cantLoad: "이 파일을 불러올 수 없습니다. 채팅을 다시 열고 다시 시도해 주세요.",
     },
 };
 

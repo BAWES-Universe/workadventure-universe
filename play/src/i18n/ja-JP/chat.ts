@@ -172,6 +172,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} は大きすぎます {maxFileSize}。",
         notLogged: "ファイルをアップロードするにはログインする必要があります。",
         clickToOpen: "クリックして開く",
+        gone: "このファイルは存在しません",
     },
     needRefresh: "接続が切れました。チャットに再接続するには、ページを更新する必要があります。",
     refresh: "更新",
@@ -674,6 +675,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "アーティファクトはまだありません",
         artifactsMore: "もっと見る",
         artifactsFailed: "アーティファクトを読み込めませんでした。",
+    },
+    audioFile: {
+        cantLoad: "このファイルを読み込めませんでした。チャットを開き直して、もう一度お試しください。",
     },
 };
 

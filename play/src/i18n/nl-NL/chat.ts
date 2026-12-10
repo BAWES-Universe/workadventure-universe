@@ -166,6 +166,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} is te groot {maxFileSize}.",
         notLogged: "Je moet ingelogd zijn om een bestand te uploaden.",
         clickToOpen: "Klik om te openen",
+        gone: "Dit bestand bestaat niet meer",
     },
     needRefresh: "Je verbinding is verlopen, je moet de pagina verversen om opnieuw verbinding te maken met de chat.",
     refresh: "Verversen",
@@ -622,6 +623,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Nog geen artefacten",
         artifactsMore: "Meer tonen",
         artifactsFailed: "De artefacten konden niet worden geladen.",
+    },
+    audioFile: {
+        cantLoad: "Dit bestand kon niet worden geladen. Open de chat opnieuw om het nog eens te proberen.",
     },
 };
 

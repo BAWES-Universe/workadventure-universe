@@ -689,6 +689,13 @@ export class MatrixChatRoom
             const event_id = eventRelation.event_id;
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
+                // Only the sender of a message can edit it (a gallery's files and the files waiting for one included)
+                const editor = event.getSender();
+                const target =
+                    this.messages.get(event_id) ??
+                    this.mediaGroups.find(event_id) ??
+                    this.detachedMessages.get(event_id);
+                if (target !== undefined && target.senderId !== editor) return;
                 const newBody = newContent.body;
                 // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);

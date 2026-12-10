@@ -727,7 +727,11 @@ export class MatrixChatMessage implements ChatMessage {
         for (const id of ids) {
             this.room.client.redactEvent(this.room.roomId, id).catch((error) => {
                 console.error(error);
-                this.cancelUnsentRedaction(id);
+                try {
+                    this.cancelUnsentRedaction(id);
+                } catch (cancelError) {
+                    console.error(cancelError);
+                }
             });
         }
     }
@@ -849,7 +853,8 @@ export class MatrixChatMessage implements ChatMessage {
      * other file of the gallery, load again).
      */
     public modifyWords(newContent: string) {
-        this.content.update((content) => ({ ...content, body: newContent }));
+        // A forwarded label is not kept: the edited event has none, as when the chat is opened again
+        this.content.update((content) => ({ ...content, body: newContent, forwarded: undefined }));
         this.isModified.set(true);
     }
 

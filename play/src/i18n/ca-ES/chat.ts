@@ -385,6 +385,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Mostra'n més",
         artifactsFailed: "No s'han pogut carregar els artefactes.",
     },
+    file: {
+        gone: "Aquest fitxer ja no hi és",
+    },
+    audioFile: {
+        cantLoad: "No s'ha pogut carregar aquest fitxer. Torna a obrir el xat per provar-ho de nou.",
+    },
 };
 
 export default chat;

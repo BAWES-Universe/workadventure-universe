@@ -208,6 +208,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} est trop volumineux {maxFileSize}.",
         notLogged: "Vous devez être connecté pour télécharger un fichier.",
         clickToOpen: "Cliquer pour ouvrir",
+        gone: "Ce fichier n'existe plus",
     },
     needRefresh: "Votre connexion a expiré, vous devez actualiser la page pour vous reconnecter au chat.",
     refresh: "Rafraichir",
@@ -1011,6 +1012,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Aucun artefact pour l’instant",
         artifactsMore: "Afficher plus",
         artifactsFailed: "Impossible de charger les artefacts.",
+    },
+    audioFile: {
+        cantLoad: "Impossible de charger ce fichier. Rouvrez le chat pour réessayer.",
     },
 };
 
