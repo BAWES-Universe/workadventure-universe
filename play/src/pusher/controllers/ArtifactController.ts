@@ -75,6 +75,7 @@ export function parsePayBody(
     if (request.shownVersion !== undefined && !request.start) return null;
     return { chat, request };
 }
+const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
 const PublishBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
 const ShareBody = z
     .object({
@@ -155,6 +156,9 @@ export class ArtifactController extends BaseHttpController {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/publish", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/unpublish", (req: Request, res: Response) => {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/pay", (req: Request, res: Response) => {
@@ -337,6 +341,37 @@ export class ArtifactController extends BaseHttpController {
                     const body = PublishBody.safeParse(req.body ?? {});
                     if (!body.success) throw new ArtifactsError("invalid_request", 400);
                     return artifactsService.publish(id, body.data.version, viewer(body.data.chat));
+                });
+            }
+        );
+
+        /**
+         * @openapi
+         * /artifacts/{id}/unpublish:
+         *   post:
+         *     description: The owner takes an artifact shared by link back from everyone who has the link (Publish round 2):
+         *       from the next look a visitor is told it is not there, one who has it open too. The owner and the people in its
+         *       chat still open it, and it can be published again. Answers { artifact }.
+         *     responses:
+         *       200:
+         *         description: The artifact as it now is, with no `published`
+         *       403:
+         *         description: The person may open it but is not its owner
+         *       404:
+         *         description: No such artifact, or the person may not open it
+         *       409:
+         *         description: It is not shared by link or Public ("not_shared")
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post(
+            "/artifacts/:id/unpublish",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(req, res, "unpublish", async (viewer, id) => {
+                    const body = UnpublishBody.safeParse(req.body ?? {});
+                    if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                    return artifactsService.unpublish(id, viewer(body.data.chat));
                 });
             }
         );
