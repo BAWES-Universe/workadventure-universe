@@ -3,18 +3,19 @@
  *
  * - `https:` only, no sign-in part in the address, no cookies and no credentials of any member: the request carries nothing
  *   but a generic client name.
- * - The address the connection really goes to is checked when it is made (the lookup that opens the socket, not a lookup done
- *   before), so a name whose answer changes between a check and the fetch cannot get through. Every redirect is followed by
- *   hand, and each hop is checked the same way.
+ * - The address the connection really goes to is the one that was checked: the name is looked up once, by the one shared
+ *   `pinnedFetch` of `OurAddresses.ts` (the same rulebook as every other address check of the bot server), and the connection
+ *   goes to exactly those addresses, so a name whose answer changes between a check and the fetch cannot get through. Every
+ *   redirect is followed by hand, and each hop is checked the same way.
  * - Bounded in time and in bytes (the decoded bytes too: a compressed bomb is stopped at the same cap).
  * - Nothing about the request or the answer is ever logged: the caller gets a reason code.
  */
-import { lookup as dnsLookup } from 'dns';
 import { isIP } from 'net';
-import { request as httpsRequest } from 'https';
-import type { LookupAddress } from 'dns';
+import { Readable } from 'stream';
+import type { ReadableStream as WebReadableStream } from 'stream/web';
 import { createBrotliDecompress, createGunzip, createInflate } from 'zlib';
 import { isPublicAddress } from './PublicAddress';
+import { RefusedAddressError, pinnedFetch } from './OurAddresses';
 
 export type FetchRefusal =
     | 'bad_url'
@@ -58,6 +59,8 @@ export interface SafeFetchOptions {
      * judged before the request goes out, not after the answer). A `false` ends the fetch with `refused_url`.
      */
     allowUrl?: (url: string) => boolean;
+    /** Ends the fetch with `timeout` when it is aborted (the caller's whole budget is spent): the connection is closed, not drained. */
+    signal?: AbortSignal;
 }
 
 export interface SafeFetchResult {
@@ -84,6 +87,7 @@ export class SafeFetcher {
         const deadline = Date.now() + options.timeoutMs;
         let current = url;
         for (let hop = 0; hop <= (options.maxRedirects ?? 3); hop++) {
+            if (options.signal?.aborted) throw new SafeFetchError('timeout');
             if (options.allowUrl && !options.allowUrl(current)) throw new SafeFetchError('refused_url');
             const answer = await this.once(current, options, deadline);
             if (answer.redirect === undefined) return { body: answer.body, contentType: answer.contentType, finalUrl: current };
@@ -98,7 +102,7 @@ export class SafeFetcher {
         throw new SafeFetchError('too_many_redirects');
     }
 
-    private once(
+    private async once(
         url: string,
         options: SafeFetchOptions,
         deadline: number
@@ -107,143 +111,137 @@ export class SafeFetcher {
         try {
             parsed = new URL(url);
         } catch {
-            return Promise.reject(new SafeFetchError('bad_url'));
+            throw new SafeFetchError('bad_url');
         }
-        if (parsed.protocol !== 'https:') return Promise.reject(new SafeFetchError('not_https'));
-        if (parsed.username || parsed.password || !parsed.hostname) return Promise.reject(new SafeFetchError('bad_url'));
-        // Node does not call a custom lookup for an address written as numbers (10.0.0.5, [::1]): check it here, before connecting
+        if (parsed.protocol !== 'https:') throw new SafeFetchError('not_https');
+        if (parsed.username || parsed.password || !parsed.hostname) throw new SafeFetchError('bad_url');
+        // An address written as numbers (10.0.0.5, [::1]) is checked here too, before anything connects
         const literal = parsed.hostname.replace(/^\[|\]$/g, '');
-        if (isIP(literal) !== 0 && !this.allowed(literal)) return Promise.reject(new SafeFetchError('private_address'));
+        if (isIP(literal) !== 0 && !this.allowed(literal)) throw new SafeFetchError('private_address');
         const left = deadline - Date.now();
-        if (left <= 0) return Promise.reject(new SafeFetchError('timeout'));
+        if (left <= 0) throw new SafeFetchError('timeout');
 
-        return new Promise((resolve, reject) => {
-            let settled = false;
-            const finish = (action: () => void) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                action();
-            };
-            // The address that is connected to is the one checked: this runs as the socket opens
-            const lookup: typeof dnsLookup = ((host: string, opts: unknown, callback: (...args: unknown[]) => void) => {
-                dnsLookup(host, { all: true, verbatim: true }, (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => {
-                    if (error || !addresses?.length) return callback(new SafeFetchError('dns_failed'));
-                    // Every address the name has must be public, so no answer can mix a public and a private one
-                    if (!addresses.every((entry) => this.allowed(entry.address))) return callback(new SafeFetchError('private_address'));
-                    const wantsAll = typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all;
-                    return wantsAll ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family);
-                });
-            }) as unknown as typeof dnsLookup;
-            const req = httpsRequest(
-                {
-                    protocol: 'https:',
-                    hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
-                    port: parsed.port || 443,
-                    path: `${parsed.pathname}${parsed.search}`,
-                    method: 'GET',
-                    lookup,
-                    headers: {
-                        'User-Agent': SAFE_FETCH_CLIENT_NAME,
-                        Accept: options.acceptHeader ?? options.accept.join(', '),
-                        'Accept-Encoding': 'gzip, deflate, br',
+        // One controller ends the whole hop: its time running out, or an answer that is refused early (the connection is closed, not drained)
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), left);
+        let timedOut = false;
+        stop.signal.addEventListener('abort', () => (timedOut = true), { once: true });
+        // The caller's own budget ending closes this hop the same way as its time running out
+        const onCallerStop = () => stop.abort();
+        options.signal?.addEventListener('abort', onCallerStop, { once: true });
+        const refuse = (reason: FetchRefusal): SafeFetchError => {
+            // A refusal made on our side closes the connection; it is not a time-out
+            timedOut = false;
+            clearTimeout(timer);
+            stop.abort();
+            return new SafeFetchError(reason);
+        };
+        try {
+            let response: Response;
+            try {
+                response = await pinnedFetch(
+                    parsed.href,
+                    {
+                        signal: stop.signal,
+                        headers: {
+                            'User-Agent': SAFE_FETCH_CLIENT_NAME,
+                            Accept: options.acceptHeader ?? options.accept.join(', '),
+                            'Accept-Encoding': 'gzip, deflate, br',
+                        },
                     },
-                    agent: false,
-                    ...(this.ca ? { ca: this.ca } : {}),
-                },
-                (response) => {
-                    // A response that will not be used is closed with its connection, not drained: a host that never ends it
-                    // cannot keep the connection (and its file) open. Closing it makes the response itself report an error, which
-                    // is ignored after an early refusal (the promise has settled). A connection that breaks while the body is
-                    // coming (the decoder would wait for the rest of it) ends the request as a network failure at once.
-                    response.on('error', () => {
-                        req.destroy();
-                        finish(() => reject(new SafeFetchError('network')));
-                    });
-                    const status = response.statusCode ?? 0;
-                    if (status >= 300 && status < 400) {
-                        const location = response.headers.location;
-                        req.destroy();
-                        if (!location) return finish(() => reject(new SafeFetchError('bad_redirect')));
-                        return finish(() => resolve({ redirect: location, body: Buffer.alloc(0), contentType: '' }));
-                    }
-                    if (status < 200 || status >= 300) {
-                        req.destroy();
-                        return finish(() => reject(new SafeFetchError('status')));
-                    }
-                    const contentType = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-                    if (!options.accept.includes(contentType)) {
-                        req.destroy();
-                        return finish(() => reject(new SafeFetchError('wrong_type')));
-                    }
-                    const declared = Number(response.headers['content-length']);
-                    if (Number.isFinite(declared) && declared > options.maxBytes && !response.headers['content-encoding'] && !options.truncate) {
-                        req.destroy();
-                        return finish(() => reject(new SafeFetchError('too_big')));
-                    }
-                    const encoding = String(response.headers['content-encoding'] ?? 'identity').toLowerCase();
-                    const decoder =
-                        encoding === 'gzip' || encoding === 'x-gzip'
-                            ? createGunzip()
-                            : encoding === 'deflate'
-                              ? createInflate()
-                              : encoding === 'br'
-                                ? createBrotliDecompress()
-                                : encoding === 'identity'
-                                  ? undefined
-                                  : null;
-                    if (decoder === null) {
-                        req.destroy();
-                        return finish(() => reject(new SafeFetchError('wrong_type')));
-                    }
-                    const source = decoder ? response.pipe(decoder) : response;
-                    const chunks: Buffer[] = [];
-                    let total = 0;
-                    if (decoder) {
-                        // What is read from the connection is counted too: data that unpacks to little or nothing could otherwise be
-                        // sent until the time ran out. Packed data is never much bigger than what it unpacks to.
-                        let packed = 0;
-                        response.on('data', (chunk: Buffer) => {
-                            packed += chunk.length;
-                            if (packed <= options.maxBytes + PACKED_ALLOWANCE_BYTES) return;
-                            finish(() =>
-                                options.truncate
-                                    ? resolve({ body: Buffer.concat(chunks), contentType })
-                                    : reject(new SafeFetchError('too_big'))
-                            );
-                            req.destroy();
-                        });
-                    }
-                    source.on('data', (chunk: Buffer) => {
-                        total += chunk.length;
-                        if (total > options.maxBytes) {
-                            if (options.truncate) {
-                                chunks.push(chunk.subarray(0, chunk.length - (total - options.maxBytes)));
-                                finish(() => resolve({ body: Buffer.concat(chunks), contentType }));
-                            } else {
-                                finish(() => reject(new SafeFetchError('too_big')));
-                            }
-                            req.destroy();
-                            return;
-                        }
-                        chunks.push(chunk);
-                    });
-                    source.on('end', () => finish(() => resolve({ body: Buffer.concat(chunks), contentType })));
-                    source.on('error', () => {
-                        // A body that does not decode: the pipe lets go of the response but does not close it
-                        req.destroy();
-                        finish(() => reject(new SafeFetchError('network')));
+                    { isAllowed: this.allowed, ...(this.ca ? { ca: this.ca } : {}) }
+                );
+            } catch (error) {
+                if (error instanceof RefusedAddressError) {
+                    throw refuse(
+                        error.problem === 'private' ? 'private_address' : error.problem === 'unresolved' ? 'dns_failed' : error.problem === 'scheme' ? 'not_https' : 'bad_url'
+                    );
+                }
+                throw refuse(timedOut ? 'timeout' : 'network');
+            }
+            const status = response.status;
+            if (status >= 300 && status < 400) {
+                const location = response.headers.get('location');
+                if (!location) throw refuse('bad_redirect');
+                // The connection is closed, not drained: a host that never ends its redirect answer cannot keep it open
+                clearTimeout(timer);
+                stop.abort();
+                return { redirect: location, body: Buffer.alloc(0), contentType: '' };
+            }
+            if (status < 200 || status >= 300) throw refuse('status');
+            const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+            if (!options.accept.includes(contentType)) throw refuse('wrong_type');
+            const declared = Number(response.headers.get('content-length'));
+            if (Number.isFinite(declared) && declared > options.maxBytes && !response.headers.get('content-encoding') && !options.truncate) {
+                throw refuse('too_big');
+            }
+            const encoding = (response.headers.get('content-encoding') ?? 'identity').toLowerCase();
+            const decoder =
+                encoding === 'gzip' || encoding === 'x-gzip'
+                    ? createGunzip()
+                    : encoding === 'deflate'
+                      ? createInflate()
+                      : encoding === 'br'
+                        ? createBrotliDecompress()
+                        : encoding === 'identity'
+                          ? undefined
+                          : null;
+            if (decoder === null) throw refuse('wrong_type');
+            if (!response.body) return { body: Buffer.alloc(0), contentType };
+            const wire = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
+            return await new Promise((resolve, reject) => {
+                const chunks: Buffer[] = [];
+                let total = 0;
+                let settled = false;
+                const finish = (action: () => void) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    action();
+                };
+                const end = (result: { body: Buffer; contentType: string }) => {
+                    finish(() => resolve(result));
+                    stop.abort();
+                };
+                const fail = (reason: FetchRefusal) => {
+                    finish(() => reject(new SafeFetchError(reason)));
+                    stop.abort();
+                };
+                // The time running out, or the connection breaking while the body is coming (a decoder would wait for the rest of it)
+                wire.on('error', () => fail(timedOut ? 'timeout' : 'network'));
+                stop.signal.addEventListener('abort', () => fail(timedOut ? 'timeout' : 'network'), { once: true });
+                const source: NodeJS.ReadableStream = decoder ? wire.pipe(decoder) : wire;
+                if (decoder) {
+                    // What is read from the connection is counted too: data that unpacks to little or nothing could otherwise be
+                    // sent until the time ran out. Packed data is never much bigger than what it unpacks to.
+                    let packed = 0;
+                    wire.on('data', (chunk: Buffer) => {
+                        packed += chunk.length;
+                        if (packed <= options.maxBytes + PACKED_ALLOWANCE_BYTES) return;
+                        if (options.truncate) end({ body: Buffer.concat(chunks), contentType });
+                        else fail('too_big');
                     });
                 }
-            );
-            const timer = setTimeout(() => {
-                finish(() => reject(new SafeFetchError('timeout')));
-                req.destroy();
-            }, left);
-            req.on('error', (error: Error) =>
-                finish(() => reject(error instanceof SafeFetchError ? error : error.name === 'SafeFetchError' ? error : new SafeFetchError('network')))
-            );
-            req.end();
-        });
+                source.on('data', (chunk: Buffer) => {
+                    total += chunk.length;
+                    if (total > options.maxBytes) {
+                        if (options.truncate) {
+                            chunks.push(chunk.subarray(0, chunk.length - (total - options.maxBytes)));
+                            end({ body: Buffer.concat(chunks), contentType });
+                        } else {
+                            fail('too_big');
+                        }
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
+                source.on('end', () => end({ body: Buffer.concat(chunks), contentType }));
+                // A body that does not decode: the pipe lets go of the response but does not close it
+                source.on('error', () => fail('network'));
+            });
+        } finally {
+            clearTimeout(timer);
+            options.signal?.removeEventListener('abort', onCallerStop);
+        }
     }
 }

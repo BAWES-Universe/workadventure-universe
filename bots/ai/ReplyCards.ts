@@ -3,18 +3,22 @@
  *
  * The model writes its reply as ordered pieces: its own words and cards (a shortlist, say). The server checks every card
  * with the one shared parser, writes the body and the `universe.blocks` field from the same pieces (so they cannot
- * disagree), finds each item's picture itself (the model never gives a picture), and the reply goes out as ONE event. The
- * tool ends the turn like a question card does: its words are the whole reply, so there is no second model call, and the
- * words wait for the pictures no longer than `CARD_WORDS_BUDGET_MS` (four seconds, finding and storing together).
+ * disagree), and the reply goes out at once as ONE event, with a letter tile for each item. The model never gives a picture:
+ * once the words are sent, the server looks for each item's own picture in the background and adds what it found with ONE quiet
+ * update of the same message (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
+ * question card does: its words are the whole reply, so there is no second model call.
  *
  * Off until BOT_REPLY_CARDS_ENABLED=true: a Brick then answers in words, as it always did. The game draws the cards only
  * when its own switch is on too; a game with it off (or an older game) shows the body, which says everything.
  */
 import {
     MAX_CARDS_PER_REPLY,
+    MAX_ITEMS_PER_CARD,
+    MIN_SHORTLIST_ITEMS,
     parseReplyBlocks,
     MAX_PICTURES_PER_REPLY,
     buildReplyBlocks,
+    onlyAddsPictures,
     validateCard,
     CardRejected,
     type ReplyBlocks,
@@ -24,7 +28,11 @@ import {
 import { CardPictureFinder, type PictureMiss } from '../services/CardPictures';
 import type { Thumbnail } from '../services/ImageThumbnail';
 
-export const SHOW_CARDS_TOOL = 'show_cards';
+/**
+ * The built-in tool's name. It is namespaced (`universe_`) on purpose: an App's own tool called `show_cards` is a different tool and stays
+ * reachable beside it, so the two can never be mistaken for each other (agreed rules D11, step 4).
+ */
+export const SHOW_CARDS_TOOL = 'universe_show_cards';
 
 export function replyCardsEnabled(env: Record<string, string | undefined> = process.env): boolean {
     return env.BOT_REPLY_CARDS_ENABLED === 'true';
@@ -44,19 +52,27 @@ export interface CardPicture {
     thumbnail: Thumbnail;
 }
 
+/** An item whose own page is looked at for its picture, after the words are sent. */
+export interface WantedPicture {
+    segment: number;
+    item: number;
+    title: string;
+    link: string;
+}
+
 /**
- * The longest the words wait for the pictures, all of it: finding them on their pages AND storing them in the chat. The words go
- * when this is spent, picture or not: four seconds of waiting for pictures, never more. Finding the pictures gets all of it but
- * the last `STORE_RESERVE_MS`, which is kept for storing what was found. What the reply does in between (its answer checks, the link to
- * its room) is not waiting for pictures and is not counted: storing gets what finding left of the four seconds, counted from the send.
+ * The most time the pictures get, all of it, finding and storing together, counted from the moment the words were sent. This is a limit on
+ * background work, not a wait anyone sees: the words went out before it started. Everything still running when it is spent is cancelled, and
+ * what was not ready stays a letter tile. PROVISIONAL: the agreed rule is the measured p95 of fetch plus redraw from the release test (D12),
+ * which is recorded in the pull request and replaces this number.
  */
-export const CARD_WORDS_BUDGET_MS = 4_000;
+export const CARD_PICTURES_BUDGET_MS = 4_000;
 export const STORE_RESERVE_MS = 1_000;
-export const PICTURE_LOOKUP_BUDGET_MS = CARD_WORDS_BUDGET_MS - STORE_RESERVE_MS;
+export const PICTURE_LOOKUP_BUDGET_MS = CARD_PICTURES_BUDGET_MS - STORE_RESERVE_MS;
 
 /** How long storing the pictures may take: what finding them (`lookupMs`) left of the one budget. Nothing left means nothing is stored. */
 export function storeBudgetMs(lookupMs: number): number {
-    return Math.max(0, CARD_WORDS_BUDGET_MS - Math.max(0, lookupMs));
+    return Math.max(0, CARD_PICTURES_BUDGET_MS - Math.max(0, lookupMs));
 }
 
 /**
@@ -85,13 +101,14 @@ export async function storeWithin(store: (signal: AbortSignal) => Promise<unknow
     }
 }
 
-/** What a turn that used `show_cards` keeps until its reply is sent. Runtime only: never saved. */
+/** What a turn that used the cards tool keeps until its reply is sent. Runtime only: never saved. */
 export interface PendingCards {
-    /** How long finding the pictures took (ms): what it left of the budget is the time for storing them. */
-    lookupMs: number;
     body: string;
     blocks: ReplyBlocks;
-    pictures: CardPicture[];
+    /** The items to look up a picture for once the words are sent (at most `MAX_PICTURES_PER_REPLY`). */
+    wanted: WantedPicture[];
+    /** Items with no page of their own: counted in the report, nothing to look up. */
+    withoutLink: number;
 }
 
 export function showCardsDefinition(): { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } } {
@@ -113,7 +130,7 @@ export function showCardsDefinition(): { type: 'function'; function: { name: str
         function: {
             name: SHOW_CARDS_TOOL,
             description:
-                'Answer with your words and a card in this chat. Use it only for a short list to choose from: two to ten real things, each with its own page. ' +
+                `Answer with your words and a card in this chat. Use it only for a short list to choose from: ${MIN_SHORTLIST_ITEMS} to ${MAX_ITEMS_PER_CARD} real things, each with its own page. For an open question offer about three well-chosen options, each with a reason tied to what the person asked: ${MAX_ITEMS_PER_CARD} is a ceiling, not a target. ` +
                 'Give the pieces in the order they are read: your own words as {"text": ...} and the card as {"card": ...}. ' +
                 'The card repeats nothing you need to say: your words must be complete without it. ' +
                 'Never use it for small talk or for one plain answer. Call it alone, as your last step: it is your whole reply, so write nothing after it.',
@@ -134,8 +151,8 @@ export function showCardsDefinition(): { type: 'function'; function: { name: str
                                     properties: {
                                         kind: { type: 'string', enum: [...OFFERED_CARD_KINDS] },
                                         title: { type: 'string', description: 'One line above the list, e.g. "3 desk lamps".' },
-                                        items: { type: 'array', minItems: 1, maxItems: 10, items: item },
-                                        compare: { type: 'boolean', description: 'True to offer "Ask Brick to compare" under the list.' },
+                                        items: { type: 'array', minItems: MIN_SHORTLIST_ITEMS, maxItems: MAX_ITEMS_PER_CARD, items: item },
+                                        compare: { type: 'boolean', description: 'True to offer a button under the list that asks you to compare these items.' },
                                     },
                                     required: ['kind', 'items'],
                                     additionalProperties: false,
@@ -198,10 +215,10 @@ export interface ShowCardsOutcome {
 }
 
 /**
- * Checks and builds the reply, then finds the pictures. Never throws. A reply that cannot be built is not sent as cards: the
- * model is told, in one plain sentence, and answers in words.
+ * Checks and builds the reply. Never throws, and never waits for a picture: it only says which items to look up later. A reply that
+ * cannot be built is not sent as cards: the model is told, in one plain sentence, and answers in words.
  */
-export async function runShowCards(args: Record<string, unknown>, finder: CardPictureFinder = new CardPictureFinder()): Promise<ShowCardsOutcome> {
+export async function runShowCards(args: Record<string, unknown>): Promise<ShowCardsOutcome> {
     const started = Date.now();
     const empty = { cards: 0, items: 0, pictures: 0, misses: {} as Record<string, number>, ms: 0 };
     const pieces = readPieces(args);
@@ -227,9 +244,9 @@ export async function runShowCards(args: Record<string, unknown>, finder: CardPi
         };
     }
     const { body, blocks } = (built as { reply: { body: string; blocks: ReplyBlocks } }).reply;
-    // Every item with a page, in order, up to the most pictures a reply may carry: the lookup is bounded as a whole. An item with no
-    // page has no picture to look for and takes no place (it is counted on its own)
-    const wanted: { segment: number; item: number; title: string; link?: string }[] = [];
+    // Every item with a page, in order, up to the most pictures a reply may carry. The lookup happens AFTER the words are sent (`addPictures`),
+    // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
+    const wanted: WantedPicture[] = [];
     let withoutLink = 0;
     blocks.segments.forEach((segment, index) => {
         if (segment.card?.kind === 'shortlist') {
@@ -239,23 +256,14 @@ export async function runShowCards(args: Record<string, unknown>, finder: CardPi
             });
         }
     });
-    const found = await finder.findAll(wanted, PICTURE_LOOKUP_BUDGET_MS);
-    const pictures: CardPicture[] = [];
-    const misses: Record<string, number> = {};
-    found.forEach((answer, index) => {
-        if ('thumbnail' in answer) pictures.push({ segment: wanted[index].segment, item: wanted[index].item, thumbnail: answer.thumbnail });
-        else misses[answer.miss] = (misses[answer.miss] ?? 0) + 1;
-    });
-    if (withoutLink > 0) misses.no_link = (misses.no_link ?? 0) + withoutLink;
-    const items = wanted.length + withoutLink;
     return {
         result: { success: true, sharedLine: body },
-        cards: { lookupMs: Date.now() - started, body, blocks, pictures },
+        cards: { body, blocks, wanted, withoutLink },
         report: {
             cards: blocks.segments.filter((segment) => segment.card).length,
-            items,
-            pictures: pictures.length,
-            misses,
+            items: wanted.length + withoutLink,
+            pictures: 0,
+            misses: {},
             ms: Date.now() - started,
         },
     };
@@ -356,11 +364,11 @@ export function shieldCards(pending: PendingCards | undefined, text: string): Ca
                 });
                 if (rest !== '') segments.push({ text: rest });
                 const text = segments.map((segment) => segment.text).join('');
-                const pictures = pending.pictures.flatMap((picture) => {
-                    const n = cardAt.indexOf(picture.segment);
-                    return n >= 0 ? [{ ...picture, segment: restoredAt[n] }] : [];
+                const wanted = pending.wanted.flatMap((entry) => {
+                    const n = cardAt.indexOf(entry.segment);
+                    return n >= 0 ? [{ ...entry, segment: restoredAt[n] }] : [];
                 });
-                return { text, pending: { ...pending, body: text, blocks: { v: 1 as const, segments }, pictures } };
+                return { text, pending: { ...pending, body: text, blocks: { v: 1 as const, segments }, wanted } };
             }
             // A card was lost, doubled or moved by the checks: the cards' own words go back in place, and no card goes with the reply
             let text = checked;
@@ -373,11 +381,10 @@ export function shieldCards(pending: PendingCards | undefined, text: string): Ca
 }
 
 export interface ReplyCardsToSend {
-    /** How long finding the pictures took (ms), for the one budget the words wait for pictures. */
-    lookupMs: number;
     /** The field, with the words after the cards when the reply grew past the body. */
     blocks: ReplyBlocks;
-    pictures: CardPicture[];
+    /** The items to look up a picture for after the words are sent. */
+    wanted: WantedPicture[];
 }
 
 /**
@@ -394,5 +401,118 @@ export function cardsForReply(pending: PendingCards | undefined, sentText: strin
     }
     const read = parseReplyBlocks(sentText, blocks);
     if (!read.hasCards || read.dropped.length > 0) return { reason: read.dropped[0] ?? 'no_cards' };
-    return { cards: { lookupMs: pending.lookupMs, blocks, pictures: pending.pictures } };
+    return { cards: { blocks, wanted: pending.wanted } };
+}
+
+
+/** What the quiet picture update did, as counts and reason codes only (never a word, an address or a picture). */
+export interface PictureUpdateReport {
+    wanted: number;
+    found: number;
+    stored: number;
+    misses: Record<string, number>;
+    ms: number;
+}
+
+export function pictureReportLine(report: PictureUpdateReport): string {
+    const misses = Object.entries(report.misses)
+        .map(([reason, count]) => `picture_refused:${reason}=${count}`)
+        .join(' ');
+    return `[ReplyCards] pictures wanted=${report.wanted} found=${report.found} stored=${report.stored}${misses ? ` ${misses}` : ''} latency=${latencyBucket(report.ms)}`;
+}
+
+/**
+ * The quiet picture update of a reply whose words are already sent (agreed rules D5): looks for each wanted item's own picture, stores what
+ * was found in the chat, and gives back the card field with those pictures added, or nothing to send. ONE budget covers it all (finding,
+ * redrawing and storing run in parallel, a page shared by two items is fetched once, and everything still running when the budget is spent
+ * is cancelled). The field it gives back is read with the parser the game uses and must differ from the one that was sent ONLY by pictures
+ * added to items that had none (`onlyAddsPictures`, the same rule the game applies before it accepts the update); if it does not, nothing is sent
+ * and the tiles stay. Never throws.
+ *
+ * `store` puts a thumbnail in the chat and returns its media reference (`mxc://...`), or nothing when it could not; it is told to stop when
+ * the budget is spent.
+ */
+export async function addPictures(
+    sent: { body: string; blocks: ReplyBlocks },
+    wanted: WantedPicture[],
+    deps: {
+        finder?: CardPictureFinder;
+        store: (picture: CardPicture, signal: AbortSignal) => Promise<string | null | undefined>;
+        budgetMs?: number;
+    }
+): Promise<{ blocks?: ReplyBlocks; report: PictureUpdateReport }> {
+    const started = Date.now();
+    const budget = deps.budgetMs ?? CARD_PICTURES_BUDGET_MS;
+    const report: PictureUpdateReport = { wanted: wanted.length, found: 0, stored: 0, misses: {}, ms: 0 };
+    const miss = (reason: string) => {
+        report.misses[reason] = (report.misses[reason] ?? 0) + 1;
+    };
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), budget);
+    try {
+        if (wanted.length === 0) return { report };
+        const finder = deps.finder ?? new CardPictureFinder();
+        // Finding gets all the budget but the share kept for storing; a picture found is stored while the others are still being looked for
+        const deadline = started + budget;
+        const stored: { segment: number; item: number; mxc: string }[] = [];
+        const lookups = finder.findEach(
+            wanted,
+            Math.max(0, budget - STORE_RESERVE_MS),
+            async (index, answer) => {
+                if (!('thumbnail' in answer)) {
+                    miss(answer.miss);
+                    return;
+                }
+                report.found++;
+                const left = deadline - Date.now();
+                if (left <= 0 || stop.signal.aborted) {
+                    miss('not_stored');
+                    return;
+                }
+                const picture: CardPicture = { segment: wanted[index].segment, item: wanted[index].item, thumbnail: answer.thumbnail };
+                const mxc = await storeWithin((signal) => {
+                    return deps.store(picture, anyOf(signal, stop.signal));
+                }, left);
+                if (mxc) stored.push({ segment: picture.segment, item: picture.item, mxc });
+                else miss('not_stored');
+            },
+            stop.signal
+        );
+        await Promise.race([lookups, new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+        report.stored = stored.length;
+        if (stored.length === 0) return { report };
+        const blocks = JSON.parse(JSON.stringify(sent.blocks)) as ReplyBlocks;
+        for (const entry of stored) {
+            const card = blocks.segments[entry.segment]?.card;
+            const item = card && card.kind === 'shortlist' ? card.items[entry.item] : undefined;
+            if (item && !item.picture) item.picture = { source: 'page', media: entry.mxc };
+        }
+        // Read back with the game's own parser: the update may only add pictures to items that had none, or it is not sent
+        const before = parseReplyBlocks(sent.body, sent.blocks);
+        const after = parseReplyBlocks(sent.body, blocks);
+        if (after.dropped.length > 0 || !onlyAddsPictures(before, after)) {
+            miss('reference');
+            return { report };
+        }
+        return { blocks, report };
+    } catch {
+        miss('build_failed');
+        return { report };
+    } finally {
+        clearTimeout(timer);
+        stop.abort();
+        report.ms = Date.now() - started;
+    }
+}
+
+/** A signal that is aborted when any of the given ones is. */
+function anyOf(...signals: AbortSignal[]): AbortSignal {
+    const any = (AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal }).any;
+    if (any) return any(signals);
+    const controller = new AbortController();
+    for (const signal of signals) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+    return controller.signal;
 }

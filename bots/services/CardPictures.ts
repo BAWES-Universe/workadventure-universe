@@ -17,7 +17,7 @@
 import * as Sentry from '@sentry/node';
 import { parseHTML } from 'linkedom';
 import { isIP } from 'node:net';
-import { SafeFetchError, SafeFetcher } from './SafeFetch';
+import { SafeFetchError, SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from './SafeFetch';
 import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
 
 /** The Public Suffix List reader (`psl`). Required with its own small type: the package's types are not found by every project that compiles this file. */
@@ -239,12 +239,12 @@ export class CardPictureFinder {
     constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
 
     /** One item's picture from its own page, or why there is none. Never throws. */
-    async find(item: { title: string; link?: string }, deadline: number): Promise<PictureResult> {
+    async find(item: { title: string; link?: string }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
         if (!item.link) return { miss: 'no_link' };
         if (looksPrivate(item.link)) return { miss: 'private_link' };
         try {
             // No tracing span or breadcrumb for these requests: their addresses are what a person was shown
-            return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline));
+            return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline, run));
         } catch (error) {
             if (error instanceof SafeFetchError) return { miss: `fetch_${error.reason}` };
             if (error instanceof PictureRefused) return { miss: `picture_${error.reason}` };
@@ -252,14 +252,14 @@ export class CardPictureFinder {
         }
     }
 
-    private async lookUp(title: string, link: string, deadline: number): Promise<PictureResult> {
+    private async lookUp(title: string, link: string, deadline: number, run: FetchRun): Promise<PictureResult> {
         // No stage starts once the time is spent (and a stage never gets more than what is left)
         const remaining = () => deadline - Date.now();
         const left = () => Math.min(FETCH_TIMEOUT_MS, remaining());
         if (remaining() <= 0) return { miss: 'budget' };
         let page;
         try {
-            page = await this.fetcher.fetch(link, {
+            page = await run.fetch(link, {
                 maxBytes: PAGE_MAX_BYTES,
                 timeoutMs: left(),
                 accept: ['text/html', 'application/xhtml+xml'],
@@ -308,7 +308,7 @@ export class CardPictureFinder {
         const refused = evidence(image);
         if (refused) return { miss: refused };
         if (remaining() <= 0) return { miss: 'budget' };
-        const picture = await this.fetcher.fetch(image.href, {
+        const picture = await run.fetch(image.href, {
             maxBytes: PICTURE_MAX_BYTES,
             timeoutMs: left(),
             accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
@@ -333,28 +333,83 @@ export class CardPictureFinder {
         return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline) };
     }
 
+    /** One lookup that has no shared work and no way to be cancelled from outside (a single item). */
+    private directRun(): FetchRun {
+        return { fetch: (url, options) => this.fetcher.fetch(url, options) };
+    }
+
     /**
-     * The pictures for a list of items, together, inside one time budget. An item that is not ready when the budget is spent
-     * is `budget`. Items are looked up a few at a time. The answers are in the order of `items`.
+     * Looks up the pictures of a list of items, a few at a time, inside ONE time budget, and hands each answer to `onResult` as soon as it
+     * is ready (so a picture can be stored while the others are still being looked for). A page or picture address that two items share is
+     * fetched once. When the budget is spent, or `signal` is aborted, every fetch still running is cancelled (its connection is closed) and
+     * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over. Never throws.
      */
-    async findAll(items: { title: string; link?: string }[], budgetMs = PICTURES_BUDGET_MS): Promise<PictureResult[]> {
+    async findEach(
+        items: { title: string; link?: string }[],
+        budgetMs: number,
+        onResult: (index: number, result: PictureResult) => Promise<void> | void,
+        signal?: AbortSignal
+    ): Promise<void> {
         const deadline = Date.now() + budgetMs;
-        const results: PictureResult[] = items.map(() => ({ miss: 'budget' as const }));
+        const cancel = new AbortController();
+        const end = () => cancel.abort();
+        if (signal?.aborted) end();
+        else signal?.addEventListener('abort', end, { once: true });
+        const timer = setTimeout(end, Math.max(0, budgetMs));
+        const shared = new Map<string, Promise<SafeFetchResult>>();
+        const run: FetchRun = {
+            fetch: (url, options) => {
+                let answer = shared.get(url);
+                if (!answer) {
+                    answer = this.fetcher.fetch(url, { ...options, signal: cancel.signal });
+                    shared.set(url, answer);
+                    // A cancelled fetch nobody waits for any more must not become an unhandled rejection
+                    answer.catch(() => undefined);
+                }
+                return answer;
+            },
+        };
+        const answered = new Set<number>();
+        const handing: Promise<void>[] = [];
+        const hand = (index: number, result: PictureResult) => {
+            if (answered.has(index)) return;
+            answered.add(index);
+            handing.push(Promise.resolve(onResult(index, result)).catch(() => undefined));
+        };
         let next = 0;
         const worker = async () => {
-            while (next < items.length && Date.now() < deadline) {
+            while (next < items.length && !cancel.signal.aborted && Date.now() < deadline) {
                 const index = next++;
-                results[index] = await this.find(items[index], deadline);
+                hand(index, await this.find(items[index], deadline, run));
             }
         };
-        const workers = Array.from({ length: Math.min(PICTURE_CONCURRENCY, items.length) }, worker);
-        let timer: NodeJS.Timeout | undefined;
-        const spent = new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-        });
-        await Promise.race([Promise.all(workers), spent]);
-        if (timer) clearTimeout(timer);
-        // The answers as they stand at the deadline: anything still in flight is a miss, whatever it answers later
-        return results.map((entry) => ({ ...entry }));
+        try {
+            const workers = Array.from({ length: Math.min(PICTURE_CONCURRENCY, items.length) }, worker);
+            await Promise.race([Promise.all(workers), new Promise<void>((resolve) => cancel.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', end);
+            // Whatever is still running is cancelled, and every item without an answer is a miss: the answers are as they stand at the end
+            cancel.abort();
+        }
+        items.forEach((_, index) => hand(index, { miss: 'budget' }));
+        await Promise.all(handing);
     }
+
+    /**
+     * The pictures for a list of items, together, inside one time budget. An item that is not ready when the budget is spent
+     * is `budget`. The answers are in the order of `items`.
+     */
+    async findAll(items: { title: string; link?: string }[], budgetMs = PICTURES_BUDGET_MS): Promise<PictureResult[]> {
+        const results: PictureResult[] = items.map(() => ({ miss: 'budget' as const }));
+        await this.findEach(items, budgetMs, (index, result) => {
+            results[index] = result;
+        });
+        return results;
+    }
+}
+
+/** How one item's lookup fetches: directly, or through a run that shares fetches between items and can be cancelled. */
+interface FetchRun {
+    fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult>;
 }

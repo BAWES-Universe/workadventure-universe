@@ -81,6 +81,8 @@ type LookedUp = { address: string; family: number };
 export interface PinnedFetchDeps {
     lookup?: (hostname: string) => Promise<LookedUp[]>;
     isAllowed?: (address: string) => boolean;
+    /** Tests only (a local server with its own certificate). Production never gives it. */
+    ca?: string | Buffer;
 }
 
 const defaultLookup = (hostname: string) => dnsLookup(hostname, { all: true, verbatim: true });
@@ -131,6 +133,7 @@ export async function pinnedFetch(raw: string, init: { signal?: AbortSignal; hea
         };
         // The certificate is checked against the name, not the address connected to
         if (secure) options.servername = host;
+        if (secure && deps.ca) options.ca = deps.ca;
         const request = (secure ? https : http).request(options, (response) => {
             const responseHeaders = new Headers();
             for (const [key, value] of Object.entries(response.headers)) {
