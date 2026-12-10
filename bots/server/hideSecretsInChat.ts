@@ -1091,10 +1091,11 @@ export function hideSecrets(text: string): string {
 
 /**
  * A piece that ends inside a long run of blanks that follows a credential word (`password:`, 40,000 blanks, a line end, the value): the next piece is read with that label in front of it, and with none of the blanks
- * (the run goes on in the next piece, and its value comes after it; the label would be 32,000 characters away otherwise). Empty when the piece does not end in such a run.
+ * (the run goes on in the next piece, or its value begins there; the label would be 32,000 characters away otherwise). Empty when the piece does not end in such a run.
  */
 function labelBeforeBlankRun(read: string, next: string | undefined): string {
-    if (next === undefined || !/[ \t\r\n]/.test(next)) return '';
+    // (the text goes on, in a blank or in the value itself: a cut that comes right before the value, after the run, leaves the label further back than the carry of an ordinary cut reaches)
+    if (next === undefined) return '';
     let end = read.length;
     while (end > 0 && /[ \t\r\n]/.test(read[end - 1])) end--;
     if (end === 0 || read.length - end < 4) return '';

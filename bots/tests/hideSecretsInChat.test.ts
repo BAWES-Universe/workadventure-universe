@@ -2052,4 +2052,18 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
         // (a line end in the run still lets the value after it qualify, as before)
         for (const end of [31_998, 32_000, 32_003, 40_000]) expect(hideSecrets(`${lead}${' '.repeat(end - lead.length)}\nabc12xyz9 ok`), `line end, run to ${end}`).not.toContain('abc12xyz9');
     });
+
+    it('Opus on 8e3917df0: a value that comes right after a long run of blanks and a line end, where a piece cut falls just before it, is hidden as it is without the cut', () => {
+        for (const cut of [32_000, 64_000]) {
+            for (const [label, newline, gap, back] of [['password:', '\n', 200, 0], ['token:', '\r\n', 150, 1], ['"password:"', '\n', 300, 2], ['secret=', '\n', 200, 3], ['my password is', '\n', 200, 6], ['password', '\n', 150, 0]] as const) {
+                const tail = `${label}${' '.repeat(gap)}${newline}abc12xyz9 ok more words here`;
+                const padLen = cut - back - 'abc12xyz9'.length - (tail.length - ' ok more words here'.length - 'abc12xyz9'.length) - 1;
+                const text = `${'lorem ipsum dolor sit amet '.repeat(Math.ceil(cut / 27) + 4).slice(0, padLen)}\n${tail}`;
+                const short = hideSecrets(`${label}${' '.repeat(gap)}${newline}abc12xyz9 ok more words here`);
+                // (labels with a colon or sign must hide it; a bare word label is read the same with or without the cut)
+                if (/[:=]/.test(label)) expect(short, label).not.toContain('abc12xyz9');
+                expect(hideSecrets(text).includes('abc12xyz9'), `${JSON.stringify(label)} cut ${cut} back ${back}`).toBe(short.includes('abc12xyz9'));
+            }
+        }
+    });
 });
