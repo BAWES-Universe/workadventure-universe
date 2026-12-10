@@ -8,8 +8,8 @@
  * update of the same message (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
  * question card does: its words are the whole reply, so there is no second model call.
  *
- * Off until BOT_REPLY_CARDS_ENABLED=true: a Brick then answers in words, as it always did. The game draws the cards only
- * when its own switch is on too; a game with it off (or an older game) shows the body, which says everything.
+ * Always on, with no switch: when the feature is released it is released. A game that cannot draw the cards (an older game) shows the body,
+ * which says everything.
  */
 import {
     MAX_CARDS_PER_REPLY,
@@ -33,10 +33,6 @@ import type { Thumbnail } from '../services/ImageThumbnail';
  * reachable beside it, so the two can never be mistaken for each other (agreed rules D11, step 4).
  */
 export const SHOW_CARDS_TOOL = 'universe_show_cards';
-
-export function replyCardsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-    return env.BOT_REPLY_CARDS_ENABLED === 'true';
-}
 
 export function isShowCardsTool(name: string): boolean {
     return name === SHOW_CARDS_TOOL;
@@ -393,7 +389,6 @@ export interface ReplyCardsToSend {
  */
 export function cardsForReply(pending: PendingCards | undefined, sentText: string): { cards?: ReplyCardsToSend; reason?: string } {
     if (!pending) return {};
-    if (!replyCardsEnabled()) return { reason: 'switch_off' };
     let blocks = pending.blocks;
     if (sentText !== pending.body) {
         if (!sentText.startsWith(pending.body)) return { reason: 'text_changed' };

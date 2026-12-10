@@ -54,7 +54,6 @@ class TestBehavior extends BaseBehavior {
 
 describe('a replacement attempt with cards of its own', () => {
     it('keeps its cards through the answer checks when it is shielded, and loses them when it is not', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const made = (await runShowCards({ pieces: [{ text: 'Another try.' }, { card: rulesCard }] }, finder)).cards!;
         const kept: { pending?: unknown } = {};
 

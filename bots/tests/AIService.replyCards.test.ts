@@ -1,5 +1,5 @@
 /**
- * Reply cards in AIService: the universe_show_cards tool is offered only in a Brick's direct message and only while BOT_REPLY_CARDS_ENABLED=true,
+ * Reply cards in AIService: the universe_show_cards tool is offered only in a Brick's direct message and always there (it has no switch),
  * a call ends the turn with the reply as its line (no second model call), and nothing else it could do is allowed.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,19 +36,12 @@ const offered = async (service: AIService, channel: 'dm' | 'world' = 'dm', botCl
     names((await service['buildTools']('b1', botClient as never, undefined, channel, undefined, { signedIn: true, identifier: 'u-1' } as never)).tools);
 
 describe('is universe_show_cards offered', () => {
-    it('no, while the switch is off (the default)', async () => {
-        const { service } = serviceWithMemory();
-        expect(await offered(service)).not.toContain('universe_show_cards');
-    });
-
-    it('yes, in a direct message with the switch on', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+    it('yes, in a direct message', async () => {
         const { service } = serviceWithMemory();
         expect(await offered(service)).toContain('universe_show_cards');
     });
 
-    it('no, in a bubble in a room, whatever the switch says', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+    it('no, in a bubble in a room', async () => {
         const { service } = serviceWithMemory();
         expect(await offered(service, 'world', { getAllPeople: () => [] })).not.toContain('universe_show_cards');
         expect(await offered(service, 'world')).not.toContain('universe_show_cards');
@@ -87,7 +80,6 @@ describe('a call to universe_show_cards', () => {
         );
 
     it('ends the turn with the reply: the body is the line, the cards wait for the send, and the words are not held for a missing picture', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const { service, memory } = serviceWithMemory();
         const results = await call(service);
         expect(results[0].result.success).toBe(true);
@@ -98,15 +90,7 @@ describe('a call to universe_show_cards', () => {
         expect(memory.pendingCards?.blocks.segments.map((segment) => segment.text).join('')).toBe(memory.pendingCards?.body);
     });
 
-    it('is turned down while the switch is off, even if the model calls it anyway', async () => {
-        const { service, memory } = serviceWithMemory();
-        const results = await call(service);
-        expect(memory.pendingCards).toBeUndefined();
-        expect(sharedLineOf(results)).toBe('');
-    });
-
     it('is turned down when it is not alone: the other call would be lost when the turn ends', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const { service, memory } = serviceWithMemory();
         const results = await call(service, args, [{ id: 'c2', name: 'get_people_on_map', arguments: '{}' }]);
         expect(results.find((entry) => entry.name === 'universe_show_cards')?.result.success).toBe(false);
@@ -114,7 +98,6 @@ describe('a call to universe_show_cards', () => {
     });
 
     it('is turned down a second time in one reply', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const { service, memory } = serviceWithMemory();
         await call(service);
         const first = memory.pendingCards;
@@ -124,7 +107,6 @@ describe('a call to universe_show_cards', () => {
     });
 
     it('is told to answer in words when the cards are not valid, and keeps nothing', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const { service, memory } = serviceWithMemory();
         const results = await call(service, {
             pieces: [
@@ -142,7 +124,6 @@ describe('a call to universe_show_cards', () => {
     });
 
     it('is told so when there is no memory for this person to keep the cards in', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const service = new AIService(null as never, null!, '');
         const results = await call(service);
         expect(results[0].result.success).toBe(false);
@@ -252,7 +233,6 @@ describe('an App\'s own tool that is named show_cards', () => {
 describe('a Brick that answers someone who is not its owner', () => {
     /** The names of the tools the model is handed for one reply, with `forOthers` set as Orbit says for the asker. */
     const handedToModel = async (forOthers: boolean) => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         // The turn's usage is not tracked here (no Orbit): the lines it logs for that are not what this test is about
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const memory: { dmRoomId: string } = { dmRoomId: '!room:chat' };
@@ -326,7 +306,6 @@ describe('when a tool server has a tool of the name show_cards', () => {
         ).then(() => memory.pendingCards);
 
     it("offers BOTH: the built-in tool under its own name, and the App's tool still reachable under its own", async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         withServer();
         const { tools, toolServerMap } = await build('dm');
         const own = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'universe_show_cards');
@@ -339,9 +318,9 @@ describe('when a tool server has a tool of the name show_cards', () => {
         expect(toolServerMap.has('universe_show_cards')).toBe(false);
     });
 
-    it('leaves the App\'s tool as it is when the built-in one is not offered (switch off)', async () => {
+    it('leaves the App\'s tool as it is when the built-in one is not offered (a bubble in a room)', async () => {
         withServer();
-        const { tools, toolServerMap } = await build('dm');
+        const { tools, toolServerMap } = await build('world');
         expect(tools.filter((tool: { function: { name: string } }) => tool.function.name === 'universe_show_cards')).toHaveLength(0);
         const named = tools.filter((tool: { function: { name: string } }) => tool.function.name === 'show_cards');
         expect(named).toHaveLength(1);
@@ -350,7 +329,6 @@ describe('when a tool server has a tool of the name show_cards', () => {
     });
 
     it('runs the built-in tool for its own name and never for a call that belongs to the App', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const servers = () => new Map([['show_cards', { serverName: 'decks' }]]);
         // The built-in name keeps its cards even while an App has a tool called show_cards
         const own = serviceWithMemory();
