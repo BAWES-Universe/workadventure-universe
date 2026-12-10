@@ -2007,23 +2007,24 @@ export class AdminApiService {
     }
 
     /** Begin the review of a chat file, or carry on the one that was stopped. Orbit reads the file from its own record: only which one (`f12`) is said here. */
-    beginFileReview(viaBotId: string, userId: string, file: string, title: string, members: Array<{ name: string; state?: 'pending' | 'unreadable'; reason?: string }>): Promise<ReviewAnswer> {
-        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, { userId, file, title, members });
+    beginFileReview(viaBotId: string, userId: string, file: string, title: string, members: Array<{ name: string; state?: 'pending' | 'unreadable'; reason?: string }>, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, { userId, origin: { kind: 'dm', ref: chatRef }, file, title, members });
     }
 
     /** One file of the review went through (or could not be read), with its short note. */
-    keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number }): Promise<ReviewAnswer> {
-        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, action: 'item', ...item });
+    keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number }, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item });
     }
 
     /** The review ends: Orbit says finished only when every file it can read is reviewed, otherwise stopped, with the reason. */
-    endFileReview(viaBotId: string, userId: string, reviewId: string, reason?: string): Promise<ReviewAnswer> {
-        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, action: 'end', ...(reason ? { reason } : {}) });
+    endFileReview(viaBotId: string, userId: string, reviewId: string, reason: string | undefined, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'end', ...(reason ? { reason } : {}) });
     }
 
     /** The latest review of that file, and whether the file is still the one that was reviewed. */
     readFileReview(viaBotId: string, userId: string, file: string): Promise<ReviewAnswer> {
-        return this.reviewCall('get', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, undefined, { userId, file });
+        // Only ever asked for from the person's direct chat with the Brick (the tools are offered and run nowhere else): Orbit is told so
+        return this.reviewCall('get', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, undefined, { userId, origin: 'dm', file });
     }
 
     /**

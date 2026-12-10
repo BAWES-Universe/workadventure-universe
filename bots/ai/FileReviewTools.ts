@@ -123,6 +123,8 @@ function refusalWords(reason: string): string {
             return "That file isn't there any more.";
         case 'file_not_yours':
             return "That file isn't one this person sent here, so it can't be reviewed.";
+        case 'not_owner':
+            return 'Only the Brick\'s owner can have it review a file.';
         case 'file_not_dm':
             return 'A review is only of a file sent in a direct chat.';
         case 'file_too_big':
@@ -210,7 +212,7 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
                 const why = row && row.cannot_read !== undefined ? (reasonOf(row.cannot_read) ?? 'other') : undefined;
                 members.push({ name: memberName, ...(why ? { state: 'unreadable' as const, reason: why } : {}) });
             }
-            return sayAnswer(name, await context.admin.beginFileReview(call.botId, userId, file, job, members));
+            return sayAnswer(name, await context.admin.beginFileReview(call.botId, userId, file, job, members, call.chat.ref));
         }
         case KEEP_NOTE_TOOL: {
             const review = word(args.review, 64);
@@ -219,14 +221,14 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
             const cannot = args.cannot_read !== undefined ? (reasonOf(args.cannot_read) ?? 'other') : undefined;
             const problems = typeof args.problems === 'number' && Number.isFinite(args.problems) ? Math.max(0, Math.min(99, Math.floor(args.problems))) : 0;
             const note = word(args.note, 6000);
-            const answer = await context.admin.keepReviewItem(call.botId, userId, review, cannot ? { name: fileName, state: 'unreadable', reason: cannot } : { name: fileName, state: 'reviewed', ...(note ? { note } : {}), findings: problems });
+            const answer = await context.admin.keepReviewItem(call.botId, userId, review, cannot ? { name: fileName, state: 'unreadable', reason: cannot } : { name: fileName, state: 'reviewed', ...(note ? { note } : {}), findings: problems }, call.chat.ref);
             return sayAnswer(name, answer);
         }
         case FINISH_REVIEW_TOOL: {
             const review = word(args.review, 64);
             if (!review) return { error: 'Say which review.' };
             const reason = typeof args.reason === 'string' && ['you_stopped', 'allowance', 'connection', 'no_progress', 'unfinished'].includes(args.reason) ? args.reason : undefined;
-            const answer = await context.admin.endFileReview(call.botId, userId, review, reason);
+            const answer = await context.admin.endFileReview(call.botId, userId, review, reason, call.chat.ref);
             if (!answer.ok) return sayAnswer(name, answer);
             const view = answer.review;
             if (view.status !== 'stopped' || !context.askNotFinished) return sayAnswer(name, answer);

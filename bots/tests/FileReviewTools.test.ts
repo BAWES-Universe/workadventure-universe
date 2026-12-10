@@ -101,7 +101,7 @@ describe('the review tools', () => {
             { name: 'Salaries.xlsx', state: 'unreadable', reason: 'locked' },
             { name: 'x.doc', state: 'unreadable', reason: 'other' },
             { name: 'plain.txt' },
-        ]);
+        ], '!dm:x');
     });
 
     it('begin refuses what is not a file id, a job, or a list of names, without asking Orbit', async () => {
@@ -115,11 +115,11 @@ describe('the review tools', () => {
     it('keep a note as a reviewed file, or an unreadable one, with the problems counted and bounded', async () => {
         const { ctx, admin } = context();
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', note: ' No sign-off  date ', problems: 2.7 }, ctx);
-        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'a.docx', state: 'reviewed', note: 'No sign-off date', findings: 2 });
+        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'a.docx', state: 'reviewed', note: 'No sign-off date', findings: 2 }, '!dm:x');
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', problems: 5000 }, ctx);
-        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'a.docx', state: 'reviewed', findings: 99 });
+        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'a.docx', state: 'reviewed', findings: 99 }, '!dm:x');
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'b.docx', cannot_read: 'damaged' }, ctx);
-        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'b.docx', state: 'unreadable', reason: 'damaged' });
+        expect(admin.keepReviewItem).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', { name: 'b.docx', state: 'unreadable', reason: 'damaged' }, '!dm:x');
         expect(await runReviewTool(KEEP_NOTE_TOOL, { name: 'b.docx' }, ctx)).toHaveProperty('error');
     });
 
@@ -210,9 +210,9 @@ describe('a review that did not finish', () => {
     it('passes only a stop reason it knows', async () => {
         const { ctx, admin } = context();
         await runReviewTool(FINISH_REVIEW_TOOL, { review: 'rev-1', reason: 'file_changed' }, ctx);
-        expect(admin.endFileReview).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', undefined);
+        expect(admin.endFileReview).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', undefined, '!dm:x');
         await runReviewTool(FINISH_REVIEW_TOOL, { review: 'rev-1', reason: 'allowance' }, ctx);
-        expect(admin.endFileReview).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', 'allowance');
+        expect(admin.endFileReview).toHaveBeenLastCalledWith('b1', 'uuid-sara', 'rev-1', 'allowance', '!dm:x');
     });
 });
 
