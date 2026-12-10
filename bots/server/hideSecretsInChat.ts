@@ -1066,6 +1066,11 @@ export function hideSecrets(text: string): string {
                 // The cut falls right before a separator, which would begin the next piece (`backup codes:,10001…` is no list): the separator stays with the code before it
                 const head = carry + whole.slice(from, to);
                 if (codeListEnd(head) === head.length) to += 1;
+            } else if (whole[to] && /^(?:and|or)\s/i.test(whole.slice(to, to + 4))) {
+                // The cut falls right before the `and` / `or` between two codes (the next piece would begin with a word that is no code, and the list would not go on there): the word stays with the codes before it
+                const head = carry + whole.slice(from, to);
+                const listEnd = codeListEnd(head);
+                if (listEnd >= 0 && /^[\s,;]*$/.test(head.slice(listEnd))) to += /^and/i.test(whole.slice(to, to + 3)) ? 3 : 2;
             }
         }
         const piece = whole.slice(from, to);

@@ -2076,4 +2076,13 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             }
         }
     });
+    it('CodeRabbit on 15b54c548 (sweep): a list whose codes are joined by "and" / "or" is not cut right before that word, wherever the cut falls', () => {
+        for (const sep of [' and ', ' or ', ', and ']) {
+            for (let shift = 0; shift < 10; shift++) {
+                const codes = Array.from({ length: Math.ceil(66_000 / (4 + sep.length)) }, (_, i) => `Q${String(i % 1000).padStart(3, '0')}`);
+                const out = hideSecrets(`${'x'.repeat(shift)}. backup codes: ${codes.join(sep)}\nend`);
+                expect(/Q\d{3}/.test(out), `sep ${JSON.stringify(sep)} shift ${shift}`).toBe(false);
+            }
+        }
+    });
 });
