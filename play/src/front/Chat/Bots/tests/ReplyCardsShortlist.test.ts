@@ -113,7 +113,7 @@ describe("the shortlist card", () => {
         expect(target.textContent).not.toContain("Brick");
         expect(buttons("Ask Nora to compare these 3")).toHaveLength(1);
         // Each button's spoken name says which item and that it sends a message
-        expect((buttons("I prefer this")[0]).getAttribute("aria-label")).toBe(
+        expect(buttons("I prefer this")[0].getAttribute("aria-label")).toBe(
             "I prefer the Lumo Fold Lamp, sends a message to Nora"
         );
         // One real control per item for sending; the picture and tile are hidden from a screen reader
