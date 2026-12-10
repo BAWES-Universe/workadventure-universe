@@ -98,7 +98,10 @@
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={shownSource(item)
-                                ? $LL.chat.replyCards.linkLabel({ title: shownTitle(item), shop: shownSource(item) ?? "" })
+                                ? $LL.chat.replyCards.linkLabel({
+                                      title: shownTitle(item),
+                                      shop: shownSource(item) ?? "",
+                                  })
                                 : $LL.chat.replyCards.linkLabelNoShop({ title: shownTitle(item) })}
                         >
                             <b>{shownTitle(item)}</b>{#if shownSource(item)}<span class="shop">

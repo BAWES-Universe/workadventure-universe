@@ -1,39 +1,42 @@
 import { describe, expect, it } from "vitest";
-import {
-    cutEnd,
-    cutStart,
-    shownSite,
-    shownTitle,
-    SHOWN_SITE_CHARS,
-    SHOWN_TITLE_CHARS,
-} from "../ReplyCards/replyCardWords";
+import { compareWords, pickWords, shownSource, shownTitle, siteOfLink } from "../ReplyCards/replyCardWords";
 import { isOwnServerMedia, serverOfAccount } from "../ReplyCards/mediaReference";
 
+const say = {
+    pick: ({ title }: { title: string }) => `I prefer the ${title}.`,
+    pickFrom: ({ title, source }: { title: string; source: string }) => `I prefer the ${title} from ${source}.`,
+    compare: ({ titles }: { titles: string }) => `Compare the ${titles}.`,
+};
+
 describe("what a card shows is what a tap sends", () => {
-    it("cuts the end of a long title with an ellipsis, and leaves a short one whole", () => {
-        expect(cutEnd("Lumo Fold Lamp", 56)).toBe("Lumo Fold Lamp");
-        const cut = cutEnd("x".repeat(150), SHOWN_TITLE_CHARS);
-        expect(Array.from(cut)).toHaveLength(SHOWN_TITLE_CHARS);
-        expect(cut.endsWith("…")).toBe(true);
-        expect(shownTitle({ title: "y".repeat(150) })).toHaveLength(SHOWN_TITLE_CHARS);
+    it("cuts nothing: the full title and shop are shown and sent", () => {
+        const title = "y".repeat(150);
+        const source = "s".repeat(72);
+        expect(shownTitle({ title })).toBe(title);
+        expect(shownSource({ title, source })).toBe(source);
+        expect(pickWords({ title, source }, say)).toBe(`I prefer the ${title} from ${source}.`);
+        expect(pickWords({ title: "Lumo" }, say)).toBe("I prefer the Lumo.");
     });
 
-    it("never splits an emoji or an Arabic letter with its marks", () => {
+    it("an emoji or an Arabic name with marks goes through whole", () => {
         const family = "👨‍👩‍👧";
-        const cut = cutEnd(`${family.repeat(60)}`, 10);
-        expect(cut).toBe(`${family.repeat(9)}…`);
+        expect(shownTitle({ title: family.repeat(60) })).toBe(family.repeat(60));
         const arabic = "أَ".repeat(80);
-        expect(cutEnd(arabic, 20)).toBe(`${"أَ".repeat(19)}…`);
+        expect(shownTitle({ title: arabic })).toBe(arabic);
     });
 
-    it("cuts the START of a long site, so the end (the real domain) always shows", () => {
-        expect(shownSite("lumo-store.example")).toBe("lumo-store.example");
-        const site = "amazon.com.lumo-deals-and-more-offers.example";
-        const shown = shownSite(site);
-        expect(Array.from(shown)).toHaveLength(SHOWN_SITE_CHARS);
-        expect(shown.startsWith("…")).toBe(true);
-        expect(site.endsWith(shown.slice(1))).toBe(true);
-        expect(cutStart("abcdef", 4)).toBe("…def");
+    it("compare names every item whole", () => {
+        const card = { kind: "shortlist" as const, items: [{ title: "A" }, { title: "B" }, { title: "C" }] };
+        expect(compareWords(card, say, "en-US")).toBe("Compare the A, B, and C.");
+    });
+
+    it("the site is the real host of an https link only, never cut", () => {
+        expect(siteOfLink("https://www.lumo-store.example/fold")).toBe("lumo-store.example");
+        const long = "amazon.com.lumo-deals-and-more-offers.example";
+        expect(siteOfLink(`https://${long}/p`)).toBe(long);
+        expect(siteOfLink("http://lumo-store.example")).toBeUndefined();
+        expect(siteOfLink("javascript:alert(1)")).toBeUndefined();
+        expect(siteOfLink(undefined)).toBeUndefined();
     });
 });
 
