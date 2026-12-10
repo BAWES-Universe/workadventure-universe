@@ -4390,7 +4390,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         else this.ownBricks.delete(botId);
     }
 
-    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). */
+    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). This says what kind of Brick it is, never whose it is: who owns it is decided by Orbit on every start (`not_owner`). */
     private ownBricks = new Set<string>();
     /** The names of the bots this server answered for in direct messages. */
     private brickNames = new Map<string, string>();

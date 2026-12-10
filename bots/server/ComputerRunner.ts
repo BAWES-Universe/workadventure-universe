@@ -412,7 +412,7 @@ export function bringFailureWhy(file: string, code: string, started = false): st
               : code === 'size'
                 ? `${name} changed while it was being copied.`
                 : `I couldn't put ${name} on the computer.`;
-    // A job that had already begun was stopped (the time it used stays on its receipt): it is never said that it did not start
+    // A job that had already begun was stopped: it is never said that it did not start (what it used is settled by its end as ours, as Orbit does for any job we end)
     return started ? `${what} The job was stopped.` : `${what} The job didn't start, you weren't charged.`;
 }
 

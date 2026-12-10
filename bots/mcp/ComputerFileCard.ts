@@ -57,13 +57,17 @@ export interface FileJobArgs {
     archive: boolean;
 }
 
-/** Control characters, line separators and direction marks: never in a name or a line of a card. */
-const UNSAFE = new RegExp('[' + '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f' + String.fromCharCode(0x2028, 0x2029) + String.fromCharCode(0x202a) + '-' + String.fromCharCode(0x202e) + String.fromCharCode(0x2066) + '-' + String.fromCharCode(0x2069) + ']', 'g');
+/** Control characters, line separators, zero-width characters, direction marks (LRM, RLM, Arabic letter mark, embeddings, isolates) and the byte-order mark: never in a name or a line of a card. */
+const UNSAFE = new RegExp(
+    '[' + '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f' + [0x061c, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0xfeff].map((code) => String.fromCharCode(code)).join('') + String.fromCharCode(0x202a) + '-' + String.fromCharCode(0x202e) + String.fromCharCode(0x2066) + '-' + String.fromCharCode(0x2069) + ']',
+    'g'
+);
 
 const plain = (value: unknown, max: number, oneLine = true): string | null => {
     if (typeof value !== 'string') return null;
     // A name, a job or a place is one line of the card: a line break in it is a space
-    const text = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ').trim();
+    const cleaned = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ');
+    const text = (oneLine ? cleaned.replace(/ {2,}/g, ' ') : cleaned).trim();
     return text && text.length <= max ? text : null;
 };
 
@@ -94,6 +98,13 @@ export function sizeWords(bytes: number): string {
 
 const line = (label: string, text: string): AskLine => ({ label, text });
 
+/** How much of the job's own words the card shows: most of the text, and then how much more goes to the computer (all of it does). */
+export const BRIEF_SHOWN = 1500;
+function briefOf(details: string): string {
+    const quoted = `"${details.slice(0, BRIEF_SHOWN).trimEnd()}"`;
+    return details.length > BRIEF_SHOWN ? `${quoted} … and ${details.length - BRIEF_SHOWN} more characters. All of it goes to the computer.` : quoted;
+}
+
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
     if (!isComputerFileTool(toolName)) return null;
@@ -116,7 +127,10 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>): 
         title: `Use ${shown.name} on the computer`,
         lines: [
             line('File', `${shown.name} (${sizeWords(shown.bytes)}). ${shown.archive ? 'It is one zip, so the whole zip is copied; only what the job needs is opened.' : 'The whole file is copied.'}`),
-            line('Job', shown.job),
+            // The job's words were written by the Brick (from the chat, and maybe from the file): shown as its words, in quotes, never as this card's own promise
+            line('Job', `"${shown.job}"`),
+            ...(shown.details ? [line('What it will do', briefOf(shown.details))] : []),
+            line('May change things', shown.writes ? 'Yes. It may fill in, change or send things as the job says.' : 'No. It only looks, and changes nothing.'),
             line('Where', "Brick's computer, in a folder for this job only. Nothing is run from it."),
             line('Who pays', 'Your computer time, only while it works.'),
             line('Kept', 'The copy is removed when the job ends. What the job makes is kept in its files.'),
