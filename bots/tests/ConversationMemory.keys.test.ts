@@ -105,4 +105,58 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         expect(kept).not.toContain('AAAA');
         expect(kept).not.toContain('mango');
     });
+    it('hides both secrets in each of the six shapes Opus found, a marker with no digit stood in for no longer switching on a second reading (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-live-4f9a8b7c[get_x]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['AKIAIOSFODNN7[get_y]EXAMPLE and password: "mango [get_2] lemon river" ok', ['EXAMPLE', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8[get_5]b7c6d5e4f3a2b1c and password: "mango [get_2] lemon river" ok', ['b7c6', 'mango', 'lemon', 'river']],
+            ['token ghp_ABCDEFGHIJ[get_q]KLMNOPQRSTUVWXYZ0123456789ab and password: "[get_2]mango lemon river" ok', ['KLMNOP', 'mango', 'lemon', 'river']],
+            ['sk-ant-api03-[get_a]AAAAbbbbCCCCdddd1111eeee and password: "mango [get_2] lemon river" ok', ['AAAAbbbb', 'mango', 'lemon', 'river']],
+        ];
+        for (const [said, leaks] of rows) {
+            for (const text of [said, `${said}\n${said.split(' and ').reverse().join(' and ')}`]) {
+                const mem = new ConversationMemory();
+                mem.addMessage('bot-1', 1, text, 'bot', 'space');
+                const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+                for (const leak of leaks) expect(kept, `${text} -> ${leak}`).not.toContain(leak);
+                expect(kept, text).not.toMatch(/\[get_|[\ue000\ue001]/);
+            }
+        }
+    });
+    it('keeps the digits next to a private-use character the bot itself wrote (Opus on #2228)', () => {
+        const mem = new ConversationMemory();
+        mem.addMessage('bot-1', 1, 'Your code is \ue000482913 ok', 'bot', 'space');
+        expect(mem.getConversationHistory('bot-1', 1)[0].message).not.toMatch(/[\ue000\ue001]/);
+        expect(mem.getConversationHistory('bot-1', 1)[0].message).toContain('ok');
+        const plain = new ConversationMemory();
+        plain.addMessage('bot-1', 1, 'Order \ue000482913 shipped \ue001', 'bot', 'space');
+        expect(plain.getConversationHistory('bot-1', 1)[0].message).toBe('Order 482913 shipped');
+    });
+    it('reads many unclosed think and People openers in linear time and as the regexes did (Opus on #2228)', () => {
+        for (const said of ['<think>'.repeat(140_000), '[People on map: '.repeat(60_000), `${'<THINK> a [People on map: b\n'.repeat(20_000)}end`]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(2500);
+        }
+        const same = [
+            'a <think>x</think> b <think>y</think>c',
+            'a <think>x <think>y</think> z</think> b',
+            'a <THINK>x</Think>b</think>c <think>never',
+            'p [People on map: a] q [People on map: b\nc] r [People on map: d] s',
+            '[People on map: [People on map: x] y]',
+            'no markers at all',
+        ];
+        for (const said of same) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const want = said
+                .replace(/<think>[\s\S]*?<\/think>/gi, '')
+                .replace(/\[People on map:.*?\]/g, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            expect(mem.getConversationHistory('bot-1', 1)[0].message, said).toBe(want);
+        }
+    });
 });

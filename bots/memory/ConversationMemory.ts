@@ -238,6 +238,47 @@ export function formatHistoryTime(timestamp: number): string {
 const STAND_OPEN = '\ue000';
 const STAND_CLOSE = '\ue001';
 const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
+/** `<think>…</think>` blocks taken out, in one pass (a regex tries every unclosed opener against the whole rest of the text). An opener with no closer stays, as it did. */
+function withoutThinkBlocks(text: string): string {
+    let out = '';
+    let last = 0;
+    let open = -1;
+    for (const m of text.matchAll(/<think>|<\/think>/gi)) {
+        const index = m.index ?? 0;
+        if (open < 0) {
+            if (m[0].length === 7) open = index;
+        } else if (m[0].length === 8) {
+            out += text.slice(last, open);
+            last = index + 8;
+            open = -1;
+        }
+    }
+    return out + text.slice(last);
+}
+/** `[People on map: …]` taken out, in one pass (the `]` has to come before the end of the line, as in `/\[People on map:.*?\]/`). */
+function withoutPeopleMarkers(text: string): string {
+    const opener = /\[People on map:/g;
+    const lineEnd = /[\n\r\u2028\u2029]/g;
+    let out = '';
+    let last = 0;
+    let close = -2;
+    let end = -2;
+    for (let m = opener.exec(text); m; m = opener.exec(text)) {
+        const from = m.index + m[0].length;
+        if (m.index < last) continue;
+        if (close !== -1 && close < from) close = text.indexOf(']', from);
+        if (end !== -1 && end < from) {
+            lineEnd.lastIndex = from;
+            const found = lineEnd.exec(text);
+            end = found ? found.index : -1;
+        }
+        if (close < 0 || (end >= 0 && end < close)) continue;
+        out += text.slice(last, m.index);
+        last = close + 1;
+        opener.lastIndex = last;
+    }
+    return out + text.slice(last);
+}
 /** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
 const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
@@ -369,13 +410,14 @@ export class ConversationMemory {
         let cleaned = message;
 
         // Remove <think>...</think> tags and their content
-        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '');
+        cleaned = withoutThinkBlocks(cleaned);
 
         // Remove tool markers
         cleaned = cleaned.replace(/\[END_TOOL_REQUEST\]/g, '');
         cleaned = cleaned.replace(/\[END_TOOL_RESPONSE\]/g, '');
-        cleaned = cleaned.replace(/\[get_\w+\]/g, (marker) => (standIn ? `${STAND_OPEN}${marker.replace(/\D/g, '')}${STAND_CLOSE}` : ''));
-        cleaned = cleaned.replace(/\[People on map:.*?\]/g, '');
+        // Only a marker with a digit in it is stood in for: one without (`[get_x]`) is taken out, as it always was
+        cleaned = cleaned.replace(/\[get_\w+\]/g, (marker) => (standIn && /\d/.test(marker) ? `${STAND_OPEN}${marker.replace(/\D/g, '')}${STAND_CLOSE}` : ''));
+        cleaned = withoutPeopleMarkers(cleaned);
         return cleaned;
     }
 
@@ -390,7 +432,8 @@ export class ConversationMemory {
      * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
      */
     private hiddenBotMessage(message: string): string {
-        const marked = this.dropMarkers(message, true);
+        // The two stand-in characters are the code's own: any in what the bot said are taken out first, so only the stand-ins are read as stand-ins (and a real digit next to one is never lost)
+        const marked = this.dropMarkers(message.replace(/[\ue000\ue001]/g, ''), true);
         const plain = marked.replace(STAND_RUN, '');
         const afterCleaning = hideSecrets(plain);
         if (!marked.includes(STAND_OPEN)) return hideSecrets(this.tidyBotMessage(afterCleaning));
