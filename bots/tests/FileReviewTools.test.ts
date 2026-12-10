@@ -134,6 +134,11 @@ describe('the review tools', () => {
         const refused = context({}, { keepReviewItem: vi.fn(async () => ({ ok: false as const, reason: 'unknown_item' })) });
         const out = await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'Invented.docx', note: 'x' }, refused.ctx);
         expect(formatReviewResult(KEEP_NOTE_TOOL, out)).toMatch(/isn't in the review's list/);
+        // the person has just asked Brick to forget (Orbit says `forgetting`): said plainly, never as the generic "couldn't be kept"
+        const forgetting = context({}, { beginFileReview: vi.fn(async () => ({ ok: false as const, reason: 'forgetting' })) });
+        const said = formatReviewResult(START_REVIEW_TOOL, await runReviewTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a' }] }, forgetting.ctx));
+        expect(said).toMatch(/asked Brick to forget/);
+        expect(said).not.toMatch(/couldn't be kept just now/);
         const down = context({}, { beginFileReview: vi.fn(async () => ({ ok: false as const, reason: 'unavailable' })) });
         const gone = await runReviewTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a' }] }, down.ctx);
         expect(formatReviewResult(START_REVIEW_TOOL, gone)).toMatch(/couldn't be kept just now/);
