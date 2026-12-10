@@ -5,7 +5,8 @@
 import http from 'http';
 import type { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { isOurFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
+import { BOT_USER_AGENT, isOurFileAddress, ourFetch, ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
+import { isPublicAddress } from '../ai/ownComputerFetch';
 import { BotClient } from '../client/BotClient';
 
 const UPLOADER = 'https://example.com/uploader';
@@ -48,6 +49,15 @@ describe('isOurFileAddress', () => {
         expect(isOurFileAddress('not a url', [UPLOADER])).toBe(false);
     });
 
+    it('gives back the address as the parser wrote it, never the raw text another parser could read differently', () => {
+        // A WHATWG parser reads the backslashes as slashes (host example.com); a strict RFC 3986 parser would read host evil.com
+        expect(ourFileAddress('https://example.com\\uploader\\x@evil.com/', [UPLOADER])).toBe('https://example.com/uploader/x@evil.com/');
+        expect(ourFileAddress('https://example.com:443/uploader/upload-file/x', [UPLOADER])).toBe('https://example.com/uploader/upload-file/x');
+        // A stored link goes back exactly as stored
+        expect(ourFileAddress('https://cdn.example.net/A%20b.mp3', [UPLOADER], (one) => one === 'https://cdn.example.net/A%20b.mp3')).toBe('https://cdn.example.net/A%20b.mp3');
+        expect(ourFileAddress('https://evil.example/upload-file/x', [UPLOADER])).toBeNull();
+    });
+
     it('treats the default port as the same address', () => {
         expect(isOurFileAddress('https://example.com:443/uploader/upload-file/x', [UPLOADER])).toBe(true);
     });
@@ -86,7 +96,10 @@ describe('pinnedFetch', () => {
         await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
         port = (server.address() as AddressInfo).port;
     });
-    afterAll(() => new Promise<void>((done) => server.close(() => done())));
+    afterAll(() => new Promise<void>((done) => {
+        server.closeAllConnections();
+        server.close(() => done());
+    }));
 
     // In these tests 127.0.0.1 stands for a public address; everything else is private
     const allowLocal = (address: string) => address === '127.0.0.1';
@@ -131,6 +144,97 @@ describe('pinnedFetch', () => {
     });
 });
 
+describe('pinnedFetch limits (Opus read of #2233)', () => {
+    let server: http.Server;
+    let port = 0;
+    let endlessSent = 0;
+    let endlessClosed = false;
+    beforeAll(async () => {
+        server = http.createServer((request, response) => {
+            if (request.url === '/endless-redirect') {
+                response.writeHead(302, { location: 'http://files.example.test/next' });
+                const chunk = Buffer.alloc(64 * 1024, 120);
+                const pump = () => {
+                    while (!response.destroyed && response.write(chunk)) endlessSent += chunk.length;
+                    if (!response.destroyed) response.once('drain', pump);
+                };
+                response.on('close', () => { endlessClosed = true; });
+                pump();
+            } else if (request.url === '/silent') {
+                // never answers
+            } else if (request.url === '/big') {
+                response.writeHead(200);
+                response.end(Buffer.alloc(4096, 1));
+            } else if (request.url === '/missing') {
+                response.writeHead(404);
+                response.end('no');
+            } else {
+                response.writeHead(200);
+                response.end(request.headers['user-agent'] ?? '');
+            }
+        });
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        port = (server.address() as AddressInfo).port;
+    });
+    afterAll(() => new Promise<void>((done) => {
+        server.closeAllConnections();
+        server.close(() => done());
+    }));
+    const deps = { lookup: async () => [{ address: '127.0.0.1', family: 4 }], isAllowed: (address: string) => address === '127.0.0.1' };
+    const at = (path: string) => `http://files.example.test:${port}${path}`;
+
+    it('closes the connection of a redirect with an endless body at once, reading none of it', async () => {
+        const response = await pinnedFetch(at('/endless-redirect'), {}, deps);
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('http://files.example.test/next');
+        await new Promise((done) => setTimeout(done, 300));
+        expect(endlessClosed).toBe(true);
+        // Only what fits in the socket buffers before the close, not gigabytes
+        expect(endlessSent).toBeLessThan(16 * 1024 * 1024);
+    });
+
+    it('gives up on a server that never answers, by its own clock', async () => {
+        const started = Date.now();
+        await expect(pinnedFetch(at('/silent'), { timeoutMs: 200 }, deps)).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('fails an answer past its size cap, with the code callers already treat as final', async () => {
+        const response = await pinnedFetch(at('/big'), { maxBytes: 1000 }, deps);
+        await expect(response.arrayBuffer()).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+    });
+
+    it('sends the same bot name as page reads, so sites that refuse a nameless request still answer', async () => {
+        const response = await pinnedFetch(at('/ua'), {}, deps);
+        expect(await response.text()).toBe(BOT_USER_AGENT);
+    });
+
+    it('ourFetch.read refuses a redirect and an error answer, keeping the status where callers read it', async () => {
+        await expect(ourFetch.read(at('/endless-redirect'), {}, deps)).rejects.toMatchObject({ response: { status: 302 } });
+        await expect(ourFetch.read(at('/missing'), {}, deps)).rejects.toMatchObject({ response: { status: 404 } });
+        await expect(ourFetch.read(at('/big'), { maxBytes: 1000 }, deps)).rejects.toMatchObject({ code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
+        await expect(ourFetch.read(at('/ua'), {}, deps)).resolves.toMatchObject({ data: Buffer.from(BOT_USER_AGENT) });
+        // With the real check, a private address is refused before any connection
+        await expect(ourFetch.read(`http://127.0.0.1:${port}/ua`)).rejects.toMatchObject({ problem: 'private' });
+    });
+});
+
+describe('the public-address check (Opus read of #2233)', () => {
+    it('refuses the old IPv4-compatible, IPv4-translated and local NAT64 spellings of private addresses', () => {
+        expect(isPublicAddress('::10.0.0.1')).toBe(false);
+        expect(isPublicAddress('::127.0.0.1')).toBe(false);
+        expect(isPublicAddress('::ffff:0:10.0.0.1')).toBe(false);
+        expect(isPublicAddress('::ffff:0:a9fe:a9fe')).toBe(false);
+        expect(isPublicAddress('64:ff9b:1::a00:1')).toBe(false);
+        expect(isPublicAddress('::ffff:10.0.0.1')).toBe(false);
+    });
+
+    it('still allows public addresses', () => {
+        expect(isPublicAddress('8.8.8.8')).toBe(true);
+        expect(isPublicAddress('2606:4700:4700::1111')).toBe(true);
+    });
+});
+
 describe('BotClient uploads: only our own files skip the copy', () => {
     function bot(uploaderUrl = 'http://uploader.internal') {
         return new BotClient({
@@ -153,6 +257,13 @@ describe('BotClient uploads: only our own files skip the copy', () => {
         await expect(uploadOf(client)('https://evil.example/upload-file/x.png')).rejects.toThrow('fetched');
         await expect(uploadOf(client)('http://uploader.internal.evil.example/upload-file/x.png')).rejects.toThrow('fetched');
         expect(fetched).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends the checked address as the parser wrote it, not the raw text', async () => {
+        const client = bot('https://example.com/uploader');
+        const fetched = vi.spyOn(client as never, 'fetchMediaBuffer').mockRejectedValue(new Error('fetched') as never);
+        await expect(uploadOf(client)('https://example.com\\uploader\\x@evil.com/')).resolves.toMatchObject({ location: 'https://example.com/uploader/x@evil.com/' });
+        expect(fetched).not.toHaveBeenCalled();
     });
 
     it("sends a file under the bot's own uploader address as it is", async () => {

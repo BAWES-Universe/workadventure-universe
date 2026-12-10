@@ -18,24 +18,33 @@
 import http from 'http';
 import https from 'https';
 import { lookup as dnsLookup } from 'dns/promises';
-import { Readable } from 'stream';
+import { Readable, Transform } from 'stream';
 import { isPublicAddress } from '../ai/ownComputerFetch';
 
-/** Whether `raw` is a file already in our storage: under one of `bases` (exactly), or a link `isStored` knows as ours. */
-export function isOurFileAddress(raw: string, bases: Iterable<string | undefined>, isStored: (address: string) => boolean = () => false): boolean {
-    if (isStored(raw)) return true;
+/**
+ * The address to send for a file already in our storage, or null when it is not ours. A link `isStored` knows is given
+ * back exactly as it was stored. A link under one of `bases` is given back as the parser wrote it, never as the raw
+ * text: the text another, stricter parser reads could name a different host (a backslash, for one).
+ */
+export function ourFileAddress(raw: string, bases: Iterable<string | undefined>, isStored: (address: string) => boolean = () => false): string | null {
+    if (isStored(raw)) return raw;
     let url: URL;
     try {
         url = new URL(raw);
     } catch {
-        return false;
+        return null;
     }
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
-    if (url.username || url.password) return false;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (url.username || url.password) return null;
     for (const base of bases) {
-        if (base && isUnder(url, base)) return true;
+        if (base && isUnder(url, base)) return url.href;
     }
-    return false;
+    return null;
+}
+
+/** Whether `raw` is a file already in our storage: under one of `bases` (exactly), or a link `isStored` knows as ours. */
+export function isOurFileAddress(raw: string, bases: Iterable<string | undefined>, isStored: (address: string) => boolean = () => false): boolean {
+    return ourFileAddress(raw, bases, isStored) !== null;
 }
 
 /** Same scheme, host and port as `base`, and a path inside `base`'s path (the parser has already resolved any dot segments). */
@@ -85,8 +94,39 @@ export interface PinnedFetchDeps {
 
 const defaultLookup = (hostname: string) => dnsLookup(hostname, { all: true, verbatim: true });
 
-/** A GET to `raw`, connected only to the public addresses its name was checked to have. Redirects come back as they are. */
-export async function pinnedFetch(raw: string, init: { signal?: AbortSignal; headers?: Record<string, string> } = {}, deps: PinnedFetchDeps = {}): Promise<Response> {
+/** The same name the bot server already gives when it reads a page, so sites that refuse a request with no name still answer */
+export const BOT_USER_AGENT = 'Mozilla/5.0 (compatible; BAWESBot/1.0; +https://bawes.net)';
+/** Used when a caller passes none (a caller may ask for at most four times these): the whole call, connecting to the last byte, and the size of the answer */
+export const PINNED_TIMEOUT_MS = 30_000;
+export const PINNED_MAX_BYTES = 25 * 1024 * 1024;
+
+export interface PinnedFetchInit {
+    signal?: AbortSignal;
+    headers?: Record<string, string>;
+    /** The whole call, from connecting to the last byte of the answer */
+    timeoutMs?: number;
+    /** The answer is failed once it grows past this */
+    maxBytes?: number;
+}
+
+/** Passes the answer through and fails it once it grows past the cap. */
+function capped(limit: number): Transform {
+    let size = 0;
+    return new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+            size += chunk.length;
+            // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
+            if (size > limit) callback(Object.assign(new Error(`[OurAddresses] Answer is larger than ${limit} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
+            else callback(null, chunk);
+        },
+    });
+}
+
+/**
+ * A GET to `raw`, connected only to the public addresses its name was checked to have. Redirects come back with no
+ * body (their connection is closed at once). The call has its own time limit and size cap, so no caller can forget them.
+ */
+export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps: PinnedFetchDeps = {}): Promise<Response> {
     let url: URL;
     try {
         url = new URL(raw);
@@ -115,12 +155,14 @@ export async function pinnedFetch(raw: string, init: { signal?: AbortSignal; hea
             reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
             return;
         }
+        const timeoutMs = Math.min(init.timeoutMs ?? PINNED_TIMEOUT_MS, PINNED_TIMEOUT_MS * 4);
+        const maxBytes = Math.min(init.maxBytes ?? PINNED_MAX_BYTES, PINNED_MAX_BYTES * 4);
         const options: https.RequestOptions = {
             method: 'GET',
             hostname: url.hostname,
             port: url.port || (secure ? 443 : 80),
             path: `${url.pathname}${url.search}`,
-            headers: { ...init.headers },
+            headers: { 'user-agent': BOT_USER_AGENT, ...init.headers },
             // A socket of its own: a pooled one opened without this check is never reused
             agent: false,
             // The name is never looked up again: the socket gets the addresses that were checked
@@ -139,18 +181,33 @@ export async function pinnedFetch(raw: string, init: { signal?: AbortSignal; hea
             }
             const status = response.statusCode && response.statusCode >= 200 && response.statusCode <= 599 ? response.statusCode : 502;
             const noBody = [101, 204, 205, 304].includes(status) || (status >= 300 && status < 400);
-            if (noBody) response.resume();
+            if (noBody) {
+                // Nothing of a redirect's body is read: its connection is closed now, so an endless body can't keep it busy
+                clearTimeout(timer);
+                response.destroy();
+                resolve(new Response(null, { status, statusText: response.statusMessage, headers: responseHeaders }));
+                return;
+            }
+            const body = response.pipe(capped(maxBytes));
+            response.on('error', (error) => body.destroy(error));
+            // A reader that cancels, an answer past the cap, or the end of the answer closes the connection and stops the clock
+            body.on('close', () => {
+                clearTimeout(timer);
+                response.destroy();
+            });
             resolve(
-                new Response(noBody ? null : (Readable.toWeb(response) as unknown as ReadableStream), {
+                new Response(Readable.toWeb(body) as unknown as ReadableStream, {
                     status,
                     statusText: response.statusMessage,
                     headers: responseHeaders,
                 })
             );
         });
+        const timer = setTimeout(() => request.destroy(Object.assign(new Error('[OurAddresses] Timed out'), { name: 'TimeoutError' })), timeoutMs);
         const onAbort = () => request.destroy(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
         signal?.addEventListener('abort', onAbort, { once: true });
         request.on('error', (error) => {
+            clearTimeout(timer);
             signal?.removeEventListener('abort', onAbort);
             reject(error);
         });
@@ -158,3 +215,20 @@ export async function pinnedFetch(raw: string, init: { signal?: AbortSignal; hea
         request.end();
     });
 }
+
+/**
+ * The whole file at `raw`, read through `pinnedFetch` without following redirects (a redirect is refused, like any
+ * answer that is not 2xx). For a caller that sends the bytes on, such as a file a Brick attaches to a chat.
+ */
+async function pinnedRead(raw: string, init: PinnedFetchInit = {}, deps: PinnedFetchDeps = {}): Promise<{ data: Buffer; contentType: string | null }> {
+    const response = await pinnedFetch(raw, init, deps);
+    if (response.status < 200 || response.status >= 300) {
+        await response.body?.cancel().catch(() => undefined);
+        // The status where axios kept it, so callers that read `error.response.status` keep working
+        throw Object.assign(new Error(`[OurAddresses] Answer ${response.status}`), { response: { status: response.status } });
+    }
+    return { data: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') };
+}
+
+/** Calls through this object, so a test can stand in for the network. */
+export const ourFetch = { read: pinnedRead };
