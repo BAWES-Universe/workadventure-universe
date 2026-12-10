@@ -102,6 +102,8 @@ export function forwardTextContent(material: ForwardMaterial, note: string): Rec
         msgtype: "m.text",
         body: forwardFallbackBody(note, material.words, ""),
         [FORWARDED_KEY]: forwardedField(note, material.words),
+        // Nobody is mentioned by words that were forwarded: the plain copy carries a name or "@room", and no old push rule is to run on it
+        "m.mentions": {},
     };
 }
 

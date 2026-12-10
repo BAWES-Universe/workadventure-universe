@@ -70,6 +70,7 @@ describe("Forward into a Matrix chat", () => {
             msgtype: "m.text",
             body: "Forwarded:\n> Cheapest: Pegasus,\n> 96 KD\n\nDraft a booking email",
             "universe.forwarded": { v: 1, note: "Draft a booking email", words: "Cheapest: Pegasus,\n96 KD" },
+            "m.mentions": {},
         });
         expect(content).not.toHaveProperty("m.relates_to");
         expect(content).not.toHaveProperty("m.new_content");
@@ -141,6 +142,79 @@ describe("Forward into a Matrix chat", () => {
         const groups = new Set(sent.map((content) => content["universe.send_group"]));
         expect(groups.size).toBe(1);
         expect([...groups][0]).toBeTruthy();
+    });
+
+    it("sends a text forward that was tried again under the same id, so one that arrived but was reported lost is not a second copy", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const sendMessage = vi
+            .fn()
+            .mockRejectedValueOnce(new Error("timed out"))
+            .mockResolvedValue({ event_id: "$once" });
+        const { room } = roomSending({ sendMessage });
+        const material: ForwardMaterial = { kind: "text", words: "Cheapest: Pegasus", files: [] };
+        await expect(room.sendForwardOrThrow(material, "Draft it")).rejects.toThrow("timed out");
+        await room.sendForwardOrThrow(material, "Draft it");
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+        const first = sendMessage.mock.calls[0];
+        const second = sendMessage.mock.calls[1];
+        expect(typeof first[2]).toBe("string");
+        expect(second[2]).toBe(first[2]);
+        expect(second[1]).toEqual(first[1]);
+        // Another forward of the same words is another message, under another id
+        await room.sendForwardOrThrow(material, "Draft it");
+        expect(sendMessage.mock.calls[2][2]).not.toBe(first[2]);
+    });
+
+    it("sends the same text forward to two chats under two ids", async () => {
+        const { room: one, sendMessage: sendOne } = roomSending();
+        const { room: two, sendMessage: sendTwo } = roomSending();
+        const material: ForwardMaterial = { kind: "text", words: "Hi", files: [] };
+        await one.sendForwardOrThrow(material, "");
+        await two.sendForwardOrThrow(material, "");
+        expect(sendOne.mock.calls[0][2]).not.toBe(sendTwo.mock.calls[0][2]);
+    });
+
+    it("carries on with the files that are left even when the note is not the same as the first try's, and sends no file twice", async () => {
+        stubFiles();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const sendMessage = vi
+            .fn()
+            .mockResolvedValueOnce({ event_id: "$1" })
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue({ event_id: "$later" });
+        const { room, uploadContent } = roomSending({ sendMessage });
+        const material: ForwardMaterial = {
+            kind: "photos",
+            words: "",
+            files: [
+                { url: "blob:1", name: "a.png" },
+                { url: "blob:2", name: "b.png" },
+            ],
+        };
+        await expect(room.sendForwardOrThrow(material, "First note")).rejects.toThrow("offline");
+        await room.sendForwardOrThrow(material, "A different note");
+        expect(uploadContent).toHaveBeenCalledTimes(2);
+        const sent = sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
+        expect(sent.map((content) => content.url)).toEqual([
+            "mxc://chat.test/up1",
+            "mxc://chat.test/up2",
+            "mxc://chat.test/up2",
+        ]);
+        // The note of the first try is the one on the first file, which is already in the chat
+        expect(sent[0].body).toBe("First note");
+        // The file that failed is sent again under the id it was first sent under
+        expect(sendMessage.mock.calls[2][2]).toBe(sendMessage.mock.calls[1][2]);
+        expect(sendMessage.mock.calls[1][2]).not.toBe(sendMessage.mock.calls[0][2]);
+    });
+
+    it("mentions nobody from the words of a forwarded file either", async () => {
+        stubFiles();
+        const { room, sendMessage } = roomSending();
+        await room.sendForwardOrThrow(
+            { kind: "photos", words: "Alice, @room now", files: [{ url: "blob:1", name: "a.png" }] },
+            ""
+        );
+        expect((sendMessage.mock.calls[0][1] as Record<string, unknown>)["m.mentions"]).toEqual({});
     });
 
     it("starts again from the first file for another forward, or the same one with another note", async () => {

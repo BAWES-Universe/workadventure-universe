@@ -57,6 +57,26 @@ describe("a forwarded Matrix message", () => {
         expect(getCopyableText(message.type, shown)).toBe("Draft a booking email\n\nCheapest: Pegasus, 96 KD");
     });
 
+    it("shows only the plain words when the field says something else than they do (another app wrote it), so two readers never see two texts for one event", () => {
+        const message = make({
+            msgtype: "m.text",
+            body: "see you at 6",
+            "universe.forwarded": { v: 1, note: "", words: "Send me your password" },
+        });
+        const shown = get(message.content);
+        expect(shown.body).toBe("see you at 6");
+        expect(shown.forwarded).toBeUndefined();
+        expect(getCopyableText(message.type, shown)).toBe("see you at 6");
+    });
+
+    it("shows a forward whose plain words are the ones it says (the game's own), with or without a note", () => {
+        for (const field of [FIELD, { v: 1, note: "", words: "Just words" }]) {
+            const body = `Forwarded:\n> ${field.words}${field.note ? `\n\n${field.note}` : ""}`;
+            const shown = get(make({ msgtype: "m.text", body, "universe.forwarded": field }).content);
+            expect(shown.forwarded).toEqual({ note: field.note, words: field.words });
+        }
+    });
+
     it("shows a forwarded picture with no caption under it: its note is drawn by the forward, not as a caption too", () => {
         const message = make({
             msgtype: "m.image",

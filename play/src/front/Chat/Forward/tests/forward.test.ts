@@ -172,6 +172,8 @@ describe("the forwarded event", () => {
             msgtype: "m.text",
             body: "Forwarded:\n> hi\n\nnote",
             [FORWARDED_KEY]: { v: 1, note: "note", words: "hi" },
+            // Words that were forwarded mention nobody
+            "m.mentions": {},
         });
     });
 

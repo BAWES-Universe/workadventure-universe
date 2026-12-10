@@ -25,7 +25,7 @@ import {
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
-import { readForwarded } from "../../Forward/forwardWire";
+import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type { ChatMessage, ChatMessageContent, ChatMessageType, ChatUser, SharedFileInfo } from "../ChatConnection";
@@ -318,8 +318,14 @@ export class MatrixChatMessage implements ChatMessage {
         const content = this.readMessageContent();
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
-        const forwarded = readForwarded(this.event.getOriginalContent());
+        const original = this.event.getOriginalContent();
+        const forwarded = readForwarded(original);
         if (!forwarded) return content;
+        // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
+        // something else, and then two people (one here, one in another app) would read different words from one event. Then only the plain words are shown.
+        if (this.type === "text" && original.body !== forwardFallbackBody(forwarded.note, forwarded.words, "")) {
+            return content;
+        }
         // The forwarded words and the sender's note are drawn from `forwarded`: the body holds none (a file keeps its name,
         // so no caption shows under it as well)
         return { ...content, body: this.type === "text" ? "" : content.filename ?? "", forwarded };
