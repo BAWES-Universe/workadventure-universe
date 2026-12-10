@@ -1,5 +1,5 @@
 import { PICTURE_SOURCES, REPLY_CARD_KINDS, ROW_ICONS, STEP_STATES, UNIVERSE_TARGETS } from "./kinds";
-import { MAX_CAPTION_CHARS, MAX_ITEMS_PER_CARD, MAX_TITLE_CHARS } from "./limits";
+import { MAX_CAPTION_CHARS, MAX_ITEMS_PER_CARD, MAX_TITLE_CHARS, MIN_SHORTLIST_ITEMS } from "./limits";
 import {
     CardRejected,
     own,
@@ -61,7 +61,7 @@ function clean<T extends object>(value: T): T {
 }
 
 function shortlist(record: Rec): ShortlistCard {
-    const items = readList(own(record, "items"), 1, MAX_ITEMS_PER_CARD).map((entry) => {
+    const items = readList(own(record, "items"), MIN_SHORTLIST_ITEMS, MAX_ITEMS_PER_CARD).map((entry) => {
         const item = readRecord(entry, ["title"], ["source", "caption", "price", "rating", "link", "picture"]);
         return clean({
             title: title(own(item, "title")),
