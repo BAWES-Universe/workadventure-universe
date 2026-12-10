@@ -30,17 +30,17 @@ export interface ShortlistItem {
     price?: string;
     /** 0 to 5. Only a rating the page really shows. */
     rating?: number;
-    /** An `https:` page. The card's "Open" goes there, next to the real domain. */
+    /** An `https:` page. The item's title and shop name are one real link to it, next to the real domain. */
     link?: string;
     picture?: ReplyPicture;
 }
 
-/** A short list of things to choose from. Each item can be opened and picked. */
+/** A short list of 2 to 8 things to choose from. Each item has a link to its page and one "I prefer this" button. */
 export interface ShortlistCard {
     kind: "shortlist";
     title?: string;
     items: ShortlistItem[];
-    /** Offers "Ask Brick to compare". */
+    /** Offers "Ask {the Brick's name} to compare these {n}". */
     compare?: boolean;
 }
 
