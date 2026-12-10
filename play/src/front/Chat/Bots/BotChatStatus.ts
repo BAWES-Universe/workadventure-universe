@@ -20,9 +20,34 @@ export interface BotStatusNote {
 const BOT_CHAT_ID = /^@bot_([a-z0-9._=\-/]+):/;
 const NOTE_STATES: BotNoteState[] = ["resting", "unready", "trouble", "unsure", "gone", "no_access", "limited"];
 
-/** The Orbit bot id behind a bot's chat ID, or undefined for people. Only the bot server can own these IDs. */
-export function botIdFromChatId(chatId: string | null | undefined): string | undefined {
-    return chatId ? BOT_CHAT_ID.exec(chatId)?.[1] : undefined;
+/**
+ * The Matrix server the bot server makes its bots on: the game's own (MATRIX_DOMAIN). Read from the page's settings, not
+ * imported, so a test page without them (no `window.env`) still reads bot IDs on any server. On the game page an unset domain
+ * means no ID is a bot's: nothing is taken for a bot on a guess.
+ */
+function botServer(): string | null | undefined {
+    const env = (globalThis as { window?: { env?: { MATRIX_DOMAIN?: unknown } } }).window?.env;
+    if (!env) return undefined;
+    return typeof env.MATRIX_DOMAIN === "string" && env.MATRIX_DOMAIN.trim()
+        ? env.MATRIX_DOMAIN.trim().toLowerCase()
+        : null;
+}
+
+/**
+ * The Orbit bot id behind a bot's chat ID, or undefined for people. Only the bot server can own these IDs, and only on the game's
+ * own Matrix server: `@bot_x:other.example` from a federated server is a person, never a bot (its notices are never read as a
+ * bot's cards or notes). `server` is for tests; the game passes nothing and the page's MATRIX_DOMAIN is used.
+ */
+export function botIdFromChatId(
+    chatId: string | null | undefined,
+    server: string | null | undefined = botServer()
+): string | undefined {
+    if (!chatId) return undefined;
+    const match = BOT_CHAT_ID.exec(chatId);
+    if (!match) return undefined;
+    if (server === null) return undefined;
+    if (server !== undefined && chatId.slice(match[0].length).toLowerCase() !== server.toLowerCase()) return undefined;
+    return match[1];
 }
 
 /** The note a bot's notice carries, or undefined when it is anything else (or not sent by a bot). */
