@@ -111,6 +111,10 @@ export interface PinnedFetchInit {
     maxBytes?: number;
 }
 
+/** Room for a coding's own bytes (headers, checksums) on top of the cap, when the packed answer is counted */
+const PACKED_OVERHEAD_BYTES = 64 * 1024;
+/** The same code axios gives for "too big", so callers that treat it as final (chatRefusedForGood) keep doing so */
+const tooLarge = (maxBytes: number) => Object.assign(new Error(`[OurAddresses] Answer is larger than ${maxBytes} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' });
 const timeoutError = () => Object.assign(new Error('[OurAddresses] Timed out'), { name: 'TimeoutError' });
 const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
 
@@ -220,6 +224,23 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
                 response.on('close', () => clearTimeout(timer));
                 let stream = Readable.toWeb(response) as unknown as ReadableStream<Uint8Array>;
                 if (decoder) {
+                    // The packed bytes are capped too (the cap plus a little for the coding's own overhead): otherwise a flood
+                    // of data that unpacks to nothing, such as empty gzip members, is stopped only by the clock
+                    let packed = 0;
+                    const packedCap = maxBytes + PACKED_OVERHEAD_BYTES;
+                    stream = stream.pipeThrough(
+                        new TransformStream<Uint8Array, Uint8Array>({
+                            transform(chunk, controller) {
+                                packed += chunk.byteLength;
+                                if (packed > packedCap) {
+                                    response.destroy();
+                                    controller.error(tooLarge(maxBytes));
+                                    return;
+                                }
+                                controller.enqueue(chunk);
+                            },
+                        })
+                    );
                     // The bytes kept are the real file: decoded here, and the cap below counts the decoded bytes
                     stream = stream.pipeThrough(new DecompressionStream(decoder) as unknown as TransformStream<Uint8Array, Uint8Array>);
                     responseHeaders.delete('content-encoding');
@@ -234,8 +255,7 @@ export async function pinnedFetch(raw: string, init: PinnedFetchInit = {}, deps:
                             read += chunk.byteLength;
                             if (read > maxBytes) {
                                 response.destroy();
-                                // The same code axios gives, so callers that treat "too big" as final (chatRefusedForGood) keep doing so
-                                controller.error(Object.assign(new Error(`[OurAddresses] Answer is larger than ${maxBytes} bytes`), { code: 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' }));
+                                controller.error(tooLarge(maxBytes));
                                 return;
                             }
                             controller.enqueue(chunk);
