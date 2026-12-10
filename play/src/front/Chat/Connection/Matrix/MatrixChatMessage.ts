@@ -48,8 +48,11 @@ interface MyReaction {
 /** Clicks closer together than this count as one burst: only where the burst ends is sent. */
 const REACTION_BURST_MS = 300;
 
-/** A Matrix reply's plain body can start with the quoted lines ("> <@name> text"), then a blank line, then the reply. */
-const REPLY_FALLBACK_START = /^> (?:\* )?<[^>\n]+>/;
+/**
+ * A Matrix reply's plain body can start with the quoted lines ("> <@name:server> text", or "> * <@name:server> waves" for an emote), then a blank line,
+ * then the reply. Only a user id counts: a reply whose own words start with "> <div>" has no quote in front of it.
+ */
+const REPLY_FALLBACK_START = /^> (?:\* )?<@[^>\s]+>/;
 
 function withoutReplyFallback(body: unknown): string | undefined {
     if (typeof body !== "string") return undefined;
@@ -57,7 +60,17 @@ function withoutReplyFallback(body: unknown): string | undefined {
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
     let first = 0;
-    while (first < lines.length && lines[first].startsWith(">")) first++;
+    // Every quoted line, and the blank lines a client leaves between two quoted blocks (the spec prefixes each line, not every client does)
+    for (;;) {
+        while (first < lines.length && lines[first].startsWith(">")) first++;
+        let next = first;
+        while (next < lines.length && lines[next] === "") next++;
+        if (next > first && next < lines.length && lines[next].startsWith(">")) {
+            first = next;
+            continue;
+        }
+        break;
+    }
     if (lines[first] === "") first++;
     return lines.slice(first).join("\n");
 }
@@ -375,8 +388,11 @@ export class MatrixChatMessage implements ChatMessage {
         }
         if (relation) {
             if (relation["m.replace"]) {
+                const edited = relation["m.replace"].content?.["m.new_content"]?.body;
                 return {
-                    body: relation["m.replace"].content?.["m.new_content"]?.body,
+                    body: edited,
+                    // An edited reply: the quote is not part of its new words (the spec leaves it out of `m.new_content`, but not every client does)
+                    plainBody: this.event.replyEventId ? withoutReplyFallback(edited) : undefined,
                     url: undefined,
                     urls: undefined,
                     filename: undefined,

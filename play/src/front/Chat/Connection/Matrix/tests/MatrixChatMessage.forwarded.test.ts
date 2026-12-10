@@ -180,6 +180,40 @@ describe("the plain words of a reply", () => {
         expect(message.forwardable).toBe(true);
     });
 
+    const asReply = (content: Record<string, unknown>, edit?: string) => {
+        const event = fakeEvent(content);
+        Object.assign(event, { replyEventId: "$earlier" });
+        if (edit !== undefined) {
+            Object.assign(event, {
+                getUnsigned: () => ({
+                    "m.relations": { "m.replace": { content: { "m.new_content": { body: edit } } } },
+                }),
+            });
+        }
+        return get(new MatrixChatMessage(event, fakeRoom).content).plainBody;
+    };
+
+    it("leave out a quote that has a blank line between its blocks, so no quoted line is forwarded", () => {
+        expect(asReply({ msgtype: "m.text", body: "> <@bob:matrix.test> p1\n\n> p2 secret\n\nmine" })).toBe("mine");
+        expect(asReply({ msgtype: "m.text", body: "> <@bob:matrix.test> p1\n> p2\n\nmine" })).toBe("mine");
+    });
+
+    it("leave out an emote's quote", () => {
+        expect(asReply({ msgtype: "m.text", body: "> * <@bob:matrix.test> waves\n\nme too" })).toBe("me too");
+    });
+
+    it("keep a reply's own words that start like a quote but are not one (no user id)", () => {
+        expect(asReply({ msgtype: "m.text", body: "> <div> is wrong\n> really\n\nuse span" })).toBe(
+            "> <div> is wrong\n> really\n\nuse span"
+        );
+    });
+
+    it("leave out the quote that another app left inside an edited reply's new words", () => {
+        expect(asReply({ msgtype: "m.text", body: "* edited" }, "> <@bob:matrix.test> secret\n\nedited")).toBe(
+            "edited"
+        );
+    });
+
     it("are nothing for a message that is not a reply: its words are its body as it is", () => {
         expect(
             get(make({ msgtype: "m.text", body: "> a quote the sender typed\n\nhi" }).content).plainBody
