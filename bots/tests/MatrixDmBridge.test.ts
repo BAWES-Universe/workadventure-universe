@@ -3373,6 +3373,19 @@ describe('MatrixDmBridge', () => {
             expect(noticeFailed).toHaveBeenCalledTimes(1);
         });
 
+        it('does not start the notice when the hold on it is no longer this send\'s (it lapsed and another took it), and renews the hold as it goes', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            // Held when the card goes, taken by another when the notice would go
+            const noticeHeld = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed, noticeHeld }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeHeld).toHaveBeenCalledTimes(2);
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(noticeSent).not.toHaveBeenCalled();
+        });
+
         it('counts a send that gave no event id (held back, the room being cleared) as not delivered, for the card and for the notice', async () => {
             await bridge.onEvent(invite());
             const noticeSent = vi.fn();

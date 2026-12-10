@@ -4377,6 +4377,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         emptyAnswer: boolean
     ): KeyFailure | undefined {
         const asked = `${botId}:${playerId}`;
+        // What the chat never took of this person's last reply goes first, and lets go of any hold it had on the notice: this reply may be asked to send it
+        this.dropKeyFailure(asked);
         // A run is one Brick's on one key: a refusal in a stranger's chat is no part of what its owner is told
         const run = `${botId}:${keyId}`;
         const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
@@ -4388,13 +4390,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const askerIsOwner = !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId));
         if (!lastCall.failed && !emptyAnswer) {
             if (askerIsOwner) this.refusalRuns.note(run, 'worked');
-            this.keyFailures.delete(asked);
+            this.dropKeyFailure(asked);
             return undefined;
         }
         // Only a direct chat can show the card, and only it reads the reason back: a failure nearby is kept for no one, and does not use up the
         // notice that is told once
         if (channel !== 'dm' || !reason) {
-            this.keyFailures.delete(asked);
+            this.dropKeyFailure(asked);
             return undefined;
         }
         // Only the owner's own chat counts toward "told once", and only the model refusing the request; anything else leaves the run as it is
@@ -4420,12 +4422,19 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 holding = false;
                 this.refusalRuns.release(run, runId, hold);
             },
+            noticeHeld: () => holding && this.refusalRuns.renew(run, runId, hold),
         };
         // Moved to the end so the oldest is the one forgotten
-        this.keyFailures.delete(asked);
+        this.dropKeyFailure(asked);
         this.keyFailures.set(asked, failure);
         if (this.keyFailures.size > 500) this.keyFailures.delete(this.keyFailures.keys().next().value as string);
         return failure;
+    }
+
+    /** A failure kept for the chat that the chat never took is replaced or forgotten: if it held the notice, the hold is let go. */
+    private dropKeyFailure(asked: string): void {
+        this.keyFailures.get(asked)?.noticeFailed?.();
+        this.keyFailures.delete(asked);
     }
 
     /** Why the last reply of this bot to this person failed on their own key, once; undefined when it did not, or the reply was not on an own key. */

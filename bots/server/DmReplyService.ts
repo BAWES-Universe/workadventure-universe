@@ -886,6 +886,8 @@ export class DmReplyService extends BaseBehavior {
         };
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
+        // ...and one that is let go must not keep holding the notice it may have reserved
+        if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
             media,

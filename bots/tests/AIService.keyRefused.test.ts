@@ -160,6 +160,7 @@ describe("AIService – why a reply on a person's own key failed", () => {
             noticeNow: false,
             noticeSent: expect.any(Function),
             noticeFailed: expect.any(Function),
+            noticeHeld: expect.any(Function),
         });
     });
 
@@ -405,6 +406,25 @@ describe("AIService – why a reply on a person's own key failed", () => {
         expect(again?.noticeNow).toBe(true);
         holder?.noticeFailed?.();
         expect((await as(42))?.noticeNow).toBe(false);
+    });
+
+    it("a failure the chat never took lets go of its hold when the next reply of the same person replaces it, and the hold is renewed by the send that has it", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        await ask(service);
+        service.takeKeyFailure("bot-1", 42);
+        service.takeKeyFailure("bot-1", 42);
+        // The third takes the hold, and nothing ever takes the failure
+        await ask(service);
+        // The next failure replaces it: the hold it had is let go, so this one is asked to send the notice
+        await ask(service);
+        const next = service.takeKeyFailure("bot-1", 42);
+        expect(next.noticeNow).toBe(true);
+        // The send that has the hold may go on; one told no may not
+        expect(next.noticeHeld()).toBe(true);
+        next.noticeFailed();
+        expect(next.noticeHeld()).toBe(false);
     });
 
     it("a busy provider in between neither counts nor breaks the run", async () => {

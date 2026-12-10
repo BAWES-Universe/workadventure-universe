@@ -92,6 +92,8 @@ export interface KeyFailure {
     noticeSent?: () => void;
     /** The chat calls this when the notice did not go (the send failed or was suppressed, or the room is no longer the owner's alone): it stays owed. */
     noticeFailed?: () => void;
+    /** The chat asks before each send of the notice (and renews the hold while it goes on): false when this failure no longer holds it, and the send must not start. */
+    noticeHeld?: () => boolean;
 }
 
 /** One plain line for a reason, in the mock's words. `provider` is the key's own provider. */
@@ -155,6 +157,17 @@ export class RefusalRuns {
     /** The hold the last `true` from `note` took on this key's notice: only the send that took it may let it go (a failure that was told no is not that send). */
     holdOf(keyId: string): number | undefined {
         return this.runs.get(keyId)?.hold;
+    }
+
+    /**
+     * The send that holds the notice is still going: its hold is renewed, so it does not lapse under a slow chat and let a second send start. False when the
+     * hold is no longer this send's (it lapsed and another took it, or the run was replaced): that send must not go on.
+     */
+    renew(keyId: string, runId: number | undefined, hold: number | undefined, now = Date.now()): boolean {
+        const run = this.runs.get(keyId);
+        if (!run || run.told || runId === undefined || hold === undefined || run.id !== runId || run.hold !== hold) return false;
+        run.reservedAt = now;
+        return true;
     }
 
     /** The notice reached the owner: no more are owed until a reply works and three more are refused. Ignored for a run that is no longer the key's. */

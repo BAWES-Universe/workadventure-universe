@@ -147,6 +147,26 @@ describe('RefusalRuns', () => {
         expect(runs.note('k', 'refused', 3)).toBe(true);
     });
 
+    it('renews the hold of the send that has it, so a slow chat does not lapse it under that send; a lapsed hold another took cannot be renewed', () => {
+        const runs = new RefusalRuns();
+        runs.note('k', 'refused', 0);
+        runs.note('k', 'refused', 0);
+        expect(runs.note('k', 'refused', 0)).toBe(true);
+        const run = runs.runOf('k');
+        const first = runs.holdOf('k');
+        // Renewed late in the wait: the hold now runs from there
+        expect(runs.renew('k', run, first, RESERVE_MS - 1)).toBe(true);
+        expect(runs.note('k', 'refused', RESERVE_MS + 5)).toBe(false);
+        // Not renewed: it lapses, another send takes it, and the first can neither renew nor go on
+        expect(runs.note('k', 'refused', 2 * RESERVE_MS)).toBe(true);
+        expect(runs.renew('k', run, first, 2 * RESERVE_MS + 1)).toBe(false);
+        // A notice already told, or a hold that was let go, is not renewed either
+        runs.release('k', run, runs.holdOf('k'));
+        expect(runs.renew('k', run, runs.holdOf('k'))).toBe(false);
+        runs.told('k', run);
+        expect(runs.renew('k', run, first)).toBe(false);
+    });
+
     it('starts again after a reply that worked', () => {
         const runs = new RefusalRuns();
         runs.note('k', 'refused');

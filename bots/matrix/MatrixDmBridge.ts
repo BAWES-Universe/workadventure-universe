@@ -1900,11 +1900,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     return false;
                 }
             );
+        // The hold on the notice is renewed as this goes on, and asked again right before the notice: a send whose hold lapsed and was taken by another does not go
+        if (failure.noticeNow) failure.noticeHeld?.();
         const sent = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
         if (!failure.noticeNow) return sent;
         // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
         // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
-        if (sent && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && (await send(keyRefusedContent({ kind: 'notice', ...card }), 'notice'))) {
+        if (sent && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && (failure.noticeHeld?.() ?? true) && (await send(keyRefusedContent({ kind: 'notice', ...card }), 'notice'))) {
             failure.noticeSent?.();
         } else {
             failure.noticeFailed?.();
