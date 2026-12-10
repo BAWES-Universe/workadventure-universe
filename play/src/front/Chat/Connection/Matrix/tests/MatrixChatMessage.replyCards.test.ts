@@ -37,6 +37,8 @@ function fakeEvent(
         redacted?: boolean;
         body?: string;
         edit?: { sender: string; content: Record<string, unknown> };
+        /** The edit the server bundled into the original event (unsigned m.relations) */
+        bundle?: Record<string, unknown>;
     } = {}
 ): MatrixEvent {
     return {
@@ -48,7 +50,14 @@ function fakeEvent(
             body: extra.body ?? reply.body,
             "universe.blocks": reply.blocks,
         }),
-        getUnsigned: () => ({}),
+        getUnsigned: () =>
+            extra.bundle
+                ? {
+                      "m.relations": {
+                          "m.replace": { content: { "m.new_content": extra.bundle }, origin_server_ts: 2 },
+                      },
+                  }
+                : {},
         isDecryptionFailure: () => false,
         isRedacted: () => extra.redacted === true,
         replacingEventId: () => (extra.edited || extra.edit ? "$edit" : undefined),
@@ -168,5 +177,33 @@ describe("MatrixChatMessage replyCards", () => {
         expect(changed).toBe(1);
         const card = message.replyCards?.segments.find((segment) => segment.card)?.card;
         expect(card?.kind === "shortlist" && card.items[0].picture?.media).toBe("mxc://matrix.test/abc123");
+    });
+
+    it("checks the bundled edit too: one that says something else than the Brick's own edit event is another edit, and the words win", () => {
+        setSwitch(true);
+        const edit = { sender: BRICK, content: withPicture() };
+        const same = new MatrixChatMessage(fakeEvent(BRICK, { edit, bundle: withPicture() }), room, false, true);
+        expect(same.replyCards?.hasCards).toBe(true);
+        // The bundle says other words (an edit by someone the sender check never saw)
+        const other = new MatrixChatMessage(
+            fakeEvent(BRICK, { edit, bundle: { ...withPicture(), body: "other words" } }),
+            room,
+            false,
+            true
+        );
+        expect(other.replyCards).toBeUndefined();
+        let modified = false;
+        other.isModified.subscribe((value) => (modified = value))();
+        expect(modified).toBe(true);
+    });
+
+    it("a picture-only edit after a real edit never clears the edited mark", () => {
+        setSwitch(true);
+        const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
+        message.modifyContent("changed words");
+        expect(message.takeQuietPictureUpdate(BRICK, withPicture())).toBe(false);
+        let modified = false;
+        message.isModified.subscribe((value) => (modified = value))();
+        expect(modified).toBe(true);
     });
 });

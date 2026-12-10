@@ -12,6 +12,7 @@ import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
+import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -87,8 +88,12 @@ export class MatrixChatMessage implements ChatMessage {
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
-    /** A Brick's message in a direct chat (reply cards, F9): drawn without anything that asks an outside site for a picture. */
-    readonly brickDirect: boolean;
+    /**
+     * Drawn without anything that asks an outside site for a picture or a page (reply cards, F9): a Brick's message in a direct chat, and the
+     * words a tap on its card sent as the person (they carry the card's title, which is the Brick's text). The stricter way is the safe
+     * way to be wrong, so the mark on a person's message is only ever read as "draw it quietly".
+     */
+    brickDirect: boolean;
     /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw or the game's switch is off. */
     replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
@@ -122,7 +127,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
         this.id = event.getId() ?? uuidv4();
-        this.brickDirect = isDirect && botIdFromChatId(event.getSender()) !== undefined;
+        this.brickDirect = this.drawsQuietly();
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         this.botStatus = cards.botStatus;
@@ -250,8 +255,13 @@ export class MatrixChatMessage implements ChatMessage {
         const replacing = this.event.replacingEvent();
         // Only the Brick's own edit counts: a message can only be edited by its sender, and the edit is checked to be from it again here
         if (!replacing || replacing.getSender() !== sender) return undefined;
-        const edit = this.newestEdit().content;
-        return edit ? readQuietPictureUpdate(sender, original, edit, state) : undefined;
+        // The content comes from the very event whose sender was just checked. A server-bundled edit that says something else is another edit,
+        // and then the newest of them is no quiet update: the words win
+        const checked = replacing.getOriginalContent()["m.new_content"];
+        const edit = checked && typeof checked === "object" ? (checked as Record<string, unknown>) : undefined;
+        const newest = this.newestEdit().content;
+        if (!edit || !newest || JSON.stringify(newest) !== JSON.stringify(edit)) return undefined;
+        return readQuietPictureUpdate(sender, original, edit, state);
     }
 
     /**
@@ -260,6 +270,8 @@ export class MatrixChatMessage implements ChatMessage {
      */
     public takeQuietPictureUpdate(sender: string | undefined, newContent: Record<string, unknown>): boolean {
         if (!replyCardsOn() || !sender || sender !== this.event.getSender()) return false;
+        // A message already changed by a real edit keeps its "edited" mark: a later picture-only edit never clears it
+        if (get(this.isModified)) return false;
         const updated = readQuietPictureUpdate(sender, this.event.getOriginalContent(), newContent, {
             redacted: this.event.isRedacted(),
             direct: this.isDirect,
@@ -270,6 +282,14 @@ export class MatrixChatMessage implements ChatMessage {
         this.isModified.set(false);
         this.onCardsChanged?.();
         return true;
+    }
+
+    /** A Brick's message in a direct chat, or the words a tap on one of its cards sent (marked with the card pick hint). */
+    private drawsQuietly(): boolean {
+        if (!this.isDirect) return false;
+        if (botIdFromChatId(this.event.getSender()) !== undefined) return true;
+        const content = this.event.getOriginalContent();
+        return Object.prototype.hasOwnProperty.call(content, CARD_PICK_KEY);
     }
 
     /**
@@ -312,6 +332,8 @@ export class MatrixChatMessage implements ChatMessage {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
+        // The mark of a tap's words is in the content, which an encrypted message shows only once decrypted
+        this.brickDirect = this.drawsQuietly();
         const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
