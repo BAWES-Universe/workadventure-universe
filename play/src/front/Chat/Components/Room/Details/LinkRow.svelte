@@ -12,7 +12,9 @@
 
     /**
      * A link the chat shared: its page's picture and title when it has a preview, the site, who sent it and when. The
-     * preview is only asked for once the row comes into view, not while its tab waits beside the open one.
+     * preview is only asked for once the row comes into view, not while its tab waits beside the open one. A link a Brick wrote asks no
+     * outside site for anything: no page is requested for its preview and no picture is loaded from it (the row shows the site and the
+     * built-in icon), the same as the Brick's message itself.
      */
     export let url: string;
     export let message: ChatMessage;
@@ -24,8 +26,10 @@
     let observer: IntersectionObserver | undefined;
     let asked = false;
 
+    $: fromBrick = message.brickDirect === true;
+
     function load() {
-        if (asked) return;
+        if (asked || fromBrick) return;
         asked = true;
         fetchWebPreview(url)
             .then((result) => (preview = result))
@@ -33,6 +37,7 @@
     }
 
     onMount(() => {
+        if (fromBrick) return;
         if (typeof IntersectionObserver === "undefined") {
             load();
             return;
@@ -84,7 +89,7 @@
     data-testid="sharedLink"
 >
     <span class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-white/10 text-white/70">
-        {#if preview?.image}
+        {#if preview?.image && !fromBrick}
             <img class="h-full w-full object-cover" src={preview.image} alt="" draggable="false" />
         {:else}
             <IconLink font-size="20" />
