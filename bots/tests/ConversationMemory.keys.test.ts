@@ -159,4 +159,33 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             expect(mem.getConversationHistory('bot-1', 1)[0].message, said).toBe(want);
         }
     });
+    it('hides both secrets in a message over 60,000 characters, with a "[hidden]" of the bot\'s own, or with a text the hider rewrites (Opus on #2228)', () => {
+        const core = 'key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok';
+        const aws = 'AKIAIOSFODNN7[get_y]EXAMPLE and password: "mango [get_2] lemon river" ok';
+        const rows: string[] = [
+            `${'filler words go here '.repeat(3100)}${core}`,
+            `${core} ${'filler words go here '.repeat(3100)}`,
+            `${'filler words go here '.repeat(3100)}${aws}`,
+            `As I said, the old one was [hidden]. ${core}`,
+            `${core} then [hidden] and [hidden] again`,
+            `As I said, [hidden]. ${aws}`,
+            `${core} zw\u200bx`,
+            `${core} word\u200b`,
+            `${core} ab\\-cd`,
+            `${aws} zw\u200bx`,
+            `ab\\-cd ${aws}`,
+            `${core} sk\\_test\\_abc zw\u200bx [hidden]`,
+        ];
+        for (const said of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of ['6d5e', 'c99', 'EXAMPLE', 'mango', 'lemon', 'river']) expect(kept, `${said.slice(-90)} -> ${leak}`).not.toContain(leak);
+            expect(kept, said.slice(-90)).not.toMatch(/\[get_|[\ue000-\ue002]/);
+        }
+        // a "[hidden]" the bot wrote is kept as it was where nothing needs hiding
+        const own = new ConversationMemory();
+        own.addMessage('bot-1', 1, 'Done [get_3] and the old one was [hidden].', 'bot', 'space');
+        expect(own.getConversationHistory('bot-1', 1)[0].message).toBe('Done  and the old one was [hidden].');
+    });
 });

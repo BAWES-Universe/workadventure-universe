@@ -237,6 +237,8 @@ export function formatHistoryTime(timestamp: number): string {
  */
 const STAND_OPEN = '\ue000';
 const STAND_CLOSE = '\ue001';
+/** Stands in for a "[hidden]" the bot wrote itself while the two readings of its message are laid over each other. */
+const OWN_HIDDEN = '\ue002';
 const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
 /** `<think>…</think>` blocks taken out, in one pass (a regex tries every unclosed opener against the whole rest of the text). An opener with no closer stays, as it did. */
 function withoutThinkBlocks(text: string): string {
@@ -282,8 +284,6 @@ function withoutPeopleMarkers(text: string): string {
 /** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
 const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
-/** The longest text the two readings of a bot message are laid over each other for (the work is a few passes over the text, each cut found with `indexOf`). */
-const UNION_MAX = 60_000;
 /**
  * Where the hider may have hidden something in `text`, given what it returned (`out`: the text with each hidden stretch put as HIDDEN). `out` is cut at its HIDDEN marks into the pieces that stayed visible;
  * the pieces are found in `text` in order, as early as they can be and as late as they can be: a character that is inside a piece wherever the pieces can lie stays visible, and every other one may be hidden
@@ -328,9 +328,24 @@ function maybeHidden(text: string, out: string): Uint8Array | null {
     }
     return mask;
 }
+/**
+ * When the two readings cannot be laid over the text (what the hider returned is not the text with stretches replaced: it also took zero-width characters or Markdown escapes out), the reading that shows less is kept
+ * and everything from where the two readings first differ to where they last differ is hidden in it: what one reading hid and the other showed is inside that stretch, so nothing either reading hid is left showing
+ * (the stretch is widened to the blanks around it).
+ */
+function hiddenBetweenDifferences(shows: string, other: string): string {
+    const most = Math.min(shows.length, other.length);
+    let head = 0;
+    while (head < most && shows[head] === other[head]) head++;
+    let tail = 0;
+    while (tail < most - head && shows[shows.length - 1 - tail] === other[other.length - 1 - tail]) tail++;
+    while (head > 0 && !/\s/.test(shows[head - 1])) head--;
+    let end = shows.length - tail;
+    while (end < shows.length && !/\s/.test(shows[end])) end++;
+    return shows.slice(0, head) + HIDDEN + shows.slice(end);
+}
 /** The text with a stretch hidden where either reading may have hidden it (null when a reading cannot be laid over the text). */
 function hiddenByEither(text: string, outs: string[]): string | null {
-    if (text.length > UNION_MAX) return null;
     const either = new Uint8Array(text.length);
     for (const out of outs) {
         const mask = maybeHidden(text, out);
@@ -432,18 +447,24 @@ export class ConversationMemory {
      * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
      */
     private hiddenBotMessage(message: string): string {
-        // The two stand-in characters are the code's own: any in what the bot said are taken out first, so only the stand-ins are read as stand-ins (and a real digit next to one is never lost)
-        const marked = this.dropMarkers(message.replace(/[\ue000\ue001]/g, ''), true);
+        // The stand-in characters are the code's own: any in what the bot said are taken out first, so only the stand-ins are read as stand-ins (and a real digit next to one is never lost).
+        // A "[hidden]" the bot wrote itself (its history holds some) is put aside while the readings are laid over each other, so it is not taken for a stretch the hider hid.
+        const marked = this.dropMarkers(message.replace(/[\ue000\ue001\ue002]/g, ''), true);
         const plain = marked.replace(STAND_RUN, '');
         const afterCleaning = hideSecrets(plain);
         if (!marked.includes(STAND_OPEN)) return hideSecrets(this.tidyBotMessage(afterCleaning));
+        const aside = (text: string): string => text.split(HIDDEN).join(OWN_HIDDEN);
+        const back = (text: string): string => text.split(OWN_HIDDEN).join(HIDDEN);
+        const plainAside = aside(plain);
+        const afterAside = hideSecrets(plainAside);
         // The marker's number counts for the read; it is taken out of what is kept, and what is left is read once more
-        const beforeCleaning = hideSecrets(hideSecrets(marked).replace(STAND_RUN, ''));
-        if (afterCleaning === beforeCleaning) return hideSecrets(this.tidyBotMessage(afterCleaning));
+        const beforeAside = hideSecrets(hideSecrets(aside(marked)).replace(STAND_RUN, ''));
+        if (afterAside === beforeAside) return hideSecrets(this.tidyBotMessage(back(afterAside)));
         // Each way hides what the other cannot (a key whose halves a marker holds apart; a password whose only digit is in a marker): a stretch is hidden if either way hides it
-        const either = hiddenByEither(plain, [afterCleaning, beforeCleaning]);
-        if (either !== null) return hideSecrets(this.tidyBotMessage(either));
-        return hideSecrets(this.tidyBotMessage(visibleLetters(beforeCleaning) < visibleLetters(afterCleaning) ? beforeCleaning : afterCleaning));
+        const either = hiddenByEither(plainAside, [afterAside, beforeAside]);
+        if (either !== null) return hideSecrets(this.tidyBotMessage(back(either)));
+        const [shows, other] = visibleLetters(beforeAside) < visibleLetters(afterAside) ? [beforeAside, afterAside] : [afterAside, beforeAside];
+        return hideSecrets(this.tidyBotMessage(back(hiddenBetweenDifferences(shows, other))));
     }
 
     /** How many recent messages this bot's replies read ("Messages it remembers", Orbit #666); 20 until Orbit says. */
