@@ -40,12 +40,16 @@ describe('isPublicAddress', () => {
         '64:ff9b:1::808:808',
         '2002:7f00:1::1',
         '2002:a9fe:a9fe::1',
+        '::ffff:0:10.0.0.1',
+        '::ffff:0:a00:1',
+        '::ffff:0:7f00:1',
     ])('refuses a private IPv4 address hidden in the IPv6 address %s', (address) => {
         expect(isPublicAddress(address)).toBe(false);
     });
 
     it('takes a public IPv4 address carried in an IPv6 one', () => {
         expect(isPublicAddress('::ffff:8.8.8.8')).toBe(true);
+        expect(isPublicAddress('::ffff:0:8.8.8.8')).toBe(true);
     });
 
     it.each(['', 'localhost', 'example.com', '1.2.3', '999.1.1.1', '1.2.3.4.5', 'http://127.0.0.1'])('refuses what is not an address: %j', (value) => {

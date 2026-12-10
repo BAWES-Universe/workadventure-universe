@@ -41,7 +41,7 @@ for (const [net, prefix] of [
     refused.addSubnet(net, prefix, 'ipv6');
 }
 
-/** The IPv4 address an IPv6 one carries (mapped `::ffff:a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`), or undefined. */
+/** The IPv4 address an IPv6 one carries (mapped `::ffff:a.b.c.d`, SIIT `::ffff:0:a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`), or undefined. */
 function embeddedV4(ip: string): string | undefined {
     // Expand to eight groups
     const halves = ip.toLowerCase().split('::');
@@ -67,6 +67,8 @@ function embeddedV4(ip: string): string | undefined {
     const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
     // ::ffff:a.b.c.d and the older ::a.b.c.d form
     if (groups.slice(0, 5).every((g) => g === 0) && (groups[5] === 0xffff || groups[5] === 0)) return v4(groups[6], groups[7]);
+    // ::ffff:0:a.b.c.d (SIIT, ::ffff:0:0/96)
+    if (groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0) return v4(groups[6], groups[7]);
     // 64:ff9b::/96 (NAT64)
     if (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)) return v4(groups[6], groups[7]);
     // 2002::/16 (6to4): the IPv4 address is the next 32 bits

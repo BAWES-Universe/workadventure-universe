@@ -1,6 +1,6 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
     Gate,
     MAX_INPUT_PIXELS,
@@ -9,6 +9,8 @@ import {
     makeThumbnail,
     sniffType,
     spawnDecoder,
+    canDropRights,
+    DECODER_UID,
     THUMBNAIL_SIDE_PX,
 } from '../../services/ImageThumbnail';
 
@@ -175,9 +177,9 @@ describe('makeThumbnail', () => {
 });
 
 describe('the decoder child', () => {
-    const run = (args: string[], prlimit?: string) =>
+    const run = (args: string[], prlimit?: string, dropRights?: boolean) =>
         new Promise<string>((resolve) => {
-            const child = spawnDecoder(args, prlimit);
+            const child = spawnDecoder(args, prlimit, dropRights);
             let out = '';
             child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
             child.on('close', () => resolve(out));
@@ -195,6 +197,32 @@ describe('the decoder child', () => {
             delete process.env.BOT_TEST_SECRET_KEY;
             delete process.env.OPENAI_API_KEY;
         }
+    });
+
+    it.skipIf(!canDropRights())('runs as nobody, with no extra groups, and cannot read the bot server\'s environment under /proc or its files', async () => {
+        process.env.BOT_TEST_SECRET_KEY = 'must-not-reach-the-child';
+        try {
+            const script = `
+              const fs = require('fs');
+              const seen = { uid: process.getuid(), gid: process.getgid(), groups: process.getgroups() };
+              try { fs.readFileSync('/proc/${process.pid}/environ'); seen.environ = 'read'; } catch (e) { seen.environ = e.code; }
+              try { fs.readFileSync('/proc/${process.pid}/cmdline'); seen.cmdline = 'read'; } catch (e) { seen.cmdline = e.code; }
+              process.stdout.write(JSON.stringify(seen));`;
+            const seen = JSON.parse(await run(['-e', script], undefined, true)) as Record<string, unknown>;
+            expect(seen.uid).toBe(DECODER_UID);
+            expect(seen.gid).toBe(DECODER_UID);
+            expect(seen.groups).toEqual([DECODER_UID]);
+            expect(seen.environ).toBe('EACCES');
+            // The same read as the bot server's own account works, so the refusal above is the account change and nothing else
+            expect(() => readFileSync(`/proc/${process.pid}/environ`)).not.toThrow();
+        } finally {
+            delete process.env.BOT_TEST_SECRET_KEY;
+        }
+    });
+
+    it.skipIf(!canDropRights())('still decodes a picture as nobody (the decoder library and node are readable by that account)', async () => {
+        const thumbnail = await makeThumbnail(picture(400, 300, 'png'), 'image/png');
+        expect(Math.max(thumbnail.width, thumbnail.height)).toBe(THUMBNAIL_SIDE_PX);
     });
 
     it.skipIf(!existsSync('/usr/bin/prlimit'))('has a memory cap, and still decodes the biggest picture we accept', async () => {

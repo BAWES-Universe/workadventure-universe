@@ -18,7 +18,7 @@ import * as Sentry from '@sentry/node';
 import { parseHTML } from 'linkedom';
 import { isIP } from 'node:net';
 import { SafeFetchError, SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from './SafeFetch';
-import { PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
+import { Gate, PictureRefused, makeThumbnail, type Thumbnail } from './ImageThumbnail';
 
 /** The Public Suffix List reader (`psl`). Required with its own small type: the package's types are not found by every project that compiles this file. */
 const { parse: parseHost } = require('psl') as { parse: (host: string) => { domain?: string | null } };
@@ -32,6 +32,10 @@ export const FETCH_TIMEOUT_MS = 3_000;
 export const PICTURES_BUDGET_MS = 4_000;
 /** Items looked up at the same time. */
 export const PICTURE_CONCURRENCY = 4;
+/** Page and picture fetches running at once for the WHOLE bot server (every Brick shares them), and how long one waits for a place before its item is a tile. */
+export const MAX_CONCURRENT_CARD_FETCHES = 12;
+export const CARD_FETCH_QUEUE_WAIT_MS = 1_000;
+export const cardFetches = new Gate(MAX_CONCURRENT_CARD_FETCHES);
 
 export type PictureMiss =
     | 'no_link'
@@ -333,9 +337,20 @@ export class CardPictureFinder {
         return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline) };
     }
 
+    /** One fetch through the server-wide places: none free soon is a `busy` miss (a tile), never a longer wait for the words' sake. */
+    private async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+        if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs))))) throw new SafeFetchError('busy');
+        try {
+            if (options.signal?.aborted) throw new SafeFetchError('timeout');
+            return await this.fetcher.fetch(url, options);
+        } finally {
+            cardFetches.release();
+        }
+    }
+
     /** One lookup that has no shared work and no way to be cancelled from outside (a single item). */
     private directRun(): FetchRun {
-        return { fetch: (url, options) => this.fetcher.fetch(url, options) };
+        return { fetch: (url, options) => this.gatedFetch(url, options) };
     }
 
     /**
@@ -359,10 +374,12 @@ export class CardPictureFinder {
         const shared = new Map<string, Promise<SafeFetchResult>>();
         const run: FetchRun = {
             fetch: (url, options) => {
-                let answer = shared.get(url);
+                // The same address asked for as a page and as a picture is two fetches: each has its own accepted types and its own rules for redirects
+                const key = `${options.accept?.join(',') ?? ''} ${url}`;
+                let answer = shared.get(key);
                 if (!answer) {
-                    answer = this.fetcher.fetch(url, { ...options, signal: cancel.signal });
-                    shared.set(url, answer);
+                    answer = this.gatedFetch(url, { ...options, signal: cancel.signal });
+                    shared.set(key, answer);
                     // A cancelled fetch nobody waits for any more must not become an unhandled rejection
                     answer.catch(() => undefined);
                 }

@@ -1,6 +1,6 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it, vi } from 'vitest';
-import { CardPictureFinder, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
+import { CARD_FETCH_QUEUE_WAIT_MS, CardPictureFinder, MAX_CONCURRENT_CARD_FETCHES, cardFetches, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
 import { SafeFetchError, type SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from '../../services/SafeFetch';
 
 function png(width = 300, height = 300): Buffer {
@@ -486,5 +486,85 @@ describe('CardPictureFinder.findAll', () => {
 
     it('answers an empty list at once', async () => {
         expect(await new CardPictureFinder(fakeFetcher({}).fetcher).findAll([])).toEqual([]);
+    });
+});
+
+describe('CardPictureFinder: the fetches of one reply and of the whole server', () => {
+    it('keeps an address asked for as a page and the same address asked for as a picture apart (their types and rules differ)', async () => {
+        const X = 'https://shop.example/x';
+        const asked: Array<{ url: string; accept: string }> = [];
+        const fetcher = {
+            async fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+                const accept = (options.accept ?? []).join(',');
+                asked.push({ url, accept });
+                if (url === X && accept.includes('text/html')) {
+                    return { body: Buffer.from(product('<meta property="og:image" content="https://shop.example/a.png">', 'Lamp Alpha Deluxe')), contentType: 'text/html', finalUrl: url };
+                }
+                if (url === 'https://shop.example/b') {
+                    return { body: Buffer.from(product(`<meta property="og:image" content="${X}">`, 'Lamp Beta Deluxe')), contentType: 'text/html', finalUrl: url };
+                }
+                if (url === X) return { body: png(400, 300), contentType: 'image/png', finalUrl: url };
+                if (url === 'https://shop.example/a.png') return { body: png(400, 250), contentType: 'image/png', finalUrl: url };
+                throw new SafeFetchError('status');
+            },
+        } as unknown as SafeFetcher;
+        const answers = await new CardPictureFinder(fetcher).findAll([
+            { title: 'Lamp Alpha Deluxe', link: X },
+            { title: 'Lamp Beta Deluxe', link: 'https://shop.example/b' },
+        ]);
+        expect(answers.map((entry) => 'thumbnail' in entry)).toEqual([true, true]);
+        // X was fetched twice: once as a page for the first item, once as a picture for the second
+        expect(asked.filter((entry) => entry.url === X).map((entry) => entry.accept.includes('image/png'))).toEqual(expect.arrayContaining([true, false]));
+        expect(asked.filter((entry) => entry.url === X)).toHaveLength(2);
+    });
+
+    it('fetches an address that two items share as the same kind only once', async () => {
+        const table: Record<string, { body: Buffer | string; contentType: string }> = {
+            [PAGE]: { body: product('<meta property="og:image" content="https://lumo-store.example/p.png">', 'Lumo Fold Lamp'), contentType: 'text/html' },
+            'https://lumo-store.example/p.png': { body: png(400, 300), contentType: 'image/png' },
+        };
+        const { fetcher, asked } = fakeFetcher(table);
+        await new CardPictureFinder(fetcher).findAll([
+            { title: 'Lumo Fold Lamp', link: PAGE },
+            { title: 'Lumo Fold Lamp', link: PAGE },
+        ]);
+        expect(asked.filter((url) => url === PAGE)).toHaveLength(1);
+    });
+
+    it('runs no more page and picture fetches at once than the whole server allows, however many replies are looking', async () => {
+        let running = 0;
+        let most = 0;
+        const slow = {
+            async fetch(): Promise<SafeFetchResult> {
+                running++;
+                most = Math.max(most, running);
+                await new Promise((resolve) => setTimeout(resolve, 15));
+                running--;
+                throw new SafeFetchError('status');
+            },
+        } as unknown as SafeFetcher;
+        const reply = (n: number) =>
+            new CardPictureFinder(slow).findAll([1, 2, 3, 4, 5, 6, 7, 8].map((m) => ({ title: `Lamp ${n} ${m}`, link: `https://shop${n}-${m}.example/p` })), 4000);
+        await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(reply));
+        expect(most).toBeGreaterThan(4);
+        expect(most).toBeLessThanOrEqual(MAX_CONCURRENT_CARD_FETCHES);
+    });
+
+    it('an item that finds no place free soon is a tile (busy), and the place is given back when a fetch ends', async () => {
+        for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) await cardFetches.acquire(0);
+        try {
+            const { fetcher, asked } = fakeFetcher({});
+            const started = Date.now();
+            const answers = await new CardPictureFinder(fetcher).findAll([{ title: 'Lamp one', link: PAGE }], 4000);
+            expect(answers).toEqual([{ miss: 'page_busy' }]);
+            expect(asked).toEqual([]);
+            expect(Date.now() - started).toBeLessThan(CARD_FETCH_QUEUE_WAIT_MS + 800);
+        } finally {
+            for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) cardFetches.release();
+        }
+        // Free again: the same item is looked for
+        const { fetcher, asked } = fakeFetcher({});
+        await new CardPictureFinder(fetcher).findAll([{ title: 'Lamp one', link: PAGE }], 4000);
+        expect(asked).toEqual([PAGE]);
     });
 });

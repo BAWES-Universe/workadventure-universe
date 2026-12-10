@@ -29,6 +29,7 @@ export type FetchRefusal =
     | 'too_big'
     | 'timeout'
     | 'wrong_type'
+    | 'busy'
     | 'network';
 
 /** What a packed (gzip, deflate, br) body may be over the size limit of what it unpacks to: its own overhead. */

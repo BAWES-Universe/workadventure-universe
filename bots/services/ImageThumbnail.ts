@@ -96,15 +96,33 @@ export class Gate {
 
 const decoders = new Gate(MAX_CONCURRENT_DECODES);
 
+/** Where the decoder child is given up its rights, when this server runs as root (a container's usual case). */
+const SETPRIV = '/usr/bin/setpriv';
+/** The unprivileged account the child runs as (`nobody`): not the bot server's own, so it can read none of the server's private files. */
+export const DECODER_UID = 65534;
+
+/** Whether the decoder child can be run as another account: this process is root and `setpriv` is there. */
+export function canDropRights(setpriv: string | undefined = existsSync(SETPRIV) ? SETPRIV : undefined): boolean {
+    return setpriv !== undefined && typeof process.getuid === 'function' && process.getuid() === 0;
+}
+
 /**
- * Starts the decoder child. It gets an empty environment: nothing of the bot server's (AI keys, chat tokens, Orbit keys) is
- * in its reach, and `prlimit` (where there is one) caps its CPU time and its memory.
+ * Starts the decoder child. It gets an empty environment, and, when the server runs as root (a container's usual case), it also runs as
+ * `nobody` with no extra groups and no way to gain rights back (`setpriv`): it cannot read the bot server's own environment under
+ * /proc or its private files. `prlimit` (where there is one) caps its CPU time and its memory. What this does NOT do: cut the child's
+ * network. That needs a network namespace (`unshare -n`), which a container does not allow without extra rights (CAP_SYS_ADMIN), so it
+ * can still open a connection; an exploit of the native decoder would get a connection but no key and no file of the server's.
+ * `dropRights` is for tests: false never drops them, true drops them where possible.
  */
-export function spawnDecoder(args: string[], prlimit: string | undefined = existsSync(PRLIMIT) ? PRLIMIT : undefined): ChildProcessByStdio<Writable, Readable, null> {
+export function spawnDecoder(
+    args: string[],
+    prlimit: string | undefined = existsSync(PRLIMIT) ? PRLIMIT : undefined,
+    dropRights: boolean = canDropRights()
+): ChildProcessByStdio<Writable, Readable, null> {
     const options: SpawnOptionsWithStdioTuple<StdioPipe, StdioPipe, 'ignore'> = { stdio: ['pipe', 'pipe', 'ignore'], env: {} };
-    return prlimit
-        ? spawn(prlimit, [`--cpu=${DECODE_CPU_SECONDS}`, `--as=${DECODE_MEMORY_BYTES}`, '--', process.execPath, ...args], options)
-        : spawn(process.execPath, args, options);
+    const run = prlimit ? [prlimit, `--cpu=${DECODE_CPU_SECONDS}`, `--as=${DECODE_MEMORY_BYTES}`, '--', process.execPath, ...args] : [process.execPath, ...args];
+    const command = dropRights ? [SETPRIV, `--reuid=${DECODER_UID}`, `--regid=${DECODER_UID}`, '--clear-groups', '--no-new-privs', '--', ...run] : run;
+    return spawn(command[0], command.slice(1), options);
 }
 
 /**
