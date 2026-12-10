@@ -241,6 +241,29 @@ describe('GitHub saying no while a repeated reply is written again (permission c
         expect(reply.githubAccess).toBeUndefined();
     });
 
+    it('a reply whose review notes were read only by the retry carries the flag, and the first try\'s flag is kept when only it read them', async () => {
+        for (const [firstTry, retry, expected] of [[false, true, true], [true, false, true], [false, false, false]] as const) {
+            let round = 0;
+            const dm = await service(
+                async function* () {
+                    round += 1;
+                    if (round === 1) {
+                        if (firstTry) yield { content: '', done: false, usedReviewNotes: true };
+                        yield answer;
+                        return;
+                    }
+                    if (retry) yield { content: '', done: false, usedReviewNotes: true };
+                    yield { content: 'A fresh answer.', done: true };
+                },
+                { responseProcessor: repeatThenFresh() }
+            );
+            (dm as any).aiService.isRestingLine = () => false;
+            const reply = await (dm as any).replyNow(BOT, person, 'how is the review', [], { roomId: '!room' });
+            expect(reply.text).toContain('A fresh answer.');
+            expect(reply.usedReviewNotes === true).toBe(expected);
+        }
+    });
+
     it("keeps the retry's own card through its later tool rounds (a follow-up read after GitHub said no)", async () => {
         let round = 0;
         const dm = await service(
