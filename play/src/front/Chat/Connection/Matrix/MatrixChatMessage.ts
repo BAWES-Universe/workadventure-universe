@@ -425,6 +425,8 @@ export class MatrixChatMessage implements ChatMessage {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
             body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
+            plainBody: this.event.replyEventId ? withoutReplyFallback(content.body) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,

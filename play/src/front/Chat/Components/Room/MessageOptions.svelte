@@ -46,6 +46,13 @@
         : $LL.chat.messageActions.saveFile();
     $: open = closeMore !== undefined || closePicker !== undefined;
 
+    // An open "More" menu was made with what the bar showed then: when Forward moves between the bar and the menu, it is closed, and opens again with the right rows
+    let forwardWasInMore = forwardInMore;
+    $: if (forwardInMore !== forwardWasInMore) {
+        forwardWasInMore = forwardInMore;
+        closeMore?.();
+    }
+
     function toggleMore() {
         if (closeMore) {
             closeMore();

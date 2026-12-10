@@ -96,7 +96,10 @@
                 >
             </div>
         {/if}
-        <slot name="header" />
+        {#if $$slots.header}
+            <!-- Under the close button too: whatever the sheet shows above its title keeps clear of it -->
+            <div class="sh-header" class:with-x={!!closeLabel}><slot name="header" /></div>
+        {/if}
         <h2 class="sh-title" class:with-x={!!closeLabel}>{title}</h2>
         {#if sub}<p class="sh-sub">{sub}</p>{/if}
         <slot />
@@ -160,6 +163,10 @@
     }
     .sh-title.with-x {
         padding-inline-end: 40px;
+    }
+    .sh-header.with-x > :global(*) {
+        padding-inline-end: 40px;
+        box-sizing: border-box;
     }
     .sh-btns.stick {
         position: sticky;

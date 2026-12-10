@@ -31,6 +31,7 @@ import { closeForward, forwardRequest } from "../../../Forward/forwardStore";
 import MessageActionMenu from "../MessageActions/MessageActionMenu.svelte";
 import MessageMoreMenu from "../MessageActions/MessageMoreMenu.svelte";
 import MessageOptions from "../MessageOptions.svelte";
+import { showFloatingUi } from "../../../../Utils/svelte-floatingui-show";
 import MessageForwarded from "../Message/MessageForwarded.svelte";
 import { availableActions, hasAnyAction } from "../MessageActions/availableActions";
 
@@ -145,6 +146,29 @@ describe("Forward on a message's menus", () => {
         await tick();
         expect(q("forwardMessageButton")).toBeNull();
         expect(q("messageMoreButton")).not.toBeNull();
+    });
+
+    it("closes an open More menu when Forward moves between the bar and the menu, so the next opening has the right rows", async () => {
+        const destroy = vi.fn();
+        vi.mocked(showFloatingUi).mockReturnValue(destroy);
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }, { mine: true }),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        expect(showFloatingUi).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(showFloatingUi).mock.calls[0][2]).toMatchObject({ withForward: true });
+        expect(destroy).not.toHaveBeenCalled();
+        // The chat gets wider: Forward is an arrow in the bar again, and More must not stay open without it
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        expect(destroy).toHaveBeenCalledTimes(1);
     });
 
     it("is the first row of More when asked, and opens the same sheet", async () => {

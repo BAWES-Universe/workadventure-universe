@@ -161,3 +161,28 @@ describe("a forwarded Matrix message", () => {
         expect(make({ msgtype: "m.text", body: "x" }, { redacted: true }).forwardable).toBe(false);
     });
 });
+
+describe("the plain words of a reply", () => {
+    it("are the reply's own, also when the quoted message is not loaded", () => {
+        const message = make({
+            msgtype: "m.text",
+            body: "> <@bob:matrix.test> earlier\n\nnew answer",
+            "m.relates_to": { "m.in_reply_to": { event_id: "$earlier" } },
+        });
+        // `make` has no quoted event to find, and the event has no HTML form
+        const event = fakeEvent({
+            msgtype: "m.text",
+            body: "> <@bob:matrix.test> earlier\n\nnew answer",
+        });
+        Object.assign(event, { replyEventId: "$earlier" });
+        const unloaded = new MatrixChatMessage(event, fakeRoom);
+        expect(get(unloaded.content).plainBody).toBe("new answer");
+        expect(message.forwardable).toBe(true);
+    });
+
+    it("are nothing for a message that is not a reply: its words are its body as it is", () => {
+        expect(
+            get(make({ msgtype: "m.text", body: "> a quote the sender typed\n\nhi" }).content).plainBody
+        ).toBeUndefined();
+    });
+});
