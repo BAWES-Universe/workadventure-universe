@@ -2066,4 +2066,14 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             }
         }
     });
+    it('CodeRabbit on 15b54c548: a list of backup codes that goes on across a piece cut stays one list, wherever the cut falls in its blanks', () => {
+        for (const width of [1, 3, 6]) {
+            for (let shift = 0; shift < 12; shift++) {
+                const unit = `12345${' '.repeat(width)}`;
+                const text = `${'x'.repeat(shift)}. backup codes: ${unit.repeat(Math.ceil(33_000 / unit.length))}67890 done`;
+                const out = hideSecrets(text);
+                expect(out.includes('12345') || out.includes('67890'), `width ${width} shift ${shift}`).toBe(false);
+            }
+        }
+    });
 });

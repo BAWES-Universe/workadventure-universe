@@ -1099,6 +1099,9 @@ function labelBeforeBlankRun(read: string, next: string | undefined): string {
     let end = read.length;
     while (end > 0 && /[ \t\r\n]/.test(read[end - 1])) end--;
     if (end === 0 || read.length - end < 4) return '';
+    // (a list of backup codes that goes on across the cut keeps its own carry, which is the label of the list: its codes are separated by blanks, and a run of sixteen would break the list)
+    const listEnd = codeListEnd(read);
+    if (listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*$/i.test(read.slice(listEnd))) return '';
     const label = contextAtEnd(`${read.slice(0, end)} `, true).trimEnd();
     if (!label) return '';
     // What the dropped run was is kept in a few characters. The run was at least four blanks long, which is more than a label without a colon reads (a few blanks), so a long run of blanks stands for it (more than any rule reads on one line);
