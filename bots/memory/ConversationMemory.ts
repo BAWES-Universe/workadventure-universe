@@ -8,7 +8,7 @@
  * - Relationship context (how they met, important events)
  */
 
-import { hideSecrets } from '../server/hideSecretsInChat';
+import { HIDDEN, hideSecrets } from '../server/hideSecretsInChat';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -231,12 +231,15 @@ export function formatHistoryTime(timestamp: number): string {
     return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}, ${hh}:${mm}`;
 }
 
-/** What the cleaning of a bot message takes out (a think block, a tool marker): the hider reads the message with these stood in for by JOINER_OPEN + the marker's digits + JOINER_CLOSE (zero-width, which the hider reads through). */
-const THINK_BLOCK = /<think>[\s\S]*?<\/think>/gi;
-const TOOL_MARKERS = /\[END_TOOL_REQUEST\]|\[END_TOOL_RESPONSE\]|\[get_\w+\]|\[People on map:.*?\]/g;
-const JOINER_OPEN = '\u200b';
-const JOINER_CLOSE = '\u200c';
-const JOINER_RUN = /\u200b\d*\u200c/g;
+/**
+ * A tool marker with a number in it (`[get_2]`) is stood in for by STAND_OPEN + its digits + STAND_CLOSE while a bot message is read for keys and codes: private-use characters, which the hider does not read through
+ * (a zero-width stand-in is taken out by the hider itself as soon as the text holds any key, and its digits would stay glued to a code next to it).
+ */
+const STAND_OPEN = '\ue000';
+const STAND_CLOSE = '\ue001';
+const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
+/** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
+const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
@@ -290,25 +293,41 @@ export class ConversationMemory {
     }
 
     /**
-     * Clean bot message before storing (remove think tags, tool markers, etc.)
+     * Clean bot message before storing (remove think tags, tool markers, etc.). With `standIn`, a marker with a number in it (`[get_2]`) is not taken out but stood in for
+     * (STAND_OPEN, its digits, STAND_CLOSE), so the message can be read for keys and codes with that marker's place and number still in it.
      */
-    private cleanBotMessage(message: string): string {
+    private dropMarkers(message: string, standIn: boolean): string {
         let cleaned = message;
-        
+
         // Remove <think>...</think> tags and their content
         cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '');
-        
+
         // Remove tool markers
         cleaned = cleaned.replace(/\[END_TOOL_REQUEST\]/g, '');
         cleaned = cleaned.replace(/\[END_TOOL_RESPONSE\]/g, '');
-        cleaned = cleaned.replace(/\[get_\w+\]/g, '');
+        cleaned = cleaned.replace(/\[get_\w+\]/g, (marker) => (standIn ? `${STAND_OPEN}${marker.replace(/\D/g, '')}${STAND_CLOSE}` : ''));
         cleaned = cleaned.replace(/\[People on map:.*?\]/g, '');
-        
-        // Clean up extra whitespace
-        cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
-        cleaned = cleaned.trim();
-        
         return cleaned;
+    }
+
+    private tidyBotMessage(cleaned: string): string {
+        // Clean up extra whitespace
+        return cleaned.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    /**
+     * What a bot said, cleaned and with every key, token, password and login code hidden. The cleaning takes a tool marker out, and what it takes out can matter either way:
+     * a key whose halves a marker holds apart is one key only once the marker is gone, and a password whose only digit is in a marker (`[get_2]`) is one only while the marker's number is still there
+     * (the private-reply path has no read before this). So the message is read both ways and the one that shows less is kept. A message with no numbered marker is read once, after the cleaning.
+     */
+    private hiddenBotMessage(message: string): string {
+        const marked = this.dropMarkers(message, true);
+        const plain = this.tidyBotMessage(marked.replace(STAND_RUN, ''));
+        const afterCleaning = hideSecrets(plain);
+        if (!marked.includes(STAND_OPEN)) return afterCleaning;
+        // The marker's number counts for the read; it is taken out of what is kept, and what is left is read once more
+        const beforeCleaning = hideSecrets(this.tidyBotMessage(hideSecrets(marked).replace(STAND_RUN, '')));
+        return visibleLetters(beforeCleaning) < visibleLetters(afterCleaning) ? beforeCleaning : afterCleaning;
     }
 
     /** How many recent messages this bot's replies read ("Messages it remembers", Orbit #666); 20 until Orbit says. */
@@ -358,12 +377,8 @@ export class ConversationMemory {
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {
-            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
-            // It is read BEFORE the cleaning, with each tool marker stood in for by a zero-width joiner that keeps the digits of the marker (`[get_2]`): taking a marker out takes a digit out of a password's words,
-            // and the rest of them no longer read as one, while a key whose halves a marker holds apart is still read as one key through the joiner (the private-reply path has no earlier read).
-            // And AFTER it: taking the markers out joins what a read before it sees apart
-            const joined = message.replace(THINK_BLOCK, `${JOINER_OPEN}${JOINER_CLOSE}`).replace(TOOL_MARKERS, (marker) => `${JOINER_OPEN}${/^\[get_/.test(marker) ? marker.replace(/\D/g, '') : ''}${JOINER_CLOSE}`);
-            cleanedMessage = hideSecrets(this.cleanBotMessage(hideSecrets(joined).replace(JOINER_RUN, '')));
+            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs)
+            cleanedMessage = this.hiddenBotMessage(message);
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it

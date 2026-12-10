@@ -36,4 +36,47 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             expect(kept).toContain('ok');
         }
     });
+    it('hides a code next to a numbered tool marker also when the same message holds another key, and keeps no digit of the marker (Opus on #2228)', () => {
+        const K = 'sk-live-4f9a8b7c6d5e4f3a2b1c';
+        for (const said of [
+            `${K} ok. Your code is [get_7]123456`,
+            `${K} ok. Your code is 123456[get_7]`,
+            `${K} ok. Your code is 123[get_7]456`,
+            `${K} ok. Your code is 123 456[get_7] ok`,
+            `Your code is [get_7]123456 and key ${K}`,
+            `${K} ok, code[get_1]: 123456`,
+            `${K} ok, your code is [get_12]482913`,
+        ]) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toMatch(/\d{3}/);
+            expect(kept, said).not.toContain('sk-live');
+        }
+        // the marker's digits are never left in what is kept
+        for (const [said, want] of [
+            [`${K} and later [get_3] text`, '[hidden] and later  text'],
+            ['Done [get_5] and [get_6] again', 'Done  and  again'],
+        ] as const) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            if (want !== undefined) expect(kept, said).toBe(want);
+            expect(kept, said).not.toMatch(/[\ue000\ue001]/);
+            expect(kept, said).not.toMatch(/\[get_/);
+        }
+        // (a four-digit PIN is shown as it was before this change: the marker's digit is not part of it)
+        const pin = new ConversationMemory();
+        pin.addMessage('bot-1', 1, 'PIN: [get_1]4821', 'bot', 'space');
+        expect(pin.getConversationHistory('bot-1', 1)[0].message).toBe('PIN: 4821');
+    });
+
+    it('reads a long bot message with a think block or a People marker that never closes in linear time (Opus on #2228)', () => {
+        for (const said of [`<think>${'a '.repeat(35_000)}`, `[People on map: ${'b '.repeat(37_000)}`]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(4000);
+        }
+    });
 });

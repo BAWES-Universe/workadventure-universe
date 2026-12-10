@@ -216,7 +216,7 @@ function tabIndexLine(tab: Tab): string {
                 ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
                 : tab.fate === 'cut'
                   ? tab.rowsShown === false
-                      ? `all ${tab.shownRows} rows with data read, none of their text fits in the text limit (only the tab's name is shown)`
+                      ? `all ${tab.shownRows} rows with data read, none of their cell text fits in the text limit`
                       : `all ${tab.shownRows} rows with data read, only the first part of them shown`
                   : tab.fate === 'notReached'
                     ? `all ${tab.shownRows} rows with data read, none of them shown`
@@ -365,7 +365,8 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                     changed = true;
                 }
                 // A cut that falls in or right after the heading shows none of the rows: the index says so (and only ever worsens, so the rounds end)
-                if (tab.fate === 'cut' && start !== undefined && tab.rowsShown !== false && start + `=== Sheet: ${tab.name} ===\n`.length >= maxChars) {
+                // (the row's label `R1: ` is no text of the row either: what shows must reach its first cell)
+                if (tab.fate === 'cut' && start !== undefined && tab.rowsShown !== false && start + `=== Sheet: ${tab.name} ===\n`.length + (/^R\d+: ?/.exec((tab.lines ?? [])[0] ?? '')?.[0].length ?? 0) >= maxChars) {
                     tab.rowsShown = false;
                     changed = true;
                 }

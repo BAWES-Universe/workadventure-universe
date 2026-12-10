@@ -336,7 +336,7 @@ describe('Word tables, links, columns and empty workbooks', () => {
             const text = out.text!;
             if (/only the first part of them shown/.test(text)) {
                 claimed++;
-                expect(text, `maxChars ${maxChars}`).toMatch(/=== Sheet: A ===\nR/);
+                expect(text, `maxChars ${maxChars}`).toMatch(/=== Sheet: A ===\nR\d+: x/);
             }
             // a tab named in the text with no row after its heading is never counted as one with data shown
             if (/=== Sheet: A ===\n?$/.test(text)) expect(text, `maxChars ${maxChars}`).not.toMatch(/1 with data shown/);
