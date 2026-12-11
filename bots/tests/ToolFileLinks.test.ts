@@ -39,6 +39,31 @@ describe('files a tool handed over', () => {
         expect(fileLinksOf('https://x/clip.mp4')).toEqual(['https://x/clip.mp4']);
     });
 
+    it('sends the one bare link of a short sentence a tool wrote, but not markup, a list or a page', () => {
+        expect(fileLinksOf([{ type: 'text', text: 'Your song is ready: https://cdn.example/song.mp3' }])).toEqual(['https://cdn.example/song.mp3']);
+        expect(fileLinksOf('Done. (https://cdn.example/out.webp).')).toEqual(['https://cdn.example/out.webp']);
+        expect(fileLinksOf('Result: {"url":"https://cdn.example/out.png"}')).toEqual(['https://cdn.example/out.png']);
+        expect(fileLinksOf('Here: ![x](https://cdn.example/out.webp)')).toEqual([]);
+        expect(fileLinksOf('<img src="https://cdn.example/out.webp">')).toEqual([]);
+        expect(fileLinksOf('Two: https://cdn.example/a.mp3 and https://cdn.example/b.mp3')).toEqual([]);
+        expect(fileLinksOf(`${'word '.repeat(100)} https://cdn.example/a.mp3`)).toEqual([]);
+    });
+
+    it('reads a file inside the MCP wrapper and a wrapper of the tool its own (M2: the wrapper does not use up the levels)', () => {
+        const answer = { successful: true, data: { images: [{ url: 'https://cdn.example/a.png' }] } };
+        expect(fileLinksOf([{ type: 'text', text: JSON.stringify(answer) }])).toEqual(['https://cdn.example/a.png']);
+        expect(fileLinksOf({ content: [{ type: 'text', text: JSON.stringify(answer) }] })).toEqual(['https://cdn.example/a.png']);
+    });
+
+    it('does not read a plain object deeper than four levels', () => {
+        expect(fileLinksOf({ a: { b: { c: { d: 'https://x/deep.png' } } } })).toEqual(['https://x/deep.png']);
+        expect(fileLinksOf({ a: { b: { c: { d: { e: 'https://x/deeper.png' } } } } })).toEqual([]);
+    });
+
+    it('drops the #fragment of a link', () => {
+        expect(fileLinksOf({ url: 'https://x/a.png#frag' })).toEqual(['https://x/a.png']);
+    });
+
     it('names each file once', () => {
         expect(fileLinksOf({ a: 'https://x/s.mp3', b: ['https://x/s.mp3'] })).toEqual(['https://x/s.mp3']);
     });
@@ -54,7 +79,7 @@ describe('files a tool handed over', () => {
 
     it('sends nothing for a link with no media ending, a link with words around it, or an answer that is not one', () => {
         expect(fileLinksOf({ url: 'https://example.com/page' })).toEqual([]);
-        expect(fileLinksOf({ url: 'open https://x/a.png now' })).toEqual([]);
+        expect(fileLinksOf({ url: 'open https://x/a.png and https://x/b.png now' })).toEqual([]);
         expect(fileLinksOf({ url: 'not a link.png' })).toEqual([]);
         expect(fileLinksOf(null)).toEqual([]);
         expect(fileLinksOf(undefined)).toEqual([]);

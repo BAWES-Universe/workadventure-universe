@@ -76,6 +76,8 @@ const MAX_MADE_MEDIA = 500;
 const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
+/** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
+const isAppAnswer = (name: string): boolean => isBatchTool(name) || name.trim().toUpperCase().startsWith('COMPOSIO_');
 
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
 export function promptOfToolCall(args: string | undefined): string | null {
@@ -6743,7 +6745,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
             if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
-            for (const url of this.extractUrlsFromResult(tr.result)) found.push({ url });
+            for (const url of this.extractUrlsFromResult(tr.result, tr.name)) found.push({ url });
         }
         addTurnMedia(list, found, 'tool');
         return list;
@@ -6790,7 +6792,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 continue;
             }
 
-            const urls = this.extractUrlsFromResult(tr.result);
+            const urls = this.extractUrlsFromResult(tr.result, tr.name);
             if (urls.length === 0) continue;
 
             for (const url of urls) {
@@ -6867,7 +6869,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 continue;
             }
 
-            const urls = this.extractUrlsFromResult(tr.result);
+            const urls = this.extractUrlsFromResult(tr.result, tr.name);
             if (urls.length === 0) continue;
 
             let sentCount = 0;
@@ -7227,7 +7229,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (MADE_NOTHING_TOOLS.has(tr.name) || isArtifactTool(tr.name) || isFileTool(tr.name) || isMemoryTool(tr.name) || LOOKS_UP.test(tr.name)) continue;
             let urls: string[];
             try {
-                urls = this.extractUrlsFromResult(tr.result);
+                urls = this.extractUrlsFromResult(tr.result, tr.name);
             } catch {
                 continue;
             }
@@ -7249,10 +7251,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /**
-     * The links of the files a tool's answer hands over (a song, a picture it made): a link that is the whole value of a field, never one inside
-     * text the tool read, such as a pull request page's buttons and badges (ToolFileLinks.ts).
+     * The links of the files a tool's answer hands over (a song, a picture it made): a link that is the whole value of a field, or the one bare link of
+     * a short sentence, never one inside text the tool read, such as a pull request page's buttons and badges (ToolFileLinks.ts). An App's answer (GitHub,
+     * Gmail, Slack...) is somebody else's data, so none of its links is attached, whatever field it sits in: what the Brick found there it says in words.
      */
-    private extractUrlsFromResult(result: any): string[] {
+    private extractUrlsFromResult(result: any, toolName?: string): string[] {
+        if (toolName && isAppAnswer(toolName)) return [];
         return fileLinksOf(result);
     }
 
