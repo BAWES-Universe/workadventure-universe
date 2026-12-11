@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import type { ChatMessage } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
@@ -26,6 +26,7 @@
     const actions = availableActions(message);
 
     let moreButton: HTMLButtonElement;
+    let forwardButton: HTMLButtonElement | undefined;
     let closeMore: (() => void) | undefined;
     let closePicker: (() => void) | undefined;
 
@@ -45,6 +46,28 @@
         ? $LL.chat.messageActions.saveFiles({ count: files.length })
         : $LL.chat.messageActions.saveFile();
     $: open = closeMore !== undefined || closePicker !== undefined;
+
+    // An open "More" menu was made with what the bar showed then: when Forward moves between the bar and the menu, it is closed, and opens again with the right rows
+    let forwardWasInMore = forwardInMore;
+    $: if (forwardInMore !== forwardWasInMore) {
+        forwardWasInMore = forwardInMore;
+        closeMoreKeepingFocus();
+    }
+
+    /** Closes the More menu; when the keyboard focus was in it, the More button gets it, so keyboard users keep their place */
+    function closeMoreKeepingFocus() {
+        if (!closeMore) return;
+        const focused = document.activeElement;
+        const focusWasInMenu = focused instanceof Element && focused.closest(".more-menu") !== null;
+        closeMore();
+        if (!focusWasInMenu) return;
+        // After the bar is drawn again: More when it is still there, else Forward, which has just taken its place
+        void tick().then(() => {
+            // Svelte sets a button that is gone to null
+            const survivor: HTMLElement | null | undefined = moreButton ?? forwardButton;
+            survivor?.focus({ preventScroll: true });
+        });
+    }
 
     function toggleMore() {
         if (closeMore) {
@@ -121,6 +144,7 @@
     {/if}
     {#if $actions.forward && forwardInBar}
         <button
+            bind:this={forwardButton}
             class="bar-button"
             title={$LL.chat.forward.action()}
             aria-label={$LL.chat.forward.action()}

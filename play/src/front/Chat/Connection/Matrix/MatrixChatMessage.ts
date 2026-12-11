@@ -50,16 +50,71 @@ interface MyReaction {
 /** Clicks closer together than this count as one burst: only where the burst ends is sent. */
 const REACTION_BURST_MS = 300;
 
-/** A Matrix reply's plain body can start with the quoted lines ("> <@name> text"), then a blank line, then the reply. */
-const REPLY_FALLBACK_START = /^> (?:\* )?<[^>\n]+>/;
+/**
+ * A Matrix reply's plain body can start with the quoted lines ("> <@name:server> text", or "> * <@name:server> waves" for an emote), then a blank line,
+ * then the reply. Only a user id counts: a reply whose own words start with "> <div>" has no quote in front of it.
+ */
+const REPLY_FALLBACK_START = /^> (?:\* )?<@[^>\s]+>/;
 
-function withoutReplyFallback(body: unknown): string | undefined {
+/**
+ * The reply's words when the quoted message is loaded: its own lines are known, so the quote is cut off exactly
+ * ("> <name> first line", then "> " in front of each further line), whatever the name says and whatever the reply's own
+ * words start with. Nothing when the quote is not found in this exact shape.
+ */
+function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefined {
+    if (typeof quotedBody !== "string") return undefined;
+    const quoted = quotedBody.split("\n");
+    const lines = body.split("\n");
+    if (lines.length < quoted.length) return undefined;
+    const head = /^> (?:\* )?<[^>\n]*> /.exec(lines[0]);
+    if (!head || lines[0].slice(head[0].length) !== quoted[0]) return undefined;
+    for (let i = 1; i < quoted.length; i++) {
+        if (lines[i] !== `> ${quoted[i]}` && !(quoted[i] === "" && lines[i] === ">")) return undefined;
+    }
+    const first = quoted.length;
+    // The quote ends at a blank line or at the end of the body: else it is longer than this message's text (it was edited) and is not cut here
+    if (first < lines.length && lines[first] !== "") return undefined;
+    return lines.slice(first + 1).join("\n");
+}
+
+/**
+ * Whether a quote that fits only the text before an edit may be of another text than the two we know (the edited text has
+ * another number of lines, so the target was changed in between) and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
+ * quote). Then the lines are most likely the quote's own, and the quote is cut as a block instead.
+ */
+function quoteMayGoOn(rest: string, originalBody: string, currentBody: unknown): boolean {
+    if (typeof currentBody !== "string") return false;
+    if (currentBody.split("\n").length === originalBody.split("\n").length) return false;
+    return rest.startsWith(">") || rest.startsWith("\n");
+}
+
+/**
+ * @param quotedBodies the quoted message's text as it reads now, then (when it was edited) its text before the edit
+ */
+function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
     if (typeof body !== "string") return undefined;
+    for (const [index, quotedBody] of quotedBodies.entries()) {
+        if (index > 0 && quotedBody === quotedBodies[0]) continue;
+        const exact = withoutLoadedQuote(body, quotedBody);
+        // The text before an edit can fit only the start of a longer quote (the quote is of a text between two edits, or has the edited text's lines)
+        if (exact !== undefined && !(index > 0 && quoteMayGoOn(exact, quotedBody as string, quotedBodies[0])))
+            return exact;
+    }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
     let first = 0;
-    while (first < lines.length && lines[first].startsWith(">")) first++;
+    // Every quoted line, and the blank lines a client leaves between two quoted blocks (the spec prefixes each line, not every client does)
+    for (;;) {
+        while (first < lines.length && lines[first].startsWith(">")) first++;
+        let next = first;
+        while (next < lines.length && lines[next] === "") next++;
+        if (next > first && next < lines.length && lines[next].startsWith(">")) {
+            first = next;
+            continue;
+        }
+        break;
+    }
     if (lines[first] === "") first++;
     return lines.slice(first).join("\n");
 }
@@ -581,8 +636,11 @@ export class MatrixChatMessage implements ChatMessage {
         }
         if (relation) {
             if (relation["m.replace"]) {
+                const edited = relation["m.replace"].content?.["m.new_content"]?.body;
                 return {
-                    body: relation["m.replace"].content?.["m.new_content"]?.body,
+                    body: edited,
+                    // An edited reply: the quote is not part of its new words (the spec leaves it out of `m.new_content`, but not every client does)
+                    plainBody: this.event.replyEventId ? this.withoutQuote(edited) : undefined,
                     url: undefined,
                     urls: undefined,
                     // A file whose words were edited is still the file it was: its name is the original's
@@ -602,9 +660,9 @@ export class MatrixChatMessage implements ChatMessage {
                 body:
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
-                        : withoutReplyFallback(content.body) ?? "",
+                        : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
-                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
+                plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.
@@ -617,7 +675,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.type !== "text") {
             return {
                 // A reply picture whose app sends no HTML form still has the quoted lines in its plain text.
-                body: withoutReplyFallback(content.body) ?? "",
+                body: this.withoutQuote(content.body) ?? "",
                 // Set by loadMediaUrl once the file is fetched.
                 url: undefined,
                 urls: undefined,
@@ -632,6 +690,8 @@ export class MatrixChatMessage implements ChatMessage {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
             body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
+            plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
@@ -669,7 +729,7 @@ export class MatrixChatMessage implements ChatMessage {
     private getMediaFileName(content: IContent): string | undefined {
         if (typeof content.filename === "string") return content.filename;
         // The body is shown without the quoted lines of a reply, so the name is read from it the same way.
-        return withoutReplyFallback(content.body);
+        return this.withoutQuote(content.body);
     }
 
     public initReactions() {
@@ -701,6 +761,17 @@ export class MatrixChatMessage implements ChatMessage {
     /** From its first reaction on, the message follows Matrix's own count of them, removals included. */
     public followReactions() {
         if (this.relations === undefined) this.initReactions();
+    }
+
+    /**
+     * A reply's words without the quote some apps put in front of them. When the quoted message is loaded its own lines
+     * are cut off exactly; when it is not, only a quote that starts with a user id is recognised.
+     */
+    private withoutQuote(body: unknown): string | undefined {
+        const replyEventId = this.event.replyEventId;
+        const target = replyEventId ? this.room.findEventById(replyEventId) : undefined;
+        // Other apps quote the words as they read now (edited), a reply sent before the edit quotes the first ones
+        return withoutReplyFallback(body, [target?.getContent()?.body, target?.getOriginalContent()?.body]);
     }
 
     private getQuotedMessage() {
@@ -889,6 +960,8 @@ export class MatrixChatMessage implements ChatMessage {
     public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
+            // A live edit of a reply: Forward sends on its own words, as it does after a reload
+            plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
