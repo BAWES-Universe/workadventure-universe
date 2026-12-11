@@ -272,11 +272,19 @@ describe('artifact tools in AIService', () => {
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
     });
 
-    it("attaches nothing from an App's answer (a GitHub page's pictures, a whole-field link someone else wrote), but does from a tool that makes files", () => {
+    it("attaches from an App's answer only what an action that makes files answered, never a page it read or a link someone else wrote", () => {
         const ai = service();
-        const page = { successful: true, data: { body: '![x](https://x/a.png)', download_url: 'https://raw.githubusercontent.com/o/r/main/a.png', avatar_url: 'https://x/me.png' } };
-        expect(ai['extractUrlsFromResult'](page, 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
+        const batch = (slug: string, response: unknown) => ({ successful: true, data: { results: [{ index: 0, tool_slug: slug, response }] } });
+        const page = { successful: true, data: { body: '![x](https://x/a.png)', download_url: 'https://raw.githubusercontent.com/o/r/main/a.png', avatar_url: 'https://x/me.png', url: 'https://x/hit.png' } };
+        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_A_PULL_REQUEST', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
+        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_REPOSITORY_CONTENT', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
+        expect(ai['extractUrlsFromResult'](batch('SERPAPI_SEARCH_IMAGES', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
         expect(ai['extractUrlsFromResult'](page, 'composio_manage_connections')).toEqual([]);
+        const made = { successful: true, data: { url: 'https://cdn.example/made.png' } };
+        expect(ai['extractUrlsFromResult'](batch('OPENAI_CREATE_IMAGE', made), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual(['https://cdn.example/made.png']);
+        expect(ai['extractUrlsFromResult']([{ type: 'text', text: JSON.stringify(batch('ELEVENLABS_TEXT_TO_SPEECH_GENERATE', { data: { audio_url: 'https://cdn.example/s.mp3' } })) }], 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual(['https://cdn.example/s.mp3']);
+        // A making word never beats a reading one
+        expect(ai['extractUrlsFromResult'](batch('X_LIST_GENERATED_IMAGES', made), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
         expect(ai['extractUrlsFromResult']({ url: 'https://tools.example.com/song.mp3' }, 'generate_music')).toEqual(['https://tools.example.com/song.mp3']);
         expect(ai['extractUrlsFromResult']({ items: ['https://tools.example.com/old.png'] }, 'list_imagines')).toEqual(['https://tools.example.com/old.png']);
     });

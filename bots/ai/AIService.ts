@@ -144,7 +144,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
-import { fileLinksOf } from './ToolFileLinks';
+import { appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
@@ -7253,10 +7253,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * The links of the files a tool's answer hands over (a song, a picture it made): a link that is the whole value of a field, or the one bare link of
      * a short sentence, never one inside text the tool read, such as a pull request page's buttons and badges (ToolFileLinks.ts). An App's answer (GitHub,
-     * Gmail, Slack...) is somebody else's data, so none of its links is attached, whatever field it sits in: what the Brick found there it says in words.
+     * Gmail, Slack...) is somebody else's data: only what an action that makes files (an image, a song, a document) answered is attached; what the Brick found
+     * anywhere else it says in words.
      */
     private extractUrlsFromResult(result: any, toolName?: string): string[] {
-        if (toolName && isAppAnswer(toolName)) return [];
+        if (toolName && isAppAnswer(toolName)) return appFileLinksOf(result);
         return fileLinksOf(result);
     }
 

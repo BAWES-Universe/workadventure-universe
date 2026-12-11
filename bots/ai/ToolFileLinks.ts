@@ -90,3 +90,54 @@ export function fileLinksOf(result: unknown): string[] {
     walk(result, 0, 0, false);
     return found;
 }
+
+/** Words of an App action's name that say it looks or reads (whatever it makes is somebody else's data) and that win over any making word. */
+const READS = new Set(['GET', 'LIST', 'SEARCH', 'FETCH', 'READ', 'FIND', 'QUERY', 'DOWNLOAD', 'RETRIEVE', 'LOOKUP']);
+/** Words that say an App action makes the file itself (an image, a song, a document), alone or after CREATE. */
+const MAKES = new Set(['GENERATE', 'GENERATES', 'GENERATION', 'SYNTHESIZE', 'SYNTHESIZES', 'RENDER', 'IMAGINE', 'DRAW', 'TTS']);
+const MAKES_AFTER_CREATE = new Set(['IMAGE', 'IMAGES', 'SONG', 'MUSIC', 'AUDIO', 'VIDEO', 'SPEECH', 'PICTURE', 'CHART', 'DIAGRAM', 'DOCUMENT', 'PDF']);
+
+/** Whether an App action (its slug, "OPENAI_CREATE_IMAGE", "ELEVENLABS_TEXT_TO_SPEECH_GENERATE") makes a file: the words of its name say so, and none says it reads. */
+export function appActionMakesFiles(slug: string): boolean {
+    const words = slug.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    if (words.some((word) => READS.has(word))) return false;
+    if (words.some((word) => MAKES.has(word))) return true;
+    return words.includes('CREATE') && words.some((word) => MAKES_AFTER_CREATE.has(word));
+}
+
+/**
+ * The files an App's answer hands over: only those of an action that makes files (a batch's `results: [{ tool_slug, response }]`), and only a link that is the
+ * whole value of a field or the one link of a sentence in its own response. Everything else an App answered (pages, mail, chat, listings, a link someone else
+ * wrote such as a download_url) is data the Brick read, never attached.
+ */
+export function appFileLinksOf(result: unknown): string[] {
+    const found: string[] = [];
+    const walk = (value: unknown, depth: number, hops: number): void => {
+        if (value === null || value === undefined || depth > MAX_DEPTH + 2) return;
+        if (typeof value === 'string') {
+            const text = value.trim();
+            if (hops < MAX_JSON_HOPS && (text.startsWith('{') || text.startsWith('[')) && text.length <= MAX_JSON_CHARS) {
+                try {
+                    walk(JSON.parse(text), 0, hops + 1);
+                } catch {
+                    // not JSON
+                }
+            }
+            return;
+        }
+        if (Array.isArray(value)) {
+            for (const item of value) walk(item, depth + 1, hops);
+            return;
+        }
+        if (typeof value === 'object') {
+            const record = value as Record<string, unknown>;
+            if (typeof record.tool_slug === 'string' && 'response' in record) {
+                if (appActionMakesFiles(record.tool_slug)) for (const link of fileLinksOf(record.response)) if (!found.includes(link)) found.push(link);
+                return;
+            }
+            for (const item of Object.values(record)) walk(item, depth + 1, hops);
+        }
+    };
+    walk(result, 0, 0);
+    return found;
+}

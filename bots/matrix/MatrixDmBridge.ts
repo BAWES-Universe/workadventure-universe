@@ -328,6 +328,14 @@ function captionOf(content: Record<string, any> | undefined, trusted = false): s
 }
 /** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
 const SEND_GROUP_KEY = 'universe.send_group';
+/** A file that is read, uploaded to Matrix and copied to our uploader, and not yet said in the chat. */
+interface PreparedMedia {
+    mxc: string;
+    mimeType: string;
+    filename: string;
+    size: number;
+    copy: string | null;
+}
 /** On a kept message (never on a live event): the files sent before it in the same send, oldest first, so a resting Brick gets every file of one send, not only the last (game #2166). */
 const EARLIER_FILES_KEY = 'universe.earlier_files';
 /** On a kept message: how many files of the same send were left out because there were more than the Brick is given, or had no usable address. */
@@ -2939,10 +2947,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 });
             }
             // Files of one reply are one send (like several files from one composer): each carries the same name and the count, so the game shows them as the one gallery
-            // instead of a bubble each. A reply of one file is not a send of several and carries none
+            // instead of a bubble each. A reply of one file is not a send of several and carries none. The count is of the files that are ready (fetched and uploaded),
+            // so it is told before the first goes out: a file that fails to fetch is not counted, and the gallery never waits for it
             const files = reply.media ?? [];
-            const filesSend = files.length >= 2 && files.length <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: files.length } : undefined;
+            const ready = new Map<PendingMedia, PreparedMedia>();
+            if (files.length >= 2) {
+                for (const item of files) {
+                    if (!alone()) {
+                        parts.missed = true;
+                        break;
+                    }
+                    try {
+                        ready.set(item, await this.prepareMedia(botUserId, item));
+                    } catch (error: any) {
+                        parts.missed = true;
+                        console.warn(`[MatrixDmBridge] Could not prepare media from bot ${botId}:`, error?.message ?? error);
+                    }
+                }
+            }
+            const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
             for (const item of files) {
+                if (files.length >= 2 && !ready.has(item)) continue;
                 if (!alone()) {
                     parts.missed = true;
                     break;
@@ -2955,7 +2980,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, filesSend))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, filesSend, ready.get(item)))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4060,8 +4085,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    /** Sends the file; returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }): Promise<string | null> {
+    /**
+     * A file made ready to send: read through the one address rulebook, uploaded to Matrix, and a copy kept on our uploader (the one place the file's list keeps it).
+     * Nothing is said in the chat yet, so a reply of several files knows how many will go before the first does.
+     */
+    private async prepareMedia(botUserId: string, item: PendingMedia): Promise<PreparedMedia> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
@@ -4076,21 +4104,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
             new URL(item.url).pathname.split('/').pop() ||
             `${item.mediaType}`;
         const mxc = await this.client.uploadMedia(botUserId, data, mimeType, filename);
+        return { mxc, mimeType, filename, size: data.length, copy: await this.keepCopy(item, data, mimeType, filename) };
+    }
+
+    /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
+        const file = prepared ?? (await this.prepareMedia(botUserId, item));
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';
         const sentAs = await this.client.sendMessage(botUserId, roomId, {
             msgtype,
-            body: item.caption || filename,
-            filename,
-            url: mxc,
-            info: { mimetype: mimeType, size: data.length },
+            body: item.caption || file.filename,
+            filename: file.filename,
+            url: file.mxc,
+            info: { mimetype: file.mimeType, size: file.size },
             ...(send ? { [SEND_GROUP_KEY]: send.id, [SEND_TOTAL_KEY]: send.total } : {}),
         });
-        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted (and, for the last part, kept) BEFORE the copy is awaited (CodeRabbit
-        // on ea88b4c1, finding 8). Counting it never fails the send
+        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return this.keepCopy(item, data, mimeType, filename);
+        return file.copy;
     }
 
     /**

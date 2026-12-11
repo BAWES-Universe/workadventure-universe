@@ -411,6 +411,7 @@ describe('MatrixDmBridge', () => {
             throw new Error('Orbit down');
         });
         deps.reply.mockResolvedValueOnce({ text: 'Here it is.', media: [song, lost], mediaSent });
+        vi.spyOn(bridge as any, 'prepareMedia').mockResolvedValue({ mxc: 'mxc://x/y', mimeType: 'audio/mpeg', filename: 'song.mp3', size: 1, copy: null });
         vi.spyOn(bridge as any, 'sendMedia').mockImplementation(async (_bot: unknown, _room: unknown, item: any) => {
             if (item === lost) throw new Error('too big');
         });
@@ -439,6 +440,28 @@ describe('MatrixDmBridge', () => {
             expect(ids.size).toBe(1);
             expect([...ids][0]).toMatch(/^brick-/);
             expect(sent.map((content: any) => content['universe.send_total'])).toEqual([3, 3, 3]);
+        });
+
+        it('counts only the files that are ready: one that cannot be fetched is not waited for, and one left alone is not a gallery', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockImplementation((async (url: string) => {
+                if (url.includes('bad')) throw new Error('gone');
+                return { data: Buffer.from('pic'), contentType: 'image/png' };
+            }) as never);
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/bad.png'), item('https://files.test/c.png')] });
+            await bridge.onEvent(message('show me'));
+            const two = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(two.map((content: any) => content['universe.send_total'])).toEqual([2, 2]);
+            (client.sendMessage as any).mockClear();
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/bad.png'), item('https://files.test/a.png')] });
+            await bridge.onEvent(message('again'));
+            const one = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(one).toHaveLength(1);
+            expect(one[0]).not.toHaveProperty('universe.send_group');
         });
 
         it('tags nothing on a reply of one file', async () => {
