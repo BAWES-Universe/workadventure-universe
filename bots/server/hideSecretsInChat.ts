@@ -382,6 +382,8 @@ function readableWithInserts(text: string, interrupters: boolean): { copy: strin
  * the pieces of `hidden` between its hidden stretches are found in the copy, in order, and a joiner that lies inside a piece goes back into it. A joiner at the edge of a hidden stretch is not put back.
  * What cannot be laid over the copy is returned as it is.
  */
+/** How far before the next piece a piece may be looked for as late as it can lie (a hidden stretch between two visible ones is no longer than this in any text a person writes). */
+const LATE_REACH = 4096;
 function withWritingBack(copy: string, hidden: string, inserts: Insert[]): string {
     if (inserts.length === 0) return hidden;
     const pieces = hidden.split(HIDDEN);
@@ -389,12 +391,19 @@ function withWritingBack(copy: string, hidden: string, inserts: Insert[]): strin
     let at = 0;
     let next = 0;
     // Where each piece lies as late as it can (found from the end of the copy): a visible word that begins like a hidden one must not be taken for it (`Bearer abcdef… abcdef…`: the second is the visible one)
+    // (the search looks back no further than a hidden stretch can reach, so a piece that is not in the copy at all, one the hider rewrote, never makes it read the whole copy back)
     const late: number[] = [];
     let limit = copy.length;
     for (let i = pieces.length - 1; i >= 1; i--) {
         const piece = pieces[i];
         if (piece === '') continue;
-        const place = i === pieces.length - 1 ? (copy.endsWith(piece) ? copy.length - piece.length : -1) : limit - piece.length - 1 < 0 ? -1 : copy.lastIndexOf(piece, limit - piece.length - 1);
+        const floor = Math.max(0, limit - piece.length - LATE_REACH);
+        let place = -1;
+        if (i === pieces.length - 1) place = copy.endsWith(piece) ? copy.length - piece.length : -1;
+        else if (limit - piece.length - 1 >= 0) {
+            const back = copy.slice(floor, limit - 1).lastIndexOf(piece);
+            place = back < 0 ? -1 : floor + back;
+        }
         if (place >= 0) {
             late[i] = place;
             limit = place;

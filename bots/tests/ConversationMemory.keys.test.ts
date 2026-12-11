@@ -308,3 +308,16 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         }
     });
 });
+
+describe('ConversationMemory: a tool marker the bot\'s own "[hidden]" holds open (Opus L1 on #2244)', () => {
+    it('keeps no tail of a key broken by Indic letters and a marker that a "[hidden]" splits', () => {
+        for (const add of ['addMessage', 'addPrivateReply'] as const) {
+            const mem = new ConversationMemory();
+            const said = 'ghp_123456क्‍ष7890abc[ge[hidden]t_2]defghijABCDEFGHIJ1234';
+            if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            else mem.addPrivateReply('bot-1', 1, said, 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, add).not.toMatch(/defghij|ABCDEFGHIJ|7890abc/);
+        }
+    });
+});

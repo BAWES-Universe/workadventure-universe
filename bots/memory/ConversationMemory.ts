@@ -268,8 +268,11 @@ const visibleLetters = (text: string): number => text.split(HIDDEN).join('').rep
  */
 function readWithoutOwnHidden(text: string): { out: string; mask: Uint8Array | null } | null {
     if (!text.includes(OWN_HIDDEN)) return null;
-    const gapless = text.split(OWN_HIDDEN).join('');
+    const joined = text.split(OWN_HIDDEN).join('');
+    // A tool marker the bot's own "[hidden]" held open (`[ge[hidden]t_2]`) is whole once the gap is closed, and goes: what is read is then not the text with stretches hidden, so no mask
+    const gapless = withoutToolMarkers(joined, false);
     const out = hideSecrets(gapless);
+    if (gapless !== joined) return { out, mask: null };
     const maskless = maybeHidden(gapless, out);
     if (!maskless) return { out, mask: null };
     const mask = new Uint8Array(text.length);

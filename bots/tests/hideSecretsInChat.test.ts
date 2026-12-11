@@ -1336,3 +1336,15 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
         });
     });
 });
+
+describe('hideSecrets: a text of interrupter words, keys and rewritten headers is read in linear time (Opus L2 on #2244)', () => {
+    it('reads about 300K characters of `word + key + Authorization = Bearer …` in well under a second', () => {
+        const unit = 'README.mdにあるghp_1234567890abcdefghijABCDEFGHIJ1234 Authorization = Bearer abcdefghijklmnop12345 ';
+        const text = unit.repeat(Math.ceil(300_000 / unit.length));
+        const started = Date.now();
+        const out = hideSecrets(text);
+        // about 130 ms here; the read that looked back over the whole copy for every rewritten piece took 820 ms
+        expect(Date.now() - started).toBeLessThan(600);
+        expect(out).not.toContain('ghp_1234');
+    });
+});
