@@ -16,19 +16,24 @@ export const REFUSALS_BEFORE_NOTICE = 3;
 /** A notice being sent holds its place this long: a chat that never answers does not keep the owner from ever being told. */
 export const RESERVE_MS = 60_000;
 
+/** The words refusalReason (replyProblem.ts) gives a provider's answer that says the conversation or a text is too long for the model */
+export const TOO_LONG_REFUSAL = 'too long for the model';
+
 /**
  * The reason a failed reply gets, from what the provider answered: 401/403 the key was turned down; 402 out of credit; 404 no such model for
  * this key; 408, 429, a 5xx or no answer at all (a dropped connection) busy; any other client error (a 400, 422...) the model refused the
- * request. A 413 (one conversation too long for the model) says none of these and gets no reason: the person keeps today's plain note.
+ * request. A 413 (one conversation too long for the model) says none of these and gets no reason: the person keeps today's plain note. So does a
+ * client error whose refusal says the conversation is too long (an OpenAI-style 400 `context_length_exceeded`): a different model is not the way
+ * out of a long input, so it must not count toward "the model refused" nor offer a model change. `refusal` is the fixed-words reason from refusalReason.
  */
-export function failReasonOf(status: number | undefined): KeyFailReason | undefined {
+export function failReasonOf(status: number | undefined, refusal?: string): KeyFailReason | undefined {
     if (status === undefined) return 'busy';
     if (status === 401 || status === 403) return 'key_turned_down';
     if (status === 402) return 'out_of_credit';
     if (status === 404) return 'model_not_found';
     if (status === 408 || status === 429 || status >= 500) return 'busy';
     if (status === 413) return undefined;
-    if (status >= 400 && status < 500) return 'model_refused';
+    if (status >= 400 && status < 500) return refusal?.includes(TOO_LONG_REFUSAL) ? undefined : 'model_refused';
     return undefined;
 }
 
