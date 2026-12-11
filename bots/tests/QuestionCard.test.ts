@@ -67,6 +67,14 @@ describe('a question card hides a code before it clips the words', () => {
         expect(read.asked.question).toBe(`Send it ${family}?`);
     });
 
+    it('a zero-width character between blanks does not cut a password from its label (Opus on #2236)', () => {
+        const said = 'password: \u200B hunter2x and API \u200B key: \u200B "Zx81aQ92mLp0Rt5v"';
+        const read = readQuestion({ question: said, choices: [{ label: said }, { label: 'Other way' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const text of [read.asked.question, read.asked.choices[0].label]) expect(text).not.toMatch(/hunter2x|Zx81aQ92mLp0Rt5v/);
+    });
+
     it('plain words are cut as before, and a choice with no secret is unchanged', () => {
         const read = readQuestion({ question: 'Send it now?', choices: [{ label: 'Yes, send', line: 'It goes out at once' }, { label: 'x'.repeat(80) }] });
         expect(read.ok).toBe(true);
