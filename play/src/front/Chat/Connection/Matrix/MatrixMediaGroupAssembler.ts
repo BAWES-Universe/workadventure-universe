@@ -358,8 +358,10 @@ export class MediaGroupAssembler {
      * then builds the file again from its event and hands it to `addLive`.
      */
     undoForget(messageId: string): boolean {
-        this.memberOf.delete(messageId);
-        return this.removed.delete(messageId);
+        // A file that was not taken out of its gallery (the deletion never got that far) stays a member of it
+        const wasForgotten = this.removed.delete(messageId);
+        if (wasForgotten) this.memberOf.delete(messageId);
+        return wasForgotten;
     }
 
     private dropHeld(messageId: string): MatrixChatMessage | undefined {

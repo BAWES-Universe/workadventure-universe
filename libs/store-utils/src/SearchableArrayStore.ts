@@ -94,19 +94,40 @@ export class SearchableArrayStore<K, V> extends Array<V> implements Readable<Arr
 
     splice(start: number, deleteCount?: number): V[];
     splice(start: number, deleteCount: number, ...addItems: V[]): V[];
-    splice(start: number, deleteCount?: number, ...addItems: V[]): V[] {
-        let removedItems: V[];
-        if (deleteCount === undefined) {
-            removedItems = super.splice(start);
-        } else {
-            removedItems = super.splice(start, deleteCount, ...addItems);
+    splice(start: number, ...rest: [deleteCount?: number, ...addItems: V[]]): V[] {
+        // Like the array method: only a count that is left out (not an undefined one) removes everything from `start` on
+        const [deleteCount, ...addItems] = rest;
+        const from = start < 0 ? Math.max(this.length + start, 0) : Math.min(start, this.length);
+        // `super.splice` builds its result with this class (as `Symbol.species`), which cannot be used as an array: it is copied to one
+        const removedItems = Array.from(
+            rest.length === 0 ? super.splice(start) : super.splice(start, deleteCount ?? 0)
+        );
+        for (const item of removedItems) {
+            const key = this.getKeyCallback(item);
+            // A key that was put in again by another item stays
+            if (this.storesByKey.get(key) === item) this.storesByKey.delete(key);
         }
 
-        for (const item of removedItems) {
-            this.storesByKey.delete(this.getKeyCallback(item));
-        }
+        // An item whose key is already in the list replaces it in its place (as `push` does), it is not put in twice
+        const added: V[] = [];
         for (const item of addItems) {
-            this.storesByKey.set(this.getKeyCallback(item), item);
+            const key = this.getKeyCallback(item);
+            if (this.storesByKey.has(key) || added.some((other) => this.getKeyCallback(other) === key)) {
+                const at = added.findIndex((other) => this.getKeyCallback(other) === key);
+                if (at === -1) {
+                    this.update(item);
+                } else {
+                    added[at] = item;
+                }
+            } else {
+                added.push(item);
+            }
+        }
+        if (added.length > 0) {
+            super.splice(from, 0, ...added);
+            for (const item of added) {
+                this.storesByKey.set(this.getKeyCallback(item), item);
+            }
         }
         this.store.set(this);
         return removedItems;

@@ -125,6 +125,62 @@ describe("SearchableArrayStore", () => {
         expect(store[1].id).toBe(3);
     });
 
+    describe("splice", () => {
+        const filled = () => {
+            const store = new SearchableArrayStore(getKey);
+            [1, 2, 3].forEach((id) => store.push({ id, name: `Item ${id}` }));
+            return store;
+        };
+        const ids = (store: SearchableArrayStore<number, Item>) => Array.from(store, (item) => item.id);
+
+        it("removes everything from the start when the count is left out", () => {
+            const store = filled();
+            expect(store.splice(1).map((item) => item.id)).toEqual([2, 3]);
+            expect(ids(store)).toEqual([1]);
+            expect(store.has(2)).toBe(false);
+        });
+
+        it("inserts at the place given, also with a count of 0, and finds the item by its key", () => {
+            const store = filled();
+            store.splice(1, 0, { id: 9, name: "Nine" });
+            expect(ids(store)).toEqual([1, 9, 2, 3]);
+            expect(store.get(9)?.name).toBe("Nine");
+        });
+
+        it("treats an explicit undefined count as 0, like the array method, and still inserts", () => {
+            const store = filled();
+            store.splice(1, undefined as unknown as number, { id: 9, name: "Nine" });
+            expect(ids(store)).toEqual([1, 9, 2, 3]);
+            store.push({ id: 10, name: "Ten" });
+            expect(ids(store)).toEqual([1, 9, 2, 3, 10]);
+        });
+
+        it("replaces an item whose key is already there instead of putting it in twice", () => {
+            const store = filled();
+            store.splice(0, 0, { id: 3, name: "Three again" });
+            expect(ids(store)).toEqual([1, 2, 3]);
+            expect(store.get(3)?.name).toBe("Three again");
+            store.delete(3);
+            expect(store.has(3)).toBe(false);
+            expect(ids(store)).toEqual([1, 2]);
+        });
+
+        it("takes an item in again that is removed by the same call", () => {
+            const store = filled();
+            const again = { id: 2, name: "Two again" };
+            store.splice(1, 1, again);
+            expect(ids(store)).toEqual([1, 2, 3]);
+            expect(store.get(2)).toBe(again);
+        });
+
+        it("returns an array that can be pushed to", () => {
+            const store = filled();
+            const removed = store.splice(0, 2);
+            expect(() => removed.push({ id: 7, name: "Seven" })).not.toThrow();
+            expect(removed.map((item) => item.id)).toEqual([1, 2, 7]);
+        });
+    });
+
     it("should return the correct value for has(key)", () => {
         const store = new SearchableArrayStore(getKey);
         store.push({ id: 1, name: "Item 1" });

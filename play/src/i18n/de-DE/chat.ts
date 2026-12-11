@@ -130,7 +130,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleting: "Wird gelöscht…",
     deletingFiles: "Wird gelöscht… {done} von {total}",
     deleteFailed: "Löschen fehlgeschlagen. Die Nachricht ist noch im Chat.",
-    deleteFailedFiles: "{failed} von {total} Dateien konnten nicht gelöscht werden. Sie sind noch im Chat.",
+    deleteFailedFiles:
+        "{failed} von {total} Dateien {{failed:konnte|konnten}} nicht gelöscht werden. {{failed:Sie ist|Sie sind}} noch im Chat.",
     deleteRetry: "Noch einmal versuchen",
     emoji: {
         icon: "Symbol zum Öffnen oder Schließen des ausgewählten Emoji-Popups",

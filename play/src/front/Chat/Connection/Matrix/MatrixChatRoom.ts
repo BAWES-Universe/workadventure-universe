@@ -317,29 +317,74 @@ export class MatrixChatRoom
 
     /**
      * What was left unsent (the page was closed before it went) is sent again. A deletion among them says "Deleting…" while it is sent,
-     * and when that fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now.
+     * and when that fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now. The files of a
+     * gallery that are among them are counted on the gallery, as one deletion ("Deleting… 1 of 3").
      */
     private resendUnsentEvents() {
-        this.matrixRoom
-            .getPendingEvents()
-            .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT)
-            .forEach((event) => {
-                const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
-                if (deleted !== undefined) setDeleteState(deleted, { kind: "deleting", done: 0, total: 1 });
-                this.matrixRoom.client
-                    .resendEvent(event, this.matrixRoom)
-                    .then(() => {
-                        // Only its own "Deleting…" is cleared: a line another file of the gallery has set stays
-                        if (deleted !== undefined && currentDeleteState(deleted)?.kind === "deleting") {
-                            setDeleteState(deleted, undefined);
-                        }
-                    })
-                    .catch((error) => {
-                        if (deleted !== undefined) this.showDeleteFailed(deleted);
-                        this.matrixRoom.client.cancelPendingEvent(event);
-                        console.error(error);
-                    });
+        const deletions = new Set<string>();
+        const settled = new Set<string>();
+        // Said once the list is built, which tells which of the files are kept inside a gallery
+        const showProgress = () =>
+            this.enqueueListWork(() => {
+                const galleries = new Map<MatrixChatMessage, { total: number; done: number }>();
+                for (const id of deletions) {
+                    const gallery = this.galleryContaining(id);
+                    if (!gallery) {
+                        if (settled.has(id) && currentDeleteState(id)?.kind === "deleting")
+                            setDeleteState(id, undefined);
+                        continue;
+                    }
+                    const count = galleries.get(gallery) ?? { total: 0, done: 0 };
+                    count.total += 1;
+                    if (settled.has(id)) count.done += 1;
+                    galleries.set(gallery, count);
+                }
+                galleries.forEach(({ total, done }, gallery) => {
+                    const current = currentDeleteState(gallery.id);
+                    // A line that says some files failed stays; the gallery's own "Deleting…" goes when every file has settled
+                    if (current?.kind === "failed") return;
+                    if (done < total) setDeleteState(gallery.id, { kind: "deleting", done, total });
+                    else if (current?.kind === "deleting") setDeleteState(gallery.id, undefined);
+                });
+                return Promise.resolve();
             });
+
+        const unsent = this.matrixRoom
+            .getPendingEvents()
+            .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT);
+        unsent.forEach((event) => {
+            const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
+            if (deleted !== undefined) {
+                deletions.add(deleted);
+                setDeleteState(deleted, { kind: "deleting", done: 0, total: 1 });
+            }
+        });
+        if (deletions.size > 0) showProgress();
+        unsent.forEach((event) => {
+            const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
+            this.matrixRoom.client
+                .resendEvent(event, this.matrixRoom)
+                .then(() => {
+                    if (deleted === undefined) return;
+                    settled.add(deleted);
+                    showProgress();
+                })
+                .catch((error) => {
+                    if (deleted !== undefined) {
+                        this.showDeleteFailed(deleted);
+                        settled.add(deleted);
+                        showProgress();
+                    }
+                    this.matrixRoom.client.cancelPendingEvent(event);
+                    console.error(error);
+                });
+        });
+    }
+
+    /** The gallery a file is part of: the one that keeps it inside it, or the file itself when it is the gallery's first file. */
+    private galleryContaining(messageId: string): MatrixChatMessage | undefined {
+        const listed = this.messages.get(messageId);
+        return this.mediaGroups.galleryOf(messageId) ?? (listed?.galleryMessages ? listed : undefined);
     }
 
     /**
@@ -349,8 +394,7 @@ export class MatrixChatRoom
     private showDeleteFailed(messageId: string) {
         this.enqueueListWork(() => {
             // The gallery's first file is the gallery itself: its failure counts with the others (it is sent last, so it fails last)
-            const listed = this.messages.get(messageId);
-            const gallery = this.mediaGroups.galleryOf(messageId) ?? (listed?.galleryMessages ? listed : undefined);
+            const gallery = this.galleryContaining(messageId);
             if (gallery) {
                 // Several files of one gallery can fail one after the other: the line counts them all
                 const before = currentDeleteState(gallery.id);

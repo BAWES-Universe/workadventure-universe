@@ -587,6 +587,16 @@ describe("files of a send that are deleted, edited or late while the send is hel
         expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
     });
 
+    it("keeps a file inside its gallery when its deletion was undone before the file was ever taken out", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        files.forEach((file) => assembler.addLive(file));
+
+        expect(assembler.undoForget(files[1].id)).toBe(false);
+
+        expect(assembler.galleryOf(files[1].id)).toBe(files[0]);
+        expect(files[0].galleryMessages).toHaveLength(3);
+    });
+
     it("shows a restored file alone, without deleting it again, when its send was deleted meanwhile", () => {
         const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
         files.forEach((file) => assembler.addLive(file));

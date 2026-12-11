@@ -222,7 +222,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleting: "Eliminando…",
     deletingFiles: "Eliminando… {done} de {total}",
     deleteFailed: "No se pudo eliminar. Sigue en el chat.",
-    deleteFailedFiles: "No se pudieron eliminar {failed} de {total} archivos. Siguen en el chat.",
+    deleteFailedFiles:
+        "No se {{failed:pudo|pudieron}} eliminar {failed} de {total} archivos. {{failed:Sigue|Siguen}} en el chat.",
     deleteRetry: "Intentar de nuevo",
     sendTo: {
         title: "Enviar a…",

@@ -188,7 +188,8 @@ const chat: BaseTranslation = {
     deleting: "Deleting…",
     deletingFiles: "Deleting… {done:number} of {total:number}",
     deleteFailed: "Couldn't delete. It's still in the chat.",
-    deleteFailedFiles: "Couldn't delete {failed:number} of {total:number} files. They're still in the chat.",
+    deleteFailedFiles:
+        "Couldn't delete {failed:number} of {total:number} files. {{failed:It's|They're}} still in the chat.",
     deleteRetry: "Try again",
     emoji: {
         icon: "Icon to open or close emoji selected popup",

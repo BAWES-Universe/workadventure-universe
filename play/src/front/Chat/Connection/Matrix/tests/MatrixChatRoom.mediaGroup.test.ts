@@ -481,6 +481,35 @@ describe("a deletion left unsent when the page was closed", () => {
         vi.restoreAllMocks();
     });
 
+    it("counts the files of a gallery that are sent again as one deletion on the gallery, until every one has gone", async () => {
+        const redactions = ["$send-1-1", "$send-1-2", "$send-1-0"].map(pendingDeletion);
+        const answers: (() => void)[] = [];
+        const { room } = roomResending(
+            redactions,
+            () =>
+                new Promise((resolve) => {
+                    answers.push(() => resolve({}));
+                })
+        );
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+
+        room["resendUnsentEvents"]();
+        await room["listWork"];
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "deleting", done: 0, total: 3 });
+
+        answers[0]();
+        await settle();
+        await room["listWork"];
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "deleting", done: 1, total: 3 });
+
+        answers[1]();
+        answers[2]();
+        await settle();
+        await room["listWork"];
+        expect(currentDeleteState(lead.id)).toBeUndefined();
+    });
+
     it("says Couldn't delete on the file itself when it is drawn on its own, and nothing when the deletion goes through", async () => {
         const { room } = roomResending([pendingDeletion("$a")], () => Promise.reject(new Error("offline")));
         vi.spyOn(console, "error").mockImplementation(() => {});

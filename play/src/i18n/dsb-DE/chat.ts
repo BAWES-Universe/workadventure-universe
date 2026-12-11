@@ -129,7 +129,8 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleting: "Lašujo se…",
     deletingFiles: "Lašujo se… {done} z {total}",
     deleteFailed: "Lašowanje njejo se raźiło. Hyšći jo w chaśe.",
-    deleteFailedFiles: "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći su w chaśe.",
+    deleteFailedFiles:
+        "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći {{failed:su|jo|su|su|su|su}} w chaśe.",
     deleteRetry: "Hyšći raz wopytaś",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
