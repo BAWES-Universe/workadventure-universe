@@ -73,6 +73,8 @@ const REQUEST_FIELDS = [
 /** Ordinary words that are also fields we send: named only when the provider's own `param` says so, never from its sentence (a quoted message has them). */
 const COMMON_FIELDS = ['messages', 'user', 'stop', 'store', 'seed', 'metadata', 'thinking'];
 export const REFUSAL_REASON_MAX = 160;
+/** The most of a provider's answer that is read: the fields we look for come near its start, and a huge answer is never scanned whole. */
+const REFUSAL_INPUT_MAX = 8000;
 
 /**
  * Why the provider turned a call down, in a fixed vocabulary, fit for a log line (a repeated 400 left no reason anywhere, 8 Dec). Provider text can
@@ -84,7 +86,7 @@ export const REFUSAL_REASON_MAX = 160;
  */
 export function refusalReason(errorText: string | undefined): string | undefined {
     if (!errorText) return undefined;
-    const body = errorText.replace(API_ERROR_PREFIX, '');
+    const body = errorText.slice(0, REFUSAL_INPUT_MAX).replace(API_ERROR_PREFIX, '');
     // The provider's JSON: its own `error` object. Only its message and type are read for kinds and fields; `param` and `code` only from it, and
     // only when they are one of ours (below). Cut off at 200 characters it does not parse, and the whole text is read the same way.
     let text = body;

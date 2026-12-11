@@ -260,6 +260,30 @@ describe("AIService: no words reach PostHog or Sentry", () => {
         }
     });
 
+    it("the alert for a key that keeps failing carries none of what the provider wrote in its sentence, param or code, nor what the person typed (CodeRabbit, 8 Dec)", async () => {
+        const { admin, memory } = buildMocks();
+        admin.getBotAiCredentials.mockResolvedValue({ ...provider, providerId: "key-abc", source: "own-key", keyOwnerId: "maker", keyAddressTyped: false });
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        const echoes = [
+            `OpenAI API error: 400 {"error":{"message":"Unsupported parameter: 'max_tokens'. ${CANARY.provider} ${CANARY.typed}","param":"${CANARY.provider}","code":"${CANARY.provider}"}}`,
+            `OpenAI API error: 400 plain text refusal "param": "${CANARY.provider}", "code": "${CANARY.typed}" unsupported parameter`,
+            `OpenAI API error: 400 {"error":{"message":"Unsupported parameter","param":"tools.${CANARY.provider}","code":"${CANARY.typed}`,
+        ];
+        // Three failed replies in a row on the same key, through the same service: the third sends the alert
+        for (const errorText of echoes) {
+            mockGenerateStream.mockImplementationOnce(async function* () {
+                yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText } };
+            });
+            await drain(service.generateBotResponseStream("bot-1", 42, `Please read my mail ${CANARY.typed}`, `You are a bot. You remember: ${CANARY.memory}`, "key-abc", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm"));
+        }
+        const alerts = hoisted.sentryCalls.filter((call) => call[0] === "captureMessage");
+        expect(alerts).toHaveLength(1);
+        const sentAlert = JSON.stringify(alerts);
+        expect(sentAlert).toContain("keep failing");
+        for (const canary of Object.values(CANARY)) expect(sentAlert).not.toContain(canary);
+        for (const canary of Object.values(CANARY)) expect(everythingSent()).not.toContain(canary);
+    });
+
     it("keeps the words of a tool's error out of Sentry and the logs", async () => {
         const { admin, memory } = buildMocks();
         mockExecuteToolCall.mockRejectedValueOnce(new Error(`bad request for ${CANARY.toolResult}: ${CANARY.toolError}`));
