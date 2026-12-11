@@ -334,6 +334,11 @@ describe('offer_computer_for_file', () => {
             // Cyrillic letters drawn like Latin ones (a, o) read as the word "password"
             { file: 'f12', job: 'Open it', details: 'Use p\u0430ssw\u043erd: example123 to open the zip' },
             { file: 'f12', job: 'Use p\u0430ssw\u043erd: example123', details: 'Open it' },
+            // Format characters inside the word: soft hyphen, zero-width space, the Mongolian vowel separator, a NUL that joins the letters
+            { file: 'f12', job: 'Open it', details: 'Use pass\u00adword: example123 to open the zip' },
+            { file: 'f12', job: 'Open it', details: 'Use pass\u200bword: example123 to open the zip' },
+            { file: 'f12', job: 'Open it', details: 'Use pass\u180eword: example123 to open the zip' },
+            { file: 'f12', job: 'Open it', details: 'Use pass\u0000word: example123 to open the zip' },
         ]) {
             const { deps, proposed } = offerDeps();
             const out = await runOfferFileTool(raw, deps);
