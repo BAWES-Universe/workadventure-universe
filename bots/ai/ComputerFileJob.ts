@@ -12,7 +12,7 @@
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
  */
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
-import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, readAsPlain, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, readAsJoined, readAsPlain, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { holdsSecret } from '../server/hideSecretsInChat';
 import { startKeyFor } from './ComputerTools';
 
@@ -48,7 +48,7 @@ const word = (value: unknown, max: number): string => (typeof value === 'string'
 const SECRET_IN_JOB = 'The job text holds what looks like a password or a key, and a card is not a place for one. Leave it out (the computer cannot be handed a password this way), say the job without it, and ask again.';
 
 /** Whether the words hold a credential, as typed and as a person reads them (see `readAsPlain`). */
-const holdsCredential = (text: string): boolean => holdsSecret(text) || holdsSecret(readAsPlain(text));
+const holdsCredential = (text: string): boolean => holdsSecret(text) || holdsSecret(readAsPlain(text)) || holdsSecret(readAsJoined(text));
 
 /** What `runOfferFileTool` needs from the game: Orbit's two reads, and putting a card in the chat. */
 export interface OfferDeps {
