@@ -29,6 +29,16 @@ describe('a question card hides a code before it clips the words', () => {
         expect(read.asked.question).not.toMatch(/\d/);
     });
 
+    it('a password written over two lines is hidden whole, not only its first words (CodeRabbit on #2227)', () => {
+        const said = 'password: "x7 mango\nlemon river" ok';
+        const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'Other way' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) {
+            expect(text).not.toMatch(/mango|lemon|river|x7/);
+        }
+    });
+
     it('plain words are cut as before, and a choice with no secret is unchanged', () => {
         const read = readQuestion({ question: 'Send it now?', choices: [{ label: 'Yes, send', line: 'It goes out at once' }, { label: 'x'.repeat(80) }] });
         expect(read.ok).toBe(true);

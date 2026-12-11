@@ -348,7 +348,11 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
                 const section = `=== Sheet: ${tab.name} ===\n${(tab.lines ?? []).join('\n')}`;
                 let fate: Tab['fate'] = 'shown';
                 if (start === undefined || start >= maxChars) fate = 'notReached';
-                else if (start + section.length > maxChars) fate = 'cut';
+                else if (start + section.length > maxChars) {
+                    // A cut that leaves nothing of the first row but the start of its marker ("R1:") shows no row text: that tab is not reached, not "part shown"
+                    const markerEnd = (tab.lines?.[0] ?? '').indexOf(':') + 1;
+                    fate = maxChars - (start + `=== Sheet: ${tab.name} ===\n`.length) < markerEnd ? 'notReached' : 'cut';
+                }
                 // Once one section is cut, later ones are not reached
                 if (cutAt !== Number.POSITIVE_INFINITY && fate === 'shown') fate = 'notReached';
                 if (fate !== 'shown' && cutAt === Number.POSITIVE_INFINITY) cutAt = start ?? 0;

@@ -8,7 +8,7 @@
  * - Relationship context (how they met, important events)
  */
 
-import { hideSecrets } from '../server/hideSecretsInChat';
+import { HIDDEN, hideSecrets } from '../server/hideSecretsInChat';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -18,6 +18,10 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
+
+/** What is left showing of a line once the hidden-marker is not counted. */
+const visibleLength = (text: string): number => text.split(HIDDEN).join('').length;
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -360,10 +364,13 @@ export class ConversationMemory {
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {
-            cleanedMessage = this.cleanBotMessage(message);
             // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
-            // Read AFTER the cleaning: taking out a tool marker joins the two halves of a key that a read before it sees apart
-            cleanedMessage = hideSecrets(cleanedMessage);
+            // Two orders, because each sees what the other misses: reading AFTER the cleaning sees the halves of a key that taking out a tool marker joins,
+            // reading BEFORE it sees a password whose words had a digit that taking out the marker takes with it (the private-reply path gets no earlier read).
+            // The one that leaves less showing is kept.
+            const joinedFirst = hideSecrets(this.cleanBotMessage(message));
+            const maskedFirst = hideSecrets(this.cleanBotMessage(hideSecrets(message)));
+            cleanedMessage = visibleLength(maskedFirst) < visibleLength(joinedFirst) ? maskedFirst : joinedFirst;
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it

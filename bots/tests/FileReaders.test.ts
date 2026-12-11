@@ -347,6 +347,16 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(out.truncated).toBe(true);
     });
 
+    it('reports a tab as not reached when the text limit leaves only its name line and the start of its first row (CodeRabbit on #2227)', async () => {
+        const out = await readDocument(job('spreadsheet', { maxChars: 362 }), workbook([{ name: 'A', rows: [['x'.repeat(500)]] }]));
+        // No row text made it into the text, so the index must not say part of the rows is shown
+        expect(out.text).not.toMatch(/R1:/);
+        expect(out.text).toMatch(/1\. A — .*none of them shown · not shown: text limit reached/);
+        expect(out.text).not.toMatch(/only the first part of them shown/);
+        expect(out.text).toMatch(/1 not fully read/);
+        expect(out.truncated).toBe(true);
+    });
+
     it('does not say all rows are shown beside a tab the text limit cut or never reached (CodeRabbit on #2207)', async () => {
         const rows = Array.from({ length: 150 }, (_, i) => [`line ${i} ${'padding '.repeat(10)}`]);
         const out = await readDocument(job('spreadsheet', { maxChars: 3000 }), workbook([{ name: 'A', rows }, { name: 'B', rows }, { name: 'C', rows }]));
