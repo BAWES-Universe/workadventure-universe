@@ -348,7 +348,9 @@ export class MatrixChatRoom
      */
     private showDeleteFailed(messageId: string) {
         this.enqueueListWork(() => {
-            const gallery = this.mediaGroups.galleryOf(messageId);
+            // The gallery's first file is the gallery itself: its failure counts with the others (it is sent last, so it fails last)
+            const listed = this.messages.get(messageId);
+            const gallery = this.mediaGroups.galleryOf(messageId) ?? (listed?.galleryMessages ? listed : undefined);
             if (gallery) {
                 // Several files of one gallery can fail one after the other: the line counts them all
                 const before = currentDeleteState(gallery.id);

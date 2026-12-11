@@ -338,6 +338,28 @@ describe("files of a send deleted, edited or refused while the send is still hel
         expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1", "$send-1-2"]);
     });
 
+    it("puts a file back inside its gallery when the server refuses the deletion of the first file too, as it does for a whole gallery", async () => {
+        const { room } = roomHolding();
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        let redacted = true;
+        (lead as unknown as { event: { isRedacted: () => boolean } }).event.isRedacted = () => redacted;
+        room["handleMessageDeletion"]("$send-1-1");
+        room["handleMessageDeletion"]("$send-1-2");
+        room["handleMessageDeletion"](lead.id);
+
+        // The SDK's queue gives up on everything at once: the second and third file first, the first file after them in the same turn
+        redacted = false;
+        room["onRoomRedactionCancelled"](redactionOf(lead.id));
+        room["onRoomRedactionCancelled"](redactionOf("$send-1-1"));
+        room["onRoomRedactionCancelled"](redactionOf("$send-1-2"));
+        await room["listWork"];
+
+        expect(get(room.messages)).toHaveLength(1);
+        expect(get(lead.isDeleted)).toBe(false);
+        expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1", "$send-1-2"]);
+    });
+
     it("puts a file that comes back after its gallery's first file went where it was sent, not at the end of the chat", async () => {
         const { room } = roomHolding();
         [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
@@ -424,8 +446,8 @@ describe("a deletion left unsent when the page was closed", () => {
         vi.restoreAllMocks();
     });
 
-    it("counts every file of the gallery that fails again, the first file among them, once each", async () => {
-        const redactions = ["$send-1-0", "$send-1-1", "$send-1-2"].map(pendingDeletion);
+    it("counts every file of the gallery that fails again, the first file among them (it is sent last, so it fails last), once each", async () => {
+        const redactions = ["$send-1-1", "$send-1-2", "$send-1-0"].map(pendingDeletion);
         const { room } = roomResending(redactions, () => Promise.reject(new Error("offline")));
         [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
         const lead = get(room.messages)[0];
