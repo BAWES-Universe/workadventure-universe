@@ -16,9 +16,9 @@ export const WORKFLOW_TOOLS: ReadonlySet<string> = new Set(['github_write_files'
 /** The line the ask card adds (the agreed words). */
 export const WORKFLOW_CARD_LINE = "This changes a GitHub Actions workflow. It can run with this repository's secrets.";
 
-/** The line a card adds when Orbit could not finish the check (the call checks again and asks again if it changes a workflow). */
+/** The line a card adds when Orbit could not finish the check (the call checks again before it runs; it asks again if the change touches a workflow, unless the owner set Change workflow files to run right away). */
 export const WORKFLOW_UNCHECKED_LINE =
-    "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, you'll be asked again before it goes ahead.";
+    "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
 
 export interface WorkflowCheck {
     /** The card must also ask about changing a workflow; its tap is that OK too. */

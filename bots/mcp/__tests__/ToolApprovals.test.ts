@@ -211,7 +211,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
     });
 
     it('says plainly on the card that the check did not finish, with the call asking as it did before and no workflow line', async () => {
-        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, you'll be asked again before it goes ahead.";
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
         await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
         const card = field(s.sent[0].content);
         expect(card.lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
@@ -617,6 +617,30 @@ describe('a card that waits, redrawn after a restart', () => {
         await settle();
         expect(restarted.sent.length).toBeGreaterThan(0);
         expect(field(restarted.sent.at(-1)!.content)).toMatchObject({ notReviewed: true, everyTime: true, title: 'Create issue' });
+    });
+
+    it('keeps the line that the workflow check did not finish, and drops it once the gate says it finished or can not be asked', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
+        const first = setup({ verdict: { ...ASK, workflowUnchecked: true } });
+        await first.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        const restarted = setup({ verdict: { ...ASK, workflowUnchecked: true } });
+        restarted.orbit.actions = first.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(field(restarted.sent.at(-1)!.content).lines).toEqual(expect.arrayContaining([{ text: UNCHECKED }]));
+        // The check finished by then: no line
+        const finished = setup({ verdict: ASK });
+        finished.orbit.actions = first.orbit.actions;
+        await finished.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(JSON.stringify(field(finished.sent.at(-1)!.content).lines)).not.toContain('finish checking');
+        // The gate can not be asked: the card shows as it did before
+        const down = setup();
+        down.orbit.actions = first.orbit.actions;
+        down.decide.mockRejectedValue(new Error('down'));
+        await down.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(JSON.stringify(field(down.sent.at(-1)!.content).lines)).not.toContain('finish checking');
     });
 
     it('shows no warning for a checked tool, and none when the gate can not be asked', async () => {
