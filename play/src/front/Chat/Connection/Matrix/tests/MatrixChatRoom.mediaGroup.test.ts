@@ -350,9 +350,9 @@ describe("files of a send deleted, edited or refused while the send is still hel
 
         // The SDK's queue gives up on everything at once: the second and third file first, the first file after them in the same turn
         redacted = false;
-        room["onRoomRedactionCancelled"](redactionOf(lead.id));
         room["onRoomRedactionCancelled"](redactionOf("$send-1-1"));
         room["onRoomRedactionCancelled"](redactionOf("$send-1-2"));
+        room["onRoomRedactionCancelled"](redactionOf(lead.id));
         await room["listWork"];
 
         expect(get(room.messages)).toHaveLength(1);
