@@ -121,16 +121,22 @@ export async function startFileJob(
     personUuid: string,
     raw: unknown,
     attemptId: string,
-    now: number = Date.now()
+    now: number = Date.now(),
+    /** Run once the card shows the result (never when it could not be shown): the confirmation is the game saying it has told the person. Without it the confirmation is sent at once. */
+    afterCard?: (task: () => Promise<void>) => void
 ): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was started.', outcome: 'not_sent' };
     const startKey = startKeyFor(botId, args.room, attemptId, 'file', now);
     // Orbit keeps a job made by a start that asks to be confirmed (every start does) unconfirmed until the game says it has seen it, and while one is unconfirmed the person's next start with another key
-    // makes nothing and answers `earlier`. The job a tap made, or found, is seen the moment the card says so (the bar above the chat shows it as well), so it is confirmed then. Best effort: a lost confirmation only
-    // means the next start meets `earlier` once, and is answered with this job
-    const confirm = async (): Promise<void> => {
-        await admin.ackComputerStart?.(botId, personUuid, { attempt: startKey }).catch(() => false);
+    // makes nothing and answers `earlier`. A job is seen when the person has been TOLD of it: the confirmation goes after the card shows the result (`afterCard`), never before, so a card that could not
+    // be shown leaves the job unconfirmed and the next start meets `earlier` with it (which names it). Best effort: a lost confirmation means the same, once
+    const confirm = (key: string): void => {
+        const send = async (): Promise<void> => {
+            await admin.ackComputerStart?.(botId, personUuid, { attempt: key }).catch(() => false);
+        };
+        if (afterCard) afterCard(send);
+        else void send();
     };
     try {
         const answer = await admin.startComputerJob(botId, personUuid, {
@@ -142,22 +148,29 @@ export async function startFileJob(
             startKey,
         });
         if (!('reason' in answer)) {
-            await confirm();
+            confirm(startKey);
             return answer.job.queuedFor ? "It's in line, and starts when the computer is free. You can watch it from the bar above the chat." : 'It started on the computer. You can watch it, stop it or take over from the bar above the chat.';
+        }
+        // Nothing was made for THIS tap: the person has a job of an earlier ask that was never confirmed (Orbit names it and its key). Said as that job, never as this one: the card closes as "nothing was
+        // started", and the earlier job is confirmed (after the card shows it) so it no longer stands in the way of the next start
+        if (answer.earlier) {
+            if (answer.earlier.id !== null && answer.earlier.status !== null) confirm(answer.earlier.attempt);
+            const state = answer.reason === 'done' ? 'has finished' : answer.reason === 'ended' ? 'has ended without finishing' : answer.queued ? 'is in line' : answer.earlier.status === null ? 'is still being set up' : 'is on the computer';
+            return { error: `You already have a job from an earlier ask that ${state}, so I did not start a new one. Look at the bar above the chat, then ask me again if you still want this.`, outcome: 'not_sent' };
         }
         const why = NOT_STARTED[answer.reason];
         if (why) return { error: why, outcome: 'not_sent' };
         // This tap's start was made earlier and its answer was lost, so Orbit found the job: it exists, and is told as it is (never as "not sent", which would close the card as failed)
         if (answer.reason === 'starting') {
-            await confirm();
+            confirm(startKey);
             return answer.queued ? 'This job was already made and is in line. You can watch it from the bar above the chat.' : 'This job was already started on the computer. You can watch it, stop it or take over from the bar above the chat.';
         }
         if (answer.reason === 'done') {
-            await confirm();
+            confirm(startKey);
             return 'This job was already started, and it has finished. Its result is in the chat, or on the bar above it.';
         }
         if (answer.reason === 'ended') {
-            await confirm();
+            confirm(startKey);
             return 'This job was already started, and it has ended without finishing. Look at the bar above the chat, and ask me again if you want another try.';
         }
         // `unknown`, `setting_up`, `earlier`... : it may be set up already, so it is never said to have failed
