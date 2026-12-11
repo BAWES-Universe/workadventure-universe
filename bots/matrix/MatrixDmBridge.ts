@@ -2938,7 +2938,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
                 });
             }
-            for (const item of reply.media ?? []) {
+            // Files of one reply are one send (like several files from one composer): each carries the same name and the count, so the game shows them as the one gallery
+            // instead of a bubble each. A reply of one file is not a send of several and carries none
+            const files = reply.media ?? [];
+            const filesSend = files.length >= 2 && files.length <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: files.length } : undefined;
+            for (const item of files) {
                 if (!alone()) {
                     parts.missed = true;
                     break;
@@ -2951,7 +2955,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, filesSend))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4057,7 +4061,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Sends the file; returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean): Promise<string | null> {
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }): Promise<string | null> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
@@ -4081,6 +4085,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             filename,
             url: mxc,
             info: { mimetype: mimeType, size: data.length },
+            ...(send ? { [SEND_GROUP_KEY]: send.id, [SEND_TOTAL_KEY]: send.total } : {}),
         });
         // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted (and, for the last part, kept) BEFORE the copy is awaited (CodeRabbit
         // on ea88b4c1, finding 8). Counting it never fails the send

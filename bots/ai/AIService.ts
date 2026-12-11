@@ -142,6 +142,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
@@ -7248,53 +7249,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /**
-     * Extract image/file URLs from a tool result.
-     * Handles: string URLs, { url: "..." } objects, MCP content arrays, and nested results.
+     * The links of the files a tool's answer hands over (a song, a picture it made): a link that is the whole value of a field, never one inside
+     * text the tool read, such as a pull request page's buttons and badges (ToolFileLinks.ts).
      */
     private extractUrlsFromResult(result: any): string[] {
-        if (!result) return [];
-
-        const MEDIA_URL_PATTERN = /https?:\/\/[^\s"']+\.(png|jpg|jpeg|gif|webp|svg|mp4|webm|mp3|wav|ogg)(\?[^\s"']*)?/gi;
-        const urls: string[] = [];
-        const seen = new Set<string>();
-
-        const addUrl = (url: string) => {
-            // Clean trailing punctuation that could be part of surrounding text
-            const clean = url.replace(/[.,;:!?)"'\]}>]+$/, '');
-            MEDIA_URL_PATTERN.lastIndex = 0;
-            if (MEDIA_URL_PATTERN.test(clean) && !seen.has(clean)) {
-                seen.add(clean);
-                urls.push(clean);
-            }
-        };
-
-        // Case 1: result is a string (common MCP fallback)
-        if (typeof result === 'string') {
-            const matches = result.match(MEDIA_URL_PATTERN);
-            if (matches) matches.forEach(addUrl);
-            return urls;
-        }
-
-        // Case 2: result is an object or array
-        if (typeof result === 'object') {
-            // Walk the result recursively (limited depth)
-            const walk = (obj: any, depth: number) => {
-                if (depth > 4 || obj === null || obj === undefined) return;
-                if (typeof obj === 'string') {
-                    const matches = obj.match(MEDIA_URL_PATTERN);
-                    if (matches) matches.forEach(addUrl);
-                } else if (Array.isArray(obj)) {
-                    obj.forEach(item => walk(item, depth + 1));
-                } else if (typeof obj === 'object') {
-                    for (const val of Object.values(obj)) {
-                        walk(val, depth + 1);
-                    }
-                }
-            };
-            walk(result, 0);
-        }
-
-        return urls;
+        return fileLinksOf(result);
     }
 
     /**

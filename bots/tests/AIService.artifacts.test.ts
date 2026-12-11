@@ -275,7 +275,7 @@ describe('artifact tools in AIService', () => {
     it('leaves the results of a same-named MCP tool alone when artifacts are off', async () => {
         vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
         const ai = service();
-        const results = [{ id: 't1', name: 'read_artifact', result: { content: 'plain text', note: 'see https://example.com/pic.png' } }];
+        const results = [{ id: 't1', name: 'read_artifact', result: { content: 'plain text', image: 'https://example.com/pic.png' } }];
         expect(ai['formatToolResults'](results)).toContain('plain text');
         const botMemory = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
         service(botMemory)['preQueueToolResults'](results, new Set(), 'bot1', 7);

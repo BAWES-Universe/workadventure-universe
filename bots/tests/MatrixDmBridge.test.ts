@@ -419,6 +419,35 @@ describe('MatrixDmBridge', () => {
         expect(mediaSent).toHaveBeenCalledWith(song);
     });
 
+    describe('files of one reply are one send, shown as one gallery', () => {
+        async function sendFiles(urls: string[]) {
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            const { ourFetch } = await import('../services/OurAddresses');
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('pic'), contentType: 'image/png' });
+            await bridge.onEvent(invite());
+            const media = urls.map((url) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 }));
+            deps.reply.mockResolvedValueOnce({ text: '', media });
+            await bridge.onEvent(message('show me'));
+            return (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+        }
+
+        it('tags every file of a reply of several with the same send and how many there are', async () => {
+            const sent = await sendFiles(['https://files.test/a.png', 'https://files.test/b.png', 'https://files.test/c.png']);
+            expect(sent).toHaveLength(3);
+            const ids = new Set(sent.map((content: any) => content['universe.send_group']));
+            expect(ids.size).toBe(1);
+            expect([...ids][0]).toMatch(/^brick-/);
+            expect(sent.map((content: any) => content['universe.send_total'])).toEqual([3, 3, 3]);
+        });
+
+        it('tags nothing on a reply of one file', async () => {
+            const [one] = await sendFiles(['https://files.test/a.png']);
+            expect(one).not.toHaveProperty('universe.send_group');
+            expect(one).not.toHaveProperty('universe.send_total');
+        });
+    });
+
     describe('the copy of a sent file on our uploader (#1572)', () => {
         const song = { url: 'https://tools.example.com/song.mp3?sig=abc', mediaType: 'audio', mimeType: 'audio/mpeg', createdAt: 0, retryCount: 0 };
 
