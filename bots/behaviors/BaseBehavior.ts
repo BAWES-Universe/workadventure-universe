@@ -1814,7 +1814,7 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1853,6 +1853,8 @@ export abstract class BaseBehavior {
         // retry, a refusal's card stays through its later rounds. Tools never run again for it
         let githubAccess: GitHubAccessCard | undefined;
         let toolsRan = false;
+        // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
+        let usedReviewNotes = false;
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1900,6 +1902,10 @@ export abstract class BaseBehavior {
                     params.peopleInRoom,
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
+                    if (chunk.usedReviewNotes) {
+                        usedReviewNotes = true;
+                        continue;
+                    }
                     if (chunk.githubAccess) {
                         // A tool in this retry was refused by GitHub: the newest card wins (the reply sends it once)
                         attemptCard = chunk.githubAccess;
@@ -2064,7 +2070,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**

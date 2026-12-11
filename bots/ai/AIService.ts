@@ -138,6 +138,7 @@ import {
     type ArtifactCard,
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
@@ -2660,6 +2661,10 @@ export class AIService {
                                 readForTheGroup = true;
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
                             }
+                            // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
+                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                                yield { content: '', done: false, usedReviewNotes: true };
+                            }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
@@ -4158,7 +4163,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (artifactsEnabled() && (botClient || channel === 'dm') && adminApiService?.isConfigured?.()) {
             tools.push(...artifactToolDefinitions({ ...(files ? { findWith: FIND_FILES_TOOL } : {}), fileWith: this.makeFileOn() }));
         }
-        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled() }));
+        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled(), reviews: channel === 'dm' && !botClient }));
         // Tool: make a real .md, .csv or .xlsx file from text or rows and send it as the chat's file card. Needs the uploader, and a chat to send it in.
         if ((botClient || channel === 'dm') && this.makeFileOn()) tools.push(makeFileToolDefinition());
 
@@ -5252,6 +5257,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                           ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                       }),
             ...(artifactsEnabled() ? { sendArtifact: (id: string) => this.sendArtifactCardAgain(id, { botClient, admin, spaceName, botId, playerId, present }) } : {}),
+            // A review that did not finish shows the person a card: what is left, and "Continue review" or "Report so far" (their pick comes back as their next message)
+            ...(where.channel === 'dm' && !botClient ? { askNotFinished: (question: string, choices: Array<{ label: string; line?: string }>) => this.askPerson(botId, { question, choices, before: 'review the files' }, playerId, botClient, spaceName, true, true) } : {}),
         });
     }
 
@@ -5914,9 +5921,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case START_REVIEW_TOOL:
+                        // A reply cut off at its length cap can end inside the list of files, and the cut arguments are mended before they are read: a review of a list that may be cut short is never started
+                        if (replyCutOff) {
+                            result = { error: 'That request was cut off before it was complete, so no review was started. Say so in one plain sentence and, if they still want it, ask for it again with fewer files in one go.' };
+                            break;
+                        }
+                        result = await this.runFileToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { botClient, adminApiService, spaceName, botId, playerId, abortSignal, source, present, vision, channel }
+                        );
+                        break;
+
                     case FIND_FILES_TOOL:
                     case OPEN_FILE_TOOL:
                     case SEND_AGAIN_TOOL:
+                    case KEEP_NOTE_TOOL:
+                    case FINISH_REVIEW_TOOL:
+                    case READ_REVIEW_TOOL:
                         result = await this.runFileToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6259,7 +6282,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         botClient?: BotClient,
         spaceName?: string,
         /** A card the Brick must show to recover (the credit ran out), whatever the setting for asking which way to go says. */
-        recovery = false
+        recovery = false,
+        /** The card names things from the person's own files: shown only while the chat is still only theirs and the Brick's. */
+        onlyWhileAlone = false
     ): Promise<Record<string, unknown>> {
         const inWords = 'A question card could not be shown here. Ask in one short sentence in words instead.';
         const chat = botId && playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
@@ -6275,6 +6300,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             roomId: chat.chat.ref,
             person: { uuid: chat.person.identifier, name: chat.person.name, ...(nearby && playerId !== undefined ? { playerId } : {}) },
             asked: (read as { ok: true; asked: QuestionAsked }).asked,
+            ...(onlyWhileAlone ? { onlyWhileAlone: true } : {}),
         });
         // In a bubble the line everyone reads is the bot's whole reply (see the follow-up)
         return asked.kind === 'waiting' && asked.line ? { ...asked.result, [SHARED_LINE]: asked.line } : asked.result;
