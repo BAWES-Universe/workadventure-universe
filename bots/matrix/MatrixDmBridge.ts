@@ -934,10 +934,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { roomId, note: true }
             );
             if (reply?.text && !reply.failed) {
-                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text!));
+                // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
+                // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
+                let words = reply.text;
+                let keep = reply.keep;
+                if (reply.usedReviewNotes && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    words = SOMEONE_JOINED_REVIEW_LINE;
+                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                }
+                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
-                reply.keep?.(typeof sent === 'string' ? sent : undefined);
+                keep?.(typeof sent === 'string' ? sent : undefined);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
@@ -2679,11 +2687,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     }
                     if (typing) startTyping();
                 },
-                onSteps: (field, text) => {
+                onSteps: (field, text, fromReview) => {
                     // One notice per reply, updated in place: notices and updates don't notify (#1545). In order, and
                     // never throwing: a lost steps line must not cost the person the answer.
                     stepsSent = stepsSent
                         .then(async () => {
+                            // A step can name what was made from a review's notes (a file's name): asked right before each notice or change is sent, so someone who joined meanwhile reads none of it
+                            if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                             const content = { msgtype: 'm.notice', body: text, [STEPS_KEY]: field };
                             if (!stepsEventId) {
                                 stepsEventId = await out.sendMessage(botUserId, event.room_id, content);

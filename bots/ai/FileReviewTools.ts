@@ -242,7 +242,16 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
                 { label: 'Continue review', line: view.reviewed > 0 ? `Carries on after ${view.reviewed}. Not read again.`.slice(0, 100) : 'Starts with the first file.' },
                 { label: 'Report so far', line: `${view.reviewed} reviewed${view.findings ? `, ${view.findings} problems` : ''}`.slice(0, 100) },
             ]);
-            return { ok: true, review: view, shown, note: 'The person has a card. Say in one short line that the review is not finished and why. Do not say it is done.' };
+            // The note says a card is there only when one was shown: a refused or failed card must not be reported as shown
+            const cardShown = !(shown && typeof shown.error === 'string');
+            return {
+                ok: true,
+                review: view,
+                shown,
+                note: cardShown
+                    ? 'The person has a card. Say in one short line that the review is not finished and why. Do not say it is done.'
+                    : 'No card was shown to the person. Say in one short line that the review is not finished and why. Do not say it is done.'
+            };
         }
         case READ_REVIEW_TOOL: {
             const file = typeof args.file === 'string' ? args.file.trim().toLowerCase() : '';

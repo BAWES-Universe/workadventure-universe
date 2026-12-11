@@ -5149,4 +5149,46 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(said).not.toContain('The second total is wrong too.');
         expect(said).toContain('Let me look.');
     });
+    it('does not send or change a steps line that came from a review\'s notes once someone joined (CodeRabbit round 11)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {
+            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies', true);
+            await joins();
+            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies, then sent it', true);
+            await hooks.onSteps({ kind: 'steps' }, 'Looked something up', false);
+            return { text: '', media: [] };
+        });
+        await bridge.onEvent(message('report so far'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const bodies = client.sendMessage.mock.calls.map((call: any[]) => String(call[2]?.body));
+        expect(bodies).toContain('Made Payroll discrepancies');
+        expect(bodies.some((body: string) => body.includes('then sent it'))).toBe(false);
+        expect(bodies.some((body: string) => body.includes('Looked something up'))).toBe(true);
+    });
+
+    it('says one fixed line, not the answer, when the reply to an approved action was made from a review\'s notes and someone joined meanwhile (CodeRabbit round 11)', async () => {
+        await bridge.onEvent(invite());
+        const keep = vi.fn();
+        const keepWarning = vi.fn();
+        client.sendText.mockResolvedValueOnce('$late');
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'The payroll file has two problems.', media: [], usedReviewNotes: true, keep, keepWarning };
+        });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, SOMEONE_JOINED_REVIEW_LINE);
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
+        expect(keep).not.toHaveBeenCalled();
+        expect(keepWarning).toHaveBeenCalledWith(SOMEONE_JOINED_REVIEW_LINE, '$late');
+    });
+
+    it('says the answer to an approved action as it is while the room is still theirs alone', async () => {
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        const keep = vi.fn();
+        deps.reply.mockResolvedValueOnce({ text: 'The payroll file has two problems.', media: [], usedReviewNotes: true, keep });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
+        expect(keep).toHaveBeenCalledTimes(1);
+    });
 });

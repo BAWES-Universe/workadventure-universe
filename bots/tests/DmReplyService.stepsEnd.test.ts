@@ -357,3 +357,20 @@ describe('GitHub saying no while a repeated reply is written again (permission c
         }
     });
 });
+
+describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
+    it('is told whether the reply so far was made from a review\'s notes, line by line', async () => {
+        const dm = await service(async function* () {
+            yield { content: '', done: false, reset: true, toolSteps: [start] };
+            yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: '', done: false, reset: true, toolSteps: [{ id: 'c2', doing: 'Making Payroll discrepancies', done: 'Made Payroll discrepancies', group: 'tool:y' }] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'c1', ok: true }, { id: 'c2', ok: true }] };
+            yield answer;
+        });
+        const seen: Array<boolean | undefined> = [];
+        await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', onSteps: async (_field: StepsField, _text: string, fromReview?: boolean) => void seen.push(fromReview) });
+        expect(seen[0]).toBe(false);
+        expect(seen.slice(1).every((flag) => flag === true)).toBe(true);
+        expect(seen.length).toBeGreaterThan(1);
+    });
+});

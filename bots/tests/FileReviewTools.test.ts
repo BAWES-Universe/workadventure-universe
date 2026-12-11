@@ -240,6 +240,9 @@ describe('a review that did not finish', () => {
         const noCard = context({ askNotFinished: vi.fn(async () => ({ error: 'no card' })) }, { endFileReview: vi.fn(async () => ({ ok: true as const, review: stopped })) });
         const out = await runReviewTool(FINISH_REVIEW_TOOL, { review: 'rev-1' }, noCard.ctx);
         expect(formatReviewResult(FINISH_REVIEW_TOOL, out)).toMatch(/could not be shown: ask them/);
+        // and it does not also say the person has a card (round 11: the two lines contradicted)
+        expect(formatReviewResult(FINISH_REVIEW_TOOL, out)).not.toMatch(/has a card/);
+        expect(formatReviewResult(FINISH_REVIEW_TOOL, out)).toMatch(/No card was shown/);
         const asked = vi.fn(async () => ({}));
         const finished = context({ askNotFinished: asked });
         await runReviewTool(FINISH_REVIEW_TOOL, { review: 'rev-1' }, finished.ctx);
