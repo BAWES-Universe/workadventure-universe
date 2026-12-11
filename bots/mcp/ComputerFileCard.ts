@@ -74,11 +74,11 @@ const plain = (value: unknown, max: number, oneLine = true): string | null => {
     return text && text.length <= max ? text : null;
 };
 
-// Every mark that looks like a quote (straight, curly, low, angle, full-width, prime, corner and ornament quotes) becomes a plain ', so the job's words can never close the card's own quotes or look like a second line
+// Every mark that looks like a quote (straight, curly, low, angle, full-width, prime, corner and ornament quotes): on the card each one is shown with a backslash in front of it, so the job's words can never close the card's own quotes or look like a second line
 const LOOK_ALIKE_QUOTES = /["'\u2018-\u201f\u2032-\u2036\u02ee\u00ab\u00bb\u2039\u203a\u275b-\u275e\u276e\u276f\u301d-\u301f\uff02\uff07`\u00b4\u3003\u02ba\u05f4\u02dd\u05f3\u02b9\u02bb\u02bc\u02bd\u02ca\u02cb\u2e42\uff40]/g;
 
-/** The job's words the way the card shows them AND the way they are sent: one line, every quote-like mark a plain ' (so the person is never shown words that differ from the ones the computer is given). */
-const asShown = (text: string): string => text.replace(/\s+/g, ' ').replace(LOOK_ALIKE_QUOTES, "'").trim();
+/** The job's words as they are saved and SENT: one line, every character as the person's words had it (a quote stays the quote it was, so the job that runs is the job that was asked for). */
+const asOneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
 export function fileJobArgsOf(value: unknown): FileJobArgs | null {
@@ -87,12 +87,12 @@ export function fileJobArgsOf(value: unknown): FileJobArgs | null {
     const file = typeof row.file === 'string' && /^f[1-9][0-9]{0,8}$/.test(row.file) ? row.file : null;
     const name = plain(row.name, 255);
     const jobWords = plain(row.job, 120);
-    const job = jobWords === null ? null : asShown(jobWords);
+    const job = jobWords === null ? null : asOneLine(jobWords);
     const room = plain(row.room, 255);
     const bytes = typeof row.bytes === 'number' && Number.isInteger(row.bytes) && row.bytes >= 1 && row.bytes <= HANDOFF_MAX_BYTES ? row.bytes : null;
     const detailsWords = row.details === undefined || row.details === '' ? '' : plain(row.details, BRIEF_MAX, false);
-    // Saved, shown and sent as ONE text: a straight quote in it is the plain ' on the card AND in the job the computer is given, so the card never describes another operation than the one that runs
-    const details = detailsWords === null ? null : asShown(detailsWords);
+    // Saved and sent as ONE text with every character kept (the card shows it with its quotes and backslashes marked, see `quoted`), so the card never describes another operation than the one that runs
+    const details = detailsWords === null ? null : asOneLine(detailsWords);
     if (!file || !name || !job || !room || bytes === null || details === null) return null;
     if (typeof row.writes !== 'boolean' || typeof row.archive !== 'boolean') return null;
     const known = new Set(['file', 'name', 'bytes', 'job', 'details', 'writes', 'room', 'archive']);
@@ -111,10 +111,11 @@ export function sizeWords(bytes: number): string {
 const line = (label: string, text: string): AskLine => ({ label, text });
 
 /**
- * The job's own words as the card shows them: ONE line in quotes, a quote inside it a plain one, so nothing in them can look like a line of the card ("Who pays: nothing") or end the quotation early.
- * What goes to the computer is the same words (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
+ * The job's own words as the card shows them: ONE line in quotes. A backslash and every quote-like mark inside the words has a backslash put in front of it (the way a quoted text is written
+ * in code), so a quote in the words is plainly a quote and never the end of the card's quotation, and the person can read back exactly the characters that are sent.
+ * What goes to the computer is the same words without the added backslashes (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
-const quoted = (text: string): string => `"${asShown(text)}"`;
+const quoted = (text: string): string => `"${asOneLine(text).replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
