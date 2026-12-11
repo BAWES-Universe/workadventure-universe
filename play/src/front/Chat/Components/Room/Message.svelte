@@ -190,6 +190,9 @@
 
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
     $: contentType = $content ? message.type : type;
+    // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
+    // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
+    $: galleryProps = contentType === "gallery" && !(message instanceof ProximityChatMessage) ? { capped: true } : {};
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -334,6 +337,7 @@
                             this={messageType[contentType]}
                             on:updateMessageBody={updateMessageBody}
                             {content}
+                            {...galleryProps}
                         />
                     {:else}
                         {#if shownBody !== ""}

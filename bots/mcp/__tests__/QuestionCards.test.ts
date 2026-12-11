@@ -323,3 +323,84 @@ describe('in nearby chat', () => {
         expect(s.nearbyCards).toHaveLength(1);
     });
 });
+
+describe('a question card that names things from the person\'s own files (CodeRabbit round 9)', () => {
+    const make = (alone: () => boolean) => {
+        const sent: Array<Record<string, any>> = [];
+        const cards = new QuestionCards({
+            cards: { send: async (_b, _r, content) => (sent.push(content), `$event${sent.length}`), say: async () => undefined },
+            waitMinutes: async () => 10,
+            picked: async () => undefined,
+            onlyTheirs: () => alone(),
+        });
+        return { cards, sent };
+    };
+
+    it('is shown while the chat is still only theirs, and is not shown once someone joined (checked right before it goes)', async () => {
+        let alone = true;
+        const { cards, sent } = make(() => alone);
+        const first = await cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true });
+        expect(first.kind).toBe('waiting');
+        expect(sent).toHaveLength(1);
+        alone = false;
+        const second = await make(() => alone).cards.ask({ botId: 'b1', roomId: '!dm', person: sara, asked, onlyWhileAlone: true });
+        expect(second.kind).toBe('failed');
+    });
+
+    it('a failed check sends nothing, and an ordinary question is not held to it', async () => {
+        const gone = make(() => false);
+        expect((await gone.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true })).kind).toBe('failed');
+        expect(gone.sent).toEqual([]);
+        // Without the flag the question is asked as before, whatever the room holds
+        expect((await gone.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked })).kind).toBe('waiting');
+        expect(gone.sent).toHaveLength(1);
+        // A room that cannot be read is not alone
+        const unread = new QuestionCards({ cards: { send: async () => '$e', say: async () => undefined }, waitMinutes: async () => 10, picked: async () => undefined });
+        expect((await unread.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true })).kind).toBe('failed');
+    });
+    // CodeRabbit round 11: the check held only the first send; the expiry and a tap changed the card again without it
+    const withClock = (alone: () => boolean) => {
+        let clock = 1_000_000;
+        const sent: Array<Record<string, any>> = [];
+        const cards = new QuestionCards({
+            cards: { send: async (_b, _r, content) => (sent.push(content), `$event${sent.length}`), say: async () => undefined },
+            waitMinutes: async () => 10,
+            picked: async () => undefined,
+            onlyTheirs: () => alone(),
+            now: () => clock,
+        });
+        return { cards, sent, advance: (ms: number) => (clock += ms) };
+    };
+
+    it('is not changed again once someone joined: the card running out of time sends nothing', async () => {
+        let alone = true;
+        const s = withClock(() => alone);
+        expect((await s.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true })).kind).toBe('waiting');
+        expect(s.sent).toHaveLength(1);
+        alone = false;
+        s.advance(10 * 60_000 + 2000);
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 2000);
+        expect(s.sent).toHaveLength(1);
+    });
+
+    it('still ends on its own while the chat stays only theirs, and an unflagged card ends whatever the room holds', async () => {
+        const alone = withClock(() => true);
+        await alone.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true });
+        alone.advance(10 * 60_000 + 2000);
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 2000);
+        expect(alone.sent).toHaveLength(2);
+        const shared = withClock(() => true);
+        let joined = false;
+        const plain = new QuestionCards({
+            cards: { send: async (_b, _r, content) => (shared.sent.push(content), `$e${shared.sent.length}`), say: async () => undefined },
+            waitMinutes: async () => 10,
+            picked: async () => undefined,
+            onlyTheirs: () => !joined,
+            now: () => 1_000_000 + (joined ? 10 * 60_000 + 2000 : 0),
+        });
+        await plain.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked });
+        joined = true;
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 2000);
+        expect(shared.sent).toHaveLength(2);
+    });
+});

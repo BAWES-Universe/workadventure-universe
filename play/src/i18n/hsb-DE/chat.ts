@@ -157,6 +157,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} je pře wulki {maxFileSize}.",
         notLogged: "Dyrbiće přizjewjeni być, zo byšće dataju nakładowali.",
         clickToOpen: "Kliknyć, wočinić",
+        gone: "Tuta dataja njeje wjace tu",
     },
     needRefresh: "Waš zwisk je wotběžał. Prošu aktualizujće stronu, zo byšće zwisk k chatej zaso nawjazał.",
     refresh: "aktualizować",
@@ -184,6 +185,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "Kluč za {repo}",
+                repoKeyLine: "Jenož za tutón repozitorij, jako {login}. Zamknjeny.",
+                repoKeyLineNoLogin: "Jenož za tutón repozitorij. Zamknjeny.",
+                removeRepoKey: "Wotstronić",
+                repoKeyRemoveFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",
+            },
             lead: "Zwjazuj App jenož jedyn króć. Potom wuběraj, kotre twojich Brickow a botow smě ju wužiwać.",
             directory: {
                 searchCount: "{count} Apps přepytać",
@@ -533,6 +541,70 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Hišće žane artefakty",
         artifactsMore: "Wjace pokazać",
         artifactsFailed: "Artefakty njejsu so dali začitać.",
+    },
+    audioFile: {
+        cantLoad: "Tuta dataja njeje so dała začitać. Wotewri chat znowa a spytaj hišće raz.",
+    },
+    githubAccess: {
+        titleNotLetIn: "Universe nima přistup k {name}",
+        titleReadOnly: "Móžeš {name} jenož čitać",
+        titleKeyRefused: "Kluč za {name} to njemóže",
+        titleWaiting: "Wobsedźerjo {account} su so prašeli",
+        titleIn: "{name} je nětko přistupny",
+        lineYours: "To je twój swójski GitHub, ty móžeš Universe přistup sam dać.",
+        lineOrg:
+            "Wobsedźerjo {account} móža Universe na GitHub přistup dać. Jeli njejsy jedyn z nich, GitHub jim twoju próstwu pósćele.",
+        linePartly: "Universe je w {account}, ale {name} hišće njeje markěrowany.",
+        lineWaiting: "GitHub je jim twoju próstwu za {name} pósłał. {bot} dale dźěła, hdyž je přistupny.",
+        lineReadOnly:
+            "Twój GitHub móže {name} čitać, ale nic změnić. {bot} móže změny do twojeje swójskeje kopije dać, tak ničo njezhubiš.",
+        lineReadOnlyYours:
+            "Twój GitHub móže {name} čitać, ale nic změnić. Přepruwuj jeho nastajenja na GitHub (snano je archiwowany).",
+        lineKeyRefused:
+            "Wutwor nowy kluč, kotryž móže {name} změnić, abo wotstroń jón, zo by swoje přizjewjenje GitHub wužiwał.",
+        lineKeyUnreadable:
+            "Universe njemóže kluč za {name} hižo čitać. Wutwor nowy abo wotstroń jón, zo by swoje přizjewjenje GitHub wužiwał.",
+        removeKey: "Kluč wotstronić, moje přizjewjenje GitHub wužiwać",
+        removingKey: "Wotstronja so…",
+        removeFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",
+        lineIn: "{bot} móže z dźěłom dale činić.",
+        lineSent: "{bot} je so prajiło, zo móže dale činić.",
+        lineRetryInChat:
+            "Twoja powěsć {bot} hišće njeje wotesłana. Tłóč w swojich chatach na „Refresh Chat“, zo by ju wotpósłał.",
+        lineNotSent: "Twoja powěsć {bot} njeje wotesłana. Tłóč na Dale, zo by ju znowa pósłał.",
+        sending: "Sćele so…",
+        lineUnknown: "GitHub njeda so runje prašeć. Móžeš Universe přiwšěm přistup dać.",
+        letIn: "Universe přistup k {name} dać",
+        letInHint: "Wočinja GitHub. Markěruj tam {name} a składuj.",
+        useKey: "Kluč jenož za {name} wužiwać",
+        newKey: "Nowy kluč za {name} wutworić",
+        keyStep1: "Wutwor kluč na GitHub",
+        keyStep1Line: "Wšitko je wupjelnjene. Wubjer pod „Repository access“ {name}, potom „Generate“.",
+        openGitHub: "GitHub wočinić",
+        keyStep2: "Zasadź kluč tu",
+        keyLocked: "Universe kluč zamknjeny dźerži. {bot} jón jenož za {name} wužiwa a jón ženje njewidźi.",
+        saveKey: "Kluč składować",
+        savingKey: "Přepruwuje so z GitHub…",
+        keyRefused: "GitHub njeje tutón kluč přiwzał. Kopěruj jón hišće raz z GitHub.",
+        keyNotThisRepo: "Tutón kluč njedosahnje {name}. Wubjer jo pod „Repository access“, hdyž kluč wutworiš.",
+        keyReadOnly: "Tutón kluč móže {name} jenož čitać. Jeho konto GitHub dyrbi smědź jo změnić.",
+        keyFailed: "Kluč njeda so runje składować. Spytaj hišće raz.",
+        keyNotOneRepo:
+            "Tutón kluč dosahnje wšitko, štož twoje konto móže. Wutwor drobny kluč (započina so z github_pat_) jenož za {name}.",
+        keyTooMany: "Universe hižo wjele tajkich klučow dźerži. Wotstroń najprjedy jedyn pod Apps, GitHub.",
+        keyMoved: "{name} je so na GitHub přemjenował abo přesunył. Proš {bot}, nowe mjeno wužiwać.",
+        copyLink: "Wotkaz za pósłanje kopěrować",
+        copied: "Wotkaz kopěrowany",
+        ownCopy: "Swójsku kopiju wutworić",
+        carryOn: "Dale",
+        notNow: "Nic nětko",
+        checking: "Přepruwuje so GitHub…",
+        saidInNow: "{bot}, {repo} je nětko přistupny. Čiń prošu dale.",
+        saidOwnCopy: "{bot}, daj prošu změny do mojeje swójskeje kopije {repo}.",
+        saidInNowNearby: "{bot}, je nětko přistupne. Čiń prošu dale.",
+        saidOwnCopyNearby: "{bot}, daj prošu změny do mojeje swójskeje kopije.",
+        onlyYou: "Jenož ty widźiš tutu kartu. {bot} słuša tebi.",
+        close: "Začinić",
     },
 };
 

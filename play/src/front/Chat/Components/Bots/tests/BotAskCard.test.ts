@@ -165,6 +165,14 @@ describe("the card a bot shows before it changes something", () => {
         expect(box.textContent).toContain("Show all 5 details");
     });
 
+    it("starts with every line showing when the card says its lines are what the person decides on", async () => {
+        await show(ask({ unfolded: true }), { docked: true });
+        const box = byId("botAskDetails") as HTMLButtonElement;
+        expect(box.getAttribute("aria-expanded")).toBe("true");
+        expect(box.textContent).toContain("Priority");
+        expect(box.textContent).toContain("Show less");
+    });
+
     it("shows a short card's details without a button", async () => {
         await show(ask({ lines: [{ label: "Team", text: "WEB" }] }), { docked: true });
         expect(byId("botAskDetails")?.tagName).toBe("DIV");

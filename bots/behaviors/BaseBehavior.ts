@@ -21,6 +21,7 @@ import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
+import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { fileNote, keptTextOf, kindOf, withFileNotes, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFileKeeper';
 
@@ -1813,7 +1814,7 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1848,6 +1849,12 @@ export abstract class BaseBehavior {
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
+        // GitHub's card from the retries' own tool runs: the latest retry whose tools ran decides (one with no refusal leaves none); within a
+        // retry, a refusal's card stays through its later rounds. Tools never run again for it
+        let githubAccess: GitHubAccessCard | undefined;
+        let toolsRan = false;
+        // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
+        let usedReviewNotes = false;
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1875,6 +1882,8 @@ export abstract class BaseBehavior {
                 let emotionBlockStarted = false;
                 // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
                 let pendingPrefix = '';
+                // This retry's own GitHub card, kept through its later tool rounds
+                let attemptCard: GitHubAccessCard | undefined;
                 for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
                     botId,
                     playerId,
@@ -1893,6 +1902,25 @@ export abstract class BaseBehavior {
                     params.peopleInRoom,
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
+                    if (chunk.usedReviewNotes) {
+                        usedReviewNotes = true;
+                        continue;
+                    }
+                    if (chunk.githubAccess) {
+                        // A tool in this retry was refused by GitHub: the newest card wins (the reply sends it once)
+                        attemptCard = chunk.githubAccess;
+                        githubAccess = attemptCard;
+                        toolsRan = true;
+                        continue;
+                    }
+                    if (chunk.gitHubRan) {
+                        // A round of this retry asked GitHub and ran: what it found replaces an earlier retry's card (or the first reply's); this
+                        // retry's own refusal stays through its later rounds. A reset only asks for tools (the step limit may drop them), and a
+                        // round of other tools says nothing about GitHub, so neither changes the card
+                        githubAccess = attemptCard;
+                        toolsRan = true;
+                        continue;
+                    }
                     if (chunk.reset) {
                         if (abortSignal?.aborted) break;
                         // Tool calls overrode the streamed ack — finalize the current
@@ -2042,7 +2070,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**
