@@ -65,6 +65,23 @@ describe('what Orbit says of a review', () => {
         expect(reviewViewOf({ ...view(), items: [{ name: 'a.docx', state: 'reviewed', reason: null, note: huge, findings: 1 }] })?.items[0].note).toHaveLength(NOTE_MAX);
     });
 
+    it('a long note goes through "Report so far" and a resumed review whole: the finding after the 700th character reaches the Brick (CodeRabbit round 9)', async () => {
+        const finding = 'THE REAL FINDING: the total on the Summary tab is wrong';
+        const long = `${'a'.repeat(900)} ${finding}`;
+        // What Orbit sends, read by the same parser the game uses for every answer
+        const orbitSays = (extra: Record<string, unknown> = {}) => reviewAnswerOf(200, { ok: true, review: { ...view(), reviewed: 1, items: [{ name: 'a.docx', state: 'reviewed', reason: null, note: long, findings: 1 }], ...extra }, file: 'same' });
+        const reportSoFar = context({}, { readFileReview: vi.fn(async () => orbitSays()) });
+        const read = await runReviewTool(READ_REVIEW_TOOL, { file: 'f12' }, reportSoFar.ctx);
+        expect(formatReviewResult(READ_REVIEW_TOOL, read)).toContain(finding);
+        const resumed = context({}, { beginFileReview: vi.fn(async () => ({ ...(orbitSays() as object), resumed: true })) });
+        const begun = await runReviewTool(START_REVIEW_TOOL, { file: 'f12', job: 'Review', members: [{ name: 'a.docx' }] }, resumed.ctx);
+        expect(formatReviewResult(START_REVIEW_TOOL, begun)).toContain(finding);
+        // And a note kept with the full length is sent to Orbit whole
+        const kept = context();
+        await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', note: long, problems: 1 }, kept.ctx);
+        expect(((kept.admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3] as { note: string }).note).toContain(finding);
+    });
+
     it('answers a refusal in its word, and anything it cannot read as "unavailable": nothing is then claimed', () => {
         expect(reviewAnswerOf(409, { ok: false, reason: 'file_not_yours' })).toEqual({ ok: false, reason: 'file_not_yours' });
         expect(reviewAnswerOf(500, { ok: false, reason: 'file_gone' })).toEqual({ ok: false, reason: 'unavailable' });
