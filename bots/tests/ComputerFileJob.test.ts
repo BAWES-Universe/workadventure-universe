@@ -140,6 +140,18 @@ describe('the ask-first card', () => {
         }
     });
 
+    it('what the card shows is what the computer is given: a straight quote in the job words is the plain \' in both, never one thing on the card and another in the job (CodeRabbit round 8)', async () => {
+        const said = 'Replace every " with \' in the file\nthen save it';
+        const args = fileJobArgsOf({ ...ARGS, details: said, job: 'Fix "quotes"' })!;
+        expect(args.details).toBe("Replace every ' with ' in the file then save it");
+        expect(args.job).toBe("Fix 'quotes'");
+        const shown = fileCardWords(COMPUTER_FILE_JOB_TOOL, args as never)!.lines.find((l) => l.label === 'What it will do')!.text;
+        expect(shown).toBe(`"${args.details}"`);
+        const admin = { startComputerJob: vi.fn(async () => ({ ok: true as const, job: { id: 'j1', status: 'running', queuedFor: null }, restoredFrom: null })) };
+        await startFileJob(admin as never, 'b1', 'uuid-sara', args, 'att_1');
+        expect((admin.startComputerJob.mock.calls[0] as unknown as [string, string, { brief: string }])[2].brief).toBe(args.details);
+    });
+
     it('shows ALL of what is sent: a job text longer than the card takes is not a card at all', async () => {
         expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX) })).not.toBeNull();
         expect(fileJobArgsOf({ ...ARGS, details: 'x'.repeat(BRIEF_MAX + 1) })).toBeNull();
@@ -324,6 +336,39 @@ describe('the tap that starts the job', () => {
             expect(out.outcome, reason).toBe('not_sent');
             expect(out.error).toMatch(/nothing was started/);
         }
+    });
+
+    it('confirms the job to Orbit once the card says it started, so the next start is not answered `earlier` (CodeRabbit round 8)', async () => {
+        const ack = vi.fn(async () => true);
+        const withAck = { startComputerJob: admin.startComputerJob, ackComputerStart: ack };
+        await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5);
+        const key = admin.startComputerJob.mock.calls[0][2].startKey;
+        expect(ack).toHaveBeenCalledTimes(1);
+        expect(ack).toHaveBeenCalledWith('b1', 'uuid-sara', { attempt: key });
+        // a lost confirmation changes nothing about what the person is told
+        ack.mockRejectedValueOnce(new Error('no answer'));
+        expect(typeof (await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_2', 5))).toBe('string');
+        // nothing is confirmed when nothing was made
+        ack.mockClear();
+        admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason: 'file_gone' });
+        await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_3', 5);
+        expect(ack).not.toHaveBeenCalled();
+    });
+
+    it('a job that was found again (the answer to the first tap was lost) is told as made, never as "not sent", and is confirmed (CodeRabbit round 8)', async () => {
+        const ack = vi.fn(async () => true);
+        const withAck = { startComputerJob: admin.startComputerJob, ackComputerStart: ack };
+        const told: Record<string, RegExp> = { starting: /already started|in line/, done: /finished/, ended: /ended/ };
+        for (const reason of Object.keys(told)) {
+            ack.mockClear();
+            admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason });
+            const out = await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5);
+            expect(typeof out, reason).toBe('string');
+            expect(out as string, reason).toMatch(told[reason]);
+            expect(ack, reason).toHaveBeenCalledTimes(1);
+        }
+        admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason: 'starting', queued: true });
+        expect(await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5)).toMatch(/in line/);
     });
 
     it('never says it failed when it may have started', async () => {

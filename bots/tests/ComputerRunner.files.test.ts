@@ -170,6 +170,35 @@ describe('a job started with a file the person brought', () => {
         expect(seen.turns[0]).toContain(PATH);
     });
 
+    it('looks at how the copy went (never sends the links again) when the ask with the links came back as a failure, such as a gateway 504', async () => {
+        const { orbit, seen } = orbitWith([PENDING, { ok: false, reason: 'failed' }, COPIED]);
+        const link = vi.fn(async () => 'https://x.example.test/a');
+        await run(orbit, FILE_JOB, link);
+        expect(seen.brings).toEqual([undefined, { row1: 'https://x.example.test/a' }, undefined]);
+        expect(link).toHaveBeenCalledTimes(1);
+        expect(seen.turns).toHaveLength(1);
+        expect(seen.turns[0]).toContain(PATH);
+        expect(finishes(seen)).toMatchObject([{ outcome: 'done' }]);
+    });
+
+    it('looks at the files again when the job was stopped by a check and the stop was refused as stale (the check is not counted as made)', async () => {
+        let refused = false;
+        const { orbit, seen } = orbitWith([{ ok: false, reason: 'file_failed', file: 'Budget 2019.xlsx', why: 'gone' }, COPIED], {
+            action: async (_botId, _jobId, body) => {
+                seen.actions.push(body);
+                if (body.action === 'finish' && !refused) {
+                    refused = true;
+                    return { ok: false, reason: 'stale' };
+                }
+                return body.action === 'renew' ? { ok: true, renewInSeconds: 240 } : { ok: true };
+            },
+        });
+        await run(orbit, { ...FILE_JOB, hasTurn: true });
+        // the check ran twice: no turn went to the agent before a check had succeeded
+        expect(seen.brings).toEqual([undefined, undefined]);
+        expect(seen.turns).toHaveLength(1);
+    });
+
     it('does not send the links again when the answer to the ask with them is lost: it asks how the copy went', async () => {
         const { orbit, seen } = orbitWith([PENDING, new Error('timed out'), COPIED]);
         const link = vi.fn(async () => 'https://x.example.test/a');

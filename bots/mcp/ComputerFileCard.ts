@@ -74,16 +74,25 @@ const plain = (value: unknown, max: number, oneLine = true): string | null => {
     return text && text.length <= max ? text : null;
 };
 
+// Every mark that looks like a quote (straight, curly, low, angle, full-width, prime, corner and ornament quotes) becomes a plain ', so the job's words can never close the card's own quotes or look like a second line
+const LOOK_ALIKE_QUOTES = /["'\u2018-\u201f\u2032-\u2036\u02ee\u00ab\u00bb\u2039\u203a\u275b-\u275e\u276e\u276f\u301d-\u301f\uff02\uff07`\u00b4\u3003\u02ba\u05f4\u02dd\u05f3\u02b9\u02bb\u02bc\u02bd\u02ca\u02cb\u2e42\uff40]/g;
+
+/** The job's words the way the card shows them AND the way they are sent: one line, every quote-like mark a plain ' (so the person is never shown words that differ from the ones the computer is given). */
+const asShown = (text: string): string => text.replace(/\s+/g, ' ').replace(LOOK_ALIKE_QUOTES, "'").trim();
+
 /** The arguments of a saved action, or null when they are not exactly what this card is made of. Strict: nothing else is read. */
 export function fileJobArgsOf(value: unknown): FileJobArgs | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const row = value as Record<string, unknown>;
     const file = typeof row.file === 'string' && /^f[1-9][0-9]{0,8}$/.test(row.file) ? row.file : null;
     const name = plain(row.name, 255);
-    const job = plain(row.job, 120);
+    const jobWords = plain(row.job, 120);
+    const job = jobWords === null ? null : asShown(jobWords);
     const room = plain(row.room, 255);
     const bytes = typeof row.bytes === 'number' && Number.isInteger(row.bytes) && row.bytes >= 1 && row.bytes <= HANDOFF_MAX_BYTES ? row.bytes : null;
-    const details = row.details === undefined || row.details === '' ? '' : plain(row.details, BRIEF_MAX, false);
+    const detailsWords = row.details === undefined || row.details === '' ? '' : plain(row.details, BRIEF_MAX, false);
+    // Saved, shown and sent as ONE text: a straight quote in it is the plain ' on the card AND in the job the computer is given, so the card never describes another operation than the one that runs
+    const details = detailsWords === null ? null : asShown(detailsWords);
     if (!file || !name || !job || !room || bytes === null || details === null) return null;
     if (typeof row.writes !== 'boolean' || typeof row.archive !== 'boolean') return null;
     const known = new Set(['file', 'name', 'bytes', 'job', 'details', 'writes', 'room', 'archive']);
@@ -105,9 +114,7 @@ const line = (label: string, text: string): AskLine => ({ label, text });
  * The job's own words as the card shows them: ONE line in quotes, a quote inside it a plain one, so nothing in them can look like a line of the card ("Who pays: nothing") or end the quotation early.
  * What goes to the computer is the same words (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
-// Every mark that looks like a quote (straight, curly, low, angle, full-width, prime, corner and ornament quotes) becomes a plain ', so the job's words can never close the card's own quotes or look like a second line
-const LOOK_ALIKE_QUOTES = /["'\u2018-\u201f\u2032-\u2036\u02ee\u00ab\u00bb\u2039\u203a\u275b-\u275e\u276e\u276f\u301d-\u301f\uff02\uff07`\u00b4\u3003\u02ba\u05f4\u02dd\u05f3\u02b9\u02bb\u02bc\u02bd\u02ca\u02cb\u2e42\uff40]/g;
-const quoted = (text: string): string => `"${text.replace(/\s+/g, ' ').replace(LOOK_ALIKE_QUOTES, "'").trim()}"`;
+const quoted = (text: string): string => `"${asShown(text)}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {

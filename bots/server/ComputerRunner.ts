@@ -947,7 +947,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         // asked next, without links, says how it went
         const sent = await call(links);
         if (signal.aborted) return { kind: 'stopped' };
-        const second = sent === 'lost' ? await ask() : sent;
+        // A link request that came back as a failure (a gateway 504, a refused call) may still have started the copy on the computer, as a lost one may: both are looked at without links, never sent again
+        const second = sent === 'lost' || ('reason' in sent && sent.reason === 'failed') ? await ask() : sent;
         if (second === 'stopped') return { kind: 'stopped' };
         const end = outcome(second);
         if (end) return end;
@@ -1820,7 +1821,6 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             // A job that already had a turn (paused and carried on, or taken up by another worker) still has the person's own file on the computer? Orbit looks again before the agent goes on: a file
             // removed or no longer theirs is taken off, and the job stops with the file named. Once for this run; nothing is copied
             if (copies === null && pending === null && !filesChecked && (job.files?.length ?? 0) > 0) {
-                filesChecked = true;
                 const looked = await brought(job, epoch, signal, 'check');
                 if (looked.kind === 'stopped') return;
                 if (looked.kind === 'superseded') {
@@ -1828,7 +1828,6 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     return;
                 }
                 if (looked.kind === 'look') {
-                    filesChecked = false;
                     turns--;
                     await sleep(timing.waitMs, signal);
                     continue;
@@ -1842,6 +1841,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     return;
                 }
                 copies = (looked as { kind: 'ready'; copies: JobCopy[] }).copies;
+                // Only a check that SUCCEEDED counts as made for this run: a check that stopped the job (and a finish that was stale and is tried again) looks again, never goes on to a turn unchecked
+                filesChecked = true;
             }
 
             // A turn is numbered when it begins, and keeps its number while it is read again after a reconnect: the relay stamps the rows of the calls
