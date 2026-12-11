@@ -678,7 +678,15 @@ describe('the sign-in token shape (eyJ…) is read in straight-line time and sti
             let text = '';
             for (let i = 0; i < 60; i++) text += pieces[Math.floor(next() * pieces.length)];
             const expected = [...text.matchAll(OLD)].map((found) => [found.index!, found.index! + found[0].length]);
-            expect(jwtRanges(text), text).toEqual(expected);
+            const got = jwtRanges(text);
+            // every token the pattern finds is found, at the same place
+            for (const range of expected) expect(got, text).toContainEqual(range);
+            // what else is found is a payload and signature behind a dot (`key.eyJ….sig`), nothing more
+            for (const [start, end] of got) {
+                if (expected.some(([from, to]) => from === start && to === end)) continue;
+                expect(text.slice(start, end), text).toMatch(/^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/);
+                expect(text[start - 1], text).toBe('.');
+            }
         }
     });
 
@@ -725,5 +733,18 @@ describe('redactSecrets reads long texts in straight-line time (the same parts h
         expect(redactSecrets('https://noauth.test/x')).toBe('https://noauth.test/x');
         // a long run of scheme characters in front is read once, and the login after it is still hidden
         expect(redactSecrets(`${'a.'.repeat(30_000)}https://u:p@h.test`)).toBe(`${'a.'.repeat(30_000)}https://${HIDDEN}@h.test`);
+    });
+});
+
+describe('jwtRanges: a payload and signature left behind a cut key (Opus on #2244)', () => {
+    it('hides the dotted payload and signature after a key, and leaves a whole token and plain dotted words alone', async () => {
+        const { jwtRanges } = await import('../server/redactSecrets');
+        const part = 'eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz0123';
+        const text = `sk-live-4f9a8b7c.${part} end`;
+        const found = jwtRanges(text);
+        expect(found).toEqual([[text.indexOf('eyJ'), text.indexOf(' end')]]);
+        const whole = `x.eyJhbGciOiJIUzI1NiJ9.${part}`;
+        expect(jwtRanges(whole)).toEqual([[whole.indexOf('eyJ'), whole.length]]);
+        expect(jwtRanges('file.eyJ.txt and a.b.c.d')).toEqual([]);
     });
 });

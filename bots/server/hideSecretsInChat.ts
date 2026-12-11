@@ -293,10 +293,10 @@ interface Insert {
     run: string;
 }
 /**
- * One to six letters or marks that are not ASCII, between two runs of eight or more characters a key is made of: a key that is broken in the middle by some Persian or Indic letters is one key to the
+ * One to twelve letters or marks that are not ASCII, after a run of eight or more characters a key is made of and before one more (a dot counts: a token's parts are joined by dots): a key that is broken in the middle by some Persian or Indic letters is one key to the
  * eye that wants to read it, and a key whose tail is left showing there is no hidden key.
  */
-const INTERRUPTERS = /([A-Za-z0-9_-]{8})((?:(?![\x00-\x7F])[\p{L}\p{M}]){1,6})(?=[A-Za-z0-9_-]{8})/gu;
+const INTERRUPTERS = /([A-Za-z0-9_.-]{8})((?:(?![\x00-\x7F])[\p{L}\p{M}]){1,12})(?=[A-Za-z0-9_.-])/gu;
 /**
  * The text as it is read for keys, and what was taken out of it that is part of the writing (so it can be given back). Taken out: every invisible character but a joiner between two emoji (a text with a code
  * hidden keeps its emoji sequences), Markdown escapes (read as plain; not given back), and the few non-ASCII letters that break a long run of key characters in two. Given back where the text stays visible: the
@@ -335,7 +335,10 @@ function readableWithInserts(text: string): { copy: string; inserts: Insert[] } 
         const runs: Array<{ from: number; to: number }> = [];
         for (const found of copy.matchAll(INTERRUPTERS)) {
             const from = (found.index ?? 0) + found[1].length;
-            runs.push({ from, to: from + found[2].length });
+            const to = from + found[2].length;
+            // A word that has a non-ASCII letter near its end (`contraseña`, `verificación`) is no broken key: what follows the letters is eight more key characters, or a few after a run that has a digit and a letter
+            if (!/^[A-Za-z0-9_.-]{8}/.test(copy.slice(to, to + 8)) && !(/\d/.test(found[1]) && /[A-Za-z]/.test(found[1]))) continue;
+            runs.push({ from, to });
         }
         if (runs.length > 0) {
             const kept: Insert[] = [];
@@ -377,7 +380,7 @@ function readableWithInserts(text: string): { copy: string; inserts: Insert[] } 
  * the pieces of `hidden` between its hidden stretches are found in the copy, in order, and a joiner that lies inside a piece goes back into it. A joiner at the edge of a hidden stretch is not put back.
  * What cannot be laid over the copy is returned as it is.
  */
-function withWritingBack(copy: string, hidden: string, inserts: Array<{ at: number; run: string }>): string {
+function withWritingBack(copy: string, hidden: string, inserts: Insert[]): string {
     if (inserts.length === 0) return hidden;
     const pieces = hidden.split(HIDDEN);
     let out = '';
@@ -387,19 +390,31 @@ function withWritingBack(copy: string, hidden: string, inserts: Array<{ at: numb
         const piece = pieces[i];
         if (i > 0) out += HIDDEN;
         if (piece === '') continue;
-        const found = i === 0 ? (copy.startsWith(piece) ? 0 : -1) : copy.indexOf(piece, at + 1);
-        if (found < 0) return hidden;
+        // Where the piece lies in the copy and how much of it is the copy's own words. A piece the hider also rewrote (`Authorization = Bearer …` read as `Authorization: …`) is found by its first
+        // characters and read as far as it agrees with the copy; what follows the rewrite gets no letters back, and the pieces after it are found again by their own words
+        let found = i === 0 ? (copy.startsWith(piece) ? 0 : -1) : copy.indexOf(piece, at + 1);
+        let length = piece.length;
+        if (found < 0) {
+            const head = piece.slice(0, 12);
+            found = i === 0 ? (copy.startsWith(head) ? 0 : -1) : copy.indexOf(head, at + 1);
+            if (found < 0) {
+                out += piece;
+                continue;
+            }
+            length = 0;
+            while (length < piece.length && found + length < copy.length && copy[found + length] === piece[length]) length++;
+        }
         let shown = '';
         let from = 0;
         while (next < inserts.length && inserts[next].at <= found) next++;
-        while (next < inserts.length && inserts[next].at < found + piece.length) {
+        while (next < inserts.length && inserts[next].at < found + length) {
             const place = inserts[next].at - found;
             shown += piece.slice(from, place) + inserts[next].run;
             from = place;
             next++;
         }
         out += shown + piece.slice(from);
-        at = found + piece.length;
+        at = found + length;
     }
     return out;
 }

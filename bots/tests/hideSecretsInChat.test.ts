@@ -1270,6 +1270,27 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hideSecrets(`abcédefg ${persian} sk-live-4f9a8b7c6d5e4f3a2b1c99`)).toBe(`abcédefg ${persian} [hidden]`);
         });
 
+        it('keeps the letters of a gap where the hider also rewrites a later part of the text (Opus Low A on #2244)', () => {
+            const text = 'abcdefgh中ijklmnop Authorization = Bearer abcdefghijklmnop12345 continue';
+            const out = hideSecrets(text);
+            expect(out).toContain('abcdefgh中ijklmnop');
+            expect(out).not.toContain('abcdefghijklmnop12345');
+            expect(out).toContain('continue');
+        });
+
+        it('a key broken by a longer gap, before a dot, with a short tail, is one key (Opus Low B on #2244)', () => {
+            for (const text of [
+                'sk-live-4f9a8b7c漢字かなカタカ6d5e4f3a2b1c99xyz',
+                'ghp_123456رمز‌التحقق7890abcdefghijABCDEFGHIJ1234',
+                'key: eyJhbGciOiJIUzI1NiJ9क्‍ष.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz0123',
+                're_XWcA8Yvo123क्‍ष4abcd',
+            ]) {
+                const out = hideSecrets(text);
+                expect(out, text).toContain('[hidden]');
+                expect(out, text).not.toMatch(/6d5e4f3a|7890abcd|eyJzdWIi|4abcd/);
+            }
+        });
+
         it('reads a long text with non-ASCII letters among key characters in linear time (Opus on #2244)', () => {
             const key = ' sk-live-4f9a8b7c6d5e4f3a2b1c99';
             for (const text of ['a'.repeat(200_000) + 'é' + 'b'.repeat(10) + key, 'abcdefghéijklmnop'.repeat(20_000) + key, 'a1b2c3d4é'.repeat(30_000) + key, 'é'.repeat(200_000) + key]) {
