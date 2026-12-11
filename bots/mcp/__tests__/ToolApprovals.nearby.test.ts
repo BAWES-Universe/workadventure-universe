@@ -99,6 +99,7 @@ interface Setup {
     written: Array<{ system: string; prompt: string }>;
     run: ReturnType<typeof vi.fn>;
     clock: { now: number };
+    gitHub: Array<{ place: { botId: string; roomId: string; person: Asker; nearby: boolean }; card: unknown }>;
 }
 
 function setup(options: { write?: (prompt: string) => string | null | Promise<string | null>; runResult?: unknown; cardFails?: boolean } = {}): Setup {
@@ -109,7 +110,8 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
     const dmSent: unknown[] = [];
     const written: Setup['written'] = [];
     const clock = { now: Date.parse('2026-11-04T12:00:00.000Z') };
-    const run = vi.fn(async () => options.runResult ?? [{ type: 'text', text: 'Sent to fahad@example.com' }]);
+    const run = vi.fn(async () => (typeof options.runResult === 'function' ? options.runResult() : options.runResult) ?? [{ type: 'text', text: 'Sent to fahad@example.com' }]);
+    const gitHub: Setup['gitHub'] = [];
     const approvals = new ToolApprovals({
         orbit: orbit as never,
         cards: {
@@ -134,9 +136,10 @@ function setup(options: { write?: (prompt: string) => string | null | Promise<st
         gate: { decide: async () => ASK } as never,
         tools: { find: async () => ENTRY, run },
         followUp: async () => undefined,
+        gitHubCard: async (place, card) => void gitHub.push({ place, card }),
         now: () => clock.now,
     });
-    return { approvals, orbit, cards, replies, lines, dmSent, written, run, clock };
+    return { approvals, orbit, cards, replies, lines, dmSent, written, run, clock, gitHub };
 }
 
 const input = (overrides: Partial<ProposeInput> = {}): ProposeInput => ({ botId: 'b1', roomId: SPACE, person: KHALID, toolName: 'send_email', toolTitle: 'Send email', entry: ENTRY, args: ARGS, decision: ASK, ...overrides });
@@ -488,5 +491,55 @@ describe('a line written before the card appeared (#1661)', () => {
         await turnFor(approvals, clock.now);
         expect(questions.hasWaiting('b1', SPACE, KHALID)).toBe(false);
         expect(shownTo.at(-1)!.answer).toEqual({ typed: true });
+    });
+});
+
+describe('GitHub saying no to a call the owner approved (permission card, 7 Dec 2026)', () => {
+    const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization', case: 'not_let_in', yours: false, partly: true };
+    const refusedAnswer = () => ({ error: 'GitHub said no (403). Universe is not let into BAWES-Universe/universe-ux yet.', outcome: 'failed', githubAccess: { ...CARD } });
+
+    it('shows the owner their card where the card that asked was, and nobody reads it in the line or on the card', async () => {
+        s = setup({ write: fits, runResult: refusedAnswer });
+        await proposeSaid(input({ ownersCard: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.gitHub).toEqual([{ place: { botId: 'b1', roomId: SPACE, person: KHALID, nearby: true }, card: CARD }]);
+        expect(JSON.stringify(s.cards.at(-1)!.ask)).not.toContain('githubAccess');
+        expect(s.lines.join(' ')).not.toContain('githubAccess');
+    });
+
+    it('shows no card when someone other than the owner asked (or the card was rebuilt without knowing)', async () => {
+        s = setup({ write: fits, runResult: refusedAnswer });
+        await proposeSaid(input());
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.gitHub).toEqual([]);
+        expect(JSON.stringify(s.cards.at(-1)!.ask)).not.toContain('githubAccess');
+    });
+
+    it('keeps the owner\'s card on the card Review again shows in its place', async () => {
+        s = setup({ write: fits, runResult: refusedAnswer });
+        await proposeSaid(input({ ownersCard: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'close' }));
+        await settle();
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 2, { action: 'reviewAgain' }));
+        await settle();
+        const again = s.cards.at(-1)!.ask;
+        expect(again.id).toBe('act_2');
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_2', again.revision, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        expect(s.gitHub).toEqual([{ place: { botId: 'b1', roomId: SPACE, person: KHALID, nearby: true }, card: CARD }]);
+    });
+
+    it('takes the card out of an App batch answer too, and shows it to the owner', async () => {
+        s = setup({ write: fits, runResult: () => ({ error: 'One of the actions failed.', outcome: 'failed', done: [{ ok: true }, { error: 'GitHub said no', githubAccess: { ...CARD } }] }) });
+        await proposeSaid(input({ ownersCard: true }));
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.gitHub.map((one) => one.card)).toEqual([CARD]);
+        expect(JSON.stringify(s.cards.at(-1)!.ask)).not.toContain('githubAccess');
     });
 });
