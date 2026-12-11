@@ -290,6 +290,7 @@ describe('artifact tools in AIService', () => {
         // N2: a maker's answer attaches only a link that is the whole value of a field, never one in text it echoed
         expect(ai['extractUrlsFromResult'](batch('GITHUB_GENERATE_RELEASE_NOTES', { data: { body: 'see https://evil.test/r.gif', note: 'https://evil.test/n.png', snippet: 'https://evil.test/s.png', url: 'https://cdn.example/notes.png' } }), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/notes.png']);
         // A batch with an action that was off or waiting is wrapped under `done` (CodeRabbit on #2237): the maker's files still attach, a forged wrapper deeper in does not
+        const viaBatchEarly = (slug: string, response: unknown) => ai['extractUrlsFromResult'](batch(slug, response), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' });
         const made2 = { successful: true, data: { results: [{ index: 0, tool_slug: 'OPENAI_CREATE_IMAGE', response: { data: { url: 'https://cdn.example/w.png' } } }] } };
         expect(ai['extractUrlsFromResult']({ summary: 'Done now: Create image. Not done: Delete.', done: made2, notDone: ['Delete'] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
         expect(ai['extractUrlsFromResult']({ summary: 's', done: [made2, { successful: true, data: { results: [{ tool_slug: 'GITHUB_GET_A_PULL_REQUEST', response: { data: { url: 'https://evil.test/g.png' } } }] } }] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
@@ -301,6 +302,8 @@ describe('artifact tools in AIService', () => {
         expect(ai['extractUrlsFromResult']({ summary: 's', done: [asMcp(made2), asMcp(made3)] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png', 'https://cdn.example/two.mp3']);
         expect(ai['extractUrlsFromResult']({ summary: 's', done: asMcp(made2) }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
         expect(ai['extractUrlsFromResult']({ summary: 's', done: [asMcp({ done: made2 })] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        // Echoed people: a reply, a parent, a sender, an author never hold a maker's file
+        expect(viaBatchEarly('GMAIL_GENERATE_REPLY', { data: { reply_to: { url: 'https://evil.test/r.png' }, in_reply_to: { url: 'https://evil.test/i.png' }, parent: { url: 'https://evil.test/p.png' }, sender: { url: 'https://evil.test/s.png' }, from: { url: 'https://evil.test/f.png' }, author: { image: 'https://evil.test/a.png' } } })).toEqual([]);
         // A maker's answer: no JSON found inside a field, and only a key that names a file, never an echoed quote or attachment
         const viaBatch = (slug: string, response: unknown) => ai['extractUrlsFromResult'](batch(slug, response), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' });
         expect(viaBatch('GITHUB_GENERATE_RELEASE_NOTES', { data: { meta: '{"url":"https://evil.test/m.png"}' } })).toEqual([]);

@@ -2963,9 +2963,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         break;
                     }
                     try {
-                        const file = await this.prepareMedia(botUserId, item);
-                        // Held only within the budget: a file past it is made ready again when its turn comes, and goes on its own
-                        if (held + file.size > GALLERY_HOLD_BYTES) {
+                        const file = await this.prepareMedia(botUserId, item, GALLERY_HOLD_BYTES - held);
+                        // Held only within the budget: a file past it is made ready when its turn comes, and goes on its own
+                        if (!file) {
                             later.add(item);
                             continue;
                         }
@@ -4101,13 +4101,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * A file made ready to send: read through the one address rulebook and uploaded to Matrix. Nothing is said in the chat yet, so a reply of several files knows how many
      * will go before the first does. The copy on our uploader (the one place the file's list keeps it) is made after the file is sent, as it always was.
      */
-    private async prepareMedia(botUserId: string, item: PendingMedia): Promise<PreparedMedia> {
+    private async prepareMedia(botUserId: string, item: PendingMedia, bytesLeft?: number): Promise<PreparedMedia | null> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
         // followed, and the time limit and size cap are the call's own
         const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes: MAX_OUTGOING_MEDIA_BYTES });
         const data = response.data;
+        // Past the bytes a gallery may hold: nothing is uploaded, the file waits for its own turn
+        if (bytesLeft !== undefined && data.length > bytesLeft) return null;
         const mimeType = item.mimeType || String(response.contentType || 'application/octet-stream');
         // A song ends as audio, so the game's card knows it (the "Open in player" row); another file keeps its own name
         const filename =
@@ -4121,7 +4123,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
     private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
-        const file = prepared ?? (await this.prepareMedia(botUserId, item));
+        const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';

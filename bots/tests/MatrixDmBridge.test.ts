@@ -493,6 +493,8 @@ describe('MatrixDmBridge', () => {
             expect(sent).toHaveLength(3);
             expect(sent.map((content: any) => content['universe.send_total'])).toEqual([2, 2, undefined]);
             expect(sent[2]).not.toHaveProperty('universe.send_group');
+            // The file past the budget was read twice but uploaded to Matrix once
+            expect(client.uploadMedia).toHaveBeenCalledTimes(3);
         });
 
         it('tags nothing on a reply of one file', async () => {

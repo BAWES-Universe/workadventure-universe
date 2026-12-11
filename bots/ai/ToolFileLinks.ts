@@ -25,7 +25,7 @@ const TEXT_FIELDS = /^(body|text|snippet|message|comment|content|description|sum
 
 /** In a maker's answer, a link is a file it made only under a key that names a file; a key that names something echoed (a quote, an original, a thread, an attachment) never. */
 const FILE_KEY = /^(url|[a-z0-9]+_url|[a-z0-9]+Url|images?|audio|video|files?|outputs?)$/i;
-const ECHOED = /(quoted|original|thread|forward|previous|attachment|source|reference|citation|related|input|request)/i;
+const ECHOED = /(quoted|original|thread|forward|previous|attachment|source|reference|citation|related|input|request|reply|replies|parent|sender|author)|(^|_)from(_|$)/i;
 
 /** A sentence this long is text the tool read, not a line that says where a file is. */
 const MAX_SENTENCE_CHARS = 400;
