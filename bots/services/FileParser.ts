@@ -395,7 +395,7 @@ export class FileParser {
                 }
                 let whole: Uint8Array | null = stated ? new Uint8Array(stated) : null;
                 // The size of the buffer that stays referenced until the file is put together (a view of it kept in `chunks` keeps all of it alive), so it stays counted until then
-                let retained = stated;
+                const retained = stated;
                 let total = 0;
                 while (true) {
                     const { done, value } = await reader.read();
@@ -417,12 +417,11 @@ export class FileParser {
                         whole.set(value, before);
                     } else {
                         // The server said another size: what came in so far joins the chunks, and the file is put together at the end.
-                        // What came in is COPIED, so the allocation made for the stated size is let go (a view of it would keep all of it alive, even an empty one),
-                        // and it is no longer counted: what is held from here is what the chunks hold
+                        // What came in is COPIED, so the allocation made for the stated size is let go (a view of it would keep all of it alive, even an empty one).
+                        // Nothing more needs counting for it: the file has passed the stated size, so what is held is at least what the pool is told already
                         if (whole) {
                             if (before > 0) chunks.push(whole.slice(0, before));
                             whole = null;
-                            retained = 0;
                         }
                         chunks.push(value);
                     }

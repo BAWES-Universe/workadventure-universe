@@ -22,6 +22,30 @@ const DEFAULT_HISTORY_WINDOW = 20;
 /** What is left showing of a line once the hidden-marker is not counted. */
 const visibleLength = (text: string): number => text.split(HIDDEN).join('').length;
 
+/** The tool markers that cleaning takes out of a bot line (`[People on map: ...]` holds no part of a secret: it is a list of names). */
+const TOOL_MARKERS = /(?:\[(?:END_TOOL_REQUEST|END_TOOL_RESPONSE|get_\w+)\])+/g;
+const SECRET_CHAR = /[A-Za-z0-9_-]/;
+
+/**
+ * A tool marker between a hidden part and more characters of the same run cut a secret in two: the read before the cleaning hid only the part
+ * it could see as one. The rest of the run goes too (and so does the marker), so taking the marker out cannot join a hidden half to a half that shows.
+ * One pass over the markers, each looked at with its two neighbours only.
+ */
+function hideWhatMarkersCut(text: string): string {
+    let out = '';
+    let at = 0;
+    for (const found of text.matchAll(TOOL_MARKERS)) {
+        let start = found.index ?? 0;
+        let end = start + found[0].length;
+        if (start < at) continue;
+        if (start >= HIDDEN.length && text.startsWith(HIDDEN, start - HIDDEN.length)) while (end < text.length && SECRET_CHAR.test(text[end])) end++;
+        if (text.startsWith(HIDDEN, end)) while (start > at && SECRET_CHAR.test(text[start - 1])) start--;
+        out += text.slice(at, start);
+        at = end;
+    }
+    return out + text.slice(at);
+}
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -367,9 +391,10 @@ export class ConversationMemory {
             // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
             // Two orders, because each sees what the other misses: reading AFTER the cleaning sees the halves of a key that taking out a tool marker joins,
             // reading BEFORE it sees a password whose words had a digit that taking out the marker takes with it (the private-reply path gets no earlier read).
+            // The read before also hides the rest of a run that a marker cut after its hidden part, so one line with both kinds of secret is hidden whole.
             // The one that leaves less showing is kept.
             const joinedFirst = hideSecrets(this.cleanBotMessage(message));
-            const maskedFirst = hideSecrets(this.cleanBotMessage(hideSecrets(message)));
+            const maskedFirst = hideSecrets(this.cleanBotMessage(hideWhatMarkersCut(hideSecrets(message))));
             cleanedMessage = visibleLength(maskedFirst) < visibleLength(joinedFirst) ? maskedFirst : joinedFirst;
         }
 
