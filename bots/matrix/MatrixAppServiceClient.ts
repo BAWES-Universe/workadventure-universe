@@ -270,12 +270,13 @@ export class MatrixAppServiceClient {
     }
 
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
-    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string): Promise<string> {
+    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
             params: { user_id: userId, ...(filename ? { filename } : {}) },
             headers: { 'Content-Type': contentType },
             maxBodyLength: 50 * 1024 * 1024,
             timeout: 60000,
+            ...(signal ? { signal } : {}),
         });
         return response.data?.content_uri;
     }

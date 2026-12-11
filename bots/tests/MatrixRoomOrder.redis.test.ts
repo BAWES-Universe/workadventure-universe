@@ -611,8 +611,9 @@ describe.runIf(!!URL)('room order and unfinished entries survive recovery (GPT s
             const room = roomOf('media-copy');
             const { FileParser } = await import('../services/FileParser');
             vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
-            const axios = (await import('axios')).default;
-            vi.spyOn(axios, 'get').mockResolvedValue({ data: Buffer.from('pdf'), headers: { 'content-type': 'application/pdf' } } as never);
+            // The file download goes through the shared address rulebook (game #2233), not axios
+            const { ourFetch } = await import('../services/OurAddresses');
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('pdf'), contentType: 'application/pdf' });
             const files = [
                 { url: 'https://files.example/one.pdf', mediaType: 'file', name: 'one.pdf' },
                 { url: 'https://files.example/two.pdf', mediaType: 'file', name: 'two.pdf' },

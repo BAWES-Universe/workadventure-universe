@@ -10,9 +10,11 @@
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
 import { hideSecrets } from './hideSecretsInChat';
+import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -170,6 +172,8 @@ export interface DmReply {
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
     artifacts?: ArtifactCard[];
+    /** Reply cards (`show_cards`): the `universe.blocks` field the words carry, and the pictures to store in the chat first. */
+    cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
@@ -202,6 +206,8 @@ export interface DmReply {
     toolSignIn?: ToolSignInCard;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
+    /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
+    githubAccess?: GitHubAccessCard;
     /**
      * This message waited behind an answer in progress and was answered together with the others that waited (#1159):
      * nothing is sent for it. True once that one answer was given, false when it failed or was a reply limit card.
@@ -643,6 +649,8 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            // Cards of a turn that failed are never sent with a later reply
+            delete turnMemory.pendingCards;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -660,6 +668,7 @@ export class DmReplyService extends BaseBehavior {
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
+        let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
@@ -723,6 +732,11 @@ export class DmReplyService extends BaseBehavior {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
                     continue;
                 }
+                if (chunk.githubAccess) {
+                    // The newest refusal of this reply is the card: one card per reply
+                    githubAccess = chunk.githubAccess;
+                    continue;
+                }
                 if (chunk.toolSignIn) {
                     toolSignIn = chunk.toolSignIn;
                     toolSignInDelivery = chunk.toolSignInDelivery;
@@ -778,7 +792,17 @@ export class DmReplyService extends BaseBehavior {
                           total: tokensUsed,
                       }
                     : undefined;
-                const processed = this.responseProcessor.processResponse(botId, playerId, replyText, chatInstructions, responseTime, tokenUsage);
+                // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after)
+                const shield = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replyText);
+                // What the checks left of the cards goes back into the reply, and into what is kept for the send
+                const keepCards = (restored: { pending?: PendingCards | null }) => {
+                    if (restored.pending === undefined) return;
+                    const held = memory.getMemory(botId, playerId);
+                    if (!held) return;
+                    if (restored.pending) held.pendingCards = restored.pending;
+                    else delete held.pendingCards;
+                };
+                const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
                 const regenerated = await this.regenerateOnRepetition({
                     botId,
                     playerId,
@@ -799,14 +823,33 @@ export class DmReplyService extends BaseBehavior {
                     toolTimeoutSeconds: config.toolTimeoutSeconds,
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
+                    // A replacement attempt may make cards of its own: they stand aside for its checks the same way
+                    shieldReplacement: (replacement) => {
+                        const own = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replacement);
+                        return {
+                            text: own.text,
+                            restore: (checked) => {
+                                const restoredOwn = own.restore(checked);
+                                keepCards(restoredOwn);
+                                return restoredOwn.text;
+                            },
+                        };
+                    },
                 });
-                replyText = regenerated.processedMessage;
+                const restored = shield.restore(regenerated.processedMessage);
+                replyText = restored.text;
+                keepCards(restored);
+                // The retry's own tool runs are the newest: their card, or none when they ran without a refusal (tools are not run again for
+                // it). A retry that ran no tool leaves the first try's card, whose refusal still stands
+                if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
             // reply that is sent, so an answer asked for again after a repeat goes by its own mark.
             askedForRoom = replyText.toUpperCase().includes(ROOM_CARD_MARK);
             // No part of a key, token, password or login code is said, or kept in the chat's memory where the next reply would read it again (the chat's own send hides them too)
+            // When this changes the words of a reply that has cards, the cards are dropped on purpose (cardsForReply: text_changed): the card field
+            // holds the original words, so it must never ride on words that were cleaned of a key. The person gets the cleaned words alone.
             replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
@@ -837,6 +880,9 @@ export class DmReplyService extends BaseBehavior {
         const playerMemory = memory.getMemory(botId, playerId);
         const media = playerMemory?.pendingMedia?.splice(0) ?? [];
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
+        // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
+        const pendingCards = playerMemory?.pendingCards;
+        if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         const newJob = playerMemory?.pendingNewJob;
@@ -854,6 +900,9 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         replyText = withJobLines(replyText, lines);
+        // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
+        const cardsOutcome = cardsForReply(pendingCards, replyText);
+        if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
         const claimOffer = this.offerClaim(bricks, botId, person.uuid);
@@ -884,6 +933,7 @@ export class DmReplyService extends BaseBehavior {
             keep,
             mediaSent,
             ...(roomLink ? { roomLink } : {}),
+            ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
@@ -893,6 +943,7 @@ export class DmReplyService extends BaseBehavior {
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
+            ...(githubAccess ? { githubAccess } : {}),
         };
     }
 

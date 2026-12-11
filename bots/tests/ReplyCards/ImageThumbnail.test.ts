@@ -1,0 +1,263 @@
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import {
+    Gate,
+    MAX_INPUT_PIXELS,
+    PictureRefused,
+    headerSize,
+    makeThumbnail,
+    sniffType,
+    spawnDecoder,
+    canDropRights,
+    DECODER_UID,
+    THUMBNAIL_SIDE_PX,
+} from '../../services/ImageThumbnail';
+
+type Format = 'png' | 'jpeg' | 'webp';
+function picture(width: number, height: number, format: Format = 'png', paint = '#c04020'): Buffer {
+    const canvas = createCanvas(width, height);
+    const context = canvas.getContext('2d');
+    context.fillStyle = paint;
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = '#2040c0';
+    context.fillRect(0, 0, Math.ceil(width / 4), Math.ceil(height / 4));
+    return canvas.toBuffer(`image/${format}` as 'image/png');
+}
+
+/** A JPEG with an EXIF block that says "turn it 90 degrees" (orientation 6), put right after the start marker. */
+function withOrientation(jpeg: Buffer, orientation: number): Buffer {
+    const tiff = Buffer.concat([
+        Buffer.from('MM\0*\0\0\0\b', 'latin1'),
+        Buffer.from([0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]),
+    ]);
+    const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+    const length = Buffer.alloc(2);
+    length.writeUInt16BE(body.length + 2);
+    return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1]), length, body, jpeg.subarray(2)]);
+}
+
+function gif(width: number, height: number): Buffer {
+    // The smallest valid GIF89a with one pixel of data; the header says the size we want
+    const base = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+    base.writeUInt16LE(width, 6);
+    base.writeUInt16LE(height, 8);
+    return base;
+}
+
+const reasonOf = async (promise: Promise<unknown>) => {
+    try {
+        await promise;
+    } catch (error) {
+        return error instanceof PictureRefused ? error.reason : `other:${String(error)}`;
+    }
+    return 'none';
+};
+
+describe('sniffType / headerSize', () => {
+    it('reads the type from the first bytes and the size from the header', () => {
+        expect(sniffType(picture(300, 200, 'png'))).toBe('png');
+        expect(sniffType(picture(300, 200, 'jpeg'))).toBe('jpeg');
+        expect(sniffType(picture(300, 200, 'webp'))).toBe('webp');
+        expect(sniffType(gif(10, 10))).toBe('gif');
+        expect(headerSize(picture(300, 200, 'png'), 'png')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(picture(300, 200, 'jpeg'), 'jpeg')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(picture(300, 200, 'webp'), 'webp')).toEqual({ width: 300, height: 200 });
+        expect(headerSize(gif(321, 123), 'gif')).toEqual({ width: 321, height: 123 });
+    });
+
+    it('does not take a name or text for a picture', () => {
+        expect(sniffType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBeUndefined();
+        expect(sniffType(Buffer.from('GIF89'))).toBeUndefined();
+        expect(sniffType(Buffer.alloc(0))).toBeUndefined();
+    });
+
+    it('does not throw on a cut header', () => {
+        expect(headerSize(Buffer.from([0xff, 0xd8, 0xff]), 'jpeg')).toBeUndefined();
+        expect(headerSize(picture(300, 200, 'png').subarray(0, 14), 'png')).toBeUndefined();
+    });
+});
+
+describe('makeThumbnail', () => {
+    it('makes a small JPEG with the longest side at most the thumbnail side', async () => {
+        const thumb = await makeThumbnail(picture(1200, 900), 'image/png');
+        expect(thumb.mime).toBe('image/jpeg');
+        expect(sniffType(thumb.data)).toBe('jpeg');
+        expect(Math.max(thumb.width, thumb.height)).toBe(THUMBNAIL_SIDE_PX);
+        expect(thumb.width).toBe(256);
+        expect(thumb.height).toBe(192);
+        const read = await loadImage(thumb.data);
+        expect([read.width, read.height]).toEqual([256, 192]);
+    });
+
+    it('starts no decoder when the time given by the caller is already spent, and still decodes inside it', async () => {
+        await expect(makeThumbnail(picture(600, 400), 'image/png', Date.now() - 1)).rejects.toMatchObject({ reason: 'budget' });
+        const thumb = await makeThumbnail(picture(600, 400), 'image/png', Date.now() + 10_000);
+        expect(thumb.mime).toBe('image/jpeg');
+    });
+
+    it('does not make a small picture bigger', async () => {
+        const thumb = await makeThumbnail(picture(200, 150, 'jpeg'), 'image/jpeg');
+        expect([thumb.width, thumb.height]).toEqual([200, 150]);
+    });
+
+    it.each<[Format, string]>([
+        ['png', 'image/png'],
+        ['jpeg', 'image/jpeg'],
+        ['webp', 'image/webp'],
+    ])('takes a %s', async (format, declared) => {
+        const thumb = await makeThumbnail(picture(400, 400, format), declared);
+        expect(thumb.width).toBe(256);
+    });
+
+    it('turns a photo the camera held sideways, so the sides it is sized by are the right ones', async () => {
+        // 400 wide, 200 high on disk, orientation 6 = shown 200 wide, 400 high
+        const sideways = withOrientation(picture(400, 200, 'jpeg'), 6);
+        const thumb = await makeThumbnail(sideways, 'image/jpeg');
+        expect(thumb.height).toBe(256);
+        expect(thumb.width).toBe(128);
+    });
+
+    it('keeps no metadata: no EXIF block and no text in what is written', async () => {
+        const thumb = await makeThumbnail(withOrientation(picture(400, 400, 'jpeg'), 1), 'image/jpeg');
+        expect(thumb.data.includes(Buffer.from('Exif'))).toBe(false);
+        expect(thumb.data.includes(Buffer.from('Photoshop'))).toBe(false);
+    });
+
+    it('lays a transparent picture on white', async () => {
+        const canvas = createCanvas(300, 300);
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, 300, 300);
+        const thumb = await makeThumbnail(canvas.toBuffer('image/png'), 'image/png');
+        const read = await loadImage(thumb.data);
+        const probe = createCanvas(read.width, read.height);
+        const probeContext = probe.getContext('2d');
+        probeContext.drawImage(read, 0, 0);
+        const [r, g, b] = probeContext.getImageData(10, 10, 1, 1).data;
+        expect(r).toBeGreaterThan(240);
+        expect(g).toBeGreaterThan(240);
+        expect(b).toBeGreaterThan(240);
+    });
+
+    it('refuses an SVG, text and an unknown file', async () => {
+        expect(await reasonOf(makeThumbnail(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"></svg>'), 'image/svg+xml'))).toBe(
+            'unsupported_type'
+        );
+        expect(await reasonOf(makeThumbnail(Buffer.from('hello'), 'image/png'))).toBe('unsupported_type');
+    });
+
+    it('refuses a file whose bytes are not what the server said', async () => {
+        expect(await reasonOf(makeThumbnail(picture(300, 300, 'png'), 'image/jpeg'))).toBe('type_mismatch');
+        expect(await reasonOf(makeThumbnail(picture(300, 300, 'png'), 'text/html'))).toBe('type_mismatch');
+    });
+
+    it('refuses an icon-sized picture and a banner strip', async () => {
+        expect(await reasonOf(makeThumbnail(picture(64, 64), 'image/png'))).toBe('too_small');
+        expect(await reasonOf(makeThumbnail(picture(1200, 150), 'image/png'))).toBe('banner_shape');
+        expect(await reasonOf(makeThumbnail(picture(150, 1200), 'image/png'))).toBe('banner_shape');
+    });
+
+    it('reads the size from the header and refuses a huge picture before decoding anything', async () => {
+        // A real 300x300 PNG whose header claims 30000 x 30000: it is refused on the header alone
+        const lying = picture(300, 300);
+        lying.writeUInt32BE(30000, 16);
+        lying.writeUInt32BE(30000, 20);
+        expect(await reasonOf(makeThumbnail(lying, 'image/png'))).toBe('too_many_pixels');
+        expect(await reasonOf(makeThumbnail(gif(60000, 60000), 'image/gif'))).toBe('too_many_pixels');
+        const wide = picture(300, 300);
+        wide.writeUInt32BE(5000, 16);
+        wide.writeUInt32BE(5000, 20);
+        expect(await reasonOf(makeThumbnail(wide, 'image/png'))).toBe('too_many_pixels');
+    });
+
+    it('refuses a file that has a good header and cannot be decoded', async () => {
+        const broken = Buffer.concat([picture(300, 300).subarray(0, 40), Buffer.alloc(40, 7)]);
+        expect(await reasonOf(makeThumbnail(broken, 'image/png'))).toBe('decode_failed');
+    });
+});
+
+describe('the decoder child', () => {
+    const run = (args: string[], prlimit?: string, dropRights?: boolean) =>
+        new Promise<string>((resolve) => {
+            const child = spawnDecoder(args, prlimit, dropRights);
+            let out = '';
+            child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+            child.on('close', () => resolve(out));
+            child.stdin.end();
+        });
+
+    it('has none of the bot server environment: no key, no token', async () => {
+        process.env.BOT_TEST_SECRET_KEY = 'must-not-reach-the-child';
+        process.env.OPENAI_API_KEY = 'must-not-reach-the-child';
+        try {
+            const seen = await run(['-e', 'process.stdout.write(JSON.stringify(process.env))']);
+            expect(JSON.parse(seen)).toEqual({});
+            expect(seen).not.toContain('must-not-reach-the-child');
+        } finally {
+            delete process.env.BOT_TEST_SECRET_KEY;
+            delete process.env.OPENAI_API_KEY;
+        }
+    });
+
+    it.skipIf(!canDropRights())('runs as nobody, with no extra groups, and cannot read the bot server\'s environment under /proc or its files', async () => {
+        process.env.BOT_TEST_SECRET_KEY = 'must-not-reach-the-child';
+        try {
+            const script = `
+              const fs = require('fs');
+              const seen = { uid: process.getuid(), gid: process.getgid(), groups: process.getgroups() };
+              try { fs.readFileSync('/proc/${process.pid}/environ'); seen.environ = 'read'; } catch (e) { seen.environ = e.code; }
+              try { fs.readFileSync('/proc/${process.pid}/cmdline'); seen.cmdline = 'read'; } catch (e) { seen.cmdline = e.code; }
+              process.stdout.write(JSON.stringify(seen));`;
+            const seen = JSON.parse(await run(['-e', script], undefined, true)) as Record<string, unknown>;
+            expect(seen.uid).toBe(DECODER_UID);
+            expect(seen.gid).toBe(DECODER_UID);
+            expect(seen.groups).toEqual([DECODER_UID]);
+            expect(seen.environ).toBe('EACCES');
+            // The same read as the bot server's own account works, so the refusal above is the account change and nothing else
+            expect(() => readFileSync(`/proc/${process.pid}/environ`)).not.toThrow();
+        } finally {
+            delete process.env.BOT_TEST_SECRET_KEY;
+        }
+    });
+
+    it.skipIf(!canDropRights())('still decodes a picture as nobody (the decoder library and node are readable by that account)', async () => {
+        const thumbnail = await makeThumbnail(picture(400, 300, 'png'), 'image/png');
+        expect(Math.max(thumbnail.width, thumbnail.height)).toBe(THUMBNAIL_SIDE_PX);
+    });
+
+    it.skipIf(!existsSync('/usr/bin/prlimit'))('has a memory cap, and still decodes the biggest picture we accept', async () => {
+        // Asking for far more memory than the cap fails inside the child
+        const greedy = await run(
+            ['-e', "try { const a = []; for (let i = 0; i < 64; i++) a.push(Buffer.alloc(100 * 1024 * 1024, 1)); process.stdout.write('allowed'); } catch (e) { process.stdout.write('refused'); }"],
+            '/usr/bin/prlimit'
+        );
+        expect(greedy).toBe('refused');
+        const side = Math.floor(Math.sqrt(MAX_INPUT_PIXELS));
+        const thumbnail = await makeThumbnail(picture(side, side, 'png'), 'image/png');
+        expect(Math.max(thumbnail.width, thumbnail.height)).toBe(THUMBNAIL_SIDE_PX);
+    });
+});
+
+describe('Gate (decoders for the whole server)', () => {
+    it('lets in only as many as it has places, in order, and passes a freed place to the next', async () => {
+        const gate = new Gate(2);
+        expect(await gate.acquire(10)).toBe(true);
+        expect(await gate.acquire(10)).toBe(true);
+        const third = gate.acquire(1000);
+        let thirdIn = false;
+        void third.then((got) => (thirdIn = got));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(thirdIn).toBe(false);
+        gate.release();
+        expect(await third).toBe(true);
+    });
+
+    it('gives up a place that does not come free in time, and that waiter takes none later', async () => {
+        const gate = new Gate(1);
+        expect(await gate.acquire(10)).toBe(true);
+        expect(await gate.acquire(20)).toBe(false);
+        gate.release();
+        // The place is free again, not held for the one that gave up
+        expect(await gate.acquire(10)).toBe(true);
+    });
+});

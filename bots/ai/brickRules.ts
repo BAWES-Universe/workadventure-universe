@@ -87,3 +87,10 @@ export const brickFollowUpRules = (inRoom: boolean): string =>
             ? "- For \"take me to X\": you can't walk anywhere from a chat. Invite them to come find you in your room by name"
             : '- For "take me to X": you are not in a room right now. Say so in one plain sentence and offer what you can do instead'
     }`;
+
+/** How a Brick uses cards in a reply. Added to its prompt only while cards are on (BOT_REPLY_CARDS_ENABLED), so a Brick is told nothing about a tool it was not given. */
+export const CARDS_RULE = `\n\n**CARDS IN A REPLY:**
+- When you offer a short list to choose from (two to eight things, usually about three well-chosen ones, each with a shop link and a reason tied to what the person asked, such as products), you may answer with the universe_show_cards tool: your own words and a shortlist card, in order. One thing is not a list: say it in words. Never for small talk, a single answer, or when your words alone are clear.
+- Your words around the card must be complete without it: the card repeats nothing you need to say. Call universe_show_cards alone, as your last step, and write nothing after it.
+- Never give a picture or a picture address: the server adds the right picture itself, or none.
+`;
