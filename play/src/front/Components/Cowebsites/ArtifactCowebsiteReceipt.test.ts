@@ -122,6 +122,11 @@ describe("the receipt bar after publishing in the artifact window", () => {
         expect(message.querySelector(".ok")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Your page is live");
         expect(message.querySelector(".receipt-body")?.textContent).toBe("Anyone with the link sees it now.");
         expect(message.textContent).not.toContain("·");
+        // Screen readers get a full stop between the two, so they do not read them as one run-on
+        expect(message.querySelector('[data-testid="artifactReceiptStop"]')?.textContent).toBe(". ");
+        expect(message.textContent?.replace(/\s+/g, " ")).toContain(
+            "Your page is live. Anyone with the link sees it now."
+        );
         // The message is the receipt's first child, beside the Copy link button
         expect(receipt.firstElementChild).toBe(message);
         expect(receipt.querySelector('[data-testid="artifactReceiptCopy"]')).not.toBeNull();

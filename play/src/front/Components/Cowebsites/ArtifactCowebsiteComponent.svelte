@@ -1457,7 +1457,9 @@
                 ><span class="ok"
                     ><IconCheck font-size="18" />
                     {receipt === "live" ? $LL.chat.artifacts.live() : $LL.chat.artifacts.updated()}</span
-                ><span class="receipt-body">{$LL.chat.artifacts.anyoneSees()}</span></span
+                ><span class="receipt-stop" data-testid="artifactReceiptStop">. </span><span class="receipt-body"
+                    >{$LL.chat.artifacts.anyoneSees()}</span
+                ></span
             >
             {#if link}
                 <span class="old-actions">
@@ -2505,6 +2507,15 @@
         align-items: center;
         gap: 2px 10px;
         line-height: 1.3;
+    }
+    /* Only for screen readers: the full stop that keeps the title and the line from reading as one run-on */
+    .receipt-msg .receipt-stop {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
     }
     .old-note .receipt-fail {
         flex-basis: 100%;
