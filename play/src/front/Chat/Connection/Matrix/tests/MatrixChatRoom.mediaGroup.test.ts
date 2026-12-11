@@ -513,6 +513,49 @@ describe("a deletion left unsent when the page was closed", () => {
         expect(currentDeleteState("$send-1-2")).toBeUndefined();
     });
 
+    it("keeps counting a file whose deletion went through on its gallery after the echo took it out of the gallery", async () => {
+        const redactions = ["$send-1-1", "$send-1-2", "$send-1-0"].map(pendingDeletion);
+        const answers: (() => void)[] = [];
+        const { room } = roomResending(
+            redactions,
+            () =>
+                new Promise((resolve) => {
+                    answers.push(() => resolve({}));
+                })
+        );
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        room["resendUnsentEvents"]();
+        await room["listWork"];
+
+        answers[0]();
+        await settle();
+        room["handleMessageDeletion"]("$send-1-1");
+        answers[1]();
+        await settle();
+        await room["listWork"];
+
+        // Two of the three files have gone (the first is still on its way): "2 of 3", not "1 of 2"
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "deleting", done: 2, total: 3 });
+    });
+
+    it("shows the file that could not be deleted on its own, not on a gallery whose first file was deleted", async () => {
+        const { room } = roomResending([pendingDeletion("$send-1-1")], () => Promise.reject(new Error("offline")));
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        room["handleMessageDeletion"](lead.id);
+        setDeleteState(lead.id, undefined);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["resendUnsentEvents"]();
+        await settle();
+        await room["listWork"];
+
+        expect(currentDeleteState("$send-1-1")).toEqual({ kind: "failed", failed: 1, total: 1 });
+        expect(currentDeleteState(lead.id)).toBeUndefined();
+        vi.restoreAllMocks();
+    });
+
     it("lets the gallery go when the server's echo took every file with a deletion out of it before they all settled", async () => {
         const redactions = ["$send-1-1", "$send-1-2"].map(pendingDeletion);
         const answers: (() => void)[] = [];

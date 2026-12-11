@@ -466,6 +466,19 @@ describe("the bot page's Mind group (#1375)", () => {
             expect(onChange).not.toHaveBeenCalled();
         });
 
+        it("stops asking about Universe AI once the Universe AI card itself is chosen instead", async () => {
+            const onChange = await mountRefusing(refusing());
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+
+            byTestId("bot-runs-on-universe-ai")[0].click();
+            await settle();
+
+            expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ aiProviderRef: "universe-ai" }));
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+        });
+
         it("a card's Pick another model button opens the model list for the key, saving nothing", async () => {
             const withModels = refusing({
                 models: [

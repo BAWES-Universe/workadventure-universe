@@ -254,6 +254,8 @@
 
     function chooseCard(card: RunsOnCard, sure = false) {
         if (!options || !canPick(options, card)) return;
+        // Another choice was made: a question about switching to Universe AI is no longer asked
+        askUniverseAi = false;
         if (!sure && leavingFrom) {
             pendingId = card.id;
             return;
@@ -272,6 +274,7 @@
 
     function saveModel(model: string) {
         if (!choosing) return;
+        askUniverseAi = false;
         onChange({ ...bot, aiProviderRef: choosing.keyId, aiModel: model });
         choosing = null;
     }
@@ -306,6 +309,7 @@
 
     function pick(event: Event) {
         const value = (event.currentTarget as HTMLSelectElement).value;
+        askUniverseAi = false;
         onChange({ ...bot, aiProviderRef: value || undefined, aiModel: null });
     }
 </script>
