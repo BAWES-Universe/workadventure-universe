@@ -301,6 +301,22 @@ describe('someone else asking a Brick for a job', () => {
         expect(check.mock.calls[2][2].requesterKey).toBe('guest:7');
     });
 
+    it('tells the gate the same key the call runs with, so a check of Orbit names the same person (a guest by their guest key)', async () => {
+        vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('song' as never);
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, shared: { returns: null } }));
+        const ai = service(check);
+        const decide = vi.fn(async () => ({ kind: 'run', heading: 'makesNew' }));
+        ai['toolGate'] = { decide, offers: async () => true } as never;
+        await ask(ai, 'make_song', { style: 'oud' }, 'call-g1', guest, true, 'wa-uuid-1');
+        expect((decide.mock.calls[0] as unknown[])[0]).toMatchObject({ runsAs: 'guest:wa-uuid-1' });
+        expect(check.mock.calls[0][2].requesterKey).toBe('guest:wa-uuid-1');
+        await ask(ai, 'make_song', { style: 'oud' }, 'call-s1', sara);
+        expect((decide.mock.calls[1] as unknown[])[0]).toMatchObject({ runsAs: 'u-sara' });
+        // The owner's own guest-less call with nobody signed in names no one, as the run does
+        await ask(ai, 'make_song', { style: 'oud' }, 'call-o1', guest, false);
+        expect((decide.mock.calls[2] as unknown[])[0]).not.toHaveProperty('runsAs');
+    });
+
     it('never shows someone else what the App said when it failed', async () => {
         vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ error: 'Tool error: owner@example.com is over quota', outcome: 'failed' } as never);
         const [result] = await ask(service(async () => ({ allowed: true, shared: { returns: null } })), 'make_song', { style: 'oud' });

@@ -57,6 +57,8 @@ export interface QuestionDeps {
     waitMinutes(botId: string): Promise<number>;
     /** The person picked: the bot carries on. False when the bot could not take it on (the person left the bubble): the card waits again. Never throws. */
     picked(picked: QuestionPicked): Promise<boolean | void>;
+    /** Whether a direct message's room is still only the Brick's and the person's, by what the Brick was last told. Asked right before a card that holds the person's own file material goes in (`onlyWhileAlone`). */
+    onlyTheirs?: (botId: string, roomId: string) => boolean;
     now?: () => number;
 }
 
@@ -65,6 +67,8 @@ export interface AskInput {
     roomId: string;
     person: Asker;
     asked: QuestionAsked;
+    /** The card names things from the person's own files: it is shown only while the chat is still only theirs and the Brick's, checked right before it goes. */
+    onlyWhileAlone?: boolean;
 }
 
 export type Asked =
@@ -85,6 +89,8 @@ interface Card {
     /** When the card was on the person's screen: only what they write or say after that answers it. */
     shownAt?: number;
     eventId?: string;
+    /** The card names the person's own file material: every send of it, the first and each later change, is held to the room still being only theirs. */
+    onlyWhileAlone?: boolean;
     answer?: QuestionAnswer;
     timer?: ReturnType<typeof setTimeout>;
 }
@@ -129,8 +135,10 @@ export class QuestionCards {
         try {
             const waitMinutes = Math.max(1, (await this.deps.waitMinutes(botId)) || 10);
             const id = `q-${this.now().toString(36)}-${(this.counter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-            const card: Card = { botId, roomId, person, nearby, asked, revision: 1, expiresAt: this.now() + waitMinutes * 60_000, waitMinutes, waiting: true };
+            const card: Card = { botId, roomId, person, nearby, asked, revision: 1, expiresAt: this.now() + waitMinutes * 60_000, waitMinutes, waiting: true, ...(input.onlyWhileAlone && !nearby ? { onlyWhileAlone: true } : {}) };
             try {
+                // Checked right before the card goes (nothing is awaited between): someone who joined while the Brick worked must never read what the card names
+                if (input.onlyWhileAlone && !nearby && !this.deps.onlyTheirs?.(botId, roomId)) return { kind: 'failed', result: { error: 'Someone else is in this chat now, so no card was shown. Say nothing of the files.' } };
                 card.eventId = await this.send(id, card, false);
                 card.shownAt = this.now();
             } catch (error) {
@@ -155,6 +163,8 @@ export class QuestionCards {
 
     /** Shows the card as it stands, or as it ended: in a direct message the notice (edited in place), in a bubble to the person alone. */
     private async send(id: string, card: Card, edit: boolean): Promise<string> {
+        // Checked right before each send (nothing is awaited between): a card that names the person's files never goes, or changes, once someone else is in the chat
+        if (card.onlyWhileAlone && !card.nearby && !this.deps.onlyTheirs?.(card.botId, card.roomId)) throw new Error('Someone else is in the chat: a card that names the person\'s files is not sent');
         const field = this.fieldOf(id, card, card.answer);
         if (card.nearby) {
             if (!this.deps.nearby) throw new Error('Nearby cards are not set up');

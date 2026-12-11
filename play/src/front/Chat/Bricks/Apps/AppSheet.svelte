@@ -16,6 +16,8 @@
     export let closeLabel: string | undefined = undefined;
     /** The buttons stay in view at the foot of a sheet that scrolls, on a small phone */
     export let stickyButtons = false;
+    /** A sheet whose list fills it (Forward): it takes the room it can, and its list scrolls inside it */
+    export let fill = false;
 
     let sheet: HTMLDivElement | undefined;
 
@@ -79,6 +81,7 @@
         aria-label={title}
         tabindex="-1"
         class="sh-sheet u-surface text-white"
+        class:fill
         data-testid={testId}
         on:click|stopPropagation
     >
@@ -93,7 +96,10 @@
                 >
             </div>
         {/if}
-        <slot name="header" />
+        {#if $$slots.header}
+            <!-- Under the close button too: whatever the sheet shows above its title keeps clear of it -->
+            <div class="sh-header" class:with-x={!!closeLabel}><slot name="header" /></div>
+        {/if}
         <h2 class="sh-title" class:with-x={!!closeLabel}>{title}</h2>
         {#if sub}<p class="sh-sub">{sub}</p>{/if}
         <slot />
@@ -139,6 +145,9 @@
     .sh-sheet {
         position: relative;
     }
+    .sh-sheet.fill {
+        height: min(100%, 680px);
+    }
     /* Takes no room, and stays at the top of the sheet while a long sheet scrolls under it */
     .sh-xrow {
         position: sticky;
@@ -154,6 +163,14 @@
     }
     .sh-title.with-x {
         padding-inline-end: 40px;
+    }
+    /* The wrapper makes no box of its own: a header slot that renders nothing (the Send to sheet without an `about`) adds no flex item, so no extra gap above the title */
+    .sh-header {
+        display: contents;
+    }
+    .sh-header.with-x > :global(*) {
+        padding-inline-end: 40px;
+        box-sizing: border-box;
     }
     .sh-btns.stick {
         position: sticky;
