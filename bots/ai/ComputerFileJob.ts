@@ -115,9 +115,23 @@ const NOT_STARTED: Record<string, string> = {
  * card left for hours cannot start anything in the person's name (Orbit refuses a key older than its consent window, and the card closes when its wait is over).
  * Answers like an App's tool does: a text for the card's last line, or `{ error, outcome: 'not_sent' }` when nothing was made, or `{ error }` when it may have been.
  */
-export async function startFileJob(admin: Pick<AdminApiService, 'startComputerJob'>, botId: string, personUuid: string, raw: unknown, attemptId: string, now: number = Date.now()): Promise<unknown> {
+export async function startFileJob(
+    admin: Pick<AdminApiService, 'startComputerJob'> & Partial<Pick<AdminApiService, 'ackComputerStart'>>,
+    botId: string,
+    personUuid: string,
+    raw: unknown,
+    attemptId: string,
+    now: number = Date.now()
+): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was started.', outcome: 'not_sent' };
+    const startKey = startKeyFor(botId, args.room, attemptId, 'file', now);
+    // Orbit keeps a job made by a start that asks to be confirmed (every start does) unconfirmed until the game says it has seen it, and while one is unconfirmed the person's next start with another key
+    // makes nothing and answers `earlier`. The job a tap made, or found, is seen the moment the card says so (the bar above the chat shows it as well), so it is confirmed then. Best effort: a lost confirmation only
+    // means the next start meets `earlier` once, and is answered with this job
+    const confirm = async (): Promise<void> => {
+        await admin.ackComputerStart?.(botId, personUuid, { attempt: startKey }).catch(() => false);
+    };
     try {
         const answer = await admin.startComputerJob(botId, personUuid, {
             title: args.job,
@@ -125,11 +139,27 @@ export async function startFileJob(admin: Pick<AdminApiService, 'startComputerJo
             writes: args.writes,
             origin: { kind: 'dm', ref: args.room },
             files: [{ ref: args.file }],
-            startKey: startKeyFor(botId, args.room, attemptId, 'file', now),
+            startKey,
         });
-        if (!('reason' in answer)) return answer.job.queuedFor ? "It's in line, and starts when the computer is free. You can watch it from the bar above the chat." : 'It started on the computer. You can watch it, stop it or take over from the bar above the chat.';
+        if (!('reason' in answer)) {
+            await confirm();
+            return answer.job.queuedFor ? "It's in line, and starts when the computer is free. You can watch it from the bar above the chat." : 'It started on the computer. You can watch it, stop it or take over from the bar above the chat.';
+        }
         const why = NOT_STARTED[answer.reason];
         if (why) return { error: why, outcome: 'not_sent' };
+        // This tap's start was made earlier and its answer was lost, so Orbit found the job: it exists, and is told as it is (never as "not sent", which would close the card as failed)
+        if (answer.reason === 'starting') {
+            await confirm();
+            return answer.queued ? 'This job was already made and is in line. You can watch it from the bar above the chat.' : 'This job was already started on the computer. You can watch it, stop it or take over from the bar above the chat.';
+        }
+        if (answer.reason === 'done') {
+            await confirm();
+            return 'This job was already started, and it has finished. Its result is in the chat, or on the bar above it.';
+        }
+        if (answer.reason === 'ended') {
+            await confirm();
+            return 'This job was already started, and it has ended without finishing. Look at the bar above the chat, and ask me again if you want another try.';
+        }
         // `unknown`, `setting_up`, `earlier`... : it may be set up already, so it is never said to have failed
         if (['unknown', 'setting_up', 'earlier'].includes(answer.reason)) return { error: 'I could not tell whether it started. Look at the bar above the chat before asking again.' };
         return { error: 'The computer could not start it, so nothing was started.', outcome: 'not_sent' };
