@@ -508,6 +508,35 @@ describe("a deletion left unsent when the page was closed", () => {
         await settle();
         await room["listWork"];
         expect(currentDeleteState(lead.id)).toBeUndefined();
+        // A file that went keeps no line of its own, drawn or not
+        expect(currentDeleteState("$send-1-1")).toBeUndefined();
+        expect(currentDeleteState("$send-1-2")).toBeUndefined();
+    });
+
+    it("lets the gallery go when the server's echo took every file with a deletion out of it before they all settled", async () => {
+        const redactions = ["$send-1-1", "$send-1-2"].map(pendingDeletion);
+        const answers: (() => void)[] = [];
+        const { room } = roomResending(
+            redactions,
+            () =>
+                new Promise((resolve) => {
+                    answers.push(() => resolve({}));
+                })
+        );
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        room["resendUnsentEvents"]();
+        await room["listWork"];
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "deleting", done: 0, total: 2 });
+
+        // The echoes of the deletions arrive, then the sends answer
+        room["handleMessageDeletion"]("$send-1-1");
+        room["handleMessageDeletion"]("$send-1-2");
+        answers.forEach((answer) => answer());
+        await settle();
+        await room["listWork"];
+
+        expect(currentDeleteState(lead.id)).toBeUndefined();
     });
 
     it("says Couldn't delete on the file itself when it is drawn on its own, and nothing when the deletion goes through", async () => {

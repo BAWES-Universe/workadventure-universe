@@ -323,28 +323,39 @@ export class MatrixChatRoom
     private resendUnsentEvents() {
         const deletions = new Set<string>();
         const settled = new Set<string>();
+        // The galleries that were told "Deleting…": one that no longer holds a deletion (the server's echo took its file out first) is let go
+        const told = new Set<MatrixChatMessage>();
         // Said once the list is built, which tells which of the files are kept inside a gallery
         const showProgress = () =>
             this.enqueueListWork(() => {
                 const galleries = new Map<MatrixChatMessage, { total: number; done: number }>();
                 for (const id of deletions) {
                     const gallery = this.galleryContaining(id);
-                    if (!gallery) {
-                        if (settled.has(id) && currentDeleteState(id)?.kind === "deleting")
-                            setDeleteState(id, undefined);
-                        continue;
+                    // A file that has gone keeps no line of its own (a gallery's first file has the gallery's)
+                    if (settled.has(id) && gallery?.id !== id && currentDeleteState(id)?.kind === "deleting") {
+                        setDeleteState(id, undefined);
                     }
+                    if (!gallery) continue;
                     const count = galleries.get(gallery) ?? { total: 0, done: 0 };
                     count.total += 1;
                     if (settled.has(id)) count.done += 1;
                     galleries.set(gallery, count);
                 }
+                told.forEach((gallery) => {
+                    if (!galleries.has(gallery) && currentDeleteState(gallery.id)?.kind === "deleting") {
+                        setDeleteState(gallery.id, undefined);
+                    }
+                });
                 galleries.forEach(({ total, done }, gallery) => {
                     const current = currentDeleteState(gallery.id);
                     // A line that says some files failed stays; the gallery's own "Deleting…" goes when every file has settled
                     if (current?.kind === "failed") return;
-                    if (done < total) setDeleteState(gallery.id, { kind: "deleting", done, total });
-                    else if (current?.kind === "deleting") setDeleteState(gallery.id, undefined);
+                    if (done < total) {
+                        told.add(gallery);
+                        setDeleteState(gallery.id, { kind: "deleting", done, total });
+                    } else if (current?.kind === "deleting") {
+                        setDeleteState(gallery.id, undefined);
+                    }
                 });
                 return Promise.resolve();
             });
