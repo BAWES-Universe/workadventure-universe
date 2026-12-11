@@ -2621,9 +2621,11 @@ export class AIService {
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
                             this.noteMadeMedia(pendingToolCalls, toolResults);
-                            // The steps line marks each shown call done or failed before the bot carries on (#1545)
+                            // The steps line marks each shown call done or failed before the bot carries on (#1545). Each call by the name it
+                            // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
+                            const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
                             const toolStepResults = toolResults
-                                .filter((tr) => showsAsStep(tr.name, toolServerMap.has(tr.name)))
+                                .filter((tr) => showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
                                 .map((tr) => {
                                     const ended = { ...resultOf(tr.id, tr.result), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
@@ -5349,8 +5351,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (toolCall.name !== READ_WEB_PAGE_TOOL || !artifactsEnabled() || toolServerMap?.has(READ_WEB_PAGE_TOOL)) return toolCall;
         const admin = adminApiService ?? this.adminApiService;
         if (!admin?.isConfigured?.()) return toolCall;
-        const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments as Record<string, unknown> | undefined) ?? {};
-        const id = universeArtifactIdOf(this.toolArgString(args.url), admin.orbitUrls?.());
+        const args: unknown = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+        const url = args && typeof args === 'object' ? (args as Record<string, unknown>).url : undefined;
+        const id = universeArtifactIdOf(this.toolArgString(url), admin.orbitUrls?.());
         return id ? { ...toolCall, name: READ_ARTIFACT_TOOL, arguments: { id } } : toolCall;
     }
 
@@ -5496,11 +5499,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (asked) => {
-            // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead)
-            const toolCall = forOthers ? asked : this.artifactLinkRead(asked, adminApiService, toolServerMap);
+            let toolCall = asked;
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
             try {
+                // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
+                // call's own try, so arguments it cannot read end this call alone, never the whole round
+                if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.log(`[AIService] 🔧 Executing tool: ${toolCall.name}, id: ${toolCall.id}, botClient: ${botClient ? 'available' : 'missing'}`);
                 }

@@ -98,6 +98,17 @@ describe('read_web_page on a Universe share address', () => {
         expect(unset.name).toBe('read_web_page');
     });
 
+    it('ends only its own call when the arguments cannot be read, never the whole round', async () => {
+        const orbit = admin();
+        const results = await service(dm())['executeToolCalls'](
+            [{ id: 'w1', name: 'read_web_page', arguments: 'null' }, readPage('https://other.example/page')],
+            undefined, orbit as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3
+        );
+        expect(results).toHaveLength(2);
+        expect(results[1].name).toBe('read_web_page');
+        expect(orbit.readArtifact).not.toHaveBeenCalled();
+    });
+
     it("tells the model in read_web_page's description, only where it has read_artifact", async () => {
         const describe = async (orbit: unknown) => {
             const { tools } = await service()['buildTools']('bot1', undefined, orbit as never, 'dm');
