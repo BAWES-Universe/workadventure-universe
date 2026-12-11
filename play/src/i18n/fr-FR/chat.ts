@@ -926,8 +926,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         madeAt: "{time}",
         backToLatest: "Revenir à la dernière",
         unpublishFailed: "Impossible de dépublier. Réessayez.",
+        previewPublished: "Publié",
+        previewChanges: "Vos modifications",
         previewOpenFirst:
-            "Une version plus récente est arrivée. Passez à vos modifications pour la voir, puis publiez.",
+            "Une version plus récente est arrivée. Passez à « Vos modifications » pour la voir, puis publiez.",
         offTitle: "Cette page n’est plus publiée",
         offBody: "Demandez à {owner} si vous en avez encore besoin.",
         restoreFailed: "Impossible de la restaurer. Réessayez.",

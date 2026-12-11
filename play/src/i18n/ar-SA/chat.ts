@@ -1107,7 +1107,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewBar: "معاينة · ما سيراه الزوار",
         previewPublished: "المنشور",
         previewChanges: "تغييراتك",
-        previewOpenFirst: "وصلت نسخة أحدث. انتقل إلى تغييراتك لتراها، ثم انشر.",
+        previewOpenFirst: "وصلت نسخة أحدث. انتقل إلى «تغييراتك» لتراها، ثم انشر.",
         back: "رجوع",
         updated: "تم تحديث صفحتك",
         live: "صفحتك منشورة الآن",

@@ -592,6 +592,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         madeAt: "{time}",
         backToLatest: "最新に戻る",
         unpublishFailed: "公開を取り消せませんでした。もう一度お試しください。",
+        previewPublished: "公開済み",
+        previewChanges: "あなたの変更",
         previewOpenFirst: "新しいバージョンがあります。「あなたの変更」に切り替えて確認してから公開してください。",
         offTitle: "このページは公開されなくなりました",
         offBody: "まだ必要な場合は {owner} に聞いてみてください。",

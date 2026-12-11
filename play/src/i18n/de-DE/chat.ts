@@ -520,8 +520,10 @@ const chat: DeepPartial<Translation["chat"]> = {
         madeAt: "{time}",
         backToLatest: "Zurück zur neuesten",
         unpublishFailed: "Die Veröffentlichung konnte nicht zurückgenommen werden. Versuche es erneut.",
+        previewPublished: "Veröffentlicht",
+        previewChanges: "Deine Änderungen",
         previewOpenFirst:
-            "Es gibt eine neuere Version. Wechsle zu deinen Änderungen, sieh sie dir an und veröffentliche dann.",
+            "Es gibt eine neuere Version. Wechsle zu „Deine Änderungen“, sieh sie dir an und veröffentliche dann.",
         offTitle: "Diese Seite ist nicht mehr veröffentlicht",
         offBody: "Frag {owner}, falls du sie noch brauchst.",
         restoreFailed: "Wiederherstellen nicht möglich. Versuche es erneut.",

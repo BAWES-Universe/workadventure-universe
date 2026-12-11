@@ -2657,7 +2657,7 @@ const chat: BaseTranslation = {
         previewBar: "Preview · what visitors will see",
         previewPublished: "Published",
         previewChanges: "Your changes",
-        previewOpenFirst: "A newer version came in. Switch to your changes to look at it, then publish.",
+        previewOpenFirst: "A newer version came in. Switch to “Your changes” to look at it, then publish.",
         back: "Back",
         updated: "Your page was updated",
         live: "Your page is live",
