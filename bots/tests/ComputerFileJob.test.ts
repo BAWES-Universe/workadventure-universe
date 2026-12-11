@@ -120,9 +120,10 @@ describe('the ask-first card', () => {
         for (const text of texts) expect(text).not.toMatch(/[\n\r]/);
         const brief = words.lines.find((l) => l.label === 'What it will do')!.text;
         expect(brief.startsWith('"') && brief.endsWith('"')).toBe(true);
-        // the one pair of quotes is the only one: nothing inside can close it
-        expect(brief.slice(1, -1)).not.toContain('"');
-        expect(words.lines.find((l) => l.label === 'Job')!.text.slice(1, -1)).not.toContain('"');
+        // the one pair of quotes is the only plain one: every quote inside has a backslash in front of it, so nothing inside can close it
+        expect(brief.slice(1, -1).replace(/\\./g, '')).not.toContain('"');
+        expect(words.lines.find((l) => l.label === 'Job')!.text.slice(1, -1).replace(/\\./g, '')).not.toContain('"');
+        expect(words.lines.find((l) => l.label === 'Job')!.text).toBe('"Budget \\"free\\" review"');
         // and the card's own lines are the same few, once each
         expect(words.lines.filter((l) => l.label === 'Who pays')).toHaveLength(1);
         expect(words.lines.filter((l) => l.label === 'May change things')).toHaveLength(1);
@@ -134,19 +135,24 @@ describe('the ask-first card', () => {
         for (const label of ['Job', 'What it will do']) {
             const text = words.lines.find((l) => l.label === label)!.text;
             expect(text.startsWith('"') && text.endsWith('"')).toBe(true);
-            const inside = text.slice(1, -1);
+            // with its backslash-marked characters taken out, no quote-like mark is left inside: each one is marked, none can end the quotation
+            const inside = text.slice(1, -1).replace(/\\./g, '');
             for (const mark of marks) expect(inside).not.toContain(mark);
             expect(inside).not.toContain('"');
+            for (const mark of marks) expect(text).toContain('\\' + mark);
         }
     });
 
-    it('what the card shows is what the computer is given: a straight quote in the job words is the plain \' in both, never one thing on the card and another in the job (CodeRabbit round 8)', async () => {
+    it('what the card shows is what the computer is given: every quote in the job words is kept as it was and shown marked, never turned into another character (CodeRabbit round 8)', async () => {
         const said = 'Replace every " with \' in the file\nthen save it';
         const args = fileJobArgsOf({ ...ARGS, details: said, job: 'Fix "quotes"' })!;
-        expect(args.details).toBe("Replace every ' with ' in the file then save it");
-        expect(args.job).toBe("Fix 'quotes'");
+        // saved and sent: one line, every character the person's own
+        expect(args.details).toBe('Replace every " with \' in the file then save it');
+        expect(args.job).toBe('Fix "quotes"');
+        // shown: the same words with a backslash before each quote and each backslash, so they read back exactly
         const shown = fileCardWords(COMPUTER_FILE_JOB_TOOL, args as never)!.lines.find((l) => l.label === 'What it will do')!.text;
-        expect(shown).toBe(`"${args.details}"`);
+        expect(shown).toBe('"Replace every \\" with \\\' in the file then save it"');
+        expect(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, details: 'a\\b' })!.lines.find((l) => l.label === 'What it will do')!.text).toBe('"a\\\\b"');
         const admin = { startComputerJob: vi.fn(async () => ({ ok: true as const, job: { id: 'j1', status: 'running', queuedFor: null }, restoredFrom: null })) };
         await startFileJob(admin as never, 'b1', 'uuid-sara', args, 'att_1');
         expect((admin.startComputerJob.mock.calls[0] as unknown as [string, string, { brief: string }])[2].brief).toBe(args.details);
