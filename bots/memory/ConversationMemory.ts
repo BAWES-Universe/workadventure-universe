@@ -8,7 +8,7 @@
  * - Relationship context (how they met, important events)
  */
 
-import { HIDDEN, hideSecrets } from '../server/hideSecretsInChat';
+import { HIDDEN, hideSecrets, lessShowing } from '../server/hideSecretsInChat';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -19,9 +19,6 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
 
-/** What is left showing of a line once the hidden-marker is not counted. */
-const visibleLength = (text: string): number => text.split(HIDDEN).join('').length;
-
 /** The tool markers that cleaning takes out of a bot line (`[People on map: ...]` holds no part of a secret: it is a list of names). */
 const TOOL_MARKERS = /(?:\[(?:END_TOOL_REQUEST|END_TOOL_RESPONSE|get_\w+)\])+/g;
 const SECRET_CHAR = /[A-Za-z0-9_-]/;
@@ -29,19 +26,21 @@ const SECRET_CHAR = /[A-Za-z0-9_-]/;
 /**
  * A tool marker between a hidden part and more characters of the same run cut a secret in two: the read before the cleaning hid only the part
  * it could see as one. The rest of the run goes too (and so does the marker), so taking the marker out cannot join a hidden half to a half that shows.
- * One pass over the markers, each looked at with its two neighbours only.
+ * One pass over the markers, left to right; what is already taken out counts as hidden for the next marker, so a key cut by several markers goes whole.
  */
 function hideWhatMarkersCut(text: string): string {
     let out = '';
     let at = 0;
     for (const found of text.matchAll(TOOL_MARKERS)) {
         let start = found.index ?? 0;
-        let end = start + found[0].length;
+        const end = start + found[0].length;
         if (start < at) continue;
-        if (start >= HIDDEN.length && text.startsWith(HIDDEN, start - HIDDEN.length)) while (end < text.length && SECRET_CHAR.test(text[end])) end++;
+        // A run that ends at the marker and a hidden part that follows it: the run goes
         if (text.startsWith(HIDDEN, end)) while (start > at && SECRET_CHAR.test(text[start - 1])) start--;
         out += text.slice(at, start);
         at = end;
+        // A hidden part before the marker (as it stands now): the run after it goes
+        if (out.endsWith(HIDDEN)) while (at < text.length && SECRET_CHAR.test(text[at])) at++;
     }
     return out + text.slice(at);
 }
@@ -395,7 +394,7 @@ export class ConversationMemory {
             // The one that leaves less showing is kept.
             const joinedFirst = hideSecrets(this.cleanBotMessage(message));
             const maskedFirst = hideSecrets(this.cleanBotMessage(hideWhatMarkersCut(hideSecrets(message))));
-            cleanedMessage = visibleLength(maskedFirst) < visibleLength(joinedFirst) ? maskedFirst : joinedFirst;
+            cleanedMessage = lessShowing(joinedFirst, maskedFirst);
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it

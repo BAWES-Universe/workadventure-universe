@@ -24,6 +24,15 @@ import { HIDDEN, KNOWN_TOKENS, jwtRanges } from './redactSecrets';
 export { HIDDEN };
 
 /**
+ * Of two readings of the same text, each with its secrets hidden, the one that leaves less showing (the hidden mark is not counted); the first when they tie.
+ * Used where two orders of hiding and tidying each see what the other misses, and a single order cannot be shown to see everything.
+ */
+export function lessShowing(first: string, second: string): string {
+    const showing = (text: string): number => text.split(HIDDEN).join('').length;
+    return showing(second) < showing(first) ? second : first;
+}
+
+/**
  * Provider key prefixes. A STRICT prefix is a key whatever follows it. A LOOSE prefix is short or common enough to begin an ordinary word or a name
  * in snake_case (`re_run_job`), so what follows must also look like a key: a digit, or a long run of both cases.
  */

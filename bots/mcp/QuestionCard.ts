@@ -6,7 +6,7 @@
  * A choice only picks a direction: nothing is changed, deleted or sent by it. That is why a typed or spoken answer counts
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
-import { hideSecrets } from '../server/hideSecretsInChat';
+import { hideSecrets, lessShowing } from '../server/hideSecretsInChat';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -59,12 +59,16 @@ const tidy = (value: unknown, max: number): string => (typeof value === 'string'
 /**
  * A text as one line with every key and code in it hidden. The order matters: the blanks are made plain FIRST and nothing is cut yet (a password's
  * words are only read as one when they sit on one line, as `password: "x7 mango\nlemon river"` shows), then it is hidden whole, then cut to length,
- * then hidden again (cut short, a code could be left with only some of its digits, and those digits would show).
+ * then hidden again (cut short, a code could be left with only some of its digits, and those digits would show). The raw text is also read first, in a second order.
  */
 const safeLine = (value: unknown, max: number): string => {
     if (typeof value !== 'string') return '';
-    const oneLine = value.replace(/\s+/g, ' ').trim();
-    return hideSecrets(clip(hideSecrets(oneLine), max));
+    const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
+    const finish = (text: string): string => hideSecrets(clip(hideSecrets(text), max));
+    // Two orders, because each sees what the other misses: the read of the raw text sees a key with an invisible character in it (flattening turns that
+    // into a space and splits the key), the flattened read sees a password over two lines (a hide of the raw text hides only its first line, and what
+    // is left no longer reads as one). The one that leaves less showing is kept.
+    return lessShowing(finish(flat(value)), finish(flat(hideSecrets(value))));
 };
 
 export interface QuestionAsked {

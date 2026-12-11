@@ -35,6 +35,14 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         expect(kept).toMatch(/is set/);
     });
 
+    it('hides a key cut by several tool markers whole, beside a password with a marker in it (CodeRabbit on #2236)', () => {
+        const mem = new ConversationMemory();
+        mem.addPrivateReply('bot-1', 1, 'key sk-proj-abcdefghij[get_2]abcdef[get_3]tail and The password: "mango [get_4] lemon river" is set', 'space');
+        const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+        expect(kept).not.toMatch(/mango|lemon|river|abcdef|tail/);
+        expect(kept).toMatch(/is set/);
+    });
+
     it('does not take a word beside a tool marker out of a line that hides nothing', () => {
         const mem = new ConversationMemory();
         mem.addMessage('bot-1', 1, 'Done[get_2] thanks for waiting', 'bot', 'space');
