@@ -243,4 +243,33 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         calm.addMessage('bot-1', 1, 'It was [hidden], the file[hidden]name stays [get_4]', 'bot', 'space');
         expect(calm.getConversationHistory('bot-1', 1)[0].message).toBe('It was [hidden], the file[hidden]name stays');
     });
+    it('hides a key or a code that a tool marker cut open by another marker, or by an invisible character, holds apart (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-ab[END_[get_2]TOOL_REQUEST]cdefghijkl1234567890', ['cdefghijkl', '1234567890']],
+            ['The login code is 48[E[get_x]ND_TOOL_REQUEST]2913 ok', ['2913', '482913']],
+            ['Your key is sk-proj-abcdefghij[END_TO\u200bOL_REQUEST]klmnopqrstuvwxyzABCD ok', ['klmnopqr']],
+            ['token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd[get_[get_1]2]efghijklmnopqrstuvwxyz', ['efghijkl', 'abcd']],
+            ['key sk-ab[END_[END_[get_2]TOOL_REQUEST]TOOL_REQUEST]cdefghijkl1234567890', ['cdefghijkl']],
+            ['key sk-ab[END_[get_2]TOOL_REQUEST]cdefghijkl1234567890 and password: "mango [get_2] lemon river" ok', ['cdefghijkl', 'mango', 'lemon', 'river']],
+        ];
+        for (const [said, leaks] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of leaks) expect(kept, `${said} -> ${leak}`).not.toContain(leak);
+            expect(kept, said).not.toMatch(/\[get_|\[END_|[\ue000-\ue002]/);
+        }
+        // markers cut open by markers are gone from what is kept, and the text round them is kept
+        const calm = new ConversationMemory();
+        calm.addMessage('bot-1', 1, 'Done [END_[get_2]TOOL_REQUEST] and [get_[get_1]2] again', 'bot', 'space');
+        expect(calm.getConversationHistory('bot-1', 1)[0].message).toBe('Done  and  again');
+    });
+    it('takes nested and unclosed brackets out of a long bot message in linear time (Opus on #2228)', () => {
+        for (const said of ['['.repeat(60_000) + ']'.repeat(60_000), `[${'a'.repeat(60_000)}${']'.repeat(60_000)}`, '[get_'.repeat(30_000) + '1' + ']'.repeat(30_000), '[get_1]['.repeat(20_000)]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(3000);
+        }
+    });
 });
