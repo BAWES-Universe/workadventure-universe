@@ -78,13 +78,15 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     }
     // Orbit's answer is read as data: a missing file or one without a text record is told in plain words, never thrown
     if (!file || typeof file !== 'object') return { offered: false, error: "I can't find that file in this chat, so nothing was asked." };
+    // Without Orbit's text record nobody can say whether the chat could read this file: it is never taken as "not read"
+    if (!file.text || typeof file.text !== 'object') return { offered: false, error: "I couldn't tell whether this file can be read here, so nothing was asked. Say so in one line." };
     // The person's own file, sent in this chat (Orbit decides again when the job is made)
     if (file.source !== 'person' || file.mine !== true || file.inThisChat !== true) return { offered: false, error: "That file isn't one they sent in this chat, so nothing was asked." };
     const bytes = file.sizeBytes;
     if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return { offered: false, error: "That file's size isn't known, so it can't go to the computer." };
     if (bytes > HANDOFF_MAX_BYTES) return { offered: false, error: `That file is ${sizeWords(bytes)}, more than the computer takes (${sizeWords(HANDOFF_MAX_BYTES)}). Tell them in one line.` };
     // A real gap only: a file the chat read has no use for the computer unless the Brick says what the chat could not do
-    if (file.text?.state === 'kept' && (file.text.chars ?? 0) > 0 && !gap) {
+    if (file.text.state === 'kept' && (file.text.chars ?? 0) > 0 && !gap) {
         return { offered: false, note: 'You could read this file in chat already. Do the job from what you read. Only if there is something in it you could not do here, call this again and say what in gap.' };
     }
     const state = await deps.admin.computerState(deps.botId, deps.userId).catch(() => null);

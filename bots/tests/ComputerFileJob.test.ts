@@ -318,8 +318,10 @@ describe('offer_computer_for_file', () => {
         expect((await runOfferFileTool({ file: 'f12', job: 'Review budget' }, none.deps)).offered).toBe(false);
         const noText = offerDeps();
         (noText.deps.admin.getBotFile as ReturnType<typeof vi.fn>).mockResolvedValue({ file: { ...fileRow().file, text: undefined } });
-        await runOfferFileTool({ file: 'f12', job: 'Review budget' }, noText.deps);
-        expect(noText.proposed).toHaveLength(1);
+        const out = await runOfferFileTool({ file: 'f12', job: 'Review budget' }, noText.deps);
+        // Missing text does not say the chat could not read the file: nothing is asked
+        expect(out.offered).toBe(false);
+        expect(noText.proposed).toEqual([]);
         expect(none.proposed).toEqual([]);
     });
 
