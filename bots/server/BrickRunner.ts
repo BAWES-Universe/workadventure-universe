@@ -18,6 +18,7 @@
 
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
+import { checkpointOf, refsOf, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
 /** A run Orbit handed out, as far as this part needs it (POST /api/bricks/items/due). */
 export interface DueRun {
@@ -44,6 +45,8 @@ export interface DueRun {
     deliveredEventId: string | null;
     /** With `deliveredEventId`, how the run was to be reported when its message went out, if Orbit kept that (an older Orbit does not). */
     deliveredReport: KeptReport | null;
+    /** What this check already told its person and when it last looked completely; absent for a reminder and from an Orbit that keeps none. */
+    checkpoint?: Checkpoint | null;
 }
 
 export type RunCheck = { ok: true } | { ok: false; reason: string };
@@ -60,10 +63,26 @@ export interface RunReport {
     reached?: boolean;
     /** A goal that cannot tell if it reached the outcome, or whose date passed: Orbit says whether its person is to be asked (once). */
     ask?: GoalAsk;
+    /** The things this run saw, by the source's own ids (never a subject, words or a link). */
+    raised?: RaisedRef[];
+    /** What it saw and left out because its person was already told that very state. */
+    held?: RaisedRef[];
+    /** The run looked at everything it meant to. */
+    complete?: boolean;
 }
 
 /** How a run that said something was to be reported, kept with where its message went so a run handed out again after a restart reports that. */
-export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached'>;
+export type KeptReport = Pick<RunReport, 'outcome' | 'result' | 'progress' | 'reached' | 'raised'>;
+
+/** What a run says about the things it saw, as the report carries it (nothing when it said none). */
+function recordsOfReport(records: CheckRecords | undefined): Pick<RunReport, 'raised' | 'held' | 'complete'> {
+    if (!records) return {};
+    return {
+        ...(records.raised.length > 0 ? { raised: records.raised } : {}),
+        ...(records.held.length > 0 ? { held: records.held } : {}),
+        ...(records.complete ? { complete: true } : {}),
+    };
+}
 
 /** What Orbit answered to a report: whether the person is to be told of a row of failures. */
 export interface ReportAnswer {
@@ -153,6 +172,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
             if (typeof step?.text === 'string' && step.text && (step.state === 'todo' || step.state === 'doing' || step.state === 'done')) steps.push({ text: step.text, state: step.state });
         }
     }
+    const checkpoint = checkpointOf(run.checkpoint);
     return {
         runId: run.runId,
         itemId: run.itemId,
@@ -172,6 +192,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         attempt: run.attempt,
         deliveredEventId: typeof run.deliveredEventId === 'string' && run.deliveredEventId ? run.deliveredEventId : null,
         deliveredReport: keptReportOf(run.deliveredReport),
+        ...(checkpoint ? { checkpoint } : {}),
     };
 }
 
@@ -181,7 +202,8 @@ function keptReportOf(raw: unknown): KeptReport | null {
     const kept = raw as Record<string, unknown>;
     if ((kept.outcome !== 'spoke' && kept.outcome !== 'waiting') || typeof kept.result !== 'string' || kept.result.length === 0) return null;
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
-    return { outcome: kept.outcome, result: kept.result, ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}) };
+    const raised = refsOf(kept.raised);
+    return { outcome: kept.outcome, result: kept.result, ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -501,7 +523,7 @@ export class BrickRunner {
             return;
         }
         if (result.kind === 'nothing_new') {
-            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}) });
+            await this.api.report(run.runId, { attempt: run.attempt, state: 'done', outcome: 'quiet', result: (result.progress.statusLine ?? 'Nothing new').slice(0, RESULT_MAX), ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}), ...recordsOfReport(result.records) });
             return;
         }
         // Something to say: nothing goes out for a run that was changed while the model worked
@@ -519,9 +541,11 @@ export class BrickRunner {
             result: (reached ? result.evidence : result.message).slice(0, RESULT_MAX),
             ...(reached ? { reached: true } : {}),
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
+            ...recordsOfReport(result.records),
         };
-        // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said"
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached });
+        // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
+        // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) });
         if (said === 'left' || said === 'failed') return;
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, report)) === null) this.keepUnreported(run.runId, report);
@@ -540,6 +564,7 @@ export class BrickRunner {
             result: result.message.slice(0, RESULT_MAX),
             ask: result.ask,
             ...(Object.keys(result.progress).length > 0 ? { progress: result.progress } : {}),
+            ...recordsOfReport(result.records),
         });
         // Orbit did not take it (the run is handed out again), or it says this run does not ask: nothing is said
         if (!answer?.askPerson) return;
