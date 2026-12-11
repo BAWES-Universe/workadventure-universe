@@ -1219,6 +1219,13 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             }
         });
 
+        it('a joiner inside a non-ASCII label does not stop the label being read (Opus on #2236)', () => {
+            const label = '\u0631\u0645\u0632 \u0627\u0644\u062A\u062D\u200C\u0642\u0642';
+            const plain = '\u0631\u0645\u0632 \u0627\u0644\u062A\u062D\u0642\u0642';
+            expect(hideSecrets(`${plain} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
+            expect(hideSecrets(`${label} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
+        });
+
         it('a long run of zero-width characters between blanks is read in linear time', () => {
             const run = ZW.repeat(65_536);
             const started = Date.now();

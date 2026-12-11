@@ -75,6 +75,16 @@ describe('a question card hides a code before it clips the words', () => {
         for (const text of [read.asked.question, read.asked.choices[0].label]) expect(text).not.toMatch(/hunter2x|Zx81aQ92mLp0Rt5v/);
     });
 
+    it('a byte order mark between two non-ASCII letters does not cut a password from itself, and a joiner in a Persian label keeps its code hidden (Opus on #2236)', () => {
+        const said = 'password: \u043F\u0430\u0440\uFEFF\u043E\u043B\u044C7xyz';
+        const persian = '\u0631\u0645\u0632 \u0627\u0644\u062A\u062D\u200C\u0642\u0642 \u0664\u0668\u0662\u0669\u0661\u0663';
+        const read = readQuestion({ question: said, choices: [{ label: said, line: persian }, { label: 'Other way' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const text of [read.asked.question, read.asked.choices[0].label]) expect(text).not.toMatch(/\u043F\u0430\u0440|7xyz/);
+        expect(read.asked.choices[0].line ?? '').not.toMatch(/[\u0660-\u0669]{6}/);
+    });
+
     it('plain words are cut as before, and a choice with no secret is unchanged', () => {
         const read = readQuestion({ question: 'Send it now?', choices: [{ label: 'Yes, send', line: 'It goes out at once' }, { label: 'x'.repeat(80) }] });
         expect(read.ok).toBe(true);
