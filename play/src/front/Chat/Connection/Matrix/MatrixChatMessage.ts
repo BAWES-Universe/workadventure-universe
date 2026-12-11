@@ -1,13 +1,15 @@
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Writable } from "svelte/store";
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
 import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -36,6 +38,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
+import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -48,18 +51,125 @@ interface MyReaction {
 /** Clicks closer together than this count as one burst: only where the burst ends is sent. */
 const REACTION_BURST_MS = 300;
 
-/** A Matrix reply's plain body can start with the quoted lines ("> <@name> text"), then a blank line, then the reply. */
-const REPLY_FALLBACK_START = /^> (?:\* )?<[^>\n]+>/;
+/**
+ * A Matrix reply's plain body can start with the quoted lines ("> <@name:server> text", or "> * <@name:server> waves" for an emote), then a blank line,
+ * then the reply. Only a user id counts: a reply whose own words start with "> <div>" has no quote in front of it.
+ */
+const REPLY_FALLBACK_START = /^> (?:\* )?<@[^>\s]+>/;
 
-function withoutReplyFallback(body: unknown): string | undefined {
+/**
+ * The reply's words when the quoted message is loaded: its own lines are known, so the quote is cut off exactly
+ * ("> <name> first line", then "> " in front of each further line), whatever the name says and whatever the reply's own
+ * words start with. Nothing when the quote is not found in this exact shape.
+ */
+function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefined {
+    if (typeof quotedBody !== "string") return undefined;
+    const quoted = quotedBody.split("\n");
+    const lines = body.split("\n");
+    if (lines.length < quoted.length) return undefined;
+    const head = /^> (?:\* )?<[^>\n]*> /.exec(lines[0]);
+    if (!head || lines[0].slice(head[0].length) !== quoted[0]) return undefined;
+    for (let i = 1; i < quoted.length; i++) {
+        if (lines[i] !== `> ${quoted[i]}` && !(quoted[i] === "" && lines[i] === ">")) return undefined;
+    }
+    const first = quoted.length;
+    // The quote ends at a blank line or at the end of the body: else it is longer than this message's text (it was edited) and is not cut here
+    if (first < lines.length && lines[first] !== "") return undefined;
+    return lines.slice(first + 1).join("\n");
+}
+
+/**
+ * Whether a quote that fits only the text before an edit may be of another text than the two we know (the edited text has
+ * another number of lines, so the target was changed in between) and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
+ * quote). Then the lines are most likely the quote's own, and the quote is cut as a block instead.
+ */
+function quoteMayGoOn(rest: string, originalBody: string, currentBody: unknown): boolean {
+    if (typeof currentBody !== "string") return false;
+    if (currentBody.split("\n").length === originalBody.split("\n").length) return false;
+    return rest.startsWith(">") || rest.startsWith("\n");
+}
+
+/**
+ * @param quotedBodies the quoted message's text as it reads now, then (when it was edited) its text before the edit
+ */
+function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
     if (typeof body !== "string") return undefined;
+    for (const [index, quotedBody] of quotedBodies.entries()) {
+        if (index > 0 && quotedBody === quotedBodies[0]) continue;
+        const exact = withoutLoadedQuote(body, quotedBody);
+        // The text before an edit can fit only the start of a longer quote (the quote is of a text between two edits, or has the edited text's lines)
+        if (exact !== undefined && !(index > 0 && quoteMayGoOn(exact, quotedBody as string, quotedBodies[0])))
+            return exact;
+    }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
     let first = 0;
-    while (first < lines.length && lines[first].startsWith(">")) first++;
+    // Every quoted line, and the blank lines a client leaves between two quoted blocks (the spec prefixes each line, not every client does)
+    for (;;) {
+        while (first < lines.length && lines[first].startsWith(">")) first++;
+        let next = first;
+        while (next < lines.length && lines[next] === "") next++;
+        if (next > first && next < lines.length && lines[next].startsWith(">")) {
+            first = next;
+            continue;
+        }
+        break;
+    }
     if (lines[first] === "") first++;
     return lines.slice(first).join("\n");
+}
+
+/**
+ * What the gallery shows: the files of all its messages once each has its address (or failed), with the words of the
+ * first one under them.
+ */
+function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]): ChatMessageContent {
+    const items = kinds.map((type, i) => ({ type, content: contents[i] }));
+    const ready = items.filter((item) => item.content.url !== undefined);
+    const loading = items.some(
+        (item) => item.content.url === undefined && !item.content.mediaFailed && !item.content.mediaGone
+    );
+    const first = contents[0];
+    // The words of a Matrix file are its body when that is not its name (MSC2530).
+    const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
+    if (loading || ready.length === 0) {
+        return {
+            body,
+            url: undefined,
+            urls: undefined,
+            filename: undefined,
+            // What the gallery holds is known before its addresses are: a notification or a list line can say it.
+            fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
+            itemTypes: items.map((item) => galleryItemType(item.type)),
+            mediaFailed: !loading && ready.length === 0 ? true : undefined,
+            mediaGone:
+                !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
+            // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
+            forwarded: first.forwarded,
+        };
+    }
+    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
+    const unavailable = items
+        .filter((item) => item.content.url === undefined)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
+    return {
+        body,
+        url: ready[0].content.url,
+        urls: ready.slice(1).map((item) => item.content.url as string),
+        filename: undefined,
+        fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
+        itemTypes: ready.map((item) => galleryItemType(item.type)),
+        unavailable: unavailable.length > 0 ? unavailable : undefined,
+        forwarded: first.forwarded,
+    };
+}
+
+function galleryItemType(type: ChatMessageType): "image" | "video" | "audio" | "file" {
+    return type === "image" || type === "video" || type === "audio" ? type : "file";
 }
 
 export class MatrixChatMessage implements ChatMessage {
@@ -80,7 +190,9 @@ export class MatrixChatMessage implements ChatMessage {
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
+    keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
+    githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -104,6 +216,15 @@ export class MatrixChatMessage implements ChatMessage {
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
+    /** Set when this message is one of several files sent together (see MatrixMediaGroup). */
+    /** The send this file belongs to. Read again when a late decryption shows it (before it, only the cipher is there). */
+    groupTag: MediaGroupTag | undefined;
+    /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
+    readonly senderId: string | undefined;
+    /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
+    private groupMembers: Writable<MatrixChatMessage[]> | undefined;
+    /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
+    private firstFile: MatrixChatMessage | undefined;
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
@@ -113,13 +234,17 @@ export class MatrixChatMessage implements ChatMessage {
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
         this.id = event.getId() ?? uuidv4();
+        this.groupTag = readMediaGroup(event.getOriginalContent());
+        this.senderId = event.getSender();
         this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
         this.replyLimit = cards.replyLimit;
+        this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
+        this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
@@ -206,9 +331,139 @@ export class MatrixChatMessage implements ChatMessage {
         this.updateMessageContentOnDecryptedEvent();
     };
 
+    /**
+     * Makes this message the gallery of all the files of its send (it is the first of `members`). It is shown as the same
+     * gallery nearby chat uses, with the words of the first file under it; the other messages are kept inside it and not listed on
+     * their own. What the gallery holds follows its files: one that is deleted leaves it (`dropFromGroup`), and one that comes late
+     * joins it (`joinLateFile`).
+     */
+    joinGroup(members: MatrixChatMessage[]) {
+        if (members.length < 2 || members[0] !== this || this.groupMembers !== undefined) return;
+        const list = writable(members);
+        this.groupMembers = list;
+        const own = this.content;
+        // What this message is as a file, before it becomes the gallery
+        const ownType = this.type;
+        this.firstFile = Object.create(this, {
+            type: { value: ownType },
+            content: { value: own },
+        }) as MatrixChatMessage;
+        this.type = "gallery";
+        const gallery = derived(
+            list,
+            ($members, set) =>
+                derived([own, ...$members.slice(1).map((member) => member.content)], (contents) =>
+                    galleryContent(
+                        $members.map((member, index) => (index === 0 ? ownType : member.type)),
+                        contents
+                    )
+                ).subscribe(set),
+            // Replaced at once: the inner store sets the real content as soon as the gallery is listened to.
+            {
+                body: "",
+                url: undefined,
+                urls: undefined,
+                filename: undefined,
+                fileNames: undefined,
+            } as ChatMessageContent
+        );
+        // Edits and media loading still change the first file's own content.
+        this.content = { subscribe: gallery.subscribe, set: own.set, update: own.update };
+    }
+
+    /**
+     * A file of this gallery's send that arrived after the gallery was shown: it goes inside. False when it cannot (not this send, the
+     * send is whole, or the gallery was deleted by someone else: then the file stands alone, where it can be seen). When this
+     * session deleted the gallery, the file is deleted too: the person asked for the whole send to go, and it was not all here yet.
+     */
+    joinLateFile(member: MatrixChatMessage, willDelete?: (messageId: string) => void): boolean {
+        const list = this.groupMembers;
+        if (member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
+        // A first file shown alone (the others were late) is no gallery yet: it holds itself only
+        if ((list ? get(list).length : 1) >= (this.groupTag?.total ?? 0)) return false;
+        if (this.deletedByThisSession) {
+            // Told before the deletion starts: the SDK shows it as deleted at once, and a refusal must find the file again
+            willDelete?.(member.id);
+            member.remove();
+            member.destroy();
+            return true;
+        }
+        if (get(this.isDeleted)) return false;
+        if (!list) {
+            // It becomes the gallery of its send now: the list is told, so that it is drawn as one
+            this.joinGroup([this, member]);
+            this.onMembersChanged?.();
+            return true;
+        }
+        // In the order the files were sent (a file shown again after a deletion was undone goes back where it was)
+        const sentAt = member.date?.getTime() ?? 0;
+        const current = get(list);
+        let at = current.length - 1;
+        while (at > 0 && (current[at].date?.getTime() ?? 0) > sentAt) at--;
+        list.update((members) => [...members.slice(0, at + 1), member, ...members.slice(at + 1)]);
+        this.onMembersChanged?.();
+        return true;
+    }
+
+    /** Whether this gallery was deleted from here: a file that comes late is then deleted as well. */
+    private deletedByThisSession = false;
+
+    /** Whether this message was deleted (by anyone, this session included). */
+    get isGone(): boolean {
+        return this.deletedByThisSession || get(this.isDeleted);
+    }
+
+    /**
+     * Told when the files a gallery holds changed (one came late, or one was deleted) without the gallery message changing itself.
+     * The shared files of the chat are made from the list, which does not change then: the room that holds this message sets it to say so.
+     */
+    onMembersChanged: (() => void) | undefined;
+
+    /** Whether the room already told of this message (a notification): when it later turns out to belong to a send, the send is not told of twice. */
+    notified = false;
+
+    /** How many files this message stands for: one, until it is the gallery of its send. */
+    get memberCount(): number {
+        return this.groupMembers ? get(this.groupMembers).length : 1;
+    }
+
+    /**
+     * An earlier file of this send turned up after this one was shown as its gallery: this message is a plain file again, and the
+     * earlier one takes its place. Returns the files this gallery held, this one first.
+     */
+    stepDown(): MatrixChatMessage[] {
+        const list = this.groupMembers;
+        const first = this.firstFile;
+        if (!list || !first) return [this];
+        const members = get(list);
+        this.content = first.content;
+        this.type = first.type;
+        this.groupMembers = undefined;
+        this.firstFile = undefined;
+        return members;
+    }
+
+    /** A later file of this gallery was deleted: the gallery stops showing it. Returns that file. */
+    dropFromGroup(messageId: string): MatrixChatMessage | undefined {
+        if (this.groupMembers === undefined || messageId === this.id) return undefined;
+        const file = get(this.groupMembers).find((member) => member.id === messageId);
+        this.groupMembers.update((members) => members.filter((member) => member.id !== messageId));
+        if (file) this.onMembersChanged?.();
+        return file;
+    }
+
+    /** The messages of the gallery this one opens, this one first: each is a file with its own type. Undefined for any other message. */
+    get galleryMessages(): readonly MatrixChatMessage[] | undefined {
+        if (!this.groupMembers || !this.firstFile) return undefined;
+        return get(this.groupMembers).map((member, index) =>
+            index === 0 ? (this.firstFile as MatrixChatMessage) : member
+        );
+    }
+
     /** The list that held this message is built again: the event no longer calls it, and its media is let go. */
     destroy() {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
+        if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
         this.relations?.destroy();
     }
@@ -227,7 +482,9 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
@@ -247,15 +504,22 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
+    /** Told when a late decryption shows that this file is one of a send: the room puts it with the rest of its send. */
+    onTagged: (() => void) | undefined;
+
     private updateMessageContentOnDecryptedEvent() {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
-        this.type = this.mapMatrixMessageTypeToChatMessage();
+        if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
         const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
         if (changed) this.onCardsChanged?.();
+        if (this.groupTag === undefined && this.groupMembers === undefined) {
+            this.groupTag = readMediaGroup(this.event.getOriginalContent());
+            if (this.groupTag !== undefined) this.onTagged?.();
+        }
     }
 
     private currentCards() {
@@ -264,7 +528,9 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
             replyLimit: this.replyLimit,
+            keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
+            githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
@@ -375,11 +641,15 @@ export class MatrixChatMessage implements ChatMessage {
         }
         if (relation) {
             if (relation["m.replace"]) {
+                const edited = relation["m.replace"].content?.["m.new_content"]?.body;
                 return {
-                    body: relation["m.replace"].content?.["m.new_content"]?.body,
+                    body: edited,
+                    // An edited reply: the quote is not part of its new words (the spec leaves it out of `m.new_content`, but not every client does)
+                    plainBody: this.event.replyEventId ? this.withoutQuote(edited) : undefined,
                     url: undefined,
                     urls: undefined,
-                    filename: undefined,
+                    // A file whose words were edited is still the file it was: its name is the original's
+                    filename: this.type === "text" ? undefined : this.getMediaFileName(this.event.getOriginalContent()),
                     fileNames: undefined,
                 };
             }
@@ -395,9 +665,9 @@ export class MatrixChatMessage implements ChatMessage {
                 body:
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
-                        : withoutReplyFallback(content.body) ?? "",
+                        : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
-                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
+                plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.
@@ -410,7 +680,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.type !== "text") {
             return {
                 // A reply picture whose app sends no HTML form still has the quoted lines in its plain text.
-                body: withoutReplyFallback(content.body) ?? "",
+                body: this.withoutQuote(content.body) ?? "",
                 // Set by loadMediaUrl once the file is fetched.
                 url: undefined,
                 urls: undefined,
@@ -425,6 +695,8 @@ export class MatrixChatMessage implements ChatMessage {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
             body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
+            plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
@@ -462,7 +734,7 @@ export class MatrixChatMessage implements ChatMessage {
     private getMediaFileName(content: IContent): string | undefined {
         if (typeof content.filename === "string") return content.filename;
         // The body is shown without the quoted lines of a reply, so the name is read from it the same way.
-        return withoutReplyFallback(content.body);
+        return this.withoutQuote(content.body);
     }
 
     public initReactions() {
@@ -494,6 +766,17 @@ export class MatrixChatMessage implements ChatMessage {
     /** From its first reaction on, the message follows Matrix's own count of them, removals included. */
     public followReactions() {
         if (this.relations === undefined) this.initReactions();
+    }
+
+    /**
+     * A reply's words without the quote some apps put in front of them. When the quoted message is loaded its own lines
+     * are cut off exactly; when it is not, only a quote that starts with a user id is recognised.
+     */
+    private withoutQuote(body: unknown): string | undefined {
+        const replyEventId = this.event.replyEventId;
+        const target = replyEventId ? this.room.findEventById(replyEventId) : undefined;
+        // Other apps quote the words as they read now (edited), a reply sent before the edit quotes the first ones
+        return withoutReplyFallback(body, [target?.getContent()?.body, target?.getOriginalContent()?.body]);
     }
 
     private getQuotedMessage() {
@@ -562,7 +845,32 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     remove() {
-        this.room.client.redactEvent(this.room.roomId, this.id).catch((error) => console.error(error));
+        // A gallery is deleted whole: every file of the send goes, not only the first
+        const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
+        if (this.groupMembers) this.deletedByThisSession = true;
+        for (const id of ids) {
+            this.room.client.redactEvent(this.room.roomId, id).catch((error) => {
+                console.error(error);
+                try {
+                    this.cancelUnsentRedaction(id);
+                } catch (cancelError) {
+                    console.error(cancelError);
+                }
+            });
+        }
+    }
+
+    /**
+     * A refused deletion stays queued as "not sent" and the message stays shown as deleted. Cancelling it makes the SDK show the message
+     * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted.
+     */
+    private cancelUnsentRedaction(messageId: string) {
+        // A copy: cancelling takes the event out of the list being read
+        for (const event of [...this.room.getPendingEvents()]) {
+            if (event.status === EventStatus.NOT_SENT && event.isRedaction() && event.getAssociatedId() === messageId) {
+                this.room.client.cancelPendingEvent(event);
+            }
+        }
     }
 
     async edit(newContent: string): Promise<void> {
@@ -657,12 +965,31 @@ export class MatrixChatMessage implements ChatMessage {
     public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
+            // A live edit of a reply: Forward sends on its own words, as it does after a reload
+            plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
             fileNames: undefined,
         });
         this.isModified.set(true);
+    }
+
+    /**
+     * The words of a file message are edited: its file stays as it is (an edit of a gallery's file must not make it, and with it every
+     * other file of the gallery, load again).
+     */
+    public modifyWords(newContent: string) {
+        // A forwarded label is not kept: the edited event has none, as when the chat is opened again
+        this.content.update((content) => ({ ...content, body: newContent, forwarded: undefined }));
+        this.isModified.set(true);
+    }
+
+    /** A deletion the server refused is undone (the SDK shows the message again): it is deleted only if its event still says so. */
+    public markAsRestored() {
+        const redacted = this.event.isRedacted();
+        this.isDeleted.set(redacted);
+        if (!redacted) this.deletedByThisSession = false;
     }
 
     public markAsRemoved() {

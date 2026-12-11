@@ -18,6 +18,7 @@ function fakeEvent(content: Record<string, unknown>, id = "$event", replyEventId
         getDate: () => new Date(0),
         getSender: () => "@alice:matrix.test",
         getOriginalContent: () => content,
+        getContent: () => content,
         getUnsigned: () => ({}),
         isDecryptionFailure: () => false,
         isRedacted: () => false,

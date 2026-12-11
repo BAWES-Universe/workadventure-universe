@@ -395,8 +395,7 @@ export class FileParser {
                 }
                 let whole: Uint8Array | null = stated ? new Uint8Array(stated) : null;
                 // The size of the buffer that stays referenced until the file is put together (a view of it kept in `chunks` keeps all of it alive), so it stays counted until then
-                // (until the server sends more than it stated: what came in is then copied out of it and the buffer is let go, see below)
-                let retained = stated;
+                const retained = stated;
                 let total = 0;
                 while (true) {
                     const { done, value } = await reader.read();
@@ -417,20 +416,13 @@ export class FileParser {
                     if (whole && total <= whole.length) {
                         whole.set(value, before);
                     } else {
-                        // The server said another size: what came in so far joins the chunks, and the file is put together at the end
+                        // The server said another size: what came in so far joins the chunks, and the file is put together at the end.
+                        // What came in is COPIED, so the allocation made for the stated size is let go (a view of it would keep all of it alive, even an empty one).
+                        // Nothing more needs counting for it: the file has passed the stated size, so what is held is at least what the pool is told already
                         if (whole) {
-                            // (a view of the stated buffer would keep all of it alive next to the chunks, with no count for it: what came in is copied out and the buffer is let go.
-                            // For the moment of the copy both exist, and the pool is told so first, and may refuse)
-                            try {
-                                onBytes?.(retained + total);
-                            } catch (refused) {
-                                await reader.cancel().catch(() => undefined);
-                                throw refused;
-                            }
                             if (before > 0) chunks.push(whole.slice(0, before));
-                            retained = 0;
+                            whole = null;
                         }
-                        whole = null;
                         chunks.push(value);
                     }
                 }

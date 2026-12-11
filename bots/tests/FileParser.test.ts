@@ -680,20 +680,22 @@ describe('FileParser', () => {
             expect(told.at(-1)).toBeGreaterThanOrEqual(stated + 11);
         });
 
-        it('lets the stated buffer go when the server sends more than it stated, and counts what it holds (CodeRabbit on #2216)', async () => {
-            // Stated 3 bytes, then 6 and 5 come: the 3 bytes that were stated are not kept next to what came
-            mockFetchChunks([enc('hello '), enc('world')], '3');
-            const told: number[] = [];
-            const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
-            const bytes = await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.txt', 25 * 1024 * 1024, undefined, (total) => told.push(total));
-            expect(new TextDecoder().decode(bytes)).toBe('hello world');
-            // the 3 bytes stated, the first body (6), the moment the stated buffer and the first body both exist (9), the whole file arrived (11), and the file put together next to its chunks (22)
-            expect(told).toEqual([3, 6, 9, 11, 22]);
-            // a server that states the size right is counted as before
-            mockFetchChunks([enc('hello '), enc('world')], '11');
-            const exact: number[] = [];
-            await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.txt', 25 * 1024 * 1024, undefined, (total) => exact.push(total));
-            expect(exact).toEqual([11, 11, 11]);
+        it('copies what came in before the stated size was passed, so the allocation made for it is let go (CodeRabbit on #2227)', async () => {
+            // 10 bytes stated, 4 + 4 + 4 delivered: the third chunk passes the stated size
+            mockFetchChunks([new Uint8Array(4).fill(1), new Uint8Array(4).fill(2), new Uint8Array(4).fill(3)], '10');
+            const slice = vi.spyOn(Uint8Array.prototype, 'slice');
+            const subarray = vi.spyOn(Uint8Array.prototype, 'subarray');
+            try {
+                const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+                const bytes = await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.bin', 25 * 1024 * 1024, undefined, () => undefined);
+                expect(Array.from(new Uint8Array(bytes))).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+                // A copy of the 8 bytes held so far, not a view that keeps all 10 bytes of the allocation alive next to the chunks
+                expect(slice).toHaveBeenCalledWith(0, 8);
+                expect(subarray).not.toHaveBeenCalledWith(0, 8);
+            } finally {
+                slice.mockRestore();
+                subarray.mockRestore();
+            }
         });
 
         it('a pool that refuses the stated size stops the download before any of it is read', async () => {

@@ -195,3 +195,22 @@ describe('PersistentMemory: a copy of a memory for another chat', () => {
         expect(extract).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('PersistentMemory: a line made from a file review keeps its mark (CodeRabbit round 11)', () => {
+    it('is marked after being added through the saved memory, so a later reply that reads it is held to the room check', () => {
+        vi.useFakeTimers();
+        const memory = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(undefined as never);
+        memory.setUserUuid(BOT, DM_PLAYER, UUID, true);
+        memory.addMessage(BOT, DM_PLAYER, 'The payroll file has two problems.', 'bot', undefined, true, undefined, true);
+        expect(memory.holdsReviewWords(BOT, DM_PLAYER)).toBe(true);
+        // an ordinary line is not marked
+        const other = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
+        vi.spyOn(other.getMemoryStorage(), 'saveMemory').mockResolvedValue(undefined as never);
+        other.setUserUuid(BOT, DM_PLAYER, UUID, true);
+        other.addMessage(BOT, DM_PLAYER, 'Hello there.', 'bot');
+        expect(other.holdsReviewWords(BOT, DM_PLAYER)).toBe(false);
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+});
