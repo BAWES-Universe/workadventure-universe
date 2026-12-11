@@ -177,6 +177,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} は大きすぎます {maxFileSize}。",
         notLogged: "ファイルをアップロードするにはログインする必要があります。",
         clickToOpen: "クリックして開く",
+        gone: "このファイルは存在しません",
     },
     needRefresh: "接続が切れました。チャットに再接続するには、ページを更新する必要があります。",
     refresh: "更新",
@@ -334,6 +335,13 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     brick: {
         apps: {
+            github: {
+                repoKeyTitle: "{repo} のキー",
+                repoKeyLine: "このリポジトリ専用、{login} として使用。鍵をかけて保管。",
+                repoKeyLineNoLogin: "このリポジトリ専用。鍵をかけて保管。",
+                removeRepoKey: "削除",
+                repoKeyRemoveFailed: "今はキーを削除できませんでした。もう一度お試しください。",
+            },
             lead: "Appは一度つなぐだけです。そのあと、どのBrickやボットに使わせるかを選びます。",
             directory: {
                 searchCount: "{count}件のAppを検索",
@@ -679,6 +687,70 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "アーティファクトはまだありません",
         artifactsMore: "もっと見る",
         artifactsFailed: "アーティファクトを読み込めませんでした。",
+    },
+    audioFile: {
+        cantLoad: "このファイルを読み込めませんでした。チャットを開き直して、もう一度お試しください。",
+    },
+    githubAccess: {
+        titleNotLetIn: "Universe は {name} に入れません",
+        titleReadOnly: "{name} は読むことしかできません",
+        titleKeyRefused: "{name} のキーではこれができません",
+        titleWaiting: "{account} のオーナーに依頼しました",
+        titleIn: "{name} に入れるようになりました",
+        lineYours: "あなた自身の GitHub なので、自分で Universe を入れられます。",
+        lineOrg:
+            "{account} のオーナーは GitHub で Universe を入れられます。あなたがオーナーでない場合、GitHub がリクエストを送ります。",
+        linePartly: "Universe は {account} にありますが、{name} はまだチェックされていません。",
+        lineWaiting: "GitHub が {name} のリクエストを送りました。入れるようになり次第 {bot} が続けます。",
+        lineReadOnly:
+            "あなたの GitHub は {name} を読めますが変更できません。{bot} があなた自身のコピーに変更を入れられるので、何も失われません。",
+        lineReadOnlyYours:
+            "あなたの GitHub は {name} を読めますが変更できません。GitHub で設定を確認してください（アーカイブされている可能性があります）。",
+        lineKeyRefused: "{name} を変更できる新しいキーを作るか、キーを削除して GitHub のサインインを使ってください。",
+        lineKeyUnreadable:
+            "Universe は {name} に保存されたキーを読めなくなりました。新しいキーを作るか、削除して GitHub のサインインを使ってください。",
+        removeKey: "キーを削除して GitHub のサインインを使う",
+        removingKey: "削除中…",
+        removeFailed: "今はキーを削除できませんでした。もう一度お試しください。",
+        lineIn: "{bot} は作業を続けられます。",
+        lineSent: "{bot} に続けるよう伝えました。",
+        lineRetryInChat:
+            "{bot} へのメッセージはまだ送信されていません。チャット一覧の「Refresh Chat」をタップして送信してください。",
+        lineNotSent: "{bot} へのメッセージは送信されませんでした。「続ける」をタップしてもう一度送信してください。",
+        sending: "送信中…",
+        lineUnknown: "今は GitHub に確認できませんでした。それでも Universe を入れることはできます。",
+        letIn: "Universe を {name} に入れる",
+        letInHint: "GitHub を開きます。そこで {name} にチェックを入れて保存してください。",
+        useKey: "{name} 専用のキーを使う",
+        newKey: "{name} の新しいキーを作る",
+        keyStep1: "GitHub でキーを作る",
+        keyStep1Line: "すべて入力済みです。「Repository access」で {name} を選び、「Generate」を押してください。",
+        openGitHub: "GitHub を開く",
+        keyStep2: "ここにキーを貼り付け",
+        keyLocked: "Universe はキーを鍵をかけて保管します。{bot} は {name} にだけ使い、キーを見ることはありません。",
+        saveKey: "キーを保存",
+        savingKey: "GitHub で確認中…",
+        keyRefused: "GitHub はこのキーを受け付けませんでした。GitHub からもう一度コピーしてください。",
+        keyNotThisRepo: "このキーは {name} に届きません。キーを作るときに「Repository access」で選んでください。",
+        keyReadOnly: "このキーは {name} を読むことしかできません。キーの GitHub アカウントが変更できる必要があります。",
+        keyFailed: "今はキーを保存できませんでした。もう一度お試しください。",
+        keyNotOneRepo:
+            "このキーはあなたのアカウントが届くすべてに届きます。{name} 専用の細かい権限のキー（github_pat_ で始まる）を作ってください。",
+        keyTooMany:
+            "Universe はすでにこの種類のキーを多く保管しています。先に Apps の GitHub で 1 つ削除してください。",
+        keyMoved: "{name} は GitHub で名前が変わったか移動しました。新しい名前を使うよう {bot} に伝えてください。",
+        copyLink: "送るためのリンクをコピー",
+        copied: "リンクをコピーしました",
+        ownCopy: "自分のコピーを作る",
+        carryOn: "続ける",
+        notNow: "今はしない",
+        checking: "GitHub を確認中…",
+        saidInNow: "{bot}、{repo} に入れるようになりました。続けてください。",
+        saidOwnCopy: "{bot}、変更は {repo} の私自身のコピーに入れてください。",
+        saidInNowNearby: "{bot}、入れるようになりました。続けてください。",
+        saidOwnCopyNearby: "{bot}、変更は私自身のコピーに入れてください。",
+        onlyYou: "このカードはあなたにだけ表示されます。{bot} はあなたのものです。",
+        close: "閉じる",
     },
 };
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
+import { MatrixEventEvent } from "matrix-js-sdk";
 
 vi.mock("../MatrixMedia", () => ({
     holdMatrixMedia: vi.fn((_client: unknown, mxc: string | undefined) => ({
@@ -351,19 +352,23 @@ describe("joining the messages of a send", () => {
     });
 
     it("never holds a send longer than the most it may wait, even when files trickle in", () => {
-        const files = [sendFile(0, 30), sendFile(1, 30), sendFile(2, 30), sendFile(3, 30)];
+        // A file every 3.5 s keeps the quiet wait (4 s) from ever ending: only the longest wait can release the send
+        const files = Array.from({ length: 6 }, (_, place) => sendFile(place, 30));
         const gap = MEDIA_GROUP_QUIET_MS - 500;
         assembler.addLive(files[0]);
-        let waited = 0;
-        let index = 1;
-        while (waited + gap < MEDIA_GROUP_MAX_HOLD_MS) {
+        for (const file of files.slice(1)) {
             vi.advanceTimersByTime(gap);
-            waited += gap;
-            if (index < files.length) assembler.addLive(files[index++]);
+            assembler.addLive(file);
         }
-        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS - waited);
+        expect(gap * (files.length - 1)).toBeLessThan(MEDIA_GROUP_MAX_HOLD_MS);
 
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS - gap * (files.length - 1) - 1);
+        expect(shownLater).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1);
         expect(shownLater).toHaveBeenCalledOnce();
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+        expect(files[0].galleryMessages).toHaveLength(6);
     });
 
     it("puts a file that comes after its gallery was shown inside the gallery, never beside it", () => {
@@ -591,6 +596,522 @@ describe("files of a send that are deleted, edited or late while the send is hel
 
         assembler.undoForget(files[1].id);
         const again = sendFile(1, 3);
+
+        expect(assembler.addRestored(again)).toBe(again);
+        expect(redactEvent).not.toHaveBeenCalled();
+    });
+});
+
+describe("sends that disagree, arrive slowly, or are interrupted by a rebuild of the list", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("leaves every file of a send as a plain message when its files disagree on how many there are", () => {
+        const files = [sendFile(0, 3), sendFile(1, 2), sendFile(2, 3)];
+
+        const list = assembler.joinHistory(files);
+
+        expect(list).toEqual(files);
+        expect(files.every((file) => file.type === "image")).toBe(true);
+        expect(assembler.hasJoined(files[1].id)).toBe(false);
+    });
+
+    it("does not hold a live file that disagrees with its send on how many files there are", () => {
+        const first = sendFile(0, 3);
+        const other = sendFile(1, 2);
+        assembler.addLive(first);
+
+        expect(assembler.addLive(other)).toBe(other);
+    });
+
+    it("puts the files that come after a late first file into the same gallery, never a second one", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        // The wait for the rest ends: the first file is shown alone
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+        expect(files[0].type).toBe("image");
+
+        expect(assembler.addLive(files[1])).toBeUndefined();
+        expect(assembler.addLive(files[2])).toBeUndefined();
+
+        expect(files[0].type).toBe("gallery");
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS * 3);
+        expect(shownLater).toHaveBeenCalledOnce();
+    });
+
+    it("tells the list when a first file shown alone becomes a gallery", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        const changed = vi.fn();
+        assembler.addLive(files[0]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].onMembersChanged = changed;
+
+        assembler.addLive(files[1]);
+
+        expect(changed).toHaveBeenCalledOnce();
+    });
+
+    it("keeps what it held and joined when the list it was set aside for cannot be built, and lets go of it when it can", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.joinHistory(files);
+        const waiting = sendFile(0, 3, { group: "waits" });
+        assembler.addLive(waiting);
+
+        const state = assembler.detach();
+        expect(assembler.hasJoined(files[1].id)).toBe(false);
+        expect(assembler.hasJoined(waiting.id)).toBe(false);
+        assembler.restore(state);
+
+        expect(assembler.hasJoined(files[1].id)).toBe(true);
+        expect(assembler.hasJoined(waiting.id)).toBe(true);
+        expect(assembler.forget(files[1].id)).toBe(files[1]);
+        // Its wait starts over, and ends as it would have
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        expect(shownLater).toHaveBeenCalledWith(waiting, true);
+
+        const destroy = vi.spyOn(waiting, "destroy");
+        const again = sendFile(0, 3, { group: "again" });
+        assembler.addLive(again);
+        assembler.discard(assembler.detach());
+        expect(destroy).not.toHaveBeenCalled();
+        expect(assembler.hasJoined(again.id)).toBe(false);
+    });
+
+    it("cancels a deletion the server refused, so the file comes back", async () => {
+        const cancelPendingEvent = vi.fn();
+        const redaction = { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$g1-1" };
+        const other = { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$elsewhere" };
+        const refusing = {
+            ...room,
+            getPendingEvents: () => [other, redaction],
+            client: { ...room.client, cancelPendingEvent, redactEvent: () => Promise.reject(new Error("refused")) },
+        } as unknown as Room;
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        const file = new MatrixChatMessage(
+            fakeEvent({ msgtype: "m.image", body: "a.png", url: "mxc://matrix.test/a.png" }, "$g1-1"),
+            refusing
+        );
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        file.remove();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(cancelPendingEvent).toHaveBeenCalledOnce();
+        expect(cancelPendingEvent).toHaveBeenCalledWith(redaction);
+        expect(files).toHaveLength(2);
+    });
+
+    it("edits the words of a file without making it, or its gallery, load again", async () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        files[0].joinGroup(files);
+        const before = await settledContent(files[0]);
+        expect(before.url).toBeDefined();
+
+        files[1].modifyWords("hello");
+        files[0].modifyWords("new words");
+
+        const after = await settledContent(files[0]);
+        expect(after.url).toBe(before.url);
+        expect(after.urls).toEqual(before.urls);
+        expect(get(files[1].content).body).toBe("hello");
+        expect(get(files[0].isModified)).toBe(true);
+    });
+
+    it("does not keep the forwarded label on a file whose words were edited, as when the chat is opened again", () => {
+        const forwarded = sendFile(0, 2, { extra: { "universe.forwarded": { from: "Alice" } } });
+        (forwarded as unknown as { content: { update: (f: (c: unknown) => unknown) => void } }).content.update(
+            (content) => ({ ...(content as object), forwarded: { from: "Alice" } })
+        );
+        expect(get(forwarded.content).forwarded).toBeDefined();
+
+        forwarded.modifyWords("edited");
+
+        expect(get(forwarded.content).forwarded).toBeUndefined();
+    });
+
+    it("logs, and does not throw, when cancelling a refused deletion itself fails", async () => {
+        const failing = {
+            ...room,
+            getPendingEvents: () => {
+                throw new Error("no pending events");
+            },
+            client: { ...room.client, redactEvent: () => Promise.reject(new Error("refused")) },
+        } as unknown as Room;
+        const file = new MatrixChatMessage(
+            fakeEvent({ msgtype: "m.image", body: "a.png", url: "mxc://matrix.test/a.png" }, "$solo"),
+            failing
+        );
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const unhandled = vi.fn();
+        process.on("unhandledRejection", unhandled);
+
+        file.remove();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        process.off("unhandledRejection", unhandled);
+        expect(logged).toHaveBeenCalledTimes(2);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it("cancels every refused deletion of the file even though cancelling takes each out of the pending list", async () => {
+        const pending: { status: string; isRedaction: () => boolean; getAssociatedId: () => string }[] = [
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+            { status: "not_sent", isRedaction: () => true, getAssociatedId: () => "$twice" },
+        ];
+        const cancelPendingEvent = vi.fn((event: unknown) => {
+            pending.splice(pending.indexOf(event as (typeof pending)[number]), 1);
+        });
+        const refusing = {
+            ...room,
+            getPendingEvents: () => pending,
+            client: { ...room.client, cancelPendingEvent, redactEvent: () => Promise.reject(new Error("refused")) },
+        } as unknown as Room;
+        const file = new MatrixChatMessage(
+            fakeEvent({ msgtype: "m.image", body: "a.png", url: "mxc://matrix.test/a.png" }, "$twice"),
+            refusing
+        );
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        file.remove();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(cancelPendingEvent).toHaveBeenCalledTimes(3);
+        expect(pending).toHaveLength(0);
+    });
+});
+
+describe("what the gallery says about files it could not show, and an edited first file", () => {
+    it("lists a file that could not be fetched beside the ones that could, so it is never silently missing", async () => {
+        const members = [sendFile(0, 3), sendFile(1, 3, { mxc: "mxc://matrix.test/broken" }), sendFile(2, 3)];
+        members[0].joinGroup(members);
+
+        const shown = await settledContent(members[0]);
+
+        expect(shown.urls).toEqual(["blob:mxc://matrix.test/beach-3.jpg"]);
+        expect(shown.unavailable).toEqual([{ name: "beach-2.jpg", gone: false }]);
+    });
+
+    it("lists nothing as unavailable when every file could be fetched", async () => {
+        const members = [sendFile(0, 2), sendFile(1, 2)];
+        members[0].joinGroup(members);
+
+        expect((await settledContent(members[0])).unavailable).toBeUndefined();
+    });
+
+    it("keeps the name of the first file when its words were edited (the edit is bundled with the event)", async () => {
+        const content = {
+            msgtype: "m.image",
+            body: "first words",
+            filename: "beach-1.jpg",
+            info: { mimetype: "image/jpeg" },
+            url: "mxc://matrix.test/beach-1.jpg",
+            [SEND_GROUP_KEY]: "g1",
+            [SEND_TOTAL_KEY]: 2,
+        };
+        const edited = {
+            ...fakeEvent(content, "$g1-0"),
+            getUnsigned: () => ({
+                "m.relations": { "m.replace": { content: { "m.new_content": { body: "new words" } } } },
+            }),
+        } as unknown as MatrixEvent;
+        const first = new MatrixChatMessage(edited, room);
+        const members = [first, sendFile(1, 2)];
+        first.joinGroup(members);
+
+        const shown = await settledContent(first);
+
+        expect(shown.body).toBe("new words");
+        expect(shown.fileNames?.[0]).toBe("beach-1.jpg");
+    });
+});
+
+describe("a file whose tag was read only after it was decrypted", () => {
+    function encryptedFile(place: number, total: number) {
+        const listeners: (() => void)[] = [];
+        let content: Record<string, unknown> = { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." };
+        const event = {
+            ...fakeEvent(content, `$g1-${place}`),
+            getOriginalContent: () => content,
+            on: (name: string, listener: () => void) => {
+                if (name === MatrixEventEvent.Decrypted) listeners.push(listener);
+            },
+        } as unknown as MatrixEvent;
+        return {
+            message: new MatrixChatMessage(event, room),
+            decrypt: () => {
+                content = {
+                    msgtype: "m.image",
+                    body: `beach-${place + 1}.jpg`,
+                    info: { mimetype: "image/jpeg" },
+                    url: `mxc://matrix.test/beach-${place + 1}.jpg`,
+                    [SEND_GROUP_KEY]: "g1",
+                    [SEND_TOTAL_KEY]: total,
+                };
+                listeners.forEach((listener) => listener());
+            },
+        };
+    }
+
+    it("tells the room when it turns out to be a file of a send", () => {
+        const { message, decrypt } = encryptedFile(1, 2);
+        const tagged = vi.fn();
+        message.onTagged = tagged;
+        expect(message.groupTag).toBeUndefined();
+
+        decrypt();
+
+        expect(tagged).toHaveBeenCalledOnce();
+        expect(message.groupTag).toEqual(expect.objectContaining({ total: 2 }));
+    });
+});
+
+describe("a file that was listed alone and then turned out, once decrypted, to be one of a send", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("goes inside the gallery its send became, and leaves the list", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(true);
+
+        expect(leave).toHaveBeenCalledOnce();
+        expect(files[0].galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+    });
+
+    it("stays in the list when it cannot join (the send is whole already)", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2), sendFile(1, 2)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(false);
+
+        expect(leave).not.toHaveBeenCalled();
+    });
+
+    it("joins the files held for its send and completes it", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[2], leave)).toBe(true);
+        expect(leave).toHaveBeenCalledOnce();
+        // The last one that was missing arrives: the gallery is whole
+        expect(assembler.addLive(files[1])).toBe(files[0]);
+        expect(files[0].galleryMessages?.map((file) => file.id).sort()).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+        // Nobody was told of the file that came late through decryption, and the held file is fresh: the gallery is news
+        expect(assembler.takeFresh(files[0])).toBe(true);
+    });
+
+    it("does not tell of the gallery again when the file that joined its send had told of itself already", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        files[2].notified = true;
+        assembler.reconcile(files[2], vi.fn());
+
+        expect(assembler.addLive(files[1])).toBe(files[0]);
+
+        expect(assembler.takeFresh(files[0])).toBe(false);
+    });
+
+    /** A file with its own time, so that which of them came first can be told. */
+    function datedFile(place: number, total: number, words?: string) {
+        const name = `beach-${place + 1}.jpg`;
+        const content = {
+            msgtype: "m.image",
+            body: words ?? name,
+            ...(words ? { filename: name } : {}),
+            info: { mimetype: "image/jpeg" },
+            url: `mxc://matrix.test/${name}`,
+            [SEND_GROUP_KEY]: "g1",
+            [SEND_TOTAL_KEY]: total,
+        };
+        const event = { ...fakeEvent(content, `$g1-${place}`), getDate: () => new Date(1000 * (place + 1)) };
+        return new MatrixChatMessage(event as unknown as MatrixEvent, room);
+    }
+
+    it("makes a first file that decrypted late the gallery, with its own words, when later files stood for the send", async () => {
+        const [first, second, third] = [datedFile(0, 3, "my words"), datedFile(1, 3), datedFile(2, 3)];
+        assembler.addLive(second);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        assembler.addLive(third);
+        expect(second.galleryMessages?.map((file) => file.id)).toEqual(["$g1-1", "$g1-2"]);
+        const left = vi.fn();
+
+        expect(assembler.reconcile(first, left)).toBe(true);
+
+        expect(left).toHaveBeenCalledExactlyOnceWith(second);
+        expect(first.type).toBe("gallery");
+        expect(first.galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+        expect((await settledContent(first)).body).toBe("my words");
+        // The file that stood for the send is a plain file again, shown once
+        expect(second.type).toBe("image");
+        expect(second.galleryMessages).toBeUndefined();
+        expect(assembler.galleryOf(third.id)).toBe(first);
+        expect(assembler.galleryOf(second.id)).toBe(first);
+    });
+
+    it("leaves an earlier file alone, where it is seen, when the gallery already holds the whole send", () => {
+        const [first, second, third] = [datedFile(0, 2), datedFile(1, 2), datedFile(2, 2)];
+        assembler.addLive(second);
+        assembler.addLive(third);
+        const left = vi.fn();
+
+        expect(assembler.reconcile(first, left)).toBe(false);
+
+        expect(left).not.toHaveBeenCalled();
+        expect(second.galleryMessages).toHaveLength(2);
+    });
+
+    it("stands for its send when nothing of it is here: the files that come next join it", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        const leave = vi.fn();
+
+        expect(assembler.reconcile(files[0], leave)).toBe(false);
+        expect(leave).not.toHaveBeenCalled();
+
+        expect(assembler.addLive(files[1])).toBeUndefined();
+        expect(files[0].type).toBe("gallery");
+    });
+});
+
+describe("the freshness, the waits and the totals of a send that arrives slowly or in disorder", () => {
+    let assembler: MediaGroupAssembler;
+    const shownLater = vi.fn();
+    beforeEach(() => {
+        vi.useFakeTimers();
+        shownLater.mockClear();
+        assembler = new MediaGroupAssembler(shownLater);
+    });
+    afterEach(() => {
+        assembler.dispose();
+        vi.useRealTimers();
+    });
+
+    it("tells of a gallery when any of its files was fresh, not only the first", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0], false);
+        assembler.addLive(files[1], true);
+
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+    });
+
+    it("reads the same freshness when the last file completes the gallery", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.addLive(files[0], false);
+        const shown = assembler.addLive(files[1], true);
+
+        expect(shown).toBe(files[0]);
+        expect(assembler.takeFresh(files[0])).toBe(true);
+        expect(assembler.takeFresh(files[0])).toBeUndefined();
+    });
+
+    it("does not tell of a gallery whose files were all old", () => {
+        const files = [sendFile(0, 2), sendFile(1, 2)];
+        assembler.addLive(files[0], false);
+        assembler.addLive(files[1], false);
+
+        expect(assembler.takeFresh(files[0])).toBe(false);
+    });
+
+    it("keeps the waits where they were when the list it was set aside for cannot be built", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS - 500);
+        const state = assembler.detach();
+        vi.advanceTimersByTime(200);
+
+        assembler.restore(state);
+        vi.advanceTimersByTime(299);
+        expect(shownLater).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+
+        expect(shownLater).toHaveBeenCalledOnce();
+    });
+
+    it("waits for nothing when the chat was closed while its list was being built again", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        files.forEach((file) => assembler.addLive(file));
+        const state = assembler.detach();
+        assembler.dispose();
+        const destroy = vi.spyOn(files[0], "destroy");
+
+        assembler.restore(state);
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS * 2);
+
+        expect(shownLater).not.toHaveBeenCalled();
+        expect(destroy).toHaveBeenCalled();
+    });
+
+    it("ends a wait at once when it ran out while the list was being built again", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        assembler.addLive(files[0]);
+        const state = assembler.detach();
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS);
+
+        assembler.restore(state);
+
+        expect(shownLater).toHaveBeenCalledOnce();
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+    });
+
+    it("shows files that disagree on how many there are as they are, and takes no more of that send", () => {
+        const files = [sendFile(0, 3), sendFile(1, 2), sendFile(2, 3)];
+
+        expect(assembler.addLive(files[0])).toBeUndefined();
+        expect(assembler.addLive(files[1])).toBe(files[1]);
+        // The one it was holding is shown as it is, not lost
+        expect(shownLater).toHaveBeenCalledWith(files[0], true);
+        // The send stays out of assembly: this one agrees with the first file, but it is not joined
+        expect(assembler.addLive(files[2])).toBe(files[2]);
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS);
+        expect(shownLater).toHaveBeenCalledOnce();
+        expect(files.every((file) => file.type === "image")).toBe(true);
+    });
+
+    it("does not delete a late file a second time when its deletion was refused", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        assembler.addLive(files[1]);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        files[0].remove();
+        assembler.addLive(files[2]);
+        redactEvent.mockClear();
+
+        // The server refused to delete the late file: it is known as one that was dropped, so it can come back
+        expect(assembler.undoForget(files[2].id)).toBe(true);
+        const again = sendFile(2, 3);
 
         expect(assembler.addRestored(again)).toBe(again);
         expect(redactEvent).not.toHaveBeenCalled();

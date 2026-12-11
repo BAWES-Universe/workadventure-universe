@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EventStatus } from "matrix-js-sdk";
 import { get, writable } from "svelte/store";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
+import { EventStatus, MatrixEventEvent } from "matrix-js-sdk";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 
 vi.mock("../../../../Phaser/Game/GameManager", () => ({ gameManager: {} }));
@@ -85,12 +85,12 @@ function fileEvent(place: number, total: number, options: { group?: string; send
     return event;
 }
 
-function editEvent(targetId: string, body: string) {
+function editEvent(targetId: string, body: string, sender = FRIEND) {
     const content = { msgtype: "m.text", body, "m.new_content": { msgtype: "m.text", body } };
     return {
         getRelation: () => ({ rel_type: "m.replace", event_id: targetId }),
         getOriginalContent: () => content,
-        getSender: () => FRIEND,
+        getSender: () => sender,
         localTimestamp: 9,
     } as unknown as MatrixEvent;
 }
@@ -424,6 +424,41 @@ describe("a deletion left unsent when the page was closed", () => {
         vi.restoreAllMocks();
     });
 
+    it("counts every file of the gallery that fails again, the first file among them, once each", async () => {
+        const redactions = ["$send-1-0", "$send-1-1", "$send-1-2"].map(pendingDeletion);
+        const { room } = roomResending(redactions, () => Promise.reject(new Error("offline")));
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["resendUnsentEvents"]();
+        await settle();
+        await room["listWork"];
+
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "failed", failed: 3, total: 3 });
+        expect(currentDeleteState("$send-1-1")).toBeUndefined();
+        vi.restoreAllMocks();
+    });
+
+    it("keeps the line another file of the gallery set when the gallery's first file goes through", async () => {
+        const redactions = ["$send-1-0", "$send-1-1"].map(pendingDeletion);
+        let calls = 0;
+        const { room } = roomResending(redactions, () => {
+            calls += 1;
+            return calls === 1 ? Promise.resolve({}) : Promise.reject(new Error("offline"));
+        });
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["resendUnsentEvents"]();
+        await settle();
+        await room["listWork"];
+
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "failed", failed: 1, total: 3 });
+        vi.restoreAllMocks();
+    });
+
     it("says Couldn't delete on the file itself when it is drawn on its own, and nothing when the deletion goes through", async () => {
         const { room } = roomResending([pendingDeletion("$a")], () => Promise.reject(new Error("offline")));
         vi.spyOn(console, "error").mockImplementation(() => {});
@@ -438,5 +473,266 @@ describe("a deletion left unsent when the page was closed", () => {
         sent.room["resendUnsentEvents"]();
         await settle();
         expect(currentDeleteState("$b")).toBeUndefined();
+    });
+});
+
+describe("the list built again after a gap", () => {
+    it("keeps the galleries it shows deletable and editable when it cannot be built", async () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 2));
+        room["handleNewMessage"](fileEvent(1, 2));
+        const lead = get(room.messages)[0];
+        Object.assign(room, {
+            previousMessagesLoad: undefined,
+            timelineWindow: {},
+            matrixRoom: {
+                ...matrixRoom,
+                getLiveTimeline: () => ({ getTimelineSet: () => ({}), getState: () => undefined }),
+                client: matrixRoom.client,
+            },
+            initMatrixRoomMessagesAndReactions: () => Promise.reject(new Error("no connection")),
+        });
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        room["onRoomTimelineReset"]();
+        await room["listWork"];
+
+        expect(get(room.messages)).toHaveLength(1);
+        expect(get(room.messages)[0]).toBe(lead);
+        room["handleMessageDeletion"]("$send-1-1");
+        expect(lead.galleryMessages).toHaveLength(1);
+    });
+});
+
+describe("who can edit the files of a send", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("ignores an edit by someone else of a file that waits for its gallery, or is kept inside one", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+
+        // The sender of the files is FRIEND: Mallory's edits change nothing, held or shown
+        room["handleMessageModification"](editEvent("$send-1-0", "mine now", "@mallory:matrix.test"));
+        room["handleMessageModification"](editEvent("$send-1-1", "mine too", "@mallory:matrix.test"));
+        room["handleNewMessage"](fileEvent(2, 3));
+        room["handleMessageModification"](editEvent("$send-1-2", "and this", "@mallory:matrix.test"));
+
+        const lead = get(room.messages)[0];
+        expect(get(lead.isModified)).toBe(false);
+        lead.galleryMessages?.forEach((file) => expect(get(file.isModified)).toBe(false));
+    });
+
+    it("ignores an edit by someone else of a plain message in the list", () => {
+        const { room } = roomHolding();
+        const alone = fileEvent(0, 2, { group: "" });
+        alone.getOriginalContent()[SEND_GROUP_KEY] = undefined;
+        room["handleNewMessage"](alone);
+        const message = get(room.messages)[0];
+
+        room["handleMessageModification"](editEvent(message.id, "not yours", "@mallory:matrix.test"));
+        expect(get(message.isModified)).toBe(false);
+
+        room["handleMessageModification"](editEvent(message.id, "mine", FRIEND));
+        expect(get(message.isModified)).toBe(true);
+    });
+});
+
+describe("files sent together: what the review of the first build asked for", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function reactionTo(targetId: string, key = "👍") {
+        return {
+            getRelation: () => ({ rel_type: "m.annotation", event_id: targetId, key }),
+            getSender: () => FRIEND,
+            getId: () => "$reaction-1",
+            getContent: () => ({ "m.relates_to": { rel_type: "m.annotation", event_id: targetId, key } }),
+        } as unknown as MatrixEvent;
+    }
+
+    it("puts a reaction on a file kept inside a gallery, or held for one", () => {
+        const { room } = roomHolding();
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+        // Held: nothing is in the list yet
+        room["handleNewMessageReaction"](reactionTo("$send-1-1"), room.messages);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        const lead = get(room.messages)[0];
+        expect(lead.galleryMessages?.[1].reactions.get("👍")).toBeDefined();
+
+        // Shown now, inside the gallery
+        room["handleNewMessageReaction"](reactionTo("$send-1-0", "🎉"), room.messages);
+        expect(lead.reactions.get("🎉")).toBeDefined();
+    });
+
+    it("takes back a reaction that is removed while its file waits for the rest of its send", () => {
+        const { room } = roomHolding();
+        vi.spyOn(matrixRoom.client, "getUser").mockReturnValue({ userId: FRIEND } as never);
+        room["handleNewMessage"](fileEvent(0, 3));
+        room["handleNewMessage"](fileEvent(1, 3));
+        room["handleNewMessageReaction"](reactionTo("$send-1-0"), room.messages);
+        const held = room["mediaGroups"].find("$send-1-0");
+        expect(held?.reactions.get("👍")?.users.get(FRIEND)).toBeDefined();
+
+        room["handleReactionDeletion"]({ getSender: () => FRIEND } as unknown as MatrixEvent, "$reaction-1");
+
+        expect(held?.reactions.get("👍")?.users.get(FRIEND)).toBeUndefined();
+    });
+
+    it("tells of a gallery when a later file was fresh, though the first one was old", () => {
+        const { room, notifyNewMessage } = roomHolding();
+
+        room["handleNewMessage"](fileEvent(0, 2), false);
+        room["handleNewMessage"](fileEvent(1, 2), true);
+
+        expect(get(room.messages)).toHaveLength(1);
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("says the same when the wait ends before the last file comes", () => {
+        const { room, notifyNewMessage } = roomHolding();
+
+        room["handleNewMessage"](fileEvent(0, 3), false);
+        room["handleNewMessage"](fileEvent(1, 3), true);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not tell of a gallery whose files were all old", () => {
+        const { room, notifyNewMessage } = roomHolding();
+
+        room["handleNewMessage"](fileEvent(0, 2), false);
+        room["handleNewMessage"](fileEvent(1, 2), false);
+
+        expect(notifyNewMessage).not.toHaveBeenCalled();
+    });
+
+    /** A file that arrives encrypted: listed on its own until it is decrypted and found to belong to a send. */
+    function encryptedFile(place: number, total: number) {
+        const listeners: (() => void)[] = [];
+        let content: Record<string, unknown> = { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." };
+        const event = {
+            getId: () => `$send-1-${place}`,
+            getDate: () => new Date(place * 1000),
+            localTimestamp: 5,
+            getSender: () => FRIEND,
+            getContent: () => content,
+            getOriginalContent: () => content,
+            getUnsigned: () => ({}),
+            isDecryptionFailure: () => false,
+            isRedacted: () => false,
+            replacingEventId: () => undefined,
+            on: (name: string, listener: () => void) => {
+                if (name === MatrixEventEvent.Decrypted) listeners.push(listener);
+            },
+            off: () => {},
+        } as unknown as MatrixEvent;
+        return {
+            event,
+            decrypt: () => {
+                content = {
+                    msgtype: "m.image",
+                    body: `shot-${place + 1}.png`,
+                    info: { mimetype: "image/png" },
+                    url: `mxc://matrix.test/shot-${place + 1}.png`,
+                    [SEND_GROUP_KEY]: "send-1",
+                    [SEND_TOTAL_KEY]: total,
+                };
+                listeners.forEach((listener) => listener());
+            },
+        };
+    }
+
+    it("takes a file that was decrypted late out of the list, and into the send it belongs to", () => {
+        const { room } = roomHolding();
+        const late = encryptedFile(1, 2);
+        room["handleNewMessage"](late.event, false);
+        room["handleNewMessage"](fileEvent(0, 2), false);
+        expect(get(room.messages)).toHaveLength(1);
+
+        late.decrypt();
+
+        const list = get(room.messages);
+        expect(list).toHaveLength(1);
+        expect(list[0].type).toBe("gallery");
+        expect(list[0].galleryMessages).toHaveLength(2);
+    });
+
+    it("keeps the first file in the list, as the gallery, when it decrypts after the later files were shown", () => {
+        const { room } = roomHolding();
+        const late = encryptedFile(0, 2);
+        room["handleNewMessage"](late.event, false);
+        room["handleNewMessage"](fileEvent(1, 2), false);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        // The later file and the one that is not read yet are two rows
+        expect(get(room.messages)).toHaveLength(2);
+
+        late.decrypt();
+
+        const list = get(room.messages);
+        expect(list).toHaveLength(1);
+        expect(list[0].id).toBe("$send-1-0");
+        expect(list[0].galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1"]);
+    });
+
+    it("remembers that it told of a message, so that file is not told of twice", () => {
+        const { room, notifyNewMessage } = roomHolding();
+
+        room["handleNewMessage"](fileEvent(0, 1, { group: "single" }));
+
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1);
+        expect(get(room.messages)[0].notified).toBe(true);
+    });
+
+    it("does not add what it was decrypting when the chat was closed meanwhile", async () => {
+        vi.useRealTimers();
+        const { room } = roomHolding();
+        let finishDecrypting: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => {
+            finishDecrypting = resolve;
+        });
+        Object.assign(room, {
+            matrixRoom: {
+                ...matrixRoom,
+                off: vi.fn(),
+                client: { ...matrixRoom.client, decryptEventIfNeeded: () => gate },
+            },
+            members: writable([]),
+            detachedMessages: new Map(),
+            notSentEvents: new Map(),
+            hasUnreadMessages: writable(false),
+            unreadNotificationCount: writable(0),
+        });
+        const event = {
+            ...fileEvent(0, 1, { group: "gone" }),
+            isEncrypted: () => true,
+            getAge: () => 0,
+            getType: () => "m.room.message",
+            getRelation: () => null,
+            status: null,
+        } as unknown as MatrixEvent;
+        const roomOfEvent = { getUnreadNotificationCount: () => 0 } as unknown as Room;
+
+        const handle = vi.spyOn(room as unknown as { handleNewMessage: () => void }, "handleNewMessage");
+
+        room["onRoomTimeline"](event, roomOfEvent, false, false, { liveEvent: true } as never);
+        room.destroy();
+        finishDecrypting();
+        await room["listWork"];
+
+        expect(handle).not.toHaveBeenCalled();
+        expect(get(room.messages)).toHaveLength(0);
     });
 });

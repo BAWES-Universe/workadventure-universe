@@ -8,6 +8,7 @@ import { readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus"
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -100,6 +101,13 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             forwarded: first.forwarded,
         };
     }
+    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
+    const unavailable = items
+        .filter((item) => item.content.url === undefined)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
     return {
         body,
         url: ready[0].content.url,
@@ -107,6 +115,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
         filename: undefined,
         fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
+        unavailable: unavailable.length > 0 ? unavailable : undefined,
         forwarded: first.forwarded,
     };
 }
@@ -136,6 +145,7 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
     toolSignIn: BotToolSignIn | undefined;
+    githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -160,7 +170,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
     /** Set when this message is one of several files sent together (see MatrixMediaGroup). */
-    readonly groupTag: MediaGroupTag | undefined;
+    /** The send this file belongs to. Read again when a late decryption shows it (before it, only the cipher is there). */
+    groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
@@ -185,6 +196,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.roomLink = cards.roomLink;
         this.replyLimit = cards.replyLimit;
         this.toolSignIn = cards.toolSignIn;
+        this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
@@ -317,16 +329,25 @@ export class MatrixChatMessage implements ChatMessage {
      * send is whole, or the gallery was deleted by someone else: then the file stands alone, where it can be seen). When this
      * session deleted the gallery, the file is deleted too: the person asked for the whole send to go, and it was not all here yet.
      */
-    joinLateFile(member: MatrixChatMessage): boolean {
+    joinLateFile(member: MatrixChatMessage, willDelete?: (messageId: string) => void): boolean {
         const list = this.groupMembers;
-        if (!list || member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
-        if (get(list).length >= (this.groupTag?.total ?? 0)) return false;
+        if (member.groupTag?.id !== this.groupTag?.id || member.senderId !== this.senderId) return false;
+        // A first file shown alone (the others were late) is no gallery yet: it holds itself only
+        if ((list ? get(list).length : 1) >= (this.groupTag?.total ?? 0)) return false;
         if (this.deletedByThisSession) {
+            // Told before the deletion starts: the SDK shows it as deleted at once, and a refusal must find the file again
+            willDelete?.(member.id);
             member.remove();
             member.destroy();
             return true;
         }
         if (get(this.isDeleted)) return false;
+        if (!list) {
+            // It becomes the gallery of its send now: the list is told, so that it is drawn as one
+            this.joinGroup([this, member]);
+            this.onMembersChanged?.();
+            return true;
+        }
         // In the order the files were sent (a file shown again after a deletion was undone goes back where it was)
         const sentAt = member.date?.getTime() ?? 0;
         const current = get(list);
@@ -350,6 +371,30 @@ export class MatrixChatMessage implements ChatMessage {
      * The shared files of the chat are made from the list, which does not change then: the room that holds this message sets it to say so.
      */
     onMembersChanged: (() => void) | undefined;
+
+    /** Whether the room already told of this message (a notification): when it later turns out to belong to a send, the send is not told of twice. */
+    notified = false;
+
+    /** How many files this message stands for: one, until it is the gallery of its send. */
+    get memberCount(): number {
+        return this.groupMembers ? get(this.groupMembers).length : 1;
+    }
+
+    /**
+     * An earlier file of this send turned up after this one was shown as its gallery: this message is a plain file again, and the
+     * earlier one takes its place. Returns the files this gallery held, this one first.
+     */
+    stepDown(): MatrixChatMessage[] {
+        const list = this.groupMembers;
+        const first = this.firstFile;
+        if (!list || !first) return [this];
+        const members = get(list);
+        this.content = first.content;
+        this.type = first.type;
+        this.groupMembers = undefined;
+        this.firstFile = undefined;
+        return members;
+    }
 
     /** A later file of this gallery was deleted: the gallery stops showing it. Returns that file. */
     dropFromGroup(messageId: string): MatrixChatMessage | undefined {
@@ -391,6 +436,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
@@ -410,6 +456,9 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
+    /** Told when a late decryption shows that this file is one of a send: the room puts it with the rest of its send. */
+    onTagged: (() => void) | undefined;
+
     private updateMessageContentOnDecryptedEvent() {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
@@ -419,6 +468,10 @@ export class MatrixChatMessage implements ChatMessage {
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
         if (changed) this.onCardsChanged?.();
+        if (this.groupTag === undefined && this.groupMembers === undefined) {
+            this.groupTag = readMediaGroup(this.event.getOriginalContent());
+            if (this.groupTag !== undefined) this.onTagged?.();
+        }
     }
 
     private currentCards() {
@@ -428,6 +481,7 @@ export class MatrixChatMessage implements ChatMessage {
             roomLink: this.roomLink,
             replyLimit: this.replyLimit,
             toolSignIn: this.toolSignIn,
+            githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
@@ -542,7 +596,8 @@ export class MatrixChatMessage implements ChatMessage {
                     body: relation["m.replace"].content?.["m.new_content"]?.body,
                     url: undefined,
                     urls: undefined,
-                    filename: undefined,
+                    // A file whose words were edited is still the file it was: its name is the original's
+                    filename: this.type === "text" ? undefined : this.getMediaFileName(this.event.getOriginalContent()),
                     fileNames: undefined,
                 };
             }
@@ -740,7 +795,7 @@ export class MatrixChatMessage implements ChatMessage {
     /**
      * Sends the deletion of each message and says how it goes: "Deleting…" (a gallery counts the files that went) until the chat
      * server has answered for all of them. A deletion the server refused, or that never reached it, is taken back at once (see
-     * `giveUpDeleting`) and the message comes back with "Couldn't delete" and Try again.
+     * `cancelUnsentRedaction`) and the message comes back with "Couldn't delete" and Try again.
      */
     private async deleteAll(ids: string[]): Promise<void> {
         const total = ids.length;
@@ -759,6 +814,11 @@ export class MatrixChatMessage implements ChatMessage {
                 } catch (error) {
                     console.error(error);
                     failedIds.add(id);
+                    try {
+                        this.cancelUnsentRedaction(id);
+                    } catch (cancelError) {
+                        console.error(cancelError);
+                    }
                 }
             })
         );
@@ -770,9 +830,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /**
-     * The deletion of some files did not go through. Each is taken back from the SDK's queue at once, which shows its message again
-     * (see `RoomEvent.RedactionCancelled` in the room). A deletion left in the queue as "not sent" would also hold back everything the
-     * person sends after it, and show the message as deleted until the chat is loaded again.
+     * The deletion of some files did not go through (each was taken back from the SDK's queue as it failed, see `cancelUnsentRedaction`).
      * The failed line is on the gallery when its first file is one of them (the others come back inside it); otherwise the first file
      * is gone, and each file that is back stands alone with its own line.
      */
@@ -783,11 +841,19 @@ export class MatrixChatMessage implements ChatMessage {
             setDeleteState(this.id, undefined);
             for (const id of failedIds) setDeleteState(id, { kind: "failed", failed: 1, total: 1 });
         }
-        // A copy: taking an event back removes it from the room's own list, which would skip the one after it
+    }
+
+    /**
+     * A refused deletion stays queued as "not sent" and the message stays shown as deleted. Cancelling it makes the SDK show the message
+     * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted. It is done at once, for each
+     * file as it fails: a deletion left in the queue would also hold back everything the person sends after it.
+     */
+    private cancelUnsentRedaction(messageId: string) {
+        // A copy: cancelling takes the event out of the list being read
         for (const event of [...this.room.getPendingEvents()]) {
-            if (event.status !== EventStatus.NOT_SENT || !event.isRedaction()) continue;
-            const target = event.getAssociatedId();
-            if (target !== undefined && failedIds.has(target)) this.room.client.cancelPendingEvent(event);
+            if (event.status === EventStatus.NOT_SENT && event.isRedaction() && event.getAssociatedId() === messageId) {
+                this.room.client.cancelPendingEvent(event);
+            }
         }
     }
 
@@ -888,6 +954,16 @@ export class MatrixChatMessage implements ChatMessage {
             filename: undefined,
             fileNames: undefined,
         });
+        this.isModified.set(true);
+    }
+
+    /**
+     * The words of a file message are edited: its file stays as it is (an edit of a gallery's file must not make it, and with it every
+     * other file of the gallery, load again).
+     */
+    public modifyWords(newContent: string) {
+        // A forwarded label is not kept: the edited event has none, as when the chat is opened again
+        this.content.update((content) => ({ ...content, body: newContent, forwarded: undefined }));
         this.isModified.set(true);
     }
 

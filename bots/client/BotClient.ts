@@ -38,7 +38,7 @@ import { CANNOT_CHECK_CHAT_LINE, type BotAccessGate, type BotAccessVerdict } fro
 import { FileParser } from '../services/FileParser';
 import type { ChatUpload, SentMedia } from '../services/ChatFiles';
 import { extractChatLinks } from '../utils/chatLinks';
-import { resolve4, resolve6 } from 'dns/promises';
+import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { VoiceCalls } from '../voice/VoiceCalls';
@@ -93,6 +93,8 @@ export interface BotConfig {
 
 /** Uploads remembered for matching a sent file with the tool that made it. */
 const MAX_UPLOADED_FROM = 500;
+/** The uploader is reached at one or two addresses (inside the network, from outside): a few is plenty */
+const MAX_UPLOADER_BASES = 4;
 /** How many people's chat addresses a bot keeps at once: more than are ever in a world with it. */
 const MAX_CHAT_IDS = 2000;
 /** The space everyone in the world is in. */
@@ -123,6 +125,8 @@ export class BotClient {
     private uploadedFrom = new Map<string, string>();
     /** Links to files already kept in storage (a file sent again, #1508): sent as they are, never uploaded again. */
     private storedLinks = new Set<string>();
+    /** The uploader's outside address(es), learned from its own answers to our uploads */
+    private uploaderBases: string[] = [];
     /** Asks Orbit whether someone may chat with this bot, before their words reach the AI. Null: nobody is asked. */
     private accessGate: BotAccessGate | null = null;
     /** When each person was told that the bot's owner limits who can chat with it: once per visit (see mayChat). */
@@ -1663,31 +1667,6 @@ export class BotClient {
         return false;
     }
 
-    /**
-     * Resolve a hostname via DNS and validate none of the resolved addresses
-     * are private. Returns true when all resolved IPs are external.
-     * Skips DNS for literal IP addresses (already validated by isPrivateHost).
-     */
-    private async resolveIsExternal(hostname: string): Promise<boolean> {
-        if (/^[\d.]+$/.test(hostname) || (/^[0-9a-f:]+$/i.test(hostname) && hostname.includes(':')) || hostname.startsWith('[')) {
-            return true;
-        }
-        let safe = true;
-        let resolved = false;
-        try {
-            const v4 = await resolve4(hostname);
-            resolved = true;
-            if (v4.some(ip => this.isPrivateIp(ip))) safe = false;
-        } catch { /* no A record — not a problem */ }
-        try {
-            const v6 = await resolve6(hostname);
-            resolved = true;
-            if (v6.some(ip => this.isPrivateIp(ip))) safe = false;
-        } catch { /* no AAAA record — not a problem */ }
-        // Fail-closed: if neither A nor AAAA resolved, we can't verify safety
-        return resolved ? safe : false;
-    }
-
     /** Follow HTTP redirects with SSRF validation on each hop (max 5 hops). */
     private async fetchWithRedirectFollow(
         url: string,
@@ -1711,13 +1690,17 @@ export class BotClient {
         if (this.isPrivateHost(parsedUrl.hostname)) {
             throw new Error(`[BotClient] Redirect target is a private or reserved address: ${parsedUrl.hostname}`);
         }
-        // DNS-level SSRF guard: resolve hostname and verify resolved IPs are not private
-        const hostnameSafe = await this.resolveIsExternal(parsedUrl.hostname);
-        if (!hostnameSafe) {
-            throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address`);
+        // The name is looked up once, every address must be public, and the connection goes to those addresses only
+        // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
+        let response: Response;
+        try {
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
+        } catch (error) {
+            if (error instanceof RefusedAddressError) {
+                throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
+            }
+            throw error;
         }
-
-        const response = await fetch(url, { ...init, redirect: 'manual' });
 
         // 3xx — manually follow with SSRF check on the redirect target
         if (response.status >= 300 && response.status < 400) {
@@ -1817,11 +1800,15 @@ export class BotClient {
             throw new Error('[BotClient] UPLOADER_URL not configured — cannot upload media');
         }
 
-        // If the URL is already on our uploader/CDN, no need to re-upload
-        if (url.startsWith(uploaderUrl) || url.includes('/upload-file/') || this.storedLinks.has(url)) {
+        // A file already in our storage goes out as it is. Only an address under our own uploader (same scheme, host and
+        // port, path inside its path), or one we stored or were given back ourselves, counts: never part of the text.
+        // Anything else is fetched and copied, so no app loads it from an outside site.
+        // The address sent is the one that was checked, as the parser wrote it, never the raw text.
+        const ours = ourFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one));
+        if (ours) {
             // Infer media type from URL or mimeType
-            const mediaType = this.inferMediaTypeFromUrl(url, mimeType);
-            return { location: url, mediaType, mimeType: mimeType || 'application/octet-stream' };
+            const mediaType = this.inferMediaTypeFromUrl(ours, mimeType);
+            return { location: ours, mediaType, mimeType: mimeType || 'application/octet-stream' };
         }
         // Fetch media content with SSRF-safe redirect following, timeout, and size limit
         const { buffer, contentType } = await this.fetchMediaBuffer(url, mimeType);
@@ -1868,6 +1855,10 @@ export class BotClient {
         this.uploadedFrom.delete(location);
         this.uploadedFrom.set(location, url);
         if (this.uploadedFrom.size > MAX_UPLOADED_FROM) this.uploadedFrom.delete(this.uploadedFrom.keys().next().value!);
+        // The uploader may answer with the address it is reached at from outside, not the one this server uses for it:
+        // learn that base from its own answer, so later links to files it holds are not copied a second time.
+        const base = typeof location === 'string' ? uploaderBaseOf(location) : null;
+        if (base && !this.uploaderBases.includes(base) && this.uploaderBases.length < MAX_UPLOADER_BASES) this.uploaderBases.push(base);
 
         return { location, mediaType, mimeType: contentType };
     }
@@ -2569,7 +2560,7 @@ export class BotClient {
      * (#1658). Sent as a private event; the pusher passes it on only when a bot sends it about itself. False when the
      * bot is not in that space, or the connection dropped it, so nothing was sent.
      */
-    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin'; id: string; revision: number; body: string }): boolean {
+    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
         // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)

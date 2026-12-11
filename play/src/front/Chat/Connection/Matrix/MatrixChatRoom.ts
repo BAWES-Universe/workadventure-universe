@@ -22,6 +22,7 @@ import {
     RoomStateEvent,
     TimelineWindow,
     EventTimeline,
+    MatrixEventEvent,
 } from "matrix-js-sdk";
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
 import type { Readable, Writable } from "svelte/store";
@@ -80,7 +81,7 @@ import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
 import { changingMatrixAvatarStore } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
-import { setDeleteState } from "./MatrixDeleteState";
+import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
 
@@ -181,6 +182,9 @@ export class MatrixChatRoom
     // Messages read on their own, outside the loaded conversation (an older pin): kept to be told when deleted.
     private readonly detachedMessages = new Map<string, MatrixChatMessage>();
     /** The files of one send arrive as several messages: they are joined into one gallery (see MatrixMediaGroup). */
+    /** Set when the room is let go: work that was waiting (a decryption) must not put anything back in it. */
+    private destroyed = false;
+
     private readonly mediaGroups = new MediaGroupAssembler((lead, isFresh) => this.showLiveMessage(lead, isFresh));
     // The pinned list this person sent last, until the room's state shows it.
     private pinsAwaitingEcho: string[] | undefined;
@@ -325,7 +329,10 @@ export class MatrixChatRoom
                 this.matrixRoom.client
                     .resendEvent(event, this.matrixRoom)
                     .then(() => {
-                        if (deleted !== undefined) setDeleteState(deleted, undefined);
+                        // Only its own "Deleting…" is cleared: a line another file of the gallery has set stays
+                        if (deleted !== undefined && currentDeleteState(deleted)?.kind === "deleting") {
+                            setDeleteState(deleted, undefined);
+                        }
                     })
                     .catch((error) => {
                         if (deleted !== undefined) this.showDeleteFailed(deleted);
@@ -340,15 +347,19 @@ export class MatrixChatRoom
      * own, so the gallery says it (once the list is built, which tells whether the file is inside one).
      */
     private showDeleteFailed(messageId: string) {
-        setDeleteState(messageId, { kind: "failed", failed: 1, total: 1 });
         this.enqueueListWork(() => {
             const gallery = this.mediaGroups.galleryOf(messageId);
             if (gallery) {
+                // Several files of one gallery can fail one after the other: the line counts them all
+                const before = currentDeleteState(gallery.id);
                 setDeleteState(gallery.id, {
                     kind: "failed",
-                    failed: 1,
+                    failed: (before?.kind === "failed" ? before.failed : 0) + 1,
                     total: gallery.galleryMessages?.length ?? 1,
                 });
+                if (gallery.id !== messageId) setDeleteState(messageId, undefined);
+            } else {
+                setDeleteState(messageId, { kind: "failed", failed: 1, total: 1 });
             }
             return Promise.resolve();
         });
@@ -485,6 +496,8 @@ export class MatrixChatRoom
             if (event.isEncrypted()) {
                 await this.matrixRoom.client.decryptEventIfNeeded(event);
             }
+            // The room was let go while it decrypted: nothing is added to a room nobody shows any more
+            if (this.destroyed) return;
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
             if (event.getType() === "m.room.message") {
@@ -535,7 +548,7 @@ export class MatrixChatRoom
                 this.matrixRoom.getLiveTimeline().getTimelineSet()
             );
             this.messages.clear();
-            this.mediaGroups.reset();
+            const previousGroups = this.mediaGroups.detach();
             try {
                 await this.initMatrixRoomMessagesAndReactions();
             } catch (error) {
@@ -544,8 +557,11 @@ export class MatrixChatRoom
                 this.messages.clear();
                 this.timelineWindow = previousWindow;
                 previousMessages.forEach((message) => this.messages.push(message));
+                // The galleries it shows keep what they held, so a file of one can still be deleted or edited
+                this.mediaGroups.restore(previousGroups);
                 throw error;
             }
+            this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
@@ -627,13 +643,10 @@ export class MatrixChatRoom
         this.trackTranscript(message);
         const senderID = event.getSender();
         if (!senderID || !get(botsChatIds).includes(senderID)) this.addEventContentInMemory(event);
-        if (shown) this.showLiveMessage(shown, isFresh, !existing, event);
+        // A gallery is told about when any of its files was fresh (the first file alone does not decide it)
+        if (shown) this.showLiveMessage(shown, this.mediaGroups.takeFresh(shown) ?? isFresh, !existing, event);
     }
 
-    /**
-     * A new message (or a finished gallery) goes in the list, and its sender stops typing and may be notified. `event` is the one that
-     * brought it, when it is one message: a gallery is told about once, whole.
-     */
     /**
      * A message that comes back (its deletion was refused) goes where it was sent, among the messages that are loaded, not at the end of the
      * chat like a new one. When it was sent before all of them and older messages can still be loaded, its place is among those, which are
@@ -652,6 +665,10 @@ export class MatrixChatRoom
         }
     }
 
+    /**
+     * A new message (or a finished gallery) goes in the list, and its sender stops typing and may be notified. `event` is the one that
+     * brought it, when it is one message: a gallery is told about once, whole.
+     */
     private showLiveMessage(message: MatrixChatMessage, isFresh: boolean, isNew = true, event?: MatrixEvent) {
         if (isNew && !this.messages.has(message.id)) this.messages.push(message);
         const senderID = event?.getSender() ?? message.senderId;
@@ -667,6 +684,7 @@ export class MatrixChatRoom
             const content = event?.getContent();
             if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
                 this.notifyNewMessage(message);
+                message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
@@ -681,7 +699,7 @@ export class MatrixChatRoom
         if (reactionEvent !== undefined) {
             this.addEventContentInMemory(event);
             const { messageId, reactionKey } = reactionEvent;
-            const existingMessageWithReactions = messages.get(messageId);
+            const existingMessageWithReactions = messages.get(messageId) ?? this.mediaGroups.find(messageId);
             if (existingMessageWithReactions) {
                 existingMessageWithReactions.followReactions();
                 const existingMessageReaction = existingMessageWithReactions.reactions.get(reactionKey);
@@ -715,6 +733,13 @@ export class MatrixChatRoom
         };
         // The files a gallery holds changed (one came late, or was deleted): what is made from the list (the shared files) is told
         message.onMembersChanged = message.onCardsChanged;
+        // A file that was decrypted late turned out to be one of a send: it goes with the others
+        message.onTagged = () => {
+            if (this.messages.get(message.id) !== message) return;
+            this.mediaGroups.reconcile(message, (left) => {
+                this.messages.delete(left.id);
+            });
+        };
     }
 
     private trackTranscript(message: MatrixChatMessage) {
@@ -740,10 +765,20 @@ export class MatrixChatRoom
             const event_id = eventRelation.event_id;
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
+                // Only the sender of a message can edit it (a gallery's files and the files waiting for one included)
+                const editor = event.getSender();
+                const target =
+                    this.messages.get(event_id) ??
+                    this.mediaGroups.find(event_id) ??
+                    this.detachedMessages.get(event_id);
+                if (target !== undefined && target.senderId !== editor) return;
                 const newBody = newContent.body;
                 // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
-                edited?.modifyContent(newBody);
+                // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
+                if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
+                    edited.modifyWords(newBody);
+                else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -815,7 +850,9 @@ export class MatrixChatRoom
             return;
         }
 
-        const messageReaction = this.messages.get(reactionSourceMessageId)?.reactions;
+        const messageReaction = (
+            this.messages.get(reactionSourceMessageId) ?? this.mediaGroups.find(reactionSourceMessageId)
+        )?.reactions;
         if (messageReaction === undefined) {
             console.error("Unable to find the message reaction");
             return;
@@ -1003,6 +1040,65 @@ export class MatrixChatRoom
             msgtype: MsgType.Text,
             formatted_body: message,
         });
+    }
+
+    /**
+     * Words the person sends from a Brick's card, answered once the chat server has them. When the first send fails they stay in
+     * the chat as not sent, with the chat's own Retry, and no second copy is made here: `onNotSent` says so, and the answer waits
+     * for that retry. It resolves once the words went, and rejects when they were dropped (a retry that failed drops them).
+     */
+    async sendMessageTracked(message: string, onNotSent?: () => void): Promise<void> {
+        const client = this.matrixRoom.client;
+        const txnId = client.makeTxnId();
+        // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
+        // request itself fails, and then they are sent, not waiting
+        let local: MatrixEvent | undefined;
+        const onEcho = (event: MatrixEvent) => {
+            if (event.getTxnId() === txnId) local = event;
+        };
+        this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
+        try {
+            // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
+            await client.sendMessage(
+                this.matrixRoom.roomId,
+                { body: message, msgtype: MsgType.Text, formatted_body: message },
+                txnId
+            );
+            return;
+        } catch (error) {
+            const pending = this.matrixRoom
+                .getPendingEvents()
+                .find((event) => event.getTxnId() === txnId && event.status === EventStatus.NOT_SENT);
+            if (!pending) {
+                // Already sent: the server's copy replaced the local one (status null) or it says sent
+                if (local && (local.status === null || local.status === EventStatus.SENT)) return;
+                throw error;
+            }
+            // The chat's own Retry owns the copy (its Refresh Chat shows); the same transaction goes again, never a new one
+            const pendingId = pending.getId();
+            if (pendingId && !this.notSentEvents.has(pendingId)) this.notSentEvents.set(pendingId, pending);
+            const settled = () => {
+                if (pendingId && this.notSentEvents.get(pendingId) === pending) this.notSentEvents.delete(pendingId);
+            };
+            onNotSent?.();
+            await new Promise<void>((resolve, reject) => {
+                const onStatus = (_event: MatrixEvent, status: EventStatus | null) => {
+                    // SENT, or null once the server's copy replaced the local one: the words went
+                    if (status === EventStatus.SENT || status === null) {
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
+                        resolve();
+                    } else if (status === EventStatus.CANCELLED) {
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    }
+                };
+                pending.on(MatrixEventEvent.Status, onStatus);
+            });
+        } finally {
+            this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
+        }
     }
 
     private getMessageContent(message: string): RoomMessageEventContent {
@@ -1506,6 +1602,7 @@ export class MatrixChatRoom
     }
 
     destroy() {
+        this.destroyed = true;
         this.matrixRoom.off(RoomEvent.Timeline, this.handleRoomTimeline);
         this.matrixRoom.off(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.off(RoomEvent.Name, this.handleRoomName);
