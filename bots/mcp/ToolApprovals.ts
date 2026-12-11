@@ -106,7 +106,7 @@ export interface ApprovalDeps {
     /** Whether a room is still only the bot's and this person's, asked right before a goal's card goes into it (the card shows what the step would do). */
     roomStillTheirs?: (botId: string, roomId: string, matrixUserId: string) => boolean;
     /** Whether a direct chat still holds only the Brick and the person it was made for, by what the Brick was last told: for a card whose asker has no chat id (a card the Brick's own tool asked). */
-    roomIsOnlyTheirs?: (botId: string, roomId: string) => boolean;
+    roomIsOnlyTheirs?: (botId: string, roomId: string, personUuid: string) => boolean;
     /**
      * Whether this room is the person's own direct message with the bot, where a goal's card went. A tap on a goal's card this process
      * does not hold (it restarted since) is believed only from that room, so a tap from any other room neither runs the saved step nor
@@ -941,7 +941,7 @@ export class ToolApprovals {
     private fileRoomIsTheirs(card: Card): boolean {
         const { botId, roomId, person } = card;
         if (person.matrixUserId) return this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId) === true;
-        return this.deps.roomIsOnlyTheirs?.(botId, roomId) === true;
+        return this.deps.roomIsOnlyTheirs?.(botId, roomId, person.uuid) === true;
     }
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {

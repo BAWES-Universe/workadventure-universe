@@ -701,6 +701,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private queuedJoinsSweptAt = 0;
     /** By bot and person: the room of their direct chat, so a line for it needs no message from them first (#1993). */
     private directRooms = new Map<string, string>();
+    /** By bot and chat id: who Orbit said that chat id is (their person id), as of their last message or tap here. A card that names a person by id only is shown in a room whose other member is this person. */
+    private personOfChatId = new Map<string, string>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -901,6 +903,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const config = await this.deps.getBotConfig(botId).catch(() => null);
         if (!config || config.enabled === false) return;
         const user = access.user!;
+        this.notePerson(botId, event.sender, user.uuid);
         // The tap is about to run what it approves (the card says what that is, and it can cost): this event is never handled a second time
         await hooks?.paid();
         await this.deps.approvals.handleTap(botId, event.room_id, { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest }, tap);
@@ -1539,13 +1542,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Whether this room still holds only the bot and one other (a direct chat nobody joined), by what the bot was last told: for a card that cannot tell who the other is. */
-    roomIsOnlyBrickAnd(botId: string, roomId: string): boolean {
+    private notePerson(botId: string, matrixUserId: string, uuid: string): void {
+        const key = MatrixDmBridge.pair(botId, matrixUserId);
+        this.personOfChatId.delete(key);
+        this.personOfChatId.set(key, uuid);
+        if (this.personOfChatId.size > DIRECT_ROOMS_MAX) this.personOfChatId.delete(this.personOfChatId.keys().next().value!);
+    }
+
+    roomIsOnlyBrickAnd(botId: string, roomId: string, personUuid?: string): boolean {
         const members = this.roomMembers.get(roomId);
         if (!members || members.size !== 2 || !members.has(this.botUserId(botId))) return false;
         // Two is not enough: the other one must be the person this room was made for. The room is registered to the person it was made for, so a different
         // person who took their place (the first left, another joined) is not this room's registered person, and the card is not shown to them
         const other = [...members].find((member) => member !== this.botUserId(botId));
-        return !!other && this.directRooms.get(MatrixDmBridge.pair(botId, other)) === roomId;
+        if (!other || this.directRooms.get(MatrixDmBridge.pair(botId, other)) !== roomId) return false;
+        // A card about a person's own file (it names them by id only) goes only to the room of THAT person: the other member must be the one Orbit said that chat id is. A chat id not seen here (a restart) is not shown to be them
+        return personUuid === undefined || this.personOfChatId.get(MatrixDmBridge.pair(botId, other)) === personUuid;
     }
 
     /** Whether this room is still only the bot's and this person's, by what the bot was last told (asked right before a card goes into it). */
@@ -2435,6 +2447,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return;
         }
         const user = access.user!;
+        this.notePerson(botId, event.sender, user.uuid);
         // The two of them alone, and Orbit says they may: this is their direct chat, and what waited for it goes first (#1993)
         try {
             await this.noteDirectRoom(botId, event.sender, event.room_id);

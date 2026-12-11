@@ -4760,6 +4760,19 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(keep).not.toHaveBeenCalled();
     });
 
+    it('a card about a person\'s file, which names them by id only, is shown only in the room of THAT person (CodeRabbit on #2234)', async () => {
+        // the chat id in this room is the one Orbit says is Bob
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-bob', name: 'Bob', isGuest: false } }));
+        await bridge.onEvent(invite());
+        // nothing is known about who the chat id is yet (a restart): not shown to anyone
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(false);
+        await bridge.onEvent(message('hello'));
+        // a card for Alice is not shown in a room whose other member is Bob; one for Bob is; one that names no person is held to the room only
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-alice')).toBe(false);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(true);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(true);
+    });
+
     it('says the result of a file card as before while the chat is still only theirs', async () => {
         await bridge.onEvent(message('hello'));
         deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
