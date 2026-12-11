@@ -12,7 +12,7 @@
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
  */
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
-import { BRIEF_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { startKeyFor } from './ComputerTools';
 
 export function offerFileToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
@@ -64,6 +64,8 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     const details = word(raw.details, 100_000);
     // The card shows ALL of what goes to the computer: a longer job text is never cut quietly, the Brick is asked to say it shorter
     if (details.length > BRIEF_MAX) return { offered: false, error: `The job text is too long for the card (${details.length} characters, at most ${BRIEF_MAX}). Say it shorter, in the person's own words, and ask again.` };
+    // The card line shows every quote mark and backslash with a backslash in front of it, so a text full of them is longer on the card than it is: it must fit the card too
+    if (quoted(details).length > CARD_LINE_MAX) return { offered: false, error: `The job text is too long for the card once its quote marks and backslashes are shown (at most ${CARD_LINE_MAX} characters on the card). Say it shorter, with fewer quote marks and backslashes, and ask again.` };
     const gap = word(raw.gap, 300);
     let file;
     try {
