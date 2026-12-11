@@ -41,6 +41,7 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
+import { brickJobAnswerer } from './BrickJobAnswer';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
@@ -277,7 +278,21 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay) });
+    computerRunner = createComputerRunner({
+        orbit: runnerOrbitFor(adminApiService),
+        relayUrl,
+        refusals: computerRefusals,
+        relayProbe: (relay) => probeRelay(relay),
+        // A job's plain question goes to its Brick first (its own run, on the owner's AI budget); what the Brick cannot answer for certain still reaches the person
+        answerer: brickJobAnswerer({
+            ai: aiService,
+            brick: async (brickId) => {
+                const config = botManager.getBot(brickId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(brickId).catch(() => null));
+                if (!config || !config.brick) return null;
+                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+            },
+        }),
+    });
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
