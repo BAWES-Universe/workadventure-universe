@@ -797,6 +797,8 @@ describe('through the approval machinery', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         // exactly what the offer tool and "It's on, ask me again" pass: no chat id
         const NO_CHAT_ID = { uuid: 'uuid-sara', name: 'Sara' };
+        // who the chat is asked to be, each time a card goes in
+        const asked: string[] = [];
         const make = (alone: { now: boolean }, followUp: (o: unknown) => Promise<void>, joins = true) => {
             const sent: Array<Record<string, any>> = [];
             const approvals = new ToolApprovals({
@@ -811,7 +813,10 @@ describe('through the approval machinery', () => {
                         return 'It started on the computer.';
                     }) as never,
                 },
-                roomIsOnlyTheirs: () => alone.now,
+                roomIsOnlyTheirs: (_bot: string, _room: string, personUuid: string) => {
+                    asked.push(personUuid);
+                    return alone.now;
+                },
                 roomStillTheirs: () => alone.now,
                 followUp: followUp as never,
                 now: () => 1_000,
@@ -839,5 +844,8 @@ describe('through the approval machinery', () => {
         expect(told2).toHaveLength(1);
         // told as the outcome of a file card, so the chat holds its reply to the room check right before it is sent
         expect(told2[0]).toMatchObject({ namesFile: true });
+        // the room is asked about the person the card is FOR (not just "someone"), every time
+        expect(asked.length).toBeGreaterThan(0);
+        expect(new Set(asked)).toEqual(new Set(['uuid-sara']));
     });
 });
