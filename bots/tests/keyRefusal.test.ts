@@ -38,6 +38,20 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
         expect(failReasonOf(413)).toBeUndefined();
     });
 
+    it('a client error whose refusal says the conversation is too long has none either; other refusals still say the model refused', () => {
+        expect(failReasonOf(400, 'too long for the model')).toBeUndefined();
+        expect(failReasonOf(422, 'too long for the model; fields: max_tokens')).toBeUndefined();
+        expect(failReasonOf(400, 'too long for the model; fields: max_tokens; code context_length_exceeded')).toBeUndefined();
+        expect(failReasonOf(400, 'a request field is refused')).toBe('model_refused');
+        // Another kind next to it (or only the person's words echoed back) leaves it a refusal as before
+        expect(failReasonOf(400, 'a request field is refused + too long for the model')).toBe('model_refused');
+        expect(failReasonOf(400, 'too long for the model + key rejected')).toBe('model_refused');
+        expect(failReasonOf(400, "too long for the model + blocked by the provider's policy; fields: tools")).toBe('model_refused');
+        expect(failReasonOf(400)).toBe('model_refused');
+        // It changes nothing for the statuses that say something else
+        expect(failReasonOf(429, 'too long for the model')).toBe('busy');
+    });
+
     it('says the same thing as Orbit about what counts as the key being turned down or the model refusing', () => {
         // Orbit's judgeFailedReply: 401/403 rejected, 402 credit, 404 model: each takes the key down. Other 4xx but 408/413/429 count nothing: the model refused.
         for (const status of [401, 402, 403, 404]) expect(isRefusal(failReasonOf(status) as KeyFailReason)).toBe(false);

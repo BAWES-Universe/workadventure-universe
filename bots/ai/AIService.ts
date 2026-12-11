@@ -4482,7 +4482,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         channel: 'world' | 'dm',
         keyId: string,
         config: AIProviderConfig,
-        lastCall: { failed: boolean; status?: number },
+        lastCall: { failed: boolean; status?: number; errorText?: string; refusal?: string },
         emptyAnswer: boolean
     ): KeyFailure | undefined {
         const asked = `${botId}:${playerId}`;
@@ -4490,7 +4490,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         this.dropKeyFailure(asked);
         // A run is one Brick's on one key: a refusal in a stranger's chat is no part of what its owner is told
         const run = `${botId}:${keyId}`;
-        const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
+        const reason = lastCall.failed ? failReasonOf(lastCall.status, lastCall.refusal ?? refusalReason(lastCall.errorText)) : emptyAnswer ? 'cut_off' : undefined;
         // The run is the owner's: a reply that worked for anyone else, a visitor of a Brick standing in a room, says nothing about it
         const talker = this.whoTalked(botId, playerId, channel);
         const owner = this.ownerRefOf(botId);
