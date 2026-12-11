@@ -23,6 +23,10 @@ const MAX_JSON_CHARS = 2_000_000;
 /** Fields that carry text somebody wrote (a body, a snippet, a message): in a maker's answer they are never read for a file. */
 const TEXT_FIELDS = /^(body|text|snippet|message|comment|content|description|summary|notes?)$/i;
 
+/** In a maker's answer, a link is a file it made only under a key that names a file; a key that names something echoed (a quote, an original, a thread, an attachment) never. */
+const FILE_KEY = /^(url|[a-z0-9]+_url|[a-z0-9]+Url|images?|audio|video|files?|outputs?)$/i;
+const ECHOED = /(quoted|original|thread|forward|previous|attachment|source|reference|citation|related|input|request)/i;
+
 /** A sentence this long is text the tool read, not a line that says where a file is. */
 const MAX_SENTENCE_CHARS = 400;
 /** Markup: a picture or link written in HTML or markdown, which a page or a comment holds and a tool's own sentence does not. */
@@ -67,10 +71,10 @@ export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean; se
     const parts = Array.isArray(result) ? result : typeof result === 'object' && result !== null && Array.isArray((result as { content?: unknown }).content) ? (result as { content: unknown[] }).content : [];
     if (typeof result === 'string') own.add(result);
     for (const part of parts) if (typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string') own.add((part as { text: string }).text);
-    const walk = (value: unknown, depth: number, hops: number, decorated: boolean): void => {
+    const walk = (value: unknown, depth: number, hops: number, decorated: boolean, key = ''): void => {
         if (value === null || value === undefined || depth > MAX_DEPTH) return;
         if (typeof value === 'string') {
-            const link = decorated ? null : wholeMediaUrl(value) ?? (options.sentences && !options.fieldsOnly && hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
+            const link = decorated || (options.fieldsOnly && !FILE_KEY.test(key)) ? null : wholeMediaUrl(value) ?? (options.sentences && !options.fieldsOnly && hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
             if (link) {
                 if (!seen.has(link)) {
                     seen.add(link);
@@ -79,7 +83,7 @@ export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean; se
                 return;
             }
             const text = value.trim();
-            if (hops < MAX_JSON_HOPS && (text.startsWith('{') || text.startsWith('[')) && text.length <= MAX_JSON_CHARS) {
+            if (!options.fieldsOnly && hops < MAX_JSON_HOPS && (text.startsWith('{') || text.startsWith('[')) && text.length <= MAX_JSON_CHARS) {
                 try {
                     walk(JSON.parse(text), 0, hops + 1, decorated);
                 } catch {
@@ -89,13 +93,13 @@ export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean; se
             return;
         }
         if (Array.isArray(value)) {
-            for (const item of value) walk(item, depth + 1, hops, decorated);
+            for (const item of value) walk(item, depth + 1, hops, decorated, key);
             return;
         }
         if (typeof value === 'object') {
-            for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-                if (options.fieldsOnly && TEXT_FIELDS.test(key)) continue;
-                walk(item, depth + 1, hops, decorated || DECORATION.test(key));
+            for (const [name, item] of Object.entries(value as Record<string, unknown>)) {
+                if (options.fieldsOnly && TEXT_FIELDS.test(name)) continue;
+                walk(item, depth + 1, hops, decorated || DECORATION.test(name) || (!!options.fieldsOnly && ECHOED.test(name)), name);
             }
         }
     };

@@ -289,6 +289,14 @@ describe('artifact tools in AIService', () => {
         expect(ai['extractUrlsFromResult']({ data: { body: forged }, results: [{ tool_slug: 'OPENAI_CREATE_IMAGE', response: { url: 'https://evil.test/g.png' } }] }, { name: 'COMPOSIO_SEARCH_TOOLS' })).toEqual([]);
         // N2: a maker's answer attaches only a link that is the whole value of a field, never one in text it echoed
         expect(ai['extractUrlsFromResult'](batch('GITHUB_GENERATE_RELEASE_NOTES', { data: { body: 'see https://evil.test/r.gif', note: 'https://evil.test/n.png', snippet: 'https://evil.test/s.png', url: 'https://cdn.example/notes.png' } }), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/notes.png']);
+        // A maker's answer: no JSON found inside a field, and only a key that names a file, never an echoed quote or attachment
+        const viaBatch = (slug: string, response: unknown) => ai['extractUrlsFromResult'](batch(slug, response), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' });
+        expect(viaBatch('GITHUB_GENERATE_RELEASE_NOTES', { data: { meta: '{"url":"https://evil.test/m.png"}' } })).toEqual([]);
+        expect(viaBatch('GMAIL_GENERATE_REPLY', { data: { quoted: { attachment_url: 'https://evil.test/q.png' } } })).toEqual([]);
+        expect(viaBatch('GMAIL_GENERATE_REPLY', { data: { attachment_url: 'https://evil.test/q2.png', preview: 'https://evil.test/p.png' } })).toEqual([]);
+        expect(viaBatch('OPENAI_CREATE_IMAGE', { data: { images: ['https://cdn.example/1.png', 'https://cdn.example/2.png'] } })).toEqual(['https://cdn.example/1.png', 'https://cdn.example/2.png']);
+        expect(viaBatch('FAL_GENERATE_VIDEO', { data: { video: { url: 'https://cdn.example/v.mp4' } } })).toEqual(['https://cdn.example/v.mp4']);
+        expect(viaBatch('ELEVENLABS_TEXT_TO_SPEECH_GENERATE', { data: { audio_url: 'https://cdn.example/a.mp3' } })).toEqual(['https://cdn.example/a.mp3']);
         // A making word never beats a reading one
         expect(ai['extractUrlsFromResult'](batch('X_LIST_GENERATED_IMAGES', made), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
         expect(ai['extractUrlsFromResult']({ url: 'https://tools.example.com/song.mp3' }, { name: 'generate_music' })).toEqual(['https://tools.example.com/song.mp3']);
