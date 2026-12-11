@@ -4869,6 +4869,13 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(true);
     });
 
+    it('asks for the reply to a file card\'s result as one that names the person\'s file, so the history keeps it marked (CodeRabbit on #2234)', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true });
+    });
+
     it('says the result of a file card as before while the chat is still only theirs', async () => {
         await bridge.onEvent(message('hello'));
         deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });

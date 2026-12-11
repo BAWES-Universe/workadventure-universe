@@ -373,4 +373,14 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect(seen.slice(1).every((flag) => flag === true)).toBe(true);
         expect(seen.length).toBeGreaterThan(1);
     });
+
+    it('a reply to a line about the person\'s own file is held to the room check, even when no review tool ran (CodeRabbit on #2234)', async () => {
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        const plain = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true });
+        expect(plain.usedReviewNotes === true).toBe(false);
+        const marked = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true, namesFile: true });
+        expect(marked.usedReviewNotes).toBe(true);
+    });
 });
