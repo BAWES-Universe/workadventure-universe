@@ -8,7 +8,8 @@
  * - Relationship context (how they met, important events)
  */
 
-import { hideSecrets } from '../server/hideSecretsInChat';
+import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
+import { hiddenBetweenDifferences, hiddenWhere, maybeHidden } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -18,6 +19,7 @@ import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, typ
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
+
 export interface ConversationMessage {
     message: string;
     sender: 'bot' | 'person';
@@ -233,6 +235,120 @@ export function formatHistoryTime(timestamp: number): string {
     return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}, ${hh}:${mm}`;
 }
 
+/**
+ * A tool marker with a number in it (`[get_2]`) is stood in for by STAND_OPEN + its digits + STAND_CLOSE while a bot message is read for keys and codes: private-use characters, which the hider does not read through
+ * (a zero-width stand-in is taken out by the hider itself as soon as the text holds any key, and its digits would stay glued to a code next to it).
+ */
+const STAND_OPEN = '\ue000';
+const STAND_CLOSE = '\ue001';
+/** Stands in for a "[hidden]" the bot wrote itself while the two readings of its message are laid over each other. */
+const OWN_HIDDEN = '\ue002';
+const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
+/**
+ * The tool markers (`[END_TOOL_REQUEST]`, `[END_TOOL_RESPONSE]`, `[get_…]`) taken out of a text in one pass, also those that only come together once another is taken out from inside them
+ * (`[END_[get_2]TOOL_REQUEST]`, `[get_[get_1]2]`). The text is built as it is read; a marker that ends the built text is taken off it, so what is left joins up and is looked at again. A `[` that a
+ * `]` has shown cannot begin a marker is not looked at again, so each part of the text is looked at once. With `standIn`, a `[get_…]` with a digit in it is put as STAND_OPEN, its digits, STAND_CLOSE.
+ */
+function withoutToolMarkers(text: string, standIn: boolean): string {
+    if (!text.includes(']')) return text;
+    // What is built, one character to a place (a string built a character at a time and read in the middle is flattened at each read)
+    const out: string[] = [];
+    // Where each `[` that may still begin a marker stands in what is built
+    const opens: number[] = [];
+    for (let i = 0; i < text.length; i++) {
+        const one = text[i];
+        if (one === '[') opens.push(out.length);
+        if (one !== ']' || opens.length === 0) {
+            out.push(one);
+            continue;
+        }
+        const from = opens.pop() as number;
+        let end = from + 1;
+        while (end < out.length && /\w/.test(out[end])) end++;
+        // (the characters after the `[` all have to be word characters: a `[` or a `]` or anything else in between is no marker)
+        const name = end === out.length ? out.slice(from + 1, end).join('') : '';
+        if (name === 'END_TOOL_REQUEST' || name === 'END_TOOL_RESPONSE' || /^get_\w+$/.test(name)) {
+            out.length = from;
+            if (standIn && name.startsWith('get_') && /\d/.test(name)) out.push(`${STAND_OPEN}${name.replace(/\D/g, '')}${STAND_CLOSE}`);
+        } else {
+            out.push(one);
+        }
+    }
+    return out.join('');
+}
+/** `<think>…</think>` blocks taken out, in one pass (a regex tries every unclosed opener against the whole rest of the text). An opener with no closer stays, as it did. */
+function withoutThinkBlocks(text: string): string {
+    let out = '';
+    let last = 0;
+    let open = -1;
+    for (const m of text.matchAll(/<think>|<\/think>/gi)) {
+        const index = m.index ?? 0;
+        if (open < 0) {
+            if (m[0].length === 7) open = index;
+        } else if (m[0].length === 8) {
+            out += text.slice(last, open);
+            last = index + 8;
+            open = -1;
+        }
+    }
+    return out + text.slice(last);
+}
+/** `[People on map: …]` taken out, in one pass (the `]` has to come before the end of the line, as in `/\[People on map:.*?\]/`). */
+function withoutPeopleMarkers(text: string): string {
+    const opener = /\[People on map:/g;
+    const lineEnd = /[\n\r\u2028\u2029]/g;
+    let out = '';
+    let last = 0;
+    let close = -2;
+    let end = -2;
+    for (let m = opener.exec(text); m; m = opener.exec(text)) {
+        const from = m.index + m[0].length;
+        if (m.index < last) continue;
+        if (close !== -1 && close < from) close = text.indexOf(']', from);
+        if (end !== -1 && end < from) {
+            lineEnd.lastIndex = from;
+            const found = lineEnd.exec(text);
+            end = found ? found.index : -1;
+        }
+        if (close < 0 || (end >= 0 && end < close)) continue;
+        out += text.slice(last, m.index);
+        last = close + 1;
+        opener.lastIndex = last;
+    }
+    return out + text.slice(last);
+}
+/** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
+const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
+
+/**
+ * The text read with the bot's own "[hidden]" (stood in for by OWN_HIDDEN) taken out, as a key split by one is one key; what that reading hid is laid back over the text with the stand-ins in it
+ * (a stand-in is hidden where the characters on both sides of it are). Null when there is none; `mask` is null when the reading cannot be laid over the text.
+ */
+function readWithoutOwnHidden(text: string): { out: string; mask: Uint8Array | null } | null {
+    if (!text.includes(OWN_HIDDEN)) return null;
+    const gapless = text.split(OWN_HIDDEN).join('');
+    const out = hideSecrets(gapless);
+    const maskless = maybeHidden(gapless, out);
+    if (!maskless) return { out, mask: null };
+    const mask = new Uint8Array(text.length);
+    let at = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === OWN_HIDDEN) mask[i] = at > 0 && at < gapless.length && maskless[at - 1] && maskless[at] ? 1 : 0;
+        else mask[i] = maskless[at++];
+    }
+    return { out, mask };
+}
+/** The text with a stretch hidden where either reading may have hidden it (null when a reading cannot be laid over the text). A reading is what the hider returned, or the mask of it already laid over the text. */
+function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | null {
+    const either = new Uint8Array(text.length);
+    for (const out of outs) {
+        const mask = typeof out === 'string' ? maybeHidden(text, out) : out;
+        if (!mask) return null;
+        for (let i = 0; i < mask.length; i++) if (mask[i]) either[i] = 1;
+    }
+    return hiddenWhere(text, either);
+}
+
 export class ConversationMemory {
     private memories: Map<string, BotPlayerMemory> = new Map(); // key: "botId_playerId"
     private maxHistorySize: number = 50; // Keep last 50 messages per player
@@ -285,25 +401,57 @@ export class ConversationMemory {
     }
 
     /**
-     * Clean bot message before storing (remove think tags, tool markers, etc.)
+     * Clean bot message before storing (remove think tags, tool markers, etc.). With `standIn`, a marker with a number in it (`[get_2]`) is not taken out but stood in for
+     * (STAND_OPEN, its digits, STAND_CLOSE), so the message can be read for keys and codes with that marker's place and number still in it.
      */
-    private cleanBotMessage(message: string): string {
+    private dropMarkers(message: string, standIn: boolean): string {
         let cleaned = message;
-        
+
         // Remove <think>...</think> tags and their content
-        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '');
-        
-        // Remove tool markers
-        cleaned = cleaned.replace(/\[END_TOOL_REQUEST\]/g, '');
-        cleaned = cleaned.replace(/\[END_TOOL_RESPONSE\]/g, '');
-        cleaned = cleaned.replace(/\[get_\w+\]/g, '');
-        cleaned = cleaned.replace(/\[People on map:.*?\]/g, '');
-        
-        // Clean up extra whitespace
-        cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
-        cleaned = cleaned.trim();
-        
+        cleaned = withoutThinkBlocks(cleaned);
+
+        // Remove tool markers (a marker that was cut open by another one inside it is taken out too, a numbered one stood in for while the message is read)
+        cleaned = withoutToolMarkers(cleaned, standIn);
+        cleaned = withoutPeopleMarkers(cleaned);
         return cleaned;
+    }
+
+    private tidyBotMessage(cleaned: string): string {
+        // Clean up extra whitespace
+        return cleaned.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    /**
+     * What a bot said, cleaned and with every key, token, password and login code hidden. The cleaning takes a tool marker out, and what it takes out can matter either way:
+     * a key whose halves a marker holds apart is one key only once the marker is gone, and a password whose only digit is in a marker (`[get_2]`) is one only while the marker's number is still there
+     * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
+     */
+    private hiddenBotMessage(message: string): string {
+        // The stand-in characters are the code's own: any in what the bot said are taken out first, so only the stand-ins are read as stand-ins (and a real digit next to one is never lost).
+        // A "[hidden]" the bot wrote itself (its history holds some) is put aside while the readings are laid over each other, so it is not taken for a stretch the hider hid.
+        // (invisible characters that split a key, or a marker, are taken out first, as the hider reads without them)
+        const marked = this.dropMarkers(withoutKeySplitters(message.replace(/[\ue000\ue001\ue002]/g, '')), true);
+        // Without its stand-ins a marker that was cut open by a numbered one is whole again, and goes
+        const plain = withoutToolMarkers(marked.replace(STAND_RUN, ''), false);
+        const numbered = marked.includes(STAND_OPEN);
+        if (!numbered && !plain.includes(HIDDEN)) return hideSecrets(this.tidyBotMessage(hideSecrets(plain)));
+        const aside = (text: string): string => text.split(HIDDEN).join(OWN_HIDDEN);
+        const back = (text: string): string => text.split(OWN_HIDDEN).join(HIDDEN);
+        const plainAside = aside(plain);
+        const afterAside = hideSecrets(plainAside);
+        // A numbered marker's number counts for the read; it is taken out of what is kept, and what is left is read once more
+        const readings: string[] = numbered ? [afterAside, hideSecrets(withoutToolMarkers(hideSecrets(aside(marked)).replace(STAND_RUN, ''), false))] : [afterAside];
+        // The bot's own "[hidden]" is read as a gap too (a key split by one is one key)
+        const gap = readWithoutOwnHidden(plainAside);
+        const gapHides = gap !== null && gap.out !== plainAside.split(OWN_HIDDEN).join('');
+        if (readings.every((reading) => reading === afterAside) && !gapHides) return hideSecrets(this.tidyBotMessage(back(afterAside)));
+        // Each way hides what the others cannot (a key whose halves a marker or a "[hidden]" holds apart; a password whose only digit is in a marker): a stretch is hidden if any way hides it
+        const either = hiddenByEither(plainAside, gapHides && gap.mask ? [...readings, gap.mask] : readings);
+        if (either !== null && !(gapHides && !gap.mask)) return hideSecrets(this.tidyBotMessage(back(either)));
+        // The readings cannot be laid over the text: the one that shows least is kept, and what lies between where it and each other reading first and last differ is hidden in it
+        const all = gapHides && !gap.mask ? [...readings, gap.out] : readings;
+        const [shows, ...others] = [...all].sort((x, y) => visibleLetters(x) - visibleLetters(y));
+        return hideSecrets(this.tidyBotMessage(back(others.reduce((kept, other) => (kept === other ? kept : hiddenBetweenDifferences(kept, other)), shows))));
     }
 
     /** How many recent messages this bot's replies read ("Messages it remembers", Orbit #666); 20 until Orbit says. */
@@ -360,10 +508,8 @@ export class ConversationMemory {
         // Clean bot messages before storing (remove think tags and other artifacts)
         let cleanedMessage = message;
         if (sender === 'bot') {
-            cleanedMessage = this.cleanBotMessage(message);
-            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs).
-            // Read AFTER the cleaning: taking out a tool marker joins the two halves of a key that a read before it sees apart
-            cleanedMessage = hideSecrets(cleanedMessage);
+            // What a bot said is kept without any part of a key, token, password or login code, so no later reply can read one back (the person's own words are theirs)
+            cleanedMessage = this.hiddenBotMessage(message);
         }
 
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it

@@ -135,6 +135,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Terugsturen",
     delete: "Verwijderen",
     messageDeleted: "Bericht verwijderd",
+    deleting: "Verwijderen…",
+    deletingFiles: "Verwijderen… {done} van {total}",
+    deleteFailed: "Verwijderen mislukt. Het staat nog in de chat.",
+    deleteFailedFiles:
+        "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
+    deleteRetry: "Opnieuw proberen",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",

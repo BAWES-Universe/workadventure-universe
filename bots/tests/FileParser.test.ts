@@ -680,6 +680,24 @@ describe('FileParser', () => {
             expect(told.at(-1)).toBeGreaterThanOrEqual(stated + 11);
         });
 
+        it('copies what came in before the stated size was passed, so the allocation made for it is let go (CodeRabbit on #2227)', async () => {
+            // 10 bytes stated, 4 + 4 + 4 delivered: the third chunk passes the stated size
+            mockFetchChunks([new Uint8Array(4).fill(1), new Uint8Array(4).fill(2), new Uint8Array(4).fill(3)], '10');
+            const slice = vi.spyOn(Uint8Array.prototype, 'slice');
+            const subarray = vi.spyOn(Uint8Array.prototype, 'subarray');
+            try {
+                const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+                const bytes = await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.bin', 25 * 1024 * 1024, undefined, () => undefined);
+                expect(Array.from(new Uint8Array(bytes))).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+                // A copy of the 8 bytes held so far, not a view that keeps all 10 bytes of the allocation alive next to the chunks
+                expect(slice).toHaveBeenCalledWith(0, 8);
+                expect(subarray).not.toHaveBeenCalledWith(0, 8);
+            } finally {
+                slice.mockRestore();
+                subarray.mockRestore();
+            }
+        });
+
         it('a pool that refuses the stated size stops the download before any of it is read', async () => {
             let reads = 0;
             let cancelled = false;

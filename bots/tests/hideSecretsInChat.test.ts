@@ -1196,4 +1196,41 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hideSecrets(text)).toBe(text);
         }
     });
+
+    describe('invisible characters that split what a reader sees (Opus on #2236)', () => {
+        const ZW = '\u200B';
+        it('a zero-width character between blanks does not cut a label from its value', () => {
+            expect(hideSecrets(`API ${ZW} key: ${ZW} "Zx81aQ92mLp0Rt5v"`)).not.toMatch(/Zx81aQ92mLp0Rt5v/);
+            expect(hideSecrets(`password: ${ZW} hunter2x`)).not.toMatch(/hunter2x/);
+        });
+
+        it.each([['\u200B'], ['\u200C'], ['\u2060'], ['\uFEFF']])('%j inside a base64 key, between a slash and a plus, does not split it', (splitter) => {
+            const key = `wJal/${splitter}+rXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`;
+            expect(hideSecrets(`the secret access key is ${key} ok`)).not.toMatch(/rXUtnFEMI|bPxRfiCY/);
+        });
+
+        it('a joiner between two emoji stays, and the writing of Persian and Indic scripts keeps its non-joiners and joiners', () => {
+            const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+            const couple = '\u{1F469}\u200D\u2764\uFE0F\u200D\u{1F468}';
+            const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+            const indic = '\u0915\u094D\u200D\u0937';
+            for (const text of [`hello ${family} ${couple} there`, `a ${persian} b`, `a ${indic} b`]) {
+                expect(hideSecrets(text)).toBe(text);
+            }
+        });
+
+        it('a joiner inside a non-ASCII label does not stop the label being read (Opus on #2236)', () => {
+            const label = '\u0631\u0645\u0632 \u0627\u0644\u062A\u062D\u200C\u0642\u0642';
+            const plain = '\u0631\u0645\u0632 \u0627\u0644\u062A\u062D\u0642\u0642';
+            expect(hideSecrets(`${plain} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
+            expect(hideSecrets(`${label} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
+        });
+
+        it('a long run of zero-width characters between blanks is read in linear time', () => {
+            const run = ZW.repeat(65_536);
+            const started = Date.now();
+            expect(hideSecrets(`a ${run} b`)).toContain('a ');
+            expect(Date.now() - started).toBeLessThan(2000);
+        });
+    });
 });

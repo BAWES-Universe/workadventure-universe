@@ -328,6 +328,53 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(out.text).not.toMatch(/Wide — empty/);
     });
 
+    it('never says the first part of the rows is shown when the text limit leaves only the tab\'s heading (CodeRabbit on #2216)', async () => {
+        const bytes = workbook([{ name: 'A', rows: [['x'.repeat(500)]] }]);
+        let claimed = 0;
+        for (let maxChars = 300; maxChars <= 520; maxChars++) {
+            const out = await readDocument(job('spreadsheet', { maxChars }), bytes);
+            const text = out.text!;
+            if (/only the first part of them shown/.test(text)) {
+                claimed++;
+                expect(text, `maxChars ${maxChars}`).toMatch(/=== Sheet: A ===\nR\d+: x/);
+            }
+            // a tab named in the text with no row after its heading is never counted as one with data shown
+            if (/=== Sheet: A ===\n?$/.test(text)) expect(text, `maxChars ${maxChars}`).not.toMatch(/1 with data shown/);
+        }
+        // (the wording is kept where some of the rows do show)
+        expect(claimed).toBeGreaterThan(0);
+    });
+
+    it('says the first part of a cut tab is shown only when the returned text shows its first cell, at every text limit around a layout that moves (CodeRabbit on #2228)', async () => {
+        const name = 'A'.repeat(16);
+        const sheets = [
+            { name, rows: [['x'.repeat(978)]] },
+            ...Array.from({ length: 66 }, (_, i) => ({ name: `Empty tab ${String(i).padStart(6, '0')}`, rows: [] as unknown[][] })),
+        ];
+        const bytes = workbook(sheets);
+        let none = 0;
+        let some = 0;
+        for (let maxChars = 2200; maxChars <= 2500; maxChars++) {
+            const out = await readDocument(job('spreadsheet', { maxChars }), bytes);
+            const text = out.text!;
+            const shows = new RegExp(`=== Sheet: ${name} ===\\nR\\d+: x`).test(text);
+            const line = /1\. A+ — [^\n]*/.exec(text)?.[0] ?? '';
+            if (/none of their cell text fits/.test(line)) {
+                none++;
+                expect(shows, `maxChars ${maxChars}: the index says none of the row shows`).toBe(false);
+            }
+            if (/none of them shown/.test(line)) {
+                none++;
+                expect(shows, `maxChars ${maxChars}: the index says none of the rows is shown`).toBe(false);
+            }
+            if (/only the first part of them shown/.test(line)) {
+                some++;
+                expect(shows, `maxChars ${maxChars}: the index says the first part shows`).toBe(true);
+            }
+        }
+        expect(none + some).toBeGreaterThan(0);
+    });
+
     it('says a workbook of very many empty tabs was cut, and keeps the notice about the tabs left out', async () => {
         const wb = XLSX.utils.book_new();
         for (let i = 1; i <= 320; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), `Empty tab number ${i}`);
@@ -345,6 +392,22 @@ describe('Word tables, links, columns and empty workbooks', () => {
         const out = await readDocument(job('spreadsheet', { maxChars: 10_000 }), workbook(sheets));
         expect(out.text).toMatch(/… and \d+ more tabs not listed here/);
         expect(out.truncated).toBe(true);
+    });
+
+    it('reports a tab as not reached when the text limit leaves only its name line and no more than the start of its first row (CodeRabbit on #2227, Opus on #2236)', async () => {
+        // 362 stops inside "R1:", 363 after "R1:", 364 after "R1: ": none of them shows any row text
+        for (const maxChars of [362, 363, 364]) {
+            const out = await readDocument(job('spreadsheet', { maxChars }), workbook([{ name: 'A', rows: [['x'.repeat(500)]] }]));
+            expect(out.text).not.toMatch(/R1: ?x/);
+            expect(out.text).toMatch(/1\. A — .*none of them shown · not shown: text limit reached/);
+            expect(out.text).not.toMatch(/only the first part of them shown/);
+            expect(out.text).toMatch(/1 not fully read/);
+            expect(out.truncated).toBe(true);
+        }
+        // The first character of the row is text of the row: from here it is a cut
+        const cut = await readDocument(job('spreadsheet', { maxChars: 365 }), workbook([{ name: 'A', rows: [['x'.repeat(500)]] }]));
+        expect(cut.text).toMatch(/R1: x/);
+        expect(cut.text).toMatch(/1\. A — .*only the first part of them shown · cut at the text limit/);
     });
 
     it('does not say all rows are shown beside a tab the text limit cut or never reached (CodeRabbit on #2207)', async () => {

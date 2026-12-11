@@ -18,6 +18,7 @@ vi.mock("../../admin-api/index", () => ({ canOpenOrbit: mocks.canOpenOrbit, open
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { modalVisibilityStore } from "../../../Stores/ModalStore";
+import { askBrickMind, MIND_WISH_LIFETIME_MS, takeBrickMindWish } from "../brickMindWish";
 import type { BotAiOptions, BotData } from "../types";
 import MindGroup from "./page/MindGroup.svelte";
 
@@ -68,6 +69,9 @@ describe("the bot page's Mind group (#1375)", () => {
         mocks.api.getAvailableAIProviders.mockResolvedValue([]);
         mocks.api.getMyAiKeys.mockResolvedValue(null);
         modalVisibilityStore.set(false);
+        // No wish left over from another test
+        takeBrickMindWish("b1");
+        takeBrickMindWish("someone-else");
         target = document.createElement("div");
         document.body.append(target);
     });
@@ -373,5 +377,126 @@ describe("the bot page's Mind group (#1375)", () => {
         await settle();
         expect(text()).toContain("Universe AI");
         expect(text()).not.toContain("universe-ai");
+    });
+
+    describe("a key whose model refused the last replies (key-refused message)", () => {
+        const ownKey = (over: Partial<BotAiOptions["keys"][number]> = {}): BotAiOptions["keys"][number] => ({
+            ...lentKey,
+            id: "key-9",
+            name: "My OpenAI",
+            refusedReplies: 3,
+            ...over,
+        });
+        const refusing = (over: Partial<BotAiOptions["keys"][number]> = {}) => {
+            const key = ownKey(over);
+            return options({
+                current: "key-9",
+                keys: [key],
+                currentKey: { ...key, ownerName: null, mine: true } as unknown as BotAiOptions["currentKey"],
+            });
+        };
+        const refusingBot = { id: "b1", name: "Micho", aiProviderRef: "key-9", aiModel: "gpt-6.2-sol" } as BotData;
+
+        async function mountRefusing(opts: BotAiOptions, props: { open?: boolean; onToggle?: () => void } = {}) {
+            mocks.api.getBotAiOptions.mockResolvedValue(opts);
+            const onChange = vi.fn();
+            const component = new MindGroup({
+                target,
+                props: {
+                    bot: refusingBot,
+                    open: props.open ?? true,
+                    onToggle: props.onToggle ?? vi.fn(),
+                    onChange,
+                    brick: true,
+                },
+            });
+            destroy = () => component.$destroy();
+            await settle();
+            return onChange;
+        }
+
+        it("says so on the key's card and on the closed row, and the key is not shown as fine", async () => {
+            await mountRefusing(refusing());
+            expect(byTestId("bot-runs-on-refusing")).toHaveLength(1);
+            expect(text()).toContain("Refusing requests");
+            expect(text()).toContain("the model refused the last 3 replies. Nothing moves unless you press.");
+            expect(text()).toContain("last 3 replies refused by the model");
+        });
+
+        it("says nothing before the third refusal", async () => {
+            await mountRefusing(refusing({ refusedReplies: 2 }));
+            expect(byTestId("bot-runs-on-refusing")).toHaveLength(0);
+            expect(text()).not.toContain("refused by the model");
+        });
+
+        it("a card's Universe AI button only asks: nothing moves until the person presses Use Universe AI", async () => {
+            const onChange = await mountRefusing(refusing());
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+            expect(text()).toContain("Let Micho use Universe AI?");
+            expect(text()).toContain("Its replies then count against Universe AI’s limits and budget, not your key.");
+            expect(onChange).not.toHaveBeenCalled();
+            byTestId("bot-universe-ai-confirm")[0].click();
+            await settle();
+            expect(onChange).toHaveBeenCalledTimes(1);
+            expect(onChange).toHaveBeenCalledWith({ ...refusingBot, aiProviderRef: "universe-ai", aiModel: null });
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+        });
+
+        it("opens the Mind part when it was closed", async () => {
+            const toggle = vi.fn();
+            await mountRefusing(refusing(), { open: false, onToggle: toggle });
+            expect(toggle).not.toHaveBeenCalled();
+            askBrickMind("b1", "pick-model");
+            await settle();
+            expect(toggle).toHaveBeenCalledTimes(1);
+            expect(toggle).toHaveBeenCalledWith("mind");
+        });
+
+        it("keeping the key closes the question and changes nothing", async () => {
+            const onChange = await mountRefusing(refusing());
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            const keep = [...target.querySelectorAll("button")].find((b) => b.textContent?.includes("Keep my key"));
+            keep?.click();
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+            expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it("a card's Pick another model button opens the model list for the key, saving nothing", async () => {
+            const withModels = refusing({
+                models: [
+                    { id: "gpt-6.2-sol", tools: true },
+                    { id: "gpt-6.2-mini", tools: true },
+                ],
+            } as Partial<BotAiOptions["keys"][number]>);
+            const onChange = await mountRefusing(withModels);
+            askBrickMind("b1", "pick-model");
+            await settle();
+            expect(byTestId("bot-model-list")).toHaveLength(1);
+            expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it("a wish nobody took in time is let go, so it never opens a question later", async () => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                askBrickMind("b1", "universe-ai");
+                vi.setSystemTime(Date.now() + MIND_WISH_LIFETIME_MS + 1000);
+                await mountRefusing(refusing());
+                expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("a wish for another Brick is left for that Brick's page", async () => {
+            await mountRefusing(refusing());
+            askBrickMind("someone-else", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
+        });
     });
 });
