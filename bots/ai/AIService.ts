@@ -3669,11 +3669,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
                     // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
                     // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
-                    const sentOn = config.ownKey?.assignment !== undefined ? {
+                    // The key always goes when it is short text: a reply on a key lent to the Brick's room must be dropped by Orbit as another key's, never
+                    // counted against the owner's. The model and the number go only for the Brick's own choice, never for a reply served to someone else
+                    const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
+                    const sentOn = {
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                        ...(!servedToOthers && shortText(config.model, 255) ? { model: config.model } : {}),
-                        assignment: config.ownKey.assignment,
-                    } : {};
+                        ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+                        ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                    };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
