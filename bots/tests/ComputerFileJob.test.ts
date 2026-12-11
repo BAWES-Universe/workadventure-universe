@@ -382,6 +382,16 @@ describe('the tap that starts the job', () => {
         expect(keys[1]).toBe(keys[0]);
     });
 
+    it('takes the time of the key from the tap Orbit saved, so a replay after an eviction or a restart makes the same key (CodeRabbit round 9)', async () => {
+        const saved = 1_700_000_000_000;
+        await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_saved', 5_000, undefined, saved);
+        // another process, another clock, nothing remembered
+        await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_saved', 9_999_999_999_000, undefined, saved);
+        const keys = admin.startComputerJob.mock.calls.map((c) => c[2].startKey);
+        expect(keys[1]).toBe(keys[0]);
+        expect(keys[0]).toMatch(new RegExp(`^t${saved.toString(36)}-`));
+    });
+
     it('says it is in line when the computer is busy', async () => {
         admin.startComputerJob.mockResolvedValue({ ...started, job: { ...started.job, queuedFor: 'j0' } });
         expect(await startFileJob(admin as never, 'b1', 'uuid-sara', ARGS, 'att_1')).toMatch(/in line/);
@@ -543,7 +553,7 @@ class FakeOrbit {
     async decide(_bot: string, id: string, input: { revision: number }) {
         const action = this.actions.get(id)!;
         if (action.status !== 'waiting' || action.revision !== input.revision) return { outcome: 'already_decided' as const, action };
-        const next = { ...action, status: 'approved' as const, revision: action.revision + 1 };
+        const next = { ...action, status: 'approved' as const, revision: action.revision + 1, approvedAt: new Date(1_234_000).toISOString() };
         this.actions.set(id, next);
         return { outcome: 'decided' as const, action: next, grantId: null };
     }
@@ -615,7 +625,7 @@ describe('through the approval machinery', () => {
         await approvals.handleTap('b1', ROOM, SARA, tap);
         await settle();
         expect(start).toHaveBeenCalledTimes(1);
-        expect(start).toHaveBeenCalledWith('b1', expect.objectContaining({ serverId: 'universe-computer' }), COMPUTER_FILE_JOB_TOOL, ARGS, 'uuid-sara', expect.objectContaining({ callId: 'att_act_1' }));
+        expect(start).toHaveBeenCalledWith('b1', expect.objectContaining({ serverId: 'universe-computer' }), COMPUTER_FILE_JOB_TOOL, ARGS, 'uuid-sara', expect.objectContaining({ callId: 'att_act_1', approvedAt: 1_234_000 }));
         // A second tap starts no second job
         await approvals.handleTap('b1', ROOM, SARA, tap);
         await settle();

@@ -67,7 +67,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -809,7 +809,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task) });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {
@@ -1166,6 +1166,12 @@ function errorLine(result: unknown): string {
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */
+/** The moment the person's tap was saved, as Orbit kept it (ms), or undefined when Orbit did not say. */
+const approvedAtOf = (action: SavedAction): number | undefined => {
+    const at = action.approvedAt ? Date.parse(action.approvedAt) : NaN;
+    return Number.isFinite(at) ? at : undefined;
+};
+
 const appOf = (entry: ToolServerEntry, botId: string): { app?: { botId: string; serverId: string; name: string } } =>
     entry.readyMade && entry.serverName ? { app: { botId, serverId: entry.serverId, name: entry.serverName } } : {};
 

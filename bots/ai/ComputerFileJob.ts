@@ -149,11 +149,13 @@ export async function startFileJob(
     attemptId: string,
     now: number = Date.now(),
     /** Run once the card shows the result (never when it could not be shown): the confirmation is the game saying it has told the person. Without it the confirmation is sent at once. */
-    afterCard?: (task: () => Promise<void>) => void
+    afterCard?: (task: () => Promise<void>) => void,
+    /** When the tap was saved, as Orbit kept it: the same on every replay and after a restart. Without it (an older Orbit) the time of the first run is remembered here instead. */
+    approvedAt?: number
 ): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was started.', outcome: 'not_sent' };
-    const startKey = startKeyFor(botId, args.room, attemptId, 'file', tapTime(`${botId}|${args.room}|${attemptId}`, now));
+    const startKey = startKeyFor(botId, args.room, attemptId, 'file', approvedAt !== undefined && Number.isFinite(approvedAt) ? approvedAt : tapTime(`${botId}|${args.room}|${attemptId}`, now));
     // Orbit keeps a job made by a start that asks to be confirmed (every start does) unconfirmed until the game says it has seen it, and while one is unconfirmed the person's next start with another key
     // makes nothing and answers `earlier`. A job is seen when the person has been TOLD of it: the confirmation goes after the card shows the result (`afterCard`), never before, so a card that could not
     // be shown leaves the job unconfirmed and the next start meets `earlier` with it (which names it). Best effort: a lost confirmation means the same, once

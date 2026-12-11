@@ -39,6 +39,8 @@ export interface SavedAction {
     coversWorkflows?: boolean;
     /** When the card closes if nobody answers, on Orbit's clock. */
     reviewExpiresAt: string;
+    /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
+    approvedAt?: string | null;
 }
 
 export interface NewAction {
