@@ -608,6 +608,7 @@ describe('through the approval machinery', () => {
             },
             gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
             tools: { find: async (_bot: string, name: string) => fileJobEntry('b1', name), run: start as never },
+            roomStillTheirs: () => true,
             now: () => 1_000,
         });
         const proposed = await approvals.propose({
@@ -670,7 +671,8 @@ describe('through the approval machinery', () => {
                         return 'It started on the computer.';
                     }) as never,
                 },
-                now: () => 1_000,
+                roomStillTheirs: () => true,
+            now: () => 1_000,
             });
             await approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
             await approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
@@ -713,7 +715,8 @@ describe('through the approval machinery', () => {
                         return 'It started on the computer.';
                     }) as never,
                 },
-                now: () => 1_000,
+                roomStillTheirs: () => true,
+            now: () => 1_000,
             });
             await approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
             await approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
@@ -733,11 +736,61 @@ describe('through the approval machinery', () => {
                 cards: { send: async () => '$c', say: async () => undefined },
                 gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
                 tools: { find: async (_bot: string, name: string) => fileJobEntry('b1', name), run: start as never },
-                now: () => 1_000,
+                roomStillTheirs: () => true,
+            now: () => 1_000,
             });
         await make().propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
         await make().handleTap('b1', ROOM, { ...SARA, uuid: 'uuid-omar' }, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
         await settle();
         expect(start).not.toHaveBeenCalled();
+    });
+    it('names the file only while the chat is still only theirs: not when the card is first sent, when its result goes in, nor as the new notice after a failed change (CodeRabbit round 11)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const make = (alone: { now: boolean }, order: string[]) => {
+            const sent: Array<Record<string, any>> = [];
+            let editFails = false;
+            const approvals = new ToolApprovals({
+                orbit: new FakeOrbit() as never,
+                cards: {
+                    send: (async (_bot: string, _room: string, content: Record<string, any>) => {
+                        const isEdit = JSON.stringify(content).includes('m.replace');
+                        if (isEdit && editFails) throw new Error('chat is down');
+                        sent.push(content);
+                        return `$card${sent.length}`;
+                    }) as never,
+                    say: async () => undefined,
+                },
+                gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
+                tools: {
+                    find: async (_bot: string, name: string) => fileJobEntry('b1', name),
+                    run: (async (_bot: string, _entry: unknown, _name: string, _args: unknown, _uuid: string, use: { afterCard?: (task: () => Promise<void>) => void }) => {
+                        use.afterCard?.(async () => void order.push('confirmed'));
+                        // someone joins while the job is being started
+                        alone.now = false;
+                        editFails = true;
+                        return 'It started on the computer.';
+                    }) as never,
+                },
+                roomStillTheirs: () => alone.now,
+                now: () => 1_000,
+            });
+            return { approvals, sent };
+        };
+        const input = { botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) };
+        // someone joined while the Brick worked: no card at all, and it is closed in Orbit so a tap finds nothing
+        const early = { now: false };
+        const gone = make(early, []);
+        expect((await gone.approvals.propose(input)).kind).toBe('failed');
+        expect(gone.sent).toEqual([]);
+        // someone joins during the start: the result is not put in (neither as the change nor as a new notice) and nothing is confirmed
+        const order: string[] = [];
+        const alone = { now: true };
+        const s = make(alone, order);
+        expect((await s.approvals.propose(input)).kind).toBe('waiting');
+        expect(s.sent).toHaveLength(1);
+        await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await settle();
+        expect(s.sent).toHaveLength(1);
+        expect(order).toEqual([]);
     });
 });
