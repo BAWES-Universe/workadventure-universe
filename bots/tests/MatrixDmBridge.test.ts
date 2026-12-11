@@ -3737,7 +3737,7 @@ describe('DmReplyService history', () => {
         });
         expect(reply.text).toBe('Here it is.');
         // The line before the tools stays its own message; no "🔍 tool..." messages any more
-        expect(onInterimMessage.mock.calls).toEqual([["I'll make it."]]);
+        expect(onInterimMessage.mock.calls).toEqual([["I'll make it.", false]]);
         expect(shown.map(([field, text]) => [field.state, text])).toEqual([
             ['working', 'Make a song…'],
             // Both calls ended, so the bot is writing its answer (#1723)
