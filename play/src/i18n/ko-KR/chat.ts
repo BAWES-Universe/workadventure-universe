@@ -888,6 +888,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "{name}을(를) 바꿀 수 있는 새 키를 만들거나, 키를 지우고 GitHub 로그인을 사용하세요.",
         lineKeyUnreadable:
             "Universe가 {name}에 저장된 키를 더 이상 읽을 수 없어요. 새 키를 만들거나, 지우고 GitHub 로그인을 사용하세요.",
+        titleForkSignIn: "{name} 복사에는 GitHub 로그인이 필요해요",
+        lineForkSignIn:
+            "내 복사본은 키가 아니라 항상 GitHub 로그인으로 만들어져요. 계속하려면 Universe가 {name}에 들어올 수 있게 해 주세요.",
         removeKey: "키 지우고 내 GitHub 로그인 사용",
         removingKey: "지우는 중…",
         removeFailed: "지금은 키를 지울 수 없어요. 다시 시도하세요.",

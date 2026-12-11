@@ -423,6 +423,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una clau nova que pugui canviar {name}, o treu-la per fer servir el teu inici de sessió de GitHub.",
         lineKeyUnreadable:
             "Universe ja no pot llegir la clau desada per a {name}. Crea'n una de nova, o treu-la per fer servir el teu inici de sessió de GitHub.",
+        titleForkSignIn: "Copiar {name} necessita el teu inici de sessió de GitHub",
+        lineForkSignIn:
+            "Fer la teva pròpia còpia sempre fa servir el teu inici de sessió de GitHub, mai una clau. Deixa entrar Universe a {name} per continuar.",
         removeKey: "Treure la clau, fer servir el meu inici de sessió de GitHub",
         removingKey: "Traient…",
         removeFailed: "No s'ha pogut treure la clau ara. Torna-ho a provar.",

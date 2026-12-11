@@ -265,6 +265,11 @@ type ResolvedVision =
     /** The place the owner picked for images can't be used now (its key is gone, down or can't be read): nobody looks at them. */
     | { choice: 'unavailable' };
 
+/** Text of 1 to `max` characters: what Orbit's health route takes for a key id or a model */
+function shortText(value: unknown, max: number): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+
 /** Refs that only Orbit can resolve for a bot: Universe AI (follows the Default) and a person's own key (`key-…`). */
 /**
  * The key a tool result carries when the bot showed a card to one person in a bubble (#1658): the one plain line everyone
@@ -1077,7 +1082,9 @@ export class AIService {
         const config = this.buildProviderConfig(answer);
         if (answer.source === 'own-key') {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false };
+            // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
+            // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
+            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -3619,8 +3626,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
                 if (reportHealth && streamCompleted && !abortSignal?.aborted && !rateLimitedByGuard) {
                     const failed = error || followUpFailedForHealth;
+                    // Says which key, model and choice of the Brick the reply went out on, as it was when the reply began (read from
+                    // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
+                    // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
+                    const sentOn = config.ownKey?.assignment !== undefined ? {
+                        ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+                        ...(shortText(config.model, 255) ? { model: config.model } : {}),
+                        assignment: config.ownKey.assignment,
+                    } : {};
                     this.adminApiService
-                        .reportAiHealth(botId, failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true })
+                        .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
                 }
 

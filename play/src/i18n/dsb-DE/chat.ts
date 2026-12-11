@@ -566,6 +566,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Napóraj nowy kluc, kótaryž móžo {name} změniś, abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
         lineKeyUnreadable:
             "Universe njamóžo kluc za {name} wěcej cytaś. Napóraj nowy abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
+        titleForkSignIn: "Kopěrowanje {name} pótrjebujo twójo pśizjawjenje GitHub",
+        lineForkSignIn:
+            "Twója swójska kopija se pśecej z twójim pśizjawjenim GitHub cyni, ženje z klucom. Dowóliś Universe do {name}, aby pókšacował.",
         removeKey: "Kluc wótwónoźeś, mójo pśizjawjenje GitHub wužywaś",
         removingKey: "Wótwónoźujo se…",
         removeFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",

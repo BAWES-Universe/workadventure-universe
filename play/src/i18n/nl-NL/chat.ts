@@ -659,6 +659,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Maak een nieuwe sleutel die {name} kan wijzigen, of verwijder hem om je GitHub-aanmelding te gebruiken.",
         lineKeyUnreadable:
             "Universe kan de sleutel voor {name} niet meer lezen. Maak een nieuwe, of verwijder hem om je GitHub-aanmelding te gebruiken.",
+        titleForkSignIn: "{name} kopiëren heeft je GitHub-aanmelding nodig",
+        lineForkSignIn:
+            "Je eigen kopie maak je altijd met je GitHub-aanmelding, nooit met een sleutel. Laat Universe binnen in {name} om door te gaan.",
         removeKey: "Sleutel verwijderen, mijn GitHub-aanmelding gebruiken",
         removingKey: "Verwijderen…",
         removeFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",
