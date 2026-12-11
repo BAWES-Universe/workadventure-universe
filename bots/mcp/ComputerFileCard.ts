@@ -39,6 +39,8 @@ export const isComputerFileTool = (name: string): boolean => name === COMPUTER_F
 
 /** The longest job text a card takes: the card shows all of it, and the same words are what the computer is given. */
 export const BRIEF_MAX = 1500;
+/** The longest line the card holds (the card and the chat client both cut a line here): a job text whose card line, with its quotes and added backslashes, is longer is never accepted, so the card shows ALL of what is sent. */
+export const CARD_LINE_MAX = 2000;
 
 /** What the person is shown and what the tap runs. */
 export interface FileJobArgs {
@@ -94,6 +96,8 @@ export function fileJobArgsOf(value: unknown): FileJobArgs | null {
     // Saved and sent as ONE text with every character kept (the card shows it with its quotes and backslashes marked, see `quoted`), so the card never describes another operation than the one that runs
     const details = detailsWords === null ? null : asOneLine(detailsWords);
     if (!file || !name || !job || !room || bytes === null || details === null) return null;
+    // The card line is the words with their quotes and added backslashes: when that is longer than the card holds, part of the job would be hidden from the person while all of it is sent
+    if (quoted(job).length > CARD_LINE_MAX || quoted(details).length > CARD_LINE_MAX) return null;
     if (typeof row.writes !== 'boolean' || typeof row.archive !== 'boolean') return null;
     const known = new Set(['file', 'name', 'bytes', 'job', 'details', 'writes', 'room', 'archive']);
     if (Object.keys(row).some((key) => !known.has(key))) return null;
@@ -115,7 +119,7 @@ const line = (label: string, text: string): AskLine => ({ label, text });
  * in code), so a quote in the words is plainly a quote and never the end of the card's quotation, and the person can read back exactly the characters that are sent.
  * What goes to the computer is the same words without the added backslashes (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
-const quoted = (text: string): string => `"${asOneLine(text).replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
+export const quoted = (text: string): string => `"${asOneLine(text).replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
