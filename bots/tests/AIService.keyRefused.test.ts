@@ -124,6 +124,10 @@ describe("AIService – why a reply on a person's own key failed", () => {
     const tooLong400 = async function* () {
         yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 This model's maximum context length is exceeded: too many tokens" } };
     };
+    // The same words, but the provider also turned the key down or blocked the text: not only a long input
+    const tooLongAndBlocked400 = async function* () {
+        yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 too many tokens, and this text breaks our content policy" } };
+    };
     const emptyAnswer = async function* () {
         yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
     };
@@ -200,6 +204,13 @@ describe("AIService – why a reply on a person's own key failed", () => {
         await ask(service);
         expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
         mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.reason).toBe("model_refused");
+    });
+
+    it("a 400 that says too long AND names another kind still counts as the model refusing", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(tooLongAndBlocked400);
         await ask(service);
         expect(service.takeKeyFailure("bot-1", 42)?.reason).toBe("model_refused");
     });
