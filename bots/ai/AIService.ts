@@ -148,6 +148,8 @@ import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './C
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
+import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
+import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
@@ -2056,7 +2058,8 @@ export class AIService {
                       providerId,
                       this.gatePerson(botId, playerId, botClient, spaceName),
                       computerOn,
-                      instantListing
+                      instantListing,
+                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
@@ -3959,7 +3962,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * Build tool definitions for function calling
      */
-    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
+    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
         const tools: any[] = [];
         const toolServerMap = new Map<string, ToolServerEntry>();
         // Undefined when the tool servers could not be asked: nothing is known then
@@ -4176,6 +4179,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Tool: a job on the Brick's own computer (game #2000), the last way after an answer and an app. Only when it is on for its owner.
         // With it, Brick's controls of those jobs: see them, pause, carry on, do first, cancel one, stop, pass words on (computers full plan, piece 5)
         if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
+        // Tool: ask the owner, with a card, whether to use the computer on a file they sent (file reading, steps 6 and 7). Offered when the computer is on, and when it could be turned on (the card then says it is off)
+        if (channel === 'dm' && fileOffer && !botClient && this.approvals) tools.push(offerFileToolDefinition());
         // Tools: Instant Apps, exactly the list Orbit gave for this Brick. Owner only, in their Brick's direct messages.
         if (channel === 'dm' && !botClient) {
             if (instant) tools.push(...instantToolDefinitions(instant));
@@ -4195,7 +4200,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '')).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -4447,7 +4452,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         else this.ownBricks.delete(botId);
     }
 
-    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). */
+    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). This says what kind of Brick it is, never whose it is: who owns it is decided by Orbit on every start (`not_owner`). */
     private ownBricks = new Set<string>();
     /** The names of the bots this server answered for in direct messages. */
     private brickNames = new Map<string, string>();
@@ -4706,6 +4711,44 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             onStarted: pretendRunnerOn() ? (jobId) => void runPretendJob(admin, botId, jobId) : undefined,
         });
         // A job started or queued changes what the bar says: read it fresh next time
+        this.computerOnCache.delete(`${botId}|${userId}`);
+        return result;
+    }
+
+    /** Whether this person's own Brick has a computer that could be turned on (it is not on now): as the last read of it said. */
+    private computerCouldBeOn(botId: string, playerId: number): boolean {
+        const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+        return !!userId && this.ownBricks.has(botId) && this.computerOnCache.get(`${botId}|${userId}`)?.available === true;
+    }
+
+    /**
+     * Runs offer_computer_for_file for the person in this direct message (file reading, steps 6 and 7): checks the file against Orbit's record and shows the card. It starts nothing: only a
+     * tap on the card does (`startFileJob`, wired in server/index.ts).
+     */
+    private async runOfferFileCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        const userId = memory?.userUuid;
+        const room = memory?.dmRoomId;
+        const approvals = this.approvals;
+        const chat = where.botId && where.playerId !== undefined ? this.chatCallFor(where.botId, where.playerId) : null;
+        // Only the Brick's owner, in their own direct chat with it, not a guest: the same as the computer itself
+        if (!admin || !where.botId || !userId || !room || !approvals || !chat || chat.chat.kind !== 'dm' || memory?.isGuest === true || !this.ownBricks.has(where.botId)) return { error: "That can't be done in this chat right now." };
+        const botId = where.botId;
+        const result = await runOfferFileTool(args, {
+            admin,
+            call: { botId, ...chat },
+            botId,
+            userId,
+            room,
+            propose: async (toolName, shown) => {
+                const entry = fileJobEntry(botId, toolName);
+                if (!entry) return { error: 'That could not be asked.' };
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName) });
+                return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
+            },
+        });
+        // What the bar says may change with a card's answer: read it fresh next time
         this.computerOnCache.delete(`${botId}|${userId}`);
         return result;
     }
@@ -5560,7 +5603,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -5955,6 +5998,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
                         );
+                        break;
+
+                    case OFFER_FILE_TOOL:
+                        result = await this.runOfferFileCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
                     case COMPUTER_JOBS_TOOL:

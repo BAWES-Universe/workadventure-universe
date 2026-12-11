@@ -31,9 +31,11 @@ export function waitingWhat(texts: TranslationFunctions, waitingFor: WaitingFor 
 /** Where a working job is: its step and "step 2 of 5" when Orbit knows them, "getting it ready" until it does. */
 export function stepLine(texts: TranslationFunctions, job: ComputerJob): string {
     const words = texts.chat.brick.computer;
-    if (!job.stepTotal) return job.stepLabel ?? words.gettingReady();
-    const of = words.stepOf({ done: job.stepDone, total: job.stepTotal });
-    return job.stepLabel ? `${job.stepLabel} · ${of}` : of;
+    // A job started with a chat file says so between what it is doing and where it is ("Open Budget 2019.doc · with 1 file · step 2 of 4"), so the person sees at a glance what the computer has of theirs
+    const withFiles = job.files && job.files.length > 0 ? words.withFiles({ count: job.files.length }) : null;
+    const of = job.stepTotal ? words.stepOf({ done: job.stepDone, total: job.stepTotal }) : null;
+    const label = job.stepLabel ?? (of === null ? words.gettingReady() : null);
+    return [label, withFiles, of].filter((part): part is string => part !== null && part !== "").join(" · ");
 }
 
 /** The line under a job's title in its row. */

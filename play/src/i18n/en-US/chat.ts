@@ -1734,6 +1734,7 @@ const chat: BaseTranslation = {
             turnOffLine: "Its files are kept. {name} goes back to answers and apps.",
             // The bar above the chat, and the screen from Watch
             barJob: "{job} · {step}",
+            withFiles: "with {count:number} {{file|files}}",
             barQueued: "{count} waiting",
             barJobsWaiting: "{line} · {queued}",
             barAskYou: "Waiting for you · {what}",
