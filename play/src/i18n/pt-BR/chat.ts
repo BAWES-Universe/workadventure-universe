@@ -188,6 +188,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} é muito grande {maxFileSize}.",
         notLogged: "Você precisa estar logado para enviar um arquivo.",
         clickToOpen: "Clique para abrir",
+        gone: "Este arquivo não existe mais",
     },
     needRefresh: "Sua conexão expirou, você precisa atualizar a página para reconectar ao chat.",
     refresh: "Atualizar",
@@ -849,6 +850,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Nenhum artefato ainda",
         artifactsMore: "Mostrar mais",
         artifactsFailed: "Não foi possível carregar os artefatos.",
+    },
+    audioFile: {
+        cantLoad: "Não foi possível carregar este arquivo. Reabra o chat para tentar novamente.",
     },
     githubAccess: {
         titleNotLetIn: "O Universe não tem acesso a {name}",

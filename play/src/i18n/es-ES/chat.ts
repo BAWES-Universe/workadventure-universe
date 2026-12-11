@@ -391,6 +391,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Mostrar más",
         artifactsFailed: "No se pudieron cargar los artefactos.",
     },
+    file: {
+        gone: "Este archivo ya no existe",
+    },
+    audioFile: {
+        cantLoad: "No se pudo cargar este archivo. Vuelve a abrir el chat para intentarlo de nuevo.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe no tiene acceso a {name}",
         titleReadOnly: "Solo puedes leer {name}",
