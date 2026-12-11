@@ -132,12 +132,13 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision } = {}): Setup {
+function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
     const outcomes: Outcome[] = [];
     let n = 0;
+    let calls = 0;
     const run = vi.fn(async () => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
     const decide = vi.fn(async (): Promise<GateDecision> => options.verdict ?? ASK);
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
@@ -146,6 +147,8 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
         cards: {
             send: async (_bot, _room, content) => {
                 if (options.sendFails) throw new Error('matrix down');
+                // A send that the chat is slow to take: it lands (is recorded) only once released, after the later ones
+                if (options.hold && calls++ === options.hold.call) await options.hold.until;
                 const eventId = `$card${n++}`;
                 sent.push({ content, eventId });
                 return eventId;
@@ -237,6 +240,30 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(field(s.sent.at(-1)!.content).lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
         await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
         expect(field(s.sent.at(-1)!.content).lines.filter((line: { text: string }) => line.text === UNCHECKED)).toHaveLength(1);
+    });
+
+    it('shows how the card ended even when the slow edit that adds the line lands after the tap settled it', async () => {
+        let release: () => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        await held.approvals.propose(input());
+        // The edit (send 1) is slow; the tap is answered and run meanwhile
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(held.run).toHaveBeenCalledTimes(1);
+        release();
+        expect((await edited).kind).toBe('waiting');
+        await settle();
+        const last = field(held.sent.at(-1)!.content);
+        // The last words the chat took show the result, not the question with its buttons again
+        expect(JSON.stringify(last)).toContain('Created WEB-12');
+        expect(last.answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        // A card that has been settled is never edited (the same call asked again is a new card)
+        const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
+        const edits = ofFirst();
+        await held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(ofFirst()).toBe(edits);
     });
 
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
