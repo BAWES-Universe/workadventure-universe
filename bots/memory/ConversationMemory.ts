@@ -351,7 +351,7 @@ export class ConversationMemory {
         learn = true,
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
-        /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
+        /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
         fromReview = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
@@ -376,7 +376,7 @@ export class ConversationMemory {
             timestamp: now,
             spaceName,
             ...(heard ? { heard } : {}),
-            ...(fromReview && sender === 'bot' ? { fromReview: true } : {}),
+            ...(fromReview ? { fromReview: true } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read
