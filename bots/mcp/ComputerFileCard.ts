@@ -73,6 +73,24 @@ const UNSAFE = new RegExp(
     'g'
 );
 
+/** Letters of other alphabets that are drawn like a Latin letter (Cyrillic and Greek): a word written with one of them reads as the plain word to a person. */
+const LOOK_ALIKE_LETTERS: Record<string, string> = {
+    '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0445': 'x', '\u0443': 'y', '\u0456': 'i', '\u0455': 's', '\u0458': 'j', '\u0501': 'd', '\u04bb': 'h', '\u051b': 'q', '\u051d': 'w',
+    '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041a': 'K', '\u041c': 'M', '\u041d': 'H', '\u041e': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0425': 'X', '\u0406': 'I', '\u0405': 'S',
+    '\u03bf': 'o', '\u03c1': 'p', '\u03bd': 'v', '\u03b9': 'i', '\u03ba': 'k', '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H', '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N', '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T', '\u03a5': 'Y', '\u03a7': 'X',
+};
+
+/**
+ * The job's words the way a person reads them, for the one question "does this hold a password or a key": control and invisible characters as spaces (the way the card line is made),
+ * the wide and styled forms of letters as plain ones, and look-alike letters of other alphabets as the Latin letter they are drawn like.
+ */
+export function readAsPlain(text: string): string {
+    return text
+        .normalize('NFKC')
+        .replace(UNSAFE, ' ')
+        .replace(/[\u0370-\u03ff\u0400-\u052f]/g, (ch) => LOOK_ALIKE_LETTERS[ch] ?? ch);
+}
+
 const plain = (value: unknown, max: number, oneLine = true): string | null => {
     if (typeof value !== 'string') return null;
     // A name, a job or a place is one line of the card: a line break in it is a space

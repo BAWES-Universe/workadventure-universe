@@ -54,6 +54,27 @@ describe('offer_computer_for_file and an App tool of the same name', () => {
     });
 });
 
+describe('offer_computer_for_file when this reply was not offered it', () => {
+    const call = (ai: AIService, offered: string[]) =>
+        ai['executeToolCalls']([{ id: 't1', name: OFFER_FILE_TOOL, arguments: '{"file":"f1","job":"Review"}' }], undefined, undefined, new Map() as never, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, undefined, { apps: new Map(), offered: new Set(offered) });
+
+    it('does not run when neither our tool nor an App tool of that name was offered', async () => {
+        const ai = service();
+        (ai as unknown as { ownBricks: Set<string> }).ownBricks = new Set(['bot1']);
+        const ours = vi.spyOn(ai as never, 'runOfferFileCall' as never).mockResolvedValue({ offered: true } as never);
+        await call(ai, []).catch(() => undefined);
+        expect(ours).not.toHaveBeenCalled();
+    });
+
+    it('runs when it was offered', async () => {
+        const ai = service();
+        (ai as unknown as { ownBricks: Set<string> }).ownBricks = new Set(['bot1']);
+        const ours = vi.spyOn(ai as never, 'runOfferFileCall' as never).mockResolvedValue({ offered: true } as never);
+        await call(ai, [OFFER_FILE_TOOL]).catch(() => undefined);
+        expect(ours).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('the two built-in cards and an App tool of the same name', () => {
     it('are ours only on our own server', () => {
         expect(isBuiltInFileAction(COMPUTER_FILE_JOB_TOOL, FILE_JOB_SERVER)).toBe(true);
