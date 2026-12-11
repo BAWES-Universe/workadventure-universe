@@ -601,6 +601,19 @@ describe("AIService – finding a bot's AI by bot id", () => {
             ]);
         });
 
+        it("sends no model when it is empty or too long for Orbit, so Orbit does not refuse the whole report", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "" }));
+            const service = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "m".repeat(256) }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(new AIService(memory, admin, "http://admin.local"), "key-abc");
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+        });
+
         it("names no number for an answer served to someone else, or from an Orbit that sends none", async () => {
             const { admin, memory } = buildMocks();
             const service = new AIService(memory, admin, "http://admin.local");

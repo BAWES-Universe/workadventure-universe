@@ -80,7 +80,10 @@ export function nextGitHubCardRevision(now: number = Date.now()): number {
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const CASES: readonly string[] = ['not_let_in', 'read_only', 'key_refused'];
 
-/** The card as Orbit sent it, or null when it is not one. */
+/**
+ * The card as it comes (Orbit's, or one this server already marked), or null when it is not one. `forFork` is kept when it says true: Orbit's own card
+ * has no such field, so it is set here (MCPConnector) and must survive being read again on its way to the game.
+ */
 export function readGitHubAccess(value: unknown): GitHubAccessCard | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const raw = value as Record<string, unknown>;

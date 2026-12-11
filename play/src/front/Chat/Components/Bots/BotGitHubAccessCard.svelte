@@ -303,7 +303,9 @@
                 {:else if view === "read_only"}
                     {offersOwnCopy(access, look) ? text.lineReadOnly({ name, bot }) : text.lineReadOnlyYours({ name })}
                 {:else if view === "key_refused"}
-                    {look?.state === "key_unreadable"
+                    {access.forFork
+                        ? text.lineForkSignIn({ name })
+                        : look?.state === "key_unreadable"
                         ? text.lineKeyUnreadable({ name })
                         : text.lineKeyRefused({ name })}
                 {:else if view === "unknown"}
