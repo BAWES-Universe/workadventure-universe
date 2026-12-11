@@ -163,6 +163,15 @@ describe('what a run does with an App', () => {
         );
     });
 
+    it('keeps the question about a GitHub workflow on the card a goal or task shows, so its tap is that OK too', async () => {
+        const { apps, call, propose } = setUp({ update: { kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 5, fingerprint: 'fp-u', coversWorkflows: true } });
+        await (await apps.open(run()))!.call('update', { id: '1' });
+        expect(call).not.toHaveBeenCalled();
+        expect(propose).toHaveBeenCalledWith(
+            expect.objectContaining({ decision: { kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 5, fingerprint: 'fp-u', coversWorkflows: true } })
+        );
+    });
+
     it('does not run a step the gate now refuses, or one whose App changed since it was offered, and says so', async () => {
         const verdicts: Record<string, GateDecision> = { search: RUN('looksUp') };
         const { apps, call, propose } = setUp(verdicts);

@@ -68,6 +68,12 @@ const refused = (line: string): string => JSON.stringify({ error: `${line} This 
 /** The step's own id for this run: the same step in a run that is tried again is the same call, so it is never made twice. */
 const stepId = (runId: string, toolName: string, args: Record<string, unknown>): string => `${runId}:${createHash('sha256').update(JSON.stringify([toolName, args])).digest('hex').slice(0, 24)}`;
 
+/** What a step's verdict says about a GitHub workflow, kept when the card is made: the card asks about it, or says the check did not finish. */
+function workflowNotes(verdict: GateDecision): { coversWorkflows?: true; workflowUnchecked?: true } {
+    if (verdict.kind !== 'ask') return {};
+    return { ...(verdict.coversWorkflows ? { coversWorkflows: true as const } : {}), ...(verdict.workflowUnchecked ? { workflowUnchecked: true as const } : {}) };
+}
+
 export class TaskApps {
     /** Which App's link gave each session id a lookup handed out, so a step of another App is never sent it. */
     private readonly sessionOwners = new SessionOwners();
@@ -200,7 +206,7 @@ export class TaskApps {
                 name,
                 entry,
                 args,
-                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...(verdict.kind === 'ask' && verdict.workflowUnchecked ? { workflowUnchecked: true } : {}) },
+                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) },
                 state
             );
         } catch (error) {
@@ -246,7 +252,7 @@ export class TaskApps {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop
-                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...(verdict.kind === 'ask' && verdict.workflowUnchecked ? { workflowUnchecked: true } : {}) }, state);
+                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) }, state);
                 }
             }
         }
