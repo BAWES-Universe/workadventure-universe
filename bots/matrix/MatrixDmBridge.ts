@@ -1539,6 +1539,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return members.size === 2 && members.has(botUserId) && members.has(matrixUserId);
     }
 
+    /** Whether this room still holds only the bot and one other (a direct chat nobody joined), by what the bot was last told: for a card that cannot tell who the other is. */
+    roomIsOnlyBrickAnd(botId: string, roomId: string): boolean {
+        const members = this.roomMembers.get(roomId);
+        return !!members && members.size === 2 && members.has(this.botUserId(botId));
+    }
+
     /** Whether this room is still only the bot's and this person's, by what the bot was last told (asked right before a card goes into it). */
     roomStillTheirs(botId: string, roomId: string, matrixUserId: string): boolean {
         return this.stillTheirs(roomId, this.botUserId(botId), matrixUserId);
@@ -2760,7 +2766,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.roomLink = undefined;
                 reply.ideas = undefined;
                 reply.bricks = undefined;
+                // The button to start a job afresh belongs to the answer that was held back: it goes with it
+                reply.newJob = undefined;
+                // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
+                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
             }
+            // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
+            const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -2879,6 +2891,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await proveIfWhole();
             };
             for (const card of reply.artifacts ?? []) {
+                if (!alone()) {
+                    parts.missed = true;
+                    break;
+                }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
                 await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(landed, (error) => {
@@ -2887,6 +2903,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 });
             }
             for (const item of reply.media ?? []) {
+                if (!alone()) {
+                    parts.missed = true;
+                    break;
+                }
                 // Whether the send was begun: a purge that starts while a file is on its way does not undo a file that got through (it is still recorded)
                 let began = false;
                 let fileEvent: string | undefined;
@@ -2895,7 +2915,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4001,7 +4021,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Sends the file; returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>): Promise<string | null> {
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean): Promise<string | null> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
         const response = await axios.get(item.url, {
@@ -4019,6 +4039,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             new URL(item.url).pathname.split('/').pop() ||
             `${item.mediaType}`;
         const mxc = await this.client.uploadMedia(botUserId, data, mimeType, filename);
+        // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
+        if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';
         const sentAs = await this.client.sendMessage(botUserId, roomId, {
             msgtype,

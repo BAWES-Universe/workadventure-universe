@@ -31,6 +31,8 @@ export interface ConversationMessage {
     mimeType?: string;
     /** Where it was said and who else was there (#1993). None: from before this was kept, so private. */
     heard?: Heard;
+    /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
+    fromReview?: boolean;
 }
 
 export interface EmotionalWound {
@@ -331,6 +333,11 @@ export class ConversationMemory {
         return undefined;
     }
 
+    /** Whether a reply of the bot made from a file review's notes is still in the history this person's next reply reads (it leaves the history with the line itself). */
+    holdsReviewWords(botId: string, playerId: number): boolean {
+        return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
+    }
+
     /**
      * Add a message to conversation history
      */
@@ -343,7 +350,9 @@ export class ConversationMemory {
         /** False for a line the system wrote in the person's turn (about a card they tapped): nothing is learned about them from it. */
         learn = true,
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
-        arrived?: { heard: Heard | undefined }
+        arrived?: { heard: Heard | undefined },
+        /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
+        fromReview = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -367,6 +376,7 @@ export class ConversationMemory {
             timestamp: now,
             spaceName,
             ...(heard ? { heard } : {}),
+            ...(fromReview && sender === 'bot' ? { fromReview: true } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read

@@ -72,3 +72,20 @@ describe('the two built-in cards and an App tool of the same name', () => {
         expect(ours.buttons?.approve).toBe('Start on the computer');
     });
 });
+
+describe('start_file_review in a reply that was cut off at its length cap (CodeRabbit round 9)', () => {
+    it('starts no review from a member list that may be cut short, and tells Orbit nothing', async () => {
+        const ai = service();
+        // Orbit keeps this Brick's files, so a file tool is run here
+        (ai as unknown as { orbitKeepsFiles: boolean }).orbitKeepsFiles = true;
+        const orbit = { isConfigured: () => true } as never;
+        const run = vi.spyOn(ai as never, 'runFileToolCall' as never).mockResolvedValue({ ok: true } as never);
+        const call = { id: 'r1', name: 'start_file_review', arguments: JSON.stringify({ file: 'f1', job: 'Review', members: [{ name: 'a.docx' }] }) };
+        const [cut] = await ai['executeToolCalls']([call], undefined, orbit, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, true);
+        expect(run).not.toHaveBeenCalled();
+        expect(cut.result).toMatchObject({ error: expect.stringMatching(/cut off before it was complete/) });
+        // The same call in a reply that was not cut off goes on as before
+        await ai['executeToolCalls']([call], undefined, orbit, undefined, 'uuid-1', 'bubble-1', 'bot1', 7);
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+});

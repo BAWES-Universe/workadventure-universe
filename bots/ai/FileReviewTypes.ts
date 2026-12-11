@@ -33,6 +33,8 @@ export interface ReviewView {
 /** Orbit's answer to a call about a review: the review, or a reason in one word (`unavailable` when Orbit could not be asked: nothing is known). */
 export type ReviewAnswer = { ok: true; review: ReviewView; resumed?: boolean; skippedAlreadyReviewed?: number; file?: 'same' | 'changed' } | { ok: false; reason: string };
 
+/** The longest note kept for one file: what `keep_review_note` takes and what a review read back holds (the same number, so a note is never cut on the way back). */
+export const NOTE_MAX = 4800;
 const isString = (value: unknown, max = 1024): value is string => typeof value === 'string' && value.length <= max;
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100_000;
 
@@ -50,7 +52,7 @@ export function reviewViewOf(raw: unknown): ReviewView | null {
         const item = entry as Record<string, unknown>;
         if (!isString(item.name, 300) || (item.state !== 'pending' && item.state !== 'reviewed' && item.state !== 'unreadable') || !isCount(item.findings)) return null;
         const reason = (UNREADABLE_REASONS as readonly string[]).includes(String(item.reason)) ? (item.reason as UnreadableReason) : null;
-        items.push({ name: item.name, state: item.state, reason: item.state === 'unreadable' ? (reason ?? 'other') : null, note: typeof item.note === 'string' ? item.note.slice(0, 700) : null, findings: item.findings });
+        items.push({ name: item.name, state: item.state, reason: item.state === 'unreadable' ? (reason ?? 'other') : null, note: typeof item.note === 'string' ? item.note.slice(0, NOTE_MAX) : null, findings: item.findings });
     }
     const names = (value: unknown): string[] | null => (Array.isArray(value) && value.every((v) => isString(v, 300)) ? (value as string[]) : null);
     const notYet = names(row.notYet);

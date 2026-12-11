@@ -3971,6 +3971,45 @@ describe('DmReplyService history', () => {
         expect(reply.text).toBe('Two totals differ in the budget.');
     });
 
+    it('a later reply that reads a review\'s words back from the history is held to the same check, until those words leave the history (CodeRabbit round 9)', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        let first = true;
+        const answering = vi.fn(async function* () {
+            if (first) yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: first ? 'Two totals differ in the budget.' : 'The first one is on the Summary tab.', done: false };
+            yield { content: '', done: true, metadata: { tokensUsed: 1 } };
+        });
+        const memory = new ConversationMemory();
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+            aiService: { generateBotResponseStream: answering },
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        });
+        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+        const one = await (service as any).replyNow(BOT, person, 'report so far', [], {});
+        expect(one.usedReviewNotes).toBe(true);
+        // Not kept yet (it did not reach the person): the next reply is not held
+        first = false;
+        const early = await (service as any).replyNow(BOT, person, 'which one?', [], {});
+        expect(early.usedReviewNotes).toBeUndefined();
+        // Kept once sent; the next reply, with no review tool at all, reads it back and is held to the same check
+        one.keep('$words');
+        const two = await (service as any).replyNow(BOT, person, 'which one?', [], {});
+        expect(two.text).toBe('The first one is on the Summary tab.');
+        expect(two.usedReviewNotes).toBe(true);
+        // A held-back reply's fixed line is kept instead, and is not review words
+        const held = await (service as any).replyNow(BOT, person, 'again', [], {});
+        held.keepWarning('Someone else has joined this chat.', '$warn');
+        expect(memory.getMemory(BOT, (service as any).playerIdFor(ALICE))?.conversationHistory.some((line) => line.message === 'Someone else has joined this chat.' && !line.fromReview)).toBe(true);
+    });
+
     it("names a first-time person by their uuid before the model or its tools see them", async () => {
         const { DmReplyService } = await import('../server/DmReplyService');
         const { PersistentMemory } = await import('../memory/PersistentMemory');

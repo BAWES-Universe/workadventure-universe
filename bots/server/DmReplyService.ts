@@ -165,6 +165,8 @@ export interface DmReply {
     failed?: boolean;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
+    keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
@@ -664,7 +666,8 @@ export class DmReplyService extends BaseBehavior {
         let completionTokens = 0;
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
-        let usedReviewNotes = false;
+        // A review's notes may be in the words the history holds (an earlier answer made from them): a reply that reads them back is held to the same check as one that read them from Orbit
+        let usedReviewNotes = memory.holdsReviewWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
@@ -845,7 +848,14 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+        };
+
+        // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
+        const keepWarning = (words: string, eventId?: string) => {
+            if (!eventId || kept) return;
+            kept = true;
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
         // The line folds into its summary as the answer arrives
@@ -903,6 +913,7 @@ export class DmReplyService extends BaseBehavior {
             text: replyText,
             media,
             keep,
+            keepWarning,
             mediaSent,
             ...(roomLink ? { roomLink } : {}),
             ...(artifacts.length ? { artifacts } : {}),

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL, FILE_DATA_RULE, formatReviewResult, isReviewTool, plainName, reviewLines, reviewToolDefinitions, runReviewTool, type ReviewToolContext } from '../ai/FileReviewTools';
-import { reviewAnswerOf, reviewViewOf, type ReviewView } from '../ai/FileReviewTypes';
+import { NOTE_MAX, reviewAnswerOf, reviewViewOf, type ReviewView } from '../ai/FileReviewTypes';
 import { FILE_TOOL_NAMES, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from '../ai/FileTools';
 
 const view = (over: Partial<ReviewView> = {}): ReviewView => ({
@@ -55,6 +55,14 @@ describe('what Orbit says of a review', () => {
         // An unknown reason is "other", never a made-up word
         const odd = reviewViewOf({ ...view(), cantRead: [{ name: 'x', reason: 'weird' }] });
         expect(odd?.cantRead).toEqual([{ name: 'x', reason: 'other' }]);
+    });
+
+    it('keeps a note as long as a note can be kept: what keep_review_note takes is what a review read back holds (CodeRabbit round 9)', () => {
+        const long = `${'a'.repeat(900)} the real finding is here, after the 700th character`;
+        const read = reviewViewOf({ ...view(), items: [{ name: 'a.docx', state: 'reviewed', reason: null, note: long, findings: 1 }] });
+        expect(read?.items[0].note).toBe(long);
+        const huge = 'b'.repeat(NOTE_MAX + 50);
+        expect(reviewViewOf({ ...view(), items: [{ name: 'a.docx', state: 'reviewed', reason: null, note: huge, findings: 1 }] })?.items[0].note).toHaveLength(NOTE_MAX);
     });
 
     it('answers a refusal in its word, and anything it cannot read as "unavailable": nothing is then claimed', () => {

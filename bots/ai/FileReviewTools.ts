@@ -6,7 +6,7 @@
  * did not list, so "6 of 10 reviewed" can only be about files that were promised. What a note holds is the person's own material: short, kept with the review only, gone with Forget.
  */
 import type { AdminApiService, ArtifactCall } from '../server/AdminApiService';
-import { UNREADABLE_REASONS, type ReviewAnswer, type ReviewView, type StopReason } from './FileReviewTypes';
+import { NOTE_MAX, UNREADABLE_REASONS, type ReviewAnswer, type ReviewView, type StopReason } from './FileReviewTypes';
 
 export const START_REVIEW_TOOL = 'start_file_review';
 export const KEEP_NOTE_TOOL = 'keep_review_note';
@@ -222,7 +222,7 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
             if (!review || !fileName) return { error: 'Say which review and which file.' };
             const cannot = args.cannot_read !== undefined ? (reasonOf(args.cannot_read) ?? 'other') : undefined;
             const problems = typeof args.problems === 'number' && Number.isFinite(args.problems) ? Math.max(0, Math.min(99, Math.floor(args.problems))) : 0;
-            const note = word(args.note, 4800);
+            const note = word(args.note, NOTE_MAX);
             const answer = await context.admin.keepReviewItem(call.botId, userId, review, cannot ? { name: fileName, state: 'unreadable', reason: cannot } : { name: fileName, state: 'reviewed', ...(note ? { note } : {}), findings: problems }, call.chat.ref);
             return sayAnswer(name, answer);
         }

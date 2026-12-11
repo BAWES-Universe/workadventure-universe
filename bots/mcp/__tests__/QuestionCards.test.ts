@@ -323,3 +323,39 @@ describe('in nearby chat', () => {
         expect(s.nearbyCards).toHaveLength(1);
     });
 });
+
+describe('a question card that names things from the person\'s own files (CodeRabbit round 9)', () => {
+    const make = (alone: () => boolean) => {
+        const sent: Array<Record<string, any>> = [];
+        const cards = new QuestionCards({
+            cards: { send: async (_b, _r, content) => (sent.push(content), `$event${sent.length}`), say: async () => undefined },
+            waitMinutes: async () => 10,
+            picked: async () => undefined,
+            onlyTheirs: () => alone(),
+        });
+        return { cards, sent };
+    };
+
+    it('is shown while the chat is still only theirs, and is not shown once someone joined (checked right before it goes)', async () => {
+        let alone = true;
+        const { cards, sent } = make(() => alone);
+        const first = await cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true });
+        expect(first.kind).toBe('waiting');
+        expect(sent).toHaveLength(1);
+        alone = false;
+        const second = await make(() => alone).cards.ask({ botId: 'b1', roomId: '!dm', person: sara, asked, onlyWhileAlone: true });
+        expect(second.kind).toBe('failed');
+    });
+
+    it('a failed check sends nothing, and an ordinary question is not held to it', async () => {
+        const gone = make(() => false);
+        expect((await gone.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true })).kind).toBe('failed');
+        expect(gone.sent).toEqual([]);
+        // Without the flag the question is asked as before, whatever the room holds
+        expect((await gone.cards.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked })).kind).toBe('waiting');
+        expect(gone.sent).toHaveLength(1);
+        // A room that cannot be read is not alone
+        const unread = new QuestionCards({ cards: { send: async () => '$e', say: async () => undefined }, waitMinutes: async () => 10, picked: async () => undefined });
+        expect((await unread.ask({ botId: 'b1', roomId: '!dm', person: khalid, asked, onlyWhileAlone: true })).kind).toBe('failed');
+    });
+});

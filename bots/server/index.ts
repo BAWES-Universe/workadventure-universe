@@ -180,6 +180,7 @@ const questions = new QuestionCards({
     cards: cardSurface,
     nearby: nearbyAsks,
     waitMinutes: async (botId) => (await orbitActions.cardSettings(botId)).cardWaitMinutes,
+    onlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     // The bot goes on with the pick in the background: the tap that brought it is not held until the job is done
     picked: async ({ botId, roomId, person, nearby, text }) => {
         if (nearby) {
