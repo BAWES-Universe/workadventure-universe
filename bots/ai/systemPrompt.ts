@@ -27,7 +27,7 @@ The technical rules below are guidelines for HOW to respond (formatting, tool us
 export type PromptChannel = 'world' | 'dm';
 
 /** Media rule for bots in a bubble on the map, where send_* tools show media inline. */
-const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When an MCP tool returns a media URL, use these tools to display it inline rather than sending a raw text URL.';
+const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When one of your own tools returns a media URL, use these tools to display it inline rather than sending a raw text URL. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not yours to post: say what is in them in words.';
 /** Media rule for direct messages: the bot server sends media from tools as attachments after the reply. */
 const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words.';
 

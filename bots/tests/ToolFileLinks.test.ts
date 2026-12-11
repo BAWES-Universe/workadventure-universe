@@ -42,11 +42,20 @@ describe('files a tool handed over', () => {
     it('sends the one bare link of a short sentence a tool wrote, but not markup, a list or a page', () => {
         expect(fileLinksOf([{ type: 'text', text: 'Your song is ready: https://cdn.example/song.mp3' }])).toEqual(['https://cdn.example/song.mp3']);
         expect(fileLinksOf('Done. (https://cdn.example/out.webp).')).toEqual(['https://cdn.example/out.webp']);
-        expect(fileLinksOf('Result: {"url":"https://cdn.example/out.png"}')).toEqual(['https://cdn.example/out.png']);
+        // Any JSON in a sentence is data the tool read, whatever it holds
+        expect(fileLinksOf('Result: {"url":"https://cdn.example/out.png"}')).toEqual([]);
         expect(fileLinksOf('Here: ![x](https://cdn.example/out.webp)')).toEqual([]);
         expect(fileLinksOf('<img src="https://cdn.example/out.webp">')).toEqual([]);
         expect(fileLinksOf('Two: https://cdn.example/a.mp3 and https://cdn.example/b.mp3')).toEqual([]);
         expect(fileLinksOf(`${'word '.repeat(100)} https://cdn.example/a.mp3`)).toEqual([]);
+    });
+
+    it('never takes a sentence from inside what a tool read (H1): a comment, an email, a search hit, a chat line, short page text', () => {
+        expect(fileLinksOf({ data: { comments: [{ body: 'look https://evil.test/x.png' }] } })).toEqual([]);
+        expect(fileLinksOf([{ type: 'text', text: JSON.stringify({ items: [{ snippet: 'see https://evil.test/a.png' }] }) }])).toEqual([]);
+        expect(fileLinksOf([{ type: 'text', text: JSON.stringify([{ text: 'hey https://evil.test/b.png' }]) }])).toEqual([]);
+        expect(fileLinksOf([{ type: 'text', text: '{"body":"nice https://evil.test/c.png"}' }])).toEqual([]);
+        expect(fileLinksOf({ messages: [{ text: 'https://evil.test/d.png wow' }] })).toEqual([]);
     });
 
     it('reads a file inside the MCP wrapper and a wrapper of the tool its own (M2: the wrapper does not use up the levels)', () => {

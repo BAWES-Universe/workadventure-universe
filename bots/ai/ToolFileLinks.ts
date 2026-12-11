@@ -23,7 +23,7 @@ const MAX_JSON_CHARS = 2_000_000;
 /** A sentence this long is text the tool read, not a line that says where a file is. */
 const MAX_SENTENCE_CHARS = 400;
 /** Markup: a picture or link written in HTML or markdown, which a page or a comment holds and a tool's own sentence does not. */
-const MARKUP = /<|!\[|\]\(|srcset|src=|href=/i;
+const MARKUP = /<|!\[|\]\(|[{}]|srcset|src=|href=/i;
 
 /** The link without its #fragment, when it is an address with a media ending; null for anything else. */
 function mediaUrl(text: string): string | null {
@@ -58,10 +58,16 @@ function sentenceMediaUrl(value: string): string | null {
 export function fileLinksOf(result: unknown): string[] {
     const found: string[] = [];
     const seen = new Set<string>();
+    // The tool's own words (the answer as text, or the text parts of an MCP answer) are the only place a sentence may name a file: a line inside what the tool READ
+    // (a comment, an email, a search hit, a chat line, a page) was written by someone else and is never one
+    const own = new Set<string>();
+    const parts = Array.isArray(result) ? result : typeof result === 'object' && result !== null && Array.isArray((result as { content?: unknown }).content) ? (result as { content: unknown[] }).content : [];
+    if (typeof result === 'string') own.add(result);
+    for (const part of parts) if (typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string') own.add((part as { text: string }).text);
     const walk = (value: unknown, depth: number, hops: number, decorated: boolean): void => {
         if (value === null || value === undefined || depth > MAX_DEPTH) return;
         if (typeof value === 'string') {
-            const link = decorated ? null : wholeMediaUrl(value) ?? sentenceMediaUrl(value);
+            const link = decorated ? null : wholeMediaUrl(value) ?? (hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
             if (link) {
                 if (!seen.has(link)) {
                     seen.add(link);

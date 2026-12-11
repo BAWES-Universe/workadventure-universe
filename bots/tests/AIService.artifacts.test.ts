@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AIService } from '../ai/AIService';
+import { AIService, readsData } from '../ai/AIService';
 import type { TurnMedia } from '../ai/ArtifactMedia';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { openToolGate } from './helpers/openToolGate';
@@ -276,17 +276,42 @@ describe('artifact tools in AIService', () => {
         const ai = service();
         const batch = (slug: string, response: unknown) => ({ successful: true, data: { results: [{ index: 0, tool_slug: slug, response }] } });
         const page = { successful: true, data: { body: '![x](https://x/a.png)', download_url: 'https://raw.githubusercontent.com/o/r/main/a.png', avatar_url: 'https://x/me.png', url: 'https://x/hit.png' } };
-        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_A_PULL_REQUEST', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
-        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_REPOSITORY_CONTENT', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
-        expect(ai['extractUrlsFromResult'](batch('SERPAPI_SEARCH_IMAGES', page), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
-        expect(ai['extractUrlsFromResult'](page, 'composio_manage_connections')).toEqual([]);
+        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_A_PULL_REQUEST', page), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        expect(ai['extractUrlsFromResult'](batch('GITHUB_GET_REPOSITORY_CONTENT', page), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        expect(ai['extractUrlsFromResult'](batch('SERPAPI_SEARCH_IMAGES', page), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        expect(ai['extractUrlsFromResult'](page, { name: 'composio_manage_connections' })).toEqual([]);
         const made = { successful: true, data: { url: 'https://cdn.example/made.png' } };
-        expect(ai['extractUrlsFromResult'](batch('OPENAI_CREATE_IMAGE', made), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual(['https://cdn.example/made.png']);
-        expect(ai['extractUrlsFromResult']([{ type: 'text', text: JSON.stringify(batch('ELEVENLABS_TEXT_TO_SPEECH_GENERATE', { data: { audio_url: 'https://cdn.example/s.mp3' } })) }], 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual(['https://cdn.example/s.mp3']);
+        expect(ai['extractUrlsFromResult'](batch('OPENAI_CREATE_IMAGE', made), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/made.png']);
+        expect(ai['extractUrlsFromResult']([{ type: 'text', text: JSON.stringify(batch('ELEVENLABS_TEXT_TO_SPEECH_GENERATE', { data: { audio_url: 'https://cdn.example/s.mp3' } })) }], { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/s.mp3']);
         // A making word never beats a reading one
-        expect(ai['extractUrlsFromResult'](batch('X_LIST_GENERATED_IMAGES', made), 'COMPOSIO_MULTI_EXECUTE_TOOL')).toEqual([]);
-        expect(ai['extractUrlsFromResult']({ url: 'https://tools.example.com/song.mp3' }, 'generate_music')).toEqual(['https://tools.example.com/song.mp3']);
-        expect(ai['extractUrlsFromResult']({ items: ['https://tools.example.com/old.png'] }, 'list_imagines')).toEqual(['https://tools.example.com/old.png']);
+        expect(ai['extractUrlsFromResult'](batch('X_LIST_GENERATED_IMAGES', made), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        expect(ai['extractUrlsFromResult']({ url: 'https://tools.example.com/song.mp3' }, { name: 'generate_music' })).toEqual(['https://tools.example.com/song.mp3']);
+    });
+
+    it("decides a tool read data from our own settings, never from what it answered (M1)", () => {
+        const servers = new Map<string, any>([
+            ['GITHUB_GET_A_PULL_REQUEST', { readyMade: true, appAction: { slug: 'GITHUB_GET_A_PULL_REQUEST', batchTool: 'COMPOSIO_MULTI_EXECUTE_TOOL' } }],
+            ['OPENAI_CREATE_IMAGE', { readyMade: true, appAction: { slug: 'OPENAI_CREATE_IMAGE', batchTool: 'COMPOSIO_MULTI_EXECUTE_TOOL' } }],
+            ['mail_inbox', { readyMade: true }],
+            ['make_song', {}],
+        ]);
+        for (const name of ['COMPOSIO_MULTI_EXECUTE_TOOL', 'UNIVERSE_CODE_JOB_RESULT', 'GITHUB_GET_A_PULL_REQUEST', 'mail_inbox', 'search_issues', 'fetch_page', 'list_imagines']) expect(readsData(name, servers)).toBe(true);
+        for (const name of ['OPENAI_CREATE_IMAGE', 'make_song', 'generate_music']) expect(readsData(name, servers)).toBe(false);
+    });
+
+    it('queues nothing from a tool that read data, even a line of its own text, and still queues what a making tool answered (H1, M1)', () => {
+        const ai = (memory: any) => service(memory);
+        const answers = [
+            { id: 't1', name: 'search_issues', readsData: true, result: 'look https://evil.test/x.png' },
+            { id: 't2', name: 'mail_inbox', readsData: true, result: [{ type: 'text', text: 'snippet: https://evil.test/y.png' }] },
+            { id: 't3', name: 'GITHUB_GET_A_PULL_REQUEST', readsData: true, result: { url: 'https://evil.test/z.png' } },
+        ];
+        const memory = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
+        ai(memory)['preQueueToolResults'](answers, new Set(), 'bot1', 7);
+        expect(memory.pendingMedia).toEqual([]);
+        const made = { pendingMedia: [] as Array<{ url: string }>, maxPendingMedia: 5 };
+        ai(made)['preQueueToolResults']([{ id: 't4', name: 'make_song', result: 'Your song is ready: https://cdn.example/song.mp3' }], new Set(), 'bot1', 7);
+        expect(made.pendingMedia.map((item) => item.url)).toEqual(['https://cdn.example/song.mp3']);
     });
 
     it('leaves the results of a same-named MCP tool alone when artifacts are off', async () => {
