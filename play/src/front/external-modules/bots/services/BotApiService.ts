@@ -1747,6 +1747,34 @@ export class BotApiService {
         return await this.appsCall("/api/me/apps/github/key", { method: "DELETE" });
     }
 
+    /**
+     * Where one repository stands for the person's GitHub (the permission card, mock approved 7 Dec 2026): `state` (in, key,
+     * waiting, not_let_in, read_only, unknown) and the GitHub pages the card opens. Throws (404) without a GitHub connection.
+     */
+    async getGitHubAccess(repo: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/github/access?repo=${encodeURIComponent(repo)}`);
+    }
+
+    /**
+     * "Use a key for just this repository": the key goes to Orbit, which checks it with GitHub and keeps it locked; no Brick or
+     * page ever reads it back. Answers `{ repo, login }`. Throws with `code` refused, not_this_repo, read_only or unavailable.
+     */
+    async saveGitHubRepoKey(repo: string, key: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/github/repo-key", {
+            method: "POST",
+            body: JSON.stringify({ repo, key }),
+        });
+    }
+
+    /** Removes the key saved for one repository: the person's own GitHub sign-in is used there again. */
+    /** With `keyId` (from the card's look) only that key is removed; Orbit answers 409 `key_changed` when a newer one was saved since. */
+    async dropGitHubRepoKey(repo: string, keyId?: string): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/github/repo-key", {
+            method: "DELETE",
+            body: JSON.stringify(keyId ? { repo, keyId } : { repo }),
+        });
+    }
+
     /** One of the person's apps: its Bricks, where it is lent, and the universes it could still be lent to. */
     async getMyApp(appId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/${encodeURIComponent(appId)}`);

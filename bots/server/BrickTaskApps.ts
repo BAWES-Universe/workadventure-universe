@@ -327,6 +327,8 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
+            // The owner's own goal, in their own chat
+            ownersCard: true,
         });
         // A card for a goal asks for this occurrence, so a remembered approval never says "run" here
         if (proposed.kind === 'run') return refused('That could not be asked just now.');

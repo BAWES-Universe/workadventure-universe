@@ -22,6 +22,7 @@ import {
     RoomStateEvent,
     TimelineWindow,
     EventTimeline,
+    MatrixEventEvent,
 } from "matrix-js-sdk";
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
 import type { Readable, Writable } from "svelte/store";
@@ -893,6 +894,65 @@ export class MatrixChatRoom
             msgtype: MsgType.Text,
             formatted_body: message,
         });
+    }
+
+    /**
+     * Words the person sends from a Brick's card, answered once the chat server has them. When the first send fails they stay in
+     * the chat as not sent, with the chat's own Retry, and no second copy is made here: `onNotSent` says so, and the answer waits
+     * for that retry. It resolves once the words went, and rejects when they were dropped (a retry that failed drops them).
+     */
+    async sendMessageTracked(message: string, onNotSent?: () => void): Promise<void> {
+        const client = this.matrixRoom.client;
+        const txnId = client.makeTxnId();
+        // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
+        // request itself fails, and then they are sent, not waiting
+        let local: MatrixEvent | undefined;
+        const onEcho = (event: MatrixEvent) => {
+            if (event.getTxnId() === txnId) local = event;
+        };
+        this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
+        try {
+            // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
+            await client.sendMessage(
+                this.matrixRoom.roomId,
+                { body: message, msgtype: MsgType.Text, formatted_body: message },
+                txnId
+            );
+            return;
+        } catch (error) {
+            const pending = this.matrixRoom
+                .getPendingEvents()
+                .find((event) => event.getTxnId() === txnId && event.status === EventStatus.NOT_SENT);
+            if (!pending) {
+                // Already sent: the server's copy replaced the local one (status null) or it says sent
+                if (local && (local.status === null || local.status === EventStatus.SENT)) return;
+                throw error;
+            }
+            // The chat's own Retry owns the copy (its Refresh Chat shows); the same transaction goes again, never a new one
+            const pendingId = pending.getId();
+            if (pendingId && !this.notSentEvents.has(pendingId)) this.notSentEvents.set(pendingId, pending);
+            const settled = () => {
+                if (pendingId && this.notSentEvents.get(pendingId) === pending) this.notSentEvents.delete(pendingId);
+            };
+            onNotSent?.();
+            await new Promise<void>((resolve, reject) => {
+                const onStatus = (_event: MatrixEvent, status: EventStatus | null) => {
+                    // SENT, or null once the server's copy replaced the local one: the words went
+                    if (status === EventStatus.SENT || status === null) {
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
+                        resolve();
+                    } else if (status === EventStatus.CANCELLED) {
+                        pending.off(MatrixEventEvent.Status, onStatus);
+                        settled();
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    }
+                };
+                pending.on(MatrixEventEvent.Status, onStatus);
+            });
+        } finally {
+            this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
+        }
     }
 
     private getMessageContent(message: string): RoomMessageEventContent {
