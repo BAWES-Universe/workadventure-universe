@@ -94,6 +94,13 @@ describe('A Brick is read for direct messages only', () => {
         expect(config!.createdAt).toBeInstanceOf(Date);
     });
 
+    it('keeps the owner\'s WorkAdventure uuid when Orbit sends it with the Brick, and only a plain string', async () => {
+        get.mockResolvedValue({ status: 200, data: orbitBrick({ brick: { ownerId: 'user-alice', ownerUuid: 'wa-uuid-alice', isDefault: true } }) });
+        expect((await service.getBotConfiguration(BRICK, 5000, { bricks: true }))!.brick).toEqual({ ownerId: 'user-alice', ownerUuid: 'wa-uuid-alice', isDefault: true });
+        get.mockResolvedValue({ status: 200, data: orbitBrick({ brick: { ownerId: 'user-alice', ownerUuid: { x: 1 }, isDefault: true } }) });
+        expect((await service.getBotConfiguration(BRICK, 5000, { bricks: true }))!.brick).toEqual({ ownerId: 'user-alice', isDefault: true });
+    });
+
     it('asks as before for everyone else, who still hear "no such bot" for a Brick: from Orbit, or here if Orbit ever sent one unasked', async () => {
         get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
         expect(await service.getBotConfiguration(BRICK)).toBeNull();

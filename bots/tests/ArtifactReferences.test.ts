@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_POINTED_ARTIFACTS, artifactIdOfCard, artifactIdsIn, pointedArtifactIds } from '../ai/ArtifactReferences';
+import { MAX_POINTED_ARTIFACTS, artifactIdOfCard, artifactIdsIn, pointedArtifactIds, universeArtifactIdOf } from '../ai/ArtifactReferences';
 
 const A = '0b7c1d2e-1111-4222-8333-944455556666';
 const B = '1c8d2e3f-2222-4333-9444-a55566667777';
@@ -56,5 +56,43 @@ describe('the artifacts a person pointed at (game #1781)', () => {
         const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
         const history = [{ sender: 'person' as const, message: Array.from({ length: 30 }, (_, n) => `https://orbit.example/a/${id(n)}`).join(' ') }];
         expect(pointedArtifactIds(history)).toHaveLength(MAX_POINTED_ARTIFACTS);
+    });
+});
+
+describe('a Universe share address read with the artifact reader (10 Dec)', () => {
+    const orbit = 'https://orbit.example';
+
+    it("finds the id of this Orbit's share address, in any case, with a slash, query or fragment", () => {
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, orbit)).toBe(A);
+        expect(universeArtifactIdOf(`https://ORBIT.example/a/${A.toUpperCase()}/`, orbit)).toBe(A);
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}?from=chat#top`, orbit)).toBe(A);
+        // As a person or the model may write it
+        expect(universeArtifactIdOf(`orbit.example/a/${A}`, orbit)).toBe(A);
+        // Orbit's address as the bot server is given it, with a path or a slash after it
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, 'https://orbit.example/')).toBe(A);
+    });
+
+    it("counts each of Orbit's addresses: the one the bot server calls and the one share links are built with, a local one too", () => {
+        const both = ['http://admin:3000', 'https://orbit.example'];
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, both)).toBe(A);
+        expect(universeArtifactIdOf(`http://admin:3000/a/${A}`, both)).toBe(A);
+        expect(universeArtifactIdOf(`http://localhost:3000/a/${A}`, 'http://localhost:3000')).toBe(A);
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, ['', null, undefined, 'not a url'])).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, [])).toBeUndefined();
+    });
+
+    it("leaves every other address a web page: another site, another port or scheme, other paths, no Orbit", () => {
+        expect(universeArtifactIdOf(`https://other.example/a/${A}`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example.evil.test/a/${A}`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example:8443/a/${A}`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`http://orbit.example/a/${A}`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}/edit`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/x/a/${A}`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}x`, orbit)).toBeUndefined();
+        expect(universeArtifactIdOf('https://orbit.example/a/not-an-id', orbit)).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, '')).toBeUndefined();
+        expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, undefined)).toBeUndefined();
+        expect(universeArtifactIdOf('', orbit)).toBeUndefined();
+        expect(universeArtifactIdOf('file:///etc/passwd', orbit)).toBeUndefined();
     });
 });

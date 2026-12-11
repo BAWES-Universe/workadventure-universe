@@ -81,6 +81,7 @@ import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
 import { changingMatrixAvatarStore } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
+import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
 
@@ -311,15 +312,114 @@ export class MatrixChatRoom
         //Necessary to keep matrix event content for local event deletions after initialization
         this.startHandlingChatRoomEvents();
 
-        this.matrixRoom
+        this.resendUnsentEvents();
+    }
+
+    /**
+     * What was left unsent (the page was closed before it went) is sent again. A deletion among them says "Deleting…" while it is sent,
+     * and when that fails the message comes back with "Couldn't delete" and Try again, like any deletion that fails now. The files of a
+     * gallery that are among them are counted on the gallery, as one deletion ("Deleting… 1 of 3").
+     */
+    private resendUnsentEvents() {
+        const deletions = new Set<string>();
+        const settled = new Set<string>();
+        // The galleries that were told "Deleting…": one that no longer holds a deletion (the server's echo took its file out first) is let go
+        const told = new Set<MatrixChatMessage>();
+        // Said once the list is built, which tells which of the files are kept inside a gallery
+        const showProgress = () =>
+            this.enqueueListWork(() => {
+                const galleries = new Map<MatrixChatMessage, { total: number; done: number }>();
+                for (const id of deletions) {
+                    const gallery = this.galleryContaining(id);
+                    // A file that has gone keeps no line of its own (a gallery's first file has the gallery's)
+                    if (settled.has(id) && gallery?.id !== id && currentDeleteState(id)?.kind === "deleting") {
+                        setDeleteState(id, undefined);
+                    }
+                    if (!gallery) continue;
+                    const count = galleries.get(gallery) ?? { total: 0, done: 0 };
+                    count.total += 1;
+                    if (settled.has(id)) count.done += 1;
+                    galleries.set(gallery, count);
+                }
+                told.forEach((gallery) => {
+                    if (!galleries.has(gallery) && currentDeleteState(gallery.id)?.kind === "deleting") {
+                        setDeleteState(gallery.id, undefined);
+                    }
+                });
+                galleries.forEach(({ total, done }, gallery) => {
+                    const current = currentDeleteState(gallery.id);
+                    // A line that says some files failed stays; the gallery's own "Deleting…" goes when every file has settled
+                    if (current?.kind === "failed") return;
+                    if (done < total) {
+                        told.add(gallery);
+                        setDeleteState(gallery.id, { kind: "deleting", done, total });
+                    } else if (current?.kind === "deleting") {
+                        setDeleteState(gallery.id, undefined);
+                    }
+                });
+                return Promise.resolve();
+            });
+
+        const unsent = this.matrixRoom
             .getPendingEvents()
-            .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT)
-            .forEach((event) => {
-                this.matrixRoom.client.resendEvent(event, this.matrixRoom).catch((error) => {
+            .filter((ev: MatrixEvent) => ev.status === EventStatus.NOT_SENT);
+        unsent.forEach((event) => {
+            const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
+            if (deleted !== undefined) {
+                deletions.add(deleted);
+                setDeleteState(deleted, { kind: "deleting", done: 0, total: 1 });
+            }
+        });
+        if (deletions.size > 0) showProgress();
+        unsent.forEach((event) => {
+            const deleted = event.isRedaction() ? event.getAssociatedId() : undefined;
+            this.matrixRoom.client
+                .resendEvent(event, this.matrixRoom)
+                .then(() => {
+                    if (deleted === undefined) return;
+                    settled.add(deleted);
+                    showProgress();
+                })
+                .catch((error) => {
+                    if (deleted !== undefined) {
+                        this.showDeleteFailed(deleted);
+                        settled.add(deleted);
+                        showProgress();
+                    }
                     this.matrixRoom.client.cancelPendingEvent(event);
                     console.error(error);
                 });
-            });
+        });
+    }
+
+    /** The gallery a file is part of: the one that keeps it inside it, or the file itself when it is the gallery's first file. */
+    private galleryContaining(messageId: string): MatrixChatMessage | undefined {
+        const listed = this.messages.get(messageId);
+        return this.mediaGroups.galleryOf(messageId) ?? (listed?.galleryMessages ? listed : undefined);
+    }
+
+    /**
+     * A deletion that could not be sent again after a reload: the file says so. A file that is kept inside a gallery is not drawn on its
+     * own, so the gallery says it (once the list is built, which tells whether the file is inside one).
+     */
+    private showDeleteFailed(messageId: string) {
+        this.enqueueListWork(() => {
+            // The gallery's first file is the gallery itself: its failure counts with the others (it is sent last, so it fails last)
+            const gallery = this.galleryContaining(messageId);
+            if (gallery) {
+                // Several files of one gallery can fail one after the other: the line counts them all
+                const before = currentDeleteState(gallery.id);
+                setDeleteState(gallery.id, {
+                    kind: "failed",
+                    failed: (before?.kind === "failed" ? before.failed : 0) + 1,
+                    total: gallery.galleryMessages?.length ?? 1,
+                });
+                if (gallery.id !== messageId) setDeleteState(messageId, undefined);
+            } else {
+                setDeleteState(messageId, { kind: "failed", failed: 1, total: 1 });
+            }
+            return Promise.resolve();
+        });
     }
 
     private async initMatrixRoomMessagesAndReactions() {
@@ -583,7 +683,7 @@ export class MatrixChatRoom
             this.trackTranscript(file);
             this.addEventContentInMemory(event);
             const shown = this.mediaGroups.addRestored(file);
-            if (shown) this.showLiveMessage(shown, false);
+            if (shown) this.showRestored(shown);
             return Promise.resolve();
         });
     }
@@ -602,6 +702,24 @@ export class MatrixChatRoom
         if (!senderID || !get(botsChatIds).includes(senderID)) this.addEventContentInMemory(event);
         // A gallery is told about when any of its files was fresh (the first file alone does not decide it)
         if (shown) this.showLiveMessage(shown, this.mediaGroups.takeFresh(shown) ?? isFresh, !existing, event);
+    }
+
+    /**
+     * A message that comes back (its deletion was refused) goes where it was sent, among the messages that are loaded, not at the end of the
+     * chat like a new one. When it was sent before all of them and older messages can still be loaded, its place is among those, which are
+     * not here: it goes at the end then, where it can be seen.
+     */
+    private showRestored(message: MatrixChatMessage) {
+        if (this.messages.has(message.id)) return;
+        const sentAt = message.date?.getTime() ?? Number.POSITIVE_INFINITY;
+        let at = this.messages.length;
+        while (at > 0 && (this.messages[at - 1].date?.getTime() ?? Number.NEGATIVE_INFINITY) > sentAt) at--;
+        if (at === 0 && get(this.hasPreviousMessage)) at = this.messages.length;
+        if (at === this.messages.length) {
+            this.messages.push(message);
+        } else {
+            this.messages.splice(at, 0, message);
+        }
     }
 
     /**
