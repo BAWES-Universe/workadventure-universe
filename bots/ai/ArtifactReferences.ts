@@ -14,20 +14,34 @@ const CARD_LINE = new RegExp(`::artifact:(${UUID}):`, 'gi');
 /** The path of a share address, `/a/<id>`, and nothing after it but a slash. */
 const SHARE_PATH = new RegExp(`^/a/(${UUID})/?$`, 'i');
 
-/** An address as written: whole, or without its scheme ("orbit.example/a/<id>"). Hosts without a dot (localhost) count too. */
+/** A host and port written without a scheme ("orbit.example:8443/a/<id>"): the part before the colon is a host, not a scheme. */
+const HOST_AND_PORT = /^[a-z0-9.-]+:\d+(?:[/?#]|$)/i;
+/** An explicit scheme ("https:", "mailto:"). */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * An address as written: whole, or without its scheme ("orbit.example/a/<id>", "orbit.example:8443/a/<id>"). Hosts without
+ * a dot (localhost) count too. A scheme the address names stays its own, so a non-web one is still turned away by the caller.
+ */
 function asUrl(value: string): URL | undefined {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
+    const named = SCHEME.test(trimmed) && !HOST_AND_PORT.test(trimmed);
     try {
-        return new URL(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed.replace(/^\/\//, '')}`);
+        return new URL(named ? trimmed : `https://${trimmed.replace(/^\/\//, '')}`);
     } catch {
         return undefined;
     }
 }
 
+/** A path with no slash at its end, as artifactLink joins it ("/orbit/" and "/orbit" are one base; "/" is none). */
+function basePath(pathname: string): string {
+    return pathname.replace(/\/+$/, '');
+}
+
 /**
  * The artifact a Universe share address opens, when it is one: `<Orbit>/a/<id>` on one of this bot server's own Orbit
- * addresses, with or without its query or fragment. That page only holds a frame around the artifact, so read as a web page
+ * addresses (under Orbit's own path, when it has one), with or without its query or fragment. That page only holds a frame around the artifact, so read as a web page
  * it gives a bot nothing but a title: an address it names is read with the artifact reader instead (10 Dec, a pasted link
  * read as a page). Only these Orbit addresses count (see AdminApiService.orbitUrls): the same path on any other site is
  * that site's page, and stays one. Orbit still decides who may read it; this only says which reader to use.
@@ -36,11 +50,16 @@ export function universeArtifactIdOf(url: string | undefined | null, orbitUrls: 
     if (!url || !orbitUrls) return undefined;
     const parsed = asUrl(url);
     if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return undefined;
-    const origins = (typeof orbitUrls === 'string' ? [orbitUrls] : orbitUrls)
-        .map((orbit) => (orbit ? asUrl(orbit)?.origin : undefined))
-        .filter((origin): origin is string => !!origin && origin !== 'null');
-    if (!origins.includes(parsed.origin)) return undefined;
-    return SHARE_PATH.exec(parsed.pathname)?.[1]?.toLowerCase();
+    for (const orbit of typeof orbitUrls === 'string' ? [orbitUrls] : orbitUrls) {
+        const base = orbit ? asUrl(orbit) : undefined;
+        if (!base || base.origin === 'null' || base.origin !== parsed.origin) continue;
+        // Orbit may live under a path ("https://orbit.example/orbit"): its share address is then "/orbit/a/<id>".
+        const prefix = basePath(base.pathname);
+        if (prefix && !parsed.pathname.startsWith(`${prefix}/`)) continue;
+        const id = SHARE_PATH.exec(parsed.pathname.slice(prefix.length))?.[1];
+        if (id) return id.toLowerCase();
+    }
+    return undefined;
 }
 
 /** Whether this is an artifact's id, as Orbit gives it (any case). */
