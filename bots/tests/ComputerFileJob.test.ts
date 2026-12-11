@@ -793,4 +793,49 @@ describe('through the approval machinery', () => {
         expect(s.sent).toHaveLength(1);
         expect(order).toEqual([]);
     });
+    it('shows the card to a person the Brick\'s own tool asked for (no chat id on them), checked by the person the chat was made for, and tells the follow-up nothing once someone joined (Opus round 11)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // exactly what the offer tool and "It's on, ask me again" pass: no chat id
+        const NO_CHAT_ID = { uuid: 'uuid-sara', name: 'Sara' };
+        const make = (alone: { now: boolean }, followUp: (o: unknown) => Promise<void>, joins = true) => {
+            const sent: Array<Record<string, any>> = [];
+            const approvals = new ToolApprovals({
+                orbit: new FakeOrbit() as never,
+                cards: { send: (async (_b: string, _r: string, content: Record<string, any>) => (sent.push(content), `$card${sent.length}`)) as never, say: async () => undefined },
+                gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
+                tools: {
+                    find: async (_bot: string, name: string) => fileJobEntry('b1', name),
+                    run: (async () => {
+                        // someone joins while the job is started
+                        if (joins) alone.now = false;
+                        return 'It started on the computer.';
+                    }) as never,
+                },
+                roomIsOnlyTheirs: () => alone.now,
+                roomStillTheirs: () => alone.now,
+                followUp: followUp as never,
+                now: () => 1_000,
+            });
+            return { approvals, sent };
+        };
+        const input = { botId: 'b1', roomId: ROOM, person: NO_CHAT_ID, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) };
+        const told: unknown[] = [];
+        const alone = { now: true };
+        const s = make(alone, async (outcome) => void told.push(outcome));
+        expect((await s.approvals.propose(input)).kind).toBe('waiting');
+        expect(s.sent).toHaveLength(1);
+        // the tap comes from the person in the chat (with their chat id); the job starts; someone joins meanwhile
+        await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await settle();
+        expect(s.sent).toHaveLength(1);
+        expect(told).toEqual([]);
+        // while the chat stays only theirs the card shows the result and the follow-up goes as before
+        const told2: unknown[] = [];
+        const t = make({ now: true }, async (outcome) => void told2.push(outcome), false);
+        await t.approvals.propose(input);
+        await t.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+        await settle();
+        expect(t.sent).toHaveLength(2);
+        expect(told2).toHaveLength(1);
+    });
 });
