@@ -35,21 +35,16 @@ afterAll(async () => {
 });
 
 describe('reporting how a reply on a person\'s own key went', () => {
-    it('names the key and model the reply went out on, with the outcome', async () => {
-        await service.reportAiHealth('bot-1', { ok: false, rejected: false, status: 400 }, { providerId: 'key-1', model: 'gpt-x' });
+    it('sends the outcome with the key, model and choice the reply went out on', async () => {
+        await service.reportAiHealth('bot-1', { ok: false, rejected: false, status: 400, providerId: 'key-1', model: 'gpt-x', assignment: 3 });
         expect(asked.url).toBe('/api/bots/bot-1/ai-health');
         expect(asked.auth).toBe('Bearer service-token');
-        expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1', model: 'gpt-x' });
+        expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1', model: 'gpt-x', assignment: 3 });
     });
 
-    it('names the key alone when the reply was served to someone else (no model: it leaves the Brick\'s run of refused replies alone)', async () => {
-        await service.reportAiHealth('bot-1', { ok: false, rejected: false, status: 400 }, { providerId: 'key-1' });
+    it('sends the key alone when the reply was served to someone else (no model: it leaves the Brick\'s run of refused replies alone)', async () => {
+        await service.reportAiHealth('bot-1', { ok: false, rejected: false, status: 400, providerId: 'key-1' });
         expect(asked.body).toEqual({ ok: false, rejected: false, status: 400, providerId: 'key-1' });
-    });
-
-    it('cuts a custom model name to the 255 Orbit accepts, so the report is not lost to a 400', async () => {
-        await service.reportAiHealth('bot-1', { ok: true }, { providerId: 'key-1', model: 'm'.repeat(300) });
-        expect(asked.body).toEqual({ ok: true, providerId: 'key-1', model: 'm'.repeat(255) });
     });
 
     it('sends only the outcome when it is not told where the reply went out', async () => {

@@ -267,6 +267,11 @@ type ResolvedVision =
     /** The place the owner picked for images can't be used now (its key is gone, down or can't be read): nobody looks at them. */
     | { choice: 'unavailable' };
 
+/** Text of 1 to `max` characters: what Orbit's health route takes for a key id or a model */
+function shortText(value: unknown, max: number): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+
 /** Refs that only Orbit can resolve for a bot: Universe AI (follows the Default) and a person's own key (`key-…`). */
 /**
  * The key a tool result carries when the bot showed a card to one person in a bubble (#1658): the one plain line everyone
@@ -1085,7 +1090,9 @@ export class AIService {
         const config = this.buildProviderConfig(answer);
         if (answer.source === 'own-key') {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false };
+            // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
+            // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
+            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -1751,8 +1758,8 @@ export class AIService {
         let usageProviderId = providerId;
         // A reply through a person's own key tells Orbit how it went, so a key that keeps failing is marked Down
         let reportHealth = false;
-        // The key and model the reply goes out on, as resolved: a report names them, so Orbit can drop one that arrives after the Brick moved
-        let sentOn: { providerId: string; model?: string } | undefined;
+        // A reply served to someone else (on a lend, or a guest in the Brick's room) must not touch the owner's run of refused replies
+        let servedToOthers = false;
 
         try {
             // Who is talking comes first: a Brick that stands in a room (#2005) is served by who is asking
@@ -1795,8 +1802,7 @@ export class AIService {
             // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
             // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
             // (anyone the map says is not the Brick's owner counts too, not only whom Orbit flagged: a guest never adds to the owner's run)
-            const servedToOthers = visit?.forOthers === true || resolved.forOthers === true;
-            sentOn = { providerId: config.providerId, ...(servedToOthers ? {} : { model: config.model }) };
+            servedToOthers = visit?.forOthers === true || resolved.forOthers === true;
 
             // Vision routing (per-request decision tree):
             // - Main model itself can see images (supports vision) -> send the
@@ -3659,8 +3665,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
                 if (reportHealth && streamCompleted && !abortSignal?.aborted && !rateLimitedByGuard) {
                     const failed = error || followUpFailedForHealth;
+                    // Says which key, model and choice of the Brick the reply went out on, as it was when the reply began (read from
+                    // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
+                    // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
+                    // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
+                    const sentOn = config.ownKey?.assignment !== undefined ? {
+                        ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+                        ...(!servedToOthers && shortText(config.model, 255) ? { model: config.model } : {}),
+                        assignment: config.ownKey.assignment,
+                    } : {};
                     this.adminApiService
-                        .reportAiHealth(botId, failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }, sentOn)
+                        .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
                 }
 

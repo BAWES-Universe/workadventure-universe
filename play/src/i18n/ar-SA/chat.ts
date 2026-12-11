@@ -1230,6 +1230,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "أنشئ مفتاحًا جديدًا يستطيع تعديل {name}، أو احذفه لاستخدام تسجيل دخولك إلى GitHub.",
         lineKeyUnreadable:
             "لم يعد Universe قادرًا على قراءة المفتاح المحفوظ لـ {name}. أنشئ مفتاحًا جديدًا، أو احذفه لاستخدام تسجيل دخولك إلى GitHub.",
+        titleForkSignIn: "نسخ {name} يحتاج إلى تسجيل دخولك إلى GitHub",
+        lineForkSignIn:
+            "إنشاء نسختك الخاصة يستخدم دائمًا تسجيل دخولك إلى GitHub، وليس مفتاحًا أبدًا. اسمح لـ Universe بدخول {name} للمتابعة.",
         removeKey: "احذف المفتاح واستخدم تسجيل دخولي إلى GitHub",
         removingKey: "جارٍ الحذف…",
         removeFailed: "تعذّر حذف المفتاح الآن. حاول مرة أخرى.",

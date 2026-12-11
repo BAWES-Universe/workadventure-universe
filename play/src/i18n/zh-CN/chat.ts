@@ -396,6 +396,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineReadOnlyYours: "你的 GitHub 可以读取 {name}，但不能修改。请在 GitHub 上检查它的设置（它可能已归档）。",
         lineKeyRefused: "创建一个能修改 {name} 的新密钥，或删除它以使用你的 GitHub 登录。",
         lineKeyUnreadable: "Universe 无法再读取为 {name} 保存的密钥。请创建一个新的，或删除它以使用你的 GitHub 登录。",
+        titleForkSignIn: "复制 {name} 需要你的 GitHub 登录",
+        lineForkSignIn: "创建你自己的副本始终使用你的 GitHub 登录，而不是密钥。请让 Universe 进入 {name} 以继续。",
         removeKey: "删除密钥，使用我的 GitHub 登录",
         removingKey: "正在删除…",
         removeFailed: "暂时无法删除密钥。请重试。",

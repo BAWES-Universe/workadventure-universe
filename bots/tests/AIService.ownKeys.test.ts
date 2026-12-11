@@ -681,12 +681,12 @@ describe("AIService – finding a bot's AI by bot id", () => {
 
         it("tells Orbit a reply worked", async () => {
             const { admin, memory } = buildMocks();
-            admin.getBotAiCredentials.mockResolvedValue(ownKey());
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7 }));
             mockGenerateStream.mockImplementation(answer);
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
             // It names the key and model the reply went out on, so Orbit can drop a report that arrives after the Brick moved
-            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true }, { providerId: expect.any(String), model: expect.any(String) });
+            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true, providerId: expect.any(String), model: expect.any(String), assignment: 7 });
         });
 
         it("names no model when Orbit says the reply was served to someone else (it counts for the key's health, never for the owner's run)", async () => {
@@ -695,19 +695,59 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementation(answer);
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true }, { providerId: expect.any(String) });
-            expect(admin.reportAiHealth.mock.calls[0][2]).not.toHaveProperty("model");
+            expect(admin.reportAiHealth.mock.calls[0][1]).not.toHaveProperty("model");
         });
 
         it("names no model either when this server's map says the asker is not the Brick's owner, even if Orbit did not flag it", async () => {
             const { admin, memory } = buildMocks();
-            admin.getBotAiCredentials.mockResolvedValue(ownKey());
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7 }));
             mockGenerateStream.mockImplementation(answer);
             const service = new AIService(memory, admin, "http://admin.local");
             service.noteRoomBrick("bot-1", { ownerUuid: "someone-else", ownerName: "Someone", roomUrl: "https://play.example/_/a/b.json" });
             await reply(service, "key-abc");
             expect(admin.reportAiHealth).toHaveBeenCalledTimes(1);
-            expect(admin.reportAiHealth.mock.calls[0][2]).not.toHaveProperty("model");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+        });
+
+        it("names back the number of the Brick's choice, with the key and model, in the report of a reply (Orbit #1102)", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "model-x" }));
+            const service = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            mockGenerateStream.mockImplementationOnce(() => failed(401));
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
+                { ok: true, providerId: "key-abc", model: "model-x", assignment: 7 },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc", model: "model-x", assignment: 7 },
+            ]);
+        });
+
+        it("sends no model when it is empty or too long for Orbit, so Orbit does not refuse the whole report", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "" }));
+            const service = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "m".repeat(256) }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(new AIService(memory, admin, "http://admin.local"), "key-abc");
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+        });
+
+        it("names no number for an answer served to someone else, or from an Orbit that sends none", async () => {
+            const { admin, memory } = buildMocks();
+            const service = new AIService(memory, admin, "http://admin.local");
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, forOthers: true }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true });
+            admin.getBotAiCredentials.mockResolvedValue(ownKey());
+            const other = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(other, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true });
         });
 
         it("tells Orbit a reply failed, and that the key was rejected when the provider said 401 or 403", async () => {

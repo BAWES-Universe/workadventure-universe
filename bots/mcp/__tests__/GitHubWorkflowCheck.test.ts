@@ -72,5 +72,11 @@ describe("Orbit's check of a GitHub change", () => {
         expect(readWorkflowCheck({ ask: false, stop: '' })).toBeNull();
         expect(readWorkflowCheck({ ask: false, stop: 'x'.repeat(501) })).toBeNull();
         expect(readWorkflowCheck(null)).toBeNull();
+        // Unchecked is said only as true, and only with ask false: anything else is a finished check
+        expect(readWorkflowCheck({ ask: false, unchecked: true })).toEqual({ ask: false, unchecked: true });
+        expect(readWorkflowCheck({ ask: false, unchecked: false })).toEqual({ ask: false });
+        expect(readWorkflowCheck({ ask: false, unchecked: 'yes' })).toEqual({ ask: false });
+        expect(readWorkflowCheck({ ask: true, unchecked: true })).toEqual({ ask: true });
+        expect(readWorkflowCheck({ ask: false, stop: 'x', unchecked: true })).toEqual({ ask: false, stop: 'x' });
     });
 });

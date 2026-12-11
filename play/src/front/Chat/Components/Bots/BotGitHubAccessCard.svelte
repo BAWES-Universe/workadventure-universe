@@ -6,6 +6,7 @@
         cardWords,
         gitHubCardProgress,
         gitHubCardView,
+        offersKey,
         offersOwnCopy,
         refusedKeyOf,
         repoKeyProblem,
@@ -263,7 +264,7 @@
         return text.keyFailed();
     }
 
-    $: canKey = !!look?.keyPageUrl && (view === "offer" || view === "key_refused" || view === "unknown");
+    $: canKey = offersKey(access, look, view);
 </script>
 
 <div class="gh-access docked mx-4 flex flex-col" data-testid="botGitHubAccessCard">
@@ -279,7 +280,7 @@
                 {:else if view === "read_only"}
                     {text.titleReadOnly({ name })}
                 {:else if view === "key_refused"}
-                    {text.titleKeyRefused({ name })}
+                    {access.forFork ? text.titleForkSignIn({ name }) : text.titleKeyRefused({ name })}
                 {:else}
                     {text.titleNotLetIn({ name })}
                 {/if}
@@ -302,7 +303,9 @@
                 {:else if view === "read_only"}
                     {offersOwnCopy(access, look) ? text.lineReadOnly({ name, bot }) : text.lineReadOnlyYours({ name })}
                 {:else if view === "key_refused"}
-                    {look?.state === "key_unreadable"
+                    {access.forFork
+                        ? text.lineForkSignIn({ name })
+                        : look?.state === "key_unreadable"
                         ? text.lineKeyUnreadable({ name })
                         : text.lineKeyRefused({ name })}
                 {:else if view === "unknown"}

@@ -23,6 +23,8 @@ export interface BotGitHubAccess {
     yours: boolean;
     /** Universe is on the account already, without this repository ticked */
     partly: boolean;
+    /** The card is for a refused Make my own copy: that runs on the person's GitHub sign-in only, so no key for one repository helps */
+    forFork?: boolean;
 }
 
 const CASES: readonly string[] = ["not_let_in", "read_only", "key_refused"];
@@ -47,6 +49,7 @@ export function parseBotGitHubAccess(value: unknown, botId: string, botName: str
         case: raw.case as GitHubAccessCase,
         yours: raw.yours === true,
         partly: raw.partly === true,
+        ...(raw.forFork === true ? { forFork: true } : {}),
     };
 }
 
@@ -122,6 +125,19 @@ export function refusedKeyOf(
 ): string | undefined {
     if (current !== undefined || card.case !== "key_refused") return current;
     return look?.state === "key" || look?.state === "key_unreadable" ? look.keyId : undefined;
+}
+
+/**
+ * Whether the card offers a key for just this repository: only where a key can be the way in (the sign-in is refused, the key saved
+ * is refused, or GitHub couldn't be asked), and never for a refused Make my own copy, which always runs on the person's sign-in.
+ */
+export function offersKey(
+    card: Pick<BotGitHubAccess, "forFork">,
+    look: GitHubAccessLook | null | undefined,
+    view: GitHubCardView
+): boolean {
+    if (card.forFork) return false;
+    return !!look?.keyPageUrl && (view === "offer" || view === "key_refused" || view === "unknown");
 }
 
 /** Whether the card offers the person's own copy: never for a repository in their own account (there is nothing to copy from). */

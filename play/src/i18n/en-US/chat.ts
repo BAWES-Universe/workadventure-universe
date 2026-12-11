@@ -1001,6 +1001,9 @@ const chat: BaseTranslation = {
         lineKeyRefused: "Make a new key that can change {name}, or remove it to use your GitHub sign-in.",
         lineKeyUnreadable:
             "Universe can't read the key saved for {name} any more. Make a new one, or remove it to use your GitHub sign-in.",
+        titleForkSignIn: "Copying {name} needs your GitHub sign-in",
+        lineForkSignIn:
+            "Making your own copy always uses your GitHub sign-in, never a key. Let Universe into {name} to go on.",
         removeKey: "Remove the key, use my GitHub sign-in",
         removingKey: "Removing…",
         removeFailed: "Couldn't remove the key just now. Try again.",
