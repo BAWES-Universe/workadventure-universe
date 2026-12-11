@@ -51,6 +51,8 @@ export class MediaGroupAssembler {
     private readonly conflicted = new Set<string>();
     /** Whether a gallery that was held is told about, by the gallery: read once by the room that shows it. */
     private readonly releasedFresh = new WeakMap<MatrixChatMessage, boolean>();
+    /** Set when the chat is closed: nothing set aside for a rebuild of its list comes back to wait again. */
+    private disposed = false;
 
     /** `show` gets a gallery that was held while it waited for its last messages. */
     constructor(
@@ -119,6 +121,11 @@ export class MediaGroupAssembler {
 
     /** The new list could not be built and the old one is shown again: what it held and joined is as it was, and the waits go on where they were. */
     restore(state: AssemblerState) {
+        // The chat was closed while its list was being built again: nothing is waited for any more
+        if (this.disposed) {
+            this.discard(state);
+            return;
+        }
         this.reset();
         state.leads.forEach((lead, key) => this.leads.set(key, lead));
         state.memberOf.forEach((lead, id) => this.memberOf.set(id, lead));
@@ -247,7 +254,7 @@ export class MediaGroupAssembler {
      * send became, or with the files held for it (`leaveList` takes it out of the list first, as then it is no longer a message of
      * its own). Alone so far, it stands for its send, and the files that come after it join it. Returns whether it left the list.
      */
-    reconcile(message: MatrixChatMessage, leaveList: () => void): boolean {
+    reconcile(message: MatrixChatMessage, leaveList: (left: MatrixChatMessage) => void): boolean {
         const key = MediaGroupAssembler.key(message);
         const tag = message.groupTag;
         if (key === undefined || tag === undefined || this.conflicted.has(key)) return false;
@@ -257,21 +264,34 @@ export class MediaGroupAssembler {
         if (known !== undefined && known !== tag.total) return false;
         if (lead && lead !== message) {
             if (lead.isGone) return false;
+            if ((message.date?.getTime() ?? 0) < (lead.date?.getTime() ?? 0)) {
+                // It was sent before the file that stands for the send (the first file, with the words, came late through decryption):
+                // it becomes the gallery, with its own words, and the file that was the gallery goes inside it.
+                if (lead.memberCount >= tag.total || message.memberCount > 1) return false;
+                const members = lead.stepDown();
+                leaveList(lead);
+                message.joinGroup([message, ...members]);
+                this.leads.set(key, message);
+                members.forEach((member) => this.memberOf.set(member.id, message));
+                message.onMembersChanged?.();
+                return true;
+            }
             // Taken out of the list only once it is inside: when it cannot join, it stays where it can be seen
             if (!lead.joinLateFile(message, (id) => this.removed.add(id))) return false;
             this.memberOf.set(message.id, lead);
-            leaveList();
+            leaveList(message);
             return true;
         }
         if (held) {
-            leaveList();
+            leaveList(message);
             // In the order the files were sent
             const sentAt = message.date?.getTime() ?? 0;
             let at = held.members.length;
             while (at > 0 && (held.members[at - 1].date?.getTime() ?? 0) > sentAt) at--;
             held.members.splice(at, 0, message);
             this.heldIds.add(message.id);
-            held.silent = true;
+            // Told of already by this file: the gallery is not told of again (a file that was never told of leaves the choice to the others)
+            if (message.notified) held.silent = true;
             clearTimeout(held.quietTimer);
             if (held.members.length >= held.total) this.release(key);
             else this.armQuiet(key, held);
@@ -356,6 +376,7 @@ export class MediaGroupAssembler {
     }
 
     dispose() {
+        this.disposed = true;
         for (const held of this.held.values()) {
             clearTimeout(held.quietTimer);
             clearTimeout(held.maxTimer);

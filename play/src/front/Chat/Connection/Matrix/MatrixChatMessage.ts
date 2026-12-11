@@ -361,6 +361,30 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onMembersChanged: (() => void) | undefined;
 
+    /** Whether the room already told of this message (a notification): when it later turns out to belong to a send, the send is not told of twice. */
+    notified = false;
+
+    /** How many files this message stands for: one, until it is the gallery of its send. */
+    get memberCount(): number {
+        return this.groupMembers ? get(this.groupMembers).length : 1;
+    }
+
+    /**
+     * An earlier file of this send turned up after this one was shown as its gallery: this message is a plain file again, and the
+     * earlier one takes its place. Returns the files this gallery held, this one first.
+     */
+    stepDown(): MatrixChatMessage[] {
+        const list = this.groupMembers;
+        const first = this.firstFile;
+        if (!list || !first) return [this];
+        const members = get(list);
+        this.content = first.content;
+        this.type = first.type;
+        this.groupMembers = undefined;
+        this.firstFile = undefined;
+        return members;
+    }
+
     /** A later file of this gallery was deleted: the gallery stops showing it. Returns that file. */
     dropFromGroup(messageId: string): MatrixChatMessage | undefined {
         if (this.groupMembers === undefined || messageId === this.id) return undefined;

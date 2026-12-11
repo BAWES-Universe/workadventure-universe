@@ -623,6 +623,7 @@ export class MatrixChatRoom
             const content = event?.getContent();
             if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
                 this.notifyNewMessage(message);
+                message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
@@ -674,7 +675,9 @@ export class MatrixChatRoom
         // A file that was decrypted late turned out to be one of a send: it goes with the others
         message.onTagged = () => {
             if (this.messages.get(message.id) !== message) return;
-            this.mediaGroups.reconcile(message, () => this.messages.delete(message.id));
+            this.mediaGroups.reconcile(message, (left) => {
+                this.messages.delete(left.id);
+            });
         };
     }
 

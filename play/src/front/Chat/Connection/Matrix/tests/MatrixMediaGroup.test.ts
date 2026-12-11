@@ -928,8 +928,68 @@ describe("a file that was listed alone and then turned out, once decrypted, to b
         // The last one that was missing arrives: the gallery is whole
         expect(assembler.addLive(files[1])).toBe(files[0]);
         expect(files[0].galleryMessages?.map((file) => file.id).sort()).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
-        // A file that came late through decryption does not make the gallery news
+        // Nobody was told of the file that came late through decryption, and the held file is fresh: the gallery is news
+        expect(assembler.takeFresh(files[0])).toBe(true);
+    });
+
+    it("does not tell of the gallery again when the file that joined its send had told of itself already", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3), sendFile(2, 3)];
+        assembler.addLive(files[0]);
+        files[2].notified = true;
+        assembler.reconcile(files[2], vi.fn());
+
+        expect(assembler.addLive(files[1])).toBe(files[0]);
+
         expect(assembler.takeFresh(files[0])).toBe(false);
+    });
+
+    /** A file with its own time, so that which of them came first can be told. */
+    function datedFile(place: number, total: number, words?: string) {
+        const name = `beach-${place + 1}.jpg`;
+        const content = {
+            msgtype: "m.image",
+            body: words ?? name,
+            ...(words ? { filename: name } : {}),
+            info: { mimetype: "image/jpeg" },
+            url: `mxc://matrix.test/${name}`,
+            [SEND_GROUP_KEY]: "g1",
+            [SEND_TOTAL_KEY]: total,
+        };
+        const event = { ...fakeEvent(content, `$g1-${place}`), getDate: () => new Date(1000 * (place + 1)) };
+        return new MatrixChatMessage(event as unknown as MatrixEvent, room);
+    }
+
+    it("makes a first file that decrypted late the gallery, with its own words, when later files stood for the send", async () => {
+        const [first, second, third] = [datedFile(0, 3, "my words"), datedFile(1, 3), datedFile(2, 3)];
+        assembler.addLive(second);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        assembler.addLive(third);
+        expect(second.galleryMessages?.map((file) => file.id)).toEqual(["$g1-1", "$g1-2"]);
+        const left = vi.fn();
+
+        expect(assembler.reconcile(first, left)).toBe(true);
+
+        expect(left).toHaveBeenCalledExactlyOnceWith(second);
+        expect(first.type).toBe("gallery");
+        expect(first.galleryMessages?.map((file) => file.id)).toEqual(["$g1-0", "$g1-1", "$g1-2"]);
+        expect((await settledContent(first)).body).toBe("my words");
+        // The file that stood for the send is a plain file again, shown once
+        expect(second.type).toBe("image");
+        expect(second.galleryMessages).toBeUndefined();
+        expect(assembler.galleryOf(third.id)).toBe(first);
+        expect(assembler.galleryOf(second.id)).toBe(first);
+    });
+
+    it("leaves an earlier file alone, where it is seen, when the gallery already holds the whole send", () => {
+        const [first, second, third] = [datedFile(0, 2), datedFile(1, 2), datedFile(2, 2)];
+        assembler.addLive(second);
+        assembler.addLive(third);
+        const left = vi.fn();
+
+        expect(assembler.reconcile(first, left)).toBe(false);
+
+        expect(left).not.toHaveBeenCalled();
+        expect(second.galleryMessages).toHaveLength(2);
     });
 
     it("stands for its send when nothing of it is here: the files that come next join it", () => {
@@ -998,6 +1058,20 @@ describe("the freshness, the waits and the totals of a send that arrives slowly 
         vi.advanceTimersByTime(1);
 
         expect(shownLater).toHaveBeenCalledOnce();
+    });
+
+    it("waits for nothing when the chat was closed while its list was being built again", () => {
+        const files = [sendFile(0, 3), sendFile(1, 3)];
+        files.forEach((file) => assembler.addLive(file));
+        const state = assembler.detach();
+        assembler.dispose();
+        const destroy = vi.spyOn(files[0], "destroy");
+
+        assembler.restore(state);
+        vi.advanceTimersByTime(MEDIA_GROUP_MAX_HOLD_MS * 2);
+
+        expect(shownLater).not.toHaveBeenCalled();
+        expect(destroy).toHaveBeenCalled();
     });
 
     it("ends a wait at once when it ran out while the list was being built again", () => {

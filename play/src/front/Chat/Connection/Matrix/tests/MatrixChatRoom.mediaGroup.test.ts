@@ -531,6 +531,32 @@ describe("files sent together: what the review of the first build asked for", ()
         expect(list[0].galleryMessages).toHaveLength(2);
     });
 
+    it("keeps the first file in the list, as the gallery, when it decrypts after the later files were shown", () => {
+        const { room } = roomHolding();
+        const late = encryptedFile(0, 2);
+        room["handleNewMessage"](late.event, false);
+        room["handleNewMessage"](fileEvent(1, 2), false);
+        vi.advanceTimersByTime(MEDIA_GROUP_QUIET_MS);
+        // The later file and the one that is not read yet are two rows
+        expect(get(room.messages)).toHaveLength(2);
+
+        late.decrypt();
+
+        const list = get(room.messages);
+        expect(list).toHaveLength(1);
+        expect(list[0].id).toBe("$send-1-0");
+        expect(list[0].galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-1"]);
+    });
+
+    it("remembers that it told of a message, so that file is not told of twice", () => {
+        const { room, notifyNewMessage } = roomHolding();
+
+        room["handleNewMessage"](fileEvent(0, 1, { group: "single" }));
+
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1);
+        expect(get(room.messages)[0].notified).toBe(true);
+    });
+
     it("does not add what it was decrypting when the chat was closed meanwhile", async () => {
         vi.useRealTimers();
         const { room } = roomHolding();
