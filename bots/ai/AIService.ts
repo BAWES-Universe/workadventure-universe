@@ -7271,7 +7271,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // The App link's batch tool answers with a record per action it ran; any other tool of the link, and any other answer of data a tool read, attaches nothing
         if (tool && isBatchTool(tool.name)) return appFileLinksOf(result);
         if (tool && (tool.readsData || isAppAnswer(tool.name))) return [];
-        return fileLinksOf(result);
+        // A sentence names a file only for a tool whose own name says it makes files (generate_music): a search or a chat history put other people's lines in its text
+        return fileLinksOf(result, { sentences: !!tool && appActionMakesFiles(tool.name) });
     }
 
     /**

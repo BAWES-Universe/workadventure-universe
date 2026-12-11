@@ -58,7 +58,7 @@ function sentenceMediaUrl(value: string): string | null {
 }
 
 /** The links of the files a tool's answer hands over, once each, in the order they are met. Handles a link, a field, a list and an MCP answer's JSON text. */
-export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean } = {}): string[] {
+export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean; sentences?: boolean } = {}): string[] {
     const found: string[] = [];
     const seen = new Set<string>();
     // The tool's own words (the answer as text, or the text parts of an MCP answer) are the only place a sentence may name a file: a line inside what the tool READ
@@ -70,7 +70,7 @@ export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean } =
     const walk = (value: unknown, depth: number, hops: number, decorated: boolean): void => {
         if (value === null || value === undefined || depth > MAX_DEPTH) return;
         if (typeof value === 'string') {
-            const link = decorated ? null : wholeMediaUrl(value) ?? (!options.fieldsOnly && hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
+            const link = decorated ? null : wholeMediaUrl(value) ?? (options.sentences && !options.fieldsOnly && hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
             if (link) {
                 if (!seen.has(link)) {
                     seen.add(link);

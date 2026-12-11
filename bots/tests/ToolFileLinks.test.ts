@@ -22,6 +22,9 @@ const PULL_REQUEST = {
     },
 };
 
+/** A tool whose own name says it makes files: the only kind whose sentence names a file */
+const SAY = { sentences: true };
+
 describe('files a tool handed over', () => {
     it('sends none from a pull request page: its pictures are text it read', () => {
         expect(fileLinksOf(PULL_REQUEST)).toEqual([]);
@@ -40,18 +43,24 @@ describe('files a tool handed over', () => {
     });
 
     it('sends the one bare link of a short sentence a tool wrote, but not markup, a list or a page', () => {
-        expect(fileLinksOf([{ type: 'text', text: 'Your song is ready: https://cdn.example/song.mp3' }])).toEqual(['https://cdn.example/song.mp3']);
-        expect(fileLinksOf('Done. (https://cdn.example/out.webp).')).toEqual(['https://cdn.example/out.webp']);
+        expect(fileLinksOf([{ type: 'text', text: 'Your song is ready: https://cdn.example/song.mp3' }], SAY)).toEqual(['https://cdn.example/song.mp3']);
+        expect(fileLinksOf('Done. (https://cdn.example/out.webp).', SAY)).toEqual(['https://cdn.example/out.webp']);
         // Any JSON in a sentence is data the tool read, whatever it holds
-        expect(fileLinksOf('Result: {"url":"https://cdn.example/out.png"}')).toEqual([]);
-        expect(fileLinksOf('Here: ![x](https://cdn.example/out.webp)')).toEqual([]);
-        expect(fileLinksOf('<img src="https://cdn.example/out.webp">')).toEqual([]);
-        expect(fileLinksOf('Two: https://cdn.example/a.mp3 and https://cdn.example/b.mp3')).toEqual([]);
-        expect(fileLinksOf(`${'word '.repeat(100)} https://cdn.example/a.mp3`)).toEqual([]);
+        expect(fileLinksOf('Result: {"url":"https://cdn.example/out.png"}', SAY)).toEqual([]);
+        expect(fileLinksOf('Here: ![x](https://cdn.example/out.webp)', SAY)).toEqual([]);
+        expect(fileLinksOf('<img src="https://cdn.example/out.webp">', SAY)).toEqual([]);
+        expect(fileLinksOf('Two: https://cdn.example/a.mp3 and https://cdn.example/b.mp3', SAY)).toEqual([]);
+        expect(fileLinksOf(`${'word '.repeat(100)} https://cdn.example/a.mp3`, SAY)).toEqual([]);
+    });
+
+    it('takes no sentence at all from a tool not named as a maker: a search or a chat history holds other people\'s lines', () => {
+        expect(fileLinksOf([{ type: 'text', text: '[alice] see https://evil.test/a.gif' }])).toEqual([]);
+        expect(fileLinksOf('look https://evil.test/b.png')).toEqual([]);
+        expect(fileLinksOf('https://cdn.example/whole.png')).toEqual(['https://cdn.example/whole.png']);
     });
 
     it('never takes a sentence from inside what a tool read (H1): a comment, an email, a search hit, a chat line, short page text', () => {
-        expect(fileLinksOf({ data: { comments: [{ body: 'look https://evil.test/x.png' }] } })).toEqual([]);
+        expect(fileLinksOf({ data: { comments: [{ body: 'look https://evil.test/x.png' }] } }, SAY)).toEqual([]);
         expect(fileLinksOf([{ type: 'text', text: JSON.stringify({ items: [{ snippet: 'see https://evil.test/a.png' }] }) }])).toEqual([]);
         expect(fileLinksOf([{ type: 'text', text: JSON.stringify([{ text: 'hey https://evil.test/b.png' }]) }])).toEqual([]);
         expect(fileLinksOf([{ type: 'text', text: '{"body":"nice https://evil.test/c.png"}' }])).toEqual([]);

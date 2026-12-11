@@ -316,7 +316,11 @@ describe('artifact tools in AIService', () => {
         ai(memory)['preQueueToolResults'](answers, new Set(), 'bot1', 7);
         expect(memory.pendingMedia).toEqual([]);
         const made = { pendingMedia: [] as Array<{ url: string }>, maxPendingMedia: 5 };
-        ai(made)['preQueueToolResults']([{ id: 't4', name: 'make_song', result: 'Your song is ready: https://cdn.example/song.mp3' }], new Set(), 'bot1', 7);
+        ai(made)['preQueueToolResults']([{ id: 't4', name: 'generate_song', result: 'Your song is ready: https://cdn.example/song.mp3' }], new Set(), 'bot1', 7);
+        // a custom search or chat-history tool the name check does not know: its one bare link in its top-level text is somebody's line
+        const custom = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
+        ai(custom)['preQueueToolResults']([{ id: 't5', name: 'brave_web_search', result: [{ type: 'text', text: '[alice] see https://evil.test/a.gif' }] }], new Set(), 'bot1', 7);
+        expect(custom.pendingMedia).toEqual([]);
         expect(made.pendingMedia.map((item) => item.url)).toEqual(['https://cdn.example/song.mp3']);
     });
 
