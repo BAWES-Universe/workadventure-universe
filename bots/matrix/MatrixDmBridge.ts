@@ -934,6 +934,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { roomId, note: true }
             );
             if (reply?.text && !reply.failed) {
+                // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
+                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;

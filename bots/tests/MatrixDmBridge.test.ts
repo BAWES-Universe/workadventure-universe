@@ -4844,6 +4844,25 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(keep).toHaveBeenCalledWith('$howitended');
     });
 
+    it('says nothing about a file card\'s result when someone joined while the reply was being written, and says it while the chat is still only theirs (Opus round 11 Info)', async () => {
+        const joins = () => bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'The budget file is now on the computer.', media: [], keep };
+        });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
+    it('says the result of a file card as before while the chat is still only theirs', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The budget file is now on the computer.');
+    });
+
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
