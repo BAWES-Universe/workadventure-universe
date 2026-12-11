@@ -245,9 +245,9 @@ const STAND_CLOSE = '\ue001';
 const OWN_HIDDEN = '\ue002';
 const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
 /**
- * The tool markers (`[END_TOOL_REQUEST]`, `[END_TOOL_RESPONSE]`, `[get_…]`) taken out of a text in one pass, also those that only come together once another is taken out from inside them
- * (`[END_[get_2]TOOL_REQUEST]`, `[get_[get_1]2]`). The text is built as it is read; a marker that ends the built text is taken off it, so what is left joins up and is looked at again. A `[` that a
- * `]` has shown cannot begin a marker is not looked at again, so each part of the text is looked at once. With `standIn`, a `[get_…]` with a digit in it is put as STAND_OPEN, its digits, STAND_CLOSE.
+ * The markers a bot line carries (`[END_TOOL_REQUEST]`, `[END_TOOL_RESPONSE]`, `[get_…]`, and `[People on map: …]` on one line) taken out of a text in one pass, also those that only come together once another is taken
+ * out from inside them (`[END_[get_2]TOOL_REQUEST]`, `[get_[get_1]2]`, `[Peo[get_1]ple on map: Sam]`). The text is built as it is read; a marker that ends the built text is taken off it, so what is left joins up and is
+ * looked at again. A `[` that a `]` has shown cannot begin a marker is not looked at again, so each part of the text is looked at once. With `standIn`, a `[get_…]` with a digit in it is put as STAND_OPEN, its digits, STAND_CLOSE.
  */
 function withoutToolMarkers(text: string, standIn: boolean): string {
     if (!text.includes(']')) return text;
@@ -255,10 +255,13 @@ function withoutToolMarkers(text: string, standIn: boolean): string {
     const out: string[] = [];
     // Where each `[` that may still begin a marker stands in what is built
     const opens: number[] = [];
+    // Where the last line break in what is built stands (a People marker is on one line)
+    let lastBreak = -1;
     for (let i = 0; i < text.length; i++) {
         const one = text[i];
         if (one === '[') opens.push(out.length);
         if (one !== ']' || opens.length === 0) {
+            if (one === '\n' || one === '\r' || one === '\u2028' || one === '\u2029') lastBreak = out.length;
             out.push(one);
             continue;
         }
@@ -270,6 +273,8 @@ function withoutToolMarkers(text: string, standIn: boolean): string {
         if (name === 'END_TOOL_REQUEST' || name === 'END_TOOL_RESPONSE' || /^get_\w+$/.test(name)) {
             out.length = from;
             if (standIn && name.startsWith('get_') && /\d/.test(name)) out.push(`${STAND_OPEN}${name.replace(/\D/g, '')}${STAND_CLOSE}`);
+        } else if (lastBreak < from && out.slice(from + 1, from + 15).join('') === 'People on map:') {
+            out.length = from;
         } else {
             out.push(one);
         }
@@ -290,30 +295,6 @@ function withoutThinkBlocks(text: string): string {
             last = index + 8;
             open = -1;
         }
-    }
-    return out + text.slice(last);
-}
-/** `[People on map: …]` taken out, in one pass (the `]` has to come before the end of the line, as in `/\[People on map:.*?\]/`). */
-function withoutPeopleMarkers(text: string): string {
-    const opener = /\[People on map:/g;
-    const lineEnd = /[\n\r\u2028\u2029]/g;
-    let out = '';
-    let last = 0;
-    let close = -2;
-    let end = -2;
-    for (let m = opener.exec(text); m; m = opener.exec(text)) {
-        const from = m.index + m[0].length;
-        if (m.index < last) continue;
-        if (close !== -1 && close < from) close = text.indexOf(']', from);
-        if (end !== -1 && end < from) {
-            lineEnd.lastIndex = from;
-            const found = lineEnd.exec(text);
-            end = found ? found.index : -1;
-        }
-        if (close < 0 || (end >= 0 && end < close)) continue;
-        out += text.slice(last, m.index);
-        last = close + 1;
-        opener.lastIndex = last;
     }
     return out + text.slice(last);
 }
@@ -412,7 +393,6 @@ export class ConversationMemory {
 
         // Remove tool markers (a marker that was cut open by another one inside it is taken out too, a numbered one stood in for while the message is read)
         cleaned = withoutToolMarkers(cleaned, standIn);
-        cleaned = withoutPeopleMarkers(cleaned);
         return cleaned;
     }
 

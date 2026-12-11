@@ -293,6 +293,68 @@ function invisibleOut(text: string, keepWriting: boolean): string {
     });
 }
 /**
+ * The joiners that stay in a SHOWN text because they are part of its writing (a joiner or non-joiner between two letters of Persian or an Indic script) and that `readable` takes out of the copy
+ * a key is looked for in: where each one goes back, as a place in `readable(text)`. (A joiner between two emoji stays in that copy and is no insert.)
+ */
+function writingJoiners(text: string): Array<{ at: number; run: string }> {
+    const inserts: Array<{ at: number; run: string }> = [];
+    let kept = 0;
+    let last = 0;
+    for (const found of text.matchAll(INVISIBLE)) {
+        const run = found[0];
+        const at = found.index ?? 0;
+        // What `readable` keeps up to here is the text between the runs and the runs it keeps (a joiner between two emoji)
+        kept += at - last;
+        last = at + run.length;
+        const before = text.slice(Math.max(0, at - 2), at);
+        const after = text.slice(at + run.length, at + run.length + 2);
+        if (run === '\u200D' && EMOJI_BEFORE.test(before) && EMOJI_AFTER.test(after)) kept += run.length;
+        else if (JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) inserts.push({ at: kept, run });
+    }
+    if (inserts.length === 0 || !text.includes('\\')) return inserts;
+    // The Markdown escapes `readable` takes out come before some of the places: each place moves up by the escapes in front of it
+    const copy = invisibleOut(text, false);
+    const escapes = Array.from(copy.matchAll(ESCAPED), (found) => found.index ?? 0);
+    let passed = 0;
+    for (const insert of inserts) {
+        while (passed < escapes.length && escapes[passed] < insert.at) passed++;
+        insert.at -= passed;
+    }
+    return inserts;
+}
+
+/**
+ * The text a key was looked for in (`copy`, with the writing's joiners taken out), with what was hidden in it (`hidden`), given its joiners back where they stand in visible text:
+ * the pieces of `hidden` between its hidden stretches are found in the copy, in order, and a joiner that lies inside a piece goes back into it. A joiner at the edge of a hidden stretch is not put back.
+ * What cannot be laid over the copy is returned as it is.
+ */
+function withWritingBack(copy: string, hidden: string, inserts: Array<{ at: number; run: string }>): string {
+    if (inserts.length === 0) return hidden;
+    const pieces = hidden.split(HIDDEN);
+    let out = '';
+    let at = 0;
+    let next = 0;
+    for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i];
+        if (i > 0) out += HIDDEN;
+        if (piece === '') continue;
+        const found = i === 0 ? (copy.startsWith(piece) ? 0 : -1) : copy.indexOf(piece, at + 1);
+        if (found < 0) return hidden;
+        let shown = '';
+        let from = 0;
+        while (next < inserts.length && inserts[next].at <= found) next++;
+        while (next < inserts.length && inserts[next].at < found + piece.length) {
+            const place = inserts[next].at - found;
+            shown += piece.slice(from, place) + inserts[next].run;
+            from = place;
+            next++;
+        }
+        out += shown + piece.slice(from);
+        at = found + piece.length;
+    }
+    return out;
+}
+/**
  * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens
  * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
  */
@@ -549,7 +611,7 @@ export function hideSecrets(text: string): string {
         carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
-    return hidden === plain ? text : hidden;
+    return hidden === plain ? text : withWritingBack(plain, hidden, writingJoiners(text));
 }
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */

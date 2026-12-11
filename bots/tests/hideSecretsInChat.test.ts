@@ -1226,6 +1226,29 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hideSecrets(`${label} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
         });
 
+        it('keeps the joiners of Persian and Indic writing in a text where a credential is hidden, and takes them out only where they split a key (CodeRabbit on #2240)', () => {
+            const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+            const indic = '\u0915\u094D\u200D\u0937';
+            const family = '\u{1F468}\u200D\u{1F469}';
+            const key = 'sk-live-4f9a8b7c6d5e4f3a2b1c99';
+            for (const text of [
+                `${persian} ${key} ${indic} ok`,
+                `${key} ${persian} ${indic} ${family} ok`,
+                `${persian} sk-live-4f9a8b7c\u200B6d5e4f3a2b1c99 ${indic} ok`,
+                `${persian} sk\\_live\\_4f9a8b7c6d5e4f3a2b1c99 ${indic} ok`,
+                `${persian} ${indic} ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab ${persian}`,
+            ]) {
+                const hidden = hideSecrets(text);
+                expect(hidden, text).toContain(persian);
+                expect(hidden, text).toContain(indic);
+                expect(hidden, text).not.toMatch(/4f9a8b7c|ABCDEFGH|\u200B/);
+                expect(hidden, text).toContain('[hidden]');
+            }
+            expect(hideSecrets(`${persian} ${key} ${family}`)).toContain(family);
+            // a joiner at the edge of a hidden stretch is the stretch's, a joiner inside the key goes with it
+            expect(hideSecrets(`${persian}${key}`)).not.toContain('4f9a8b7c');
+        });
+
         it('a long run of zero-width characters between blanks is read in linear time', () => {
             const run = ZW.repeat(65_536);
             const started = Date.now();

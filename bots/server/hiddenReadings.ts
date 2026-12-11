@@ -54,6 +54,8 @@ export function maybeHidden(text: string, out: string): Uint8Array | null {
  * (the stretch is widened to the blanks around it).
  */
 export function hiddenBetweenDifferences(shows: string, other: string): string {
+    // two readings that came out the same hid the same: nothing lies between their differences, and the text stays as it came out
+    if (shows === other) return shows;
     const most = Math.min(shows.length, other.length);
     let head = 0;
     while (head < most && shows[head] === other[head]) head++;

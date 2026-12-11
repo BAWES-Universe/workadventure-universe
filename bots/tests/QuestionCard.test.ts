@@ -127,4 +127,15 @@ describe('a question card hides a code before it clips the words', () => {
         expect(Date.now() - started).toBeLessThan(3000);
         expect(read.ok).toBe(true);
     });
+    it('keeps the words after a header whose rewrite makes the two readings differ in form only (CodeRabbit on #2240)', () => {
+        for (const said of ['Authorization = Bearer abcdefghijklmnop12345 continue', 'Send Authorization = Bearer abcdefghijklmnop12345 and continue now']) {
+            const read = readQuestion({ question: said, choices: [{ label: said }, { label: 'Other way' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label]) {
+                expect(text, said).not.toContain('abcdefghijklmnop');
+                expect(text, said).toMatch(/continue/);
+            }
+        }
+    });
 });

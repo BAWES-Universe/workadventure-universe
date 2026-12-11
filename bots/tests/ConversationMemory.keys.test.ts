@@ -176,7 +176,6 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             'a <think>x <think>y</think> z</think> b',
             'a <THINK>x</Think>b</think>c <think>never',
             'p [People on map: a] q [People on map: b\nc] r [People on map: d] s',
-            '[People on map: [People on map: x] y]',
             'no markers at all',
         ];
         for (const said of same) {
@@ -271,5 +270,25 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             mem.addMessage('bot-1', 1, said, 'bot', 'space');
             expect(Date.now() - started).toBeLessThan(3000);
         }
+    });
+    it('takes out a People marker that a numbered marker held apart, and keeps none from either reading (CodeRabbit on #2240)', () => {
+        const rows: [string, string][] = [
+            ['Hello [Peo[get_1]ple on map: Sam] there', 'Hello  there'],
+            ['Hello [Peo[get_x]ple on map: Sam] there', 'Hello  there'],
+            ['Hello [People on map: Sam, [get_2]Ana] there', 'Hello  there'],
+            ['Hello [Pe[get_1]ople on [get_22]map: Sam, Ana] there [get_3]', 'Hello  there'],
+            ['Hello [People on map: Sam\nAna] there', 'Hello [People on map: Sam\nAna] there'],
+        ];
+        for (const [said, want] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(mem.getConversationHistory('bot-1', 1)[0].message, said).toBe(want);
+        }
+        // together with a key held apart by a marker in the same message, neither reading brings the marker back
+        const both = new ConversationMemory();
+        both.addMessage('bot-1', 1, 'Hi [Peo[get_1]ple on map: Sam] key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', 'bot', 'space');
+        const kept = both.getConversationHistory('bot-1', 1)[0].message;
+        expect(kept).not.toMatch(/People|Sam|6d5e|mango|lemon|river|\[get_/);
+        expect(kept).toContain('ok');
     });
 });
