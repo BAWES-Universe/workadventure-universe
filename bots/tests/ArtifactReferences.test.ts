@@ -95,4 +95,29 @@ describe('a Universe share address read with the artifact reader (10 Dec)', () =
         expect(universeArtifactIdOf('', orbit)).toBeUndefined();
         expect(universeArtifactIdOf('file:///etc/passwd', orbit)).toBeUndefined();
     });
+
+    it('reads an address written without its scheme but with a port as a host and port, not as a scheme', () => {
+        const withPort = 'https://orbit.example:8443';
+        expect(universeArtifactIdOf(`orbit.example:8443/a/${A}`, withPort)).toBe(A);
+        expect(universeArtifactIdOf(`orbit.example:8443/a/${A}/?from=chat`, withPort)).toBe(A);
+        expect(universeArtifactIdOf(`localhost:3000/a/${A}`, 'https://localhost:3000')).toBe(A);
+        expect(universeArtifactIdOf(`orbit.example:8443/a/${A}`, orbit)).toBeUndefined();
+        // A scheme the address names is still its own: a non-web one stays turned away.
+        expect(universeArtifactIdOf(`ftp://orbit.example:8443/a/${A}`, withPort)).toBeUndefined();
+        expect(universeArtifactIdOf(`javascript:alert(1)//orbit.example:8443/a/${A}`, withPort)).toBeUndefined();
+    });
+
+    it('finds the share address of an Orbit that lives under a path, and only under that path', () => {
+        for (const base of ['https://orbit.example/orbit', 'https://orbit.example/orbit/']) {
+            expect(universeArtifactIdOf(`https://orbit.example/orbit/a/${A}`, base)).toBe(A);
+            expect(universeArtifactIdOf(`https://orbit.example/orbit/a/${A}/#top`, base)).toBe(A);
+            expect(universeArtifactIdOf(`orbit.example/orbit/a/${A}`, base)).toBe(A);
+            expect(universeArtifactIdOf(`https://orbit.example/a/${A}`, base)).toBeUndefined();
+            expect(universeArtifactIdOf(`https://orbit.example/orbitx/a/${A}`, base)).toBeUndefined();
+            expect(universeArtifactIdOf(`https://orbit.example/other/a/${A}`, base)).toBeUndefined();
+            expect(universeArtifactIdOf(`https://orbit.example/orbit/a/${A}/edit`, base)).toBeUndefined();
+        }
+        // Either of Orbit's addresses may carry the path: the one share links are built with is matched with its own.
+        expect(universeArtifactIdOf(`https://orbit.example/orbit/a/${A}`, ['http://admin:3000', 'https://orbit.example/orbit'])).toBe(A);
+    });
 });
