@@ -6,6 +6,7 @@
         cardWords,
         gitHubCardProgress,
         gitHubCardView,
+        offersKey,
         offersOwnCopy,
         refusedKeyOf,
         repoKeyProblem,
@@ -263,7 +264,7 @@
         return text.keyFailed();
     }
 
-    $: canKey = !!look?.keyPageUrl && (view === "offer" || view === "key_refused" || view === "unknown");
+    $: canKey = offersKey(access, look, view);
 </script>
 
 <div class="gh-access docked mx-4 flex flex-col" data-testid="botGitHubAccessCard">

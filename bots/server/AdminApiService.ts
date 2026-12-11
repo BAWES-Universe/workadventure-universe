@@ -988,6 +988,8 @@ export type BotAiCredentialsAnswer =
           source: 'provider' | 'universe-ai' | 'own-key';
           keyOwnerId?: string;
           keyAddressTyped?: boolean;
+          /** Own key only: the number of the Brick's choice of key and model this answer is for; a report of the reply names it back (Orbit #1102). */
+          assignment?: number;
           standingInFor?: string;
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
@@ -1022,6 +1024,13 @@ function rejectedRowsOf(data: unknown, faults: Array<Record<string, unknown>>): 
     const counted = Math.max(list.length - repeats, typeof body.rejected === 'number' ? body.rejected : 0, typeof body.rejectedCount === 'number' ? body.rejectedCount : 0);
     return { named: [...ids], unnamed: Math.max(0, counted - ids.size) };
 }
+
+/** How a reply through a person's own key went, and what it went out on: sent to Orbit's POST /api/bots/:id/ai-health */
+export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; status?: number }) & {
+    providerId?: string;
+    model?: string;
+    assignment?: number;
+};
 
 export class AdminApiService {
     private adminApiUrl: string;
@@ -2747,9 +2756,10 @@ export class AdminApiService {
      * Tells Orbit how a reply through a person's own key went (#374), so it can mark the key Down after two failed
      * replies in a row or a rejected key. `status` is the HTTP status the provider answered with, when it did: Orbit decides
      * which statuses count against the key (a 400 or a 429 says nothing about the key). Fire-and-forget: a report never
-     * slows or breaks a reply.
+     * slows or breaks a reply. `providerId`, `model` and `assignment` say which key, model and choice of the Brick the reply went out
+     * on (Orbit #1102): a report for a choice the Brick has since left is dropped there, so it never counts against the new one.
      */
-    async reportAiHealth(botId: string, outcome: { ok: true } | { ok: false; rejected: boolean; status?: number }): Promise<void> {
+    async reportAiHealth(botId: string, outcome: AiHealthReport): Promise<void> {
         if (!this.isConfigured()) return;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) return;

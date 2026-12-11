@@ -24,9 +24,10 @@ export interface AIProviderConfig {
     settings?: Record<string, any>;
     /**
      * Set only for a provider that is a person's own key (#374). `addressTyped` means the person typed the address
-     * (their own computer, or their own NIM), so every call to it goes through the address guard.
+     * (their own computer, or their own NIM), so every call to it goes through the address guard. `assignment` is the number of
+     * the Brick's choice of key and model that Orbit served this answer for; the report of how the reply went names it back.
      */
-    ownKey?: { addressTyped: boolean };
+    ownKey?: { addressTyped: boolean; assignment?: number };
     /**
      * Where the part of the system prompt that stays the same from message to message ends, as character offsets into
      * the system prompt, in order. Only the Claude provider reads this (it marks those ends for Claude's cache); every

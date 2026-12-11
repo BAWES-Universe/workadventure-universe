@@ -1077,7 +1077,9 @@ export class AIService {
         const config = this.buildProviderConfig(answer);
         if (answer.source === 'own-key') {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false };
+            // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
+            // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
+            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -3619,8 +3621,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
                 if (reportHealth && streamCompleted && !abortSignal?.aborted && !rateLimitedByGuard) {
                     const failed = error || followUpFailedForHealth;
+                    // Says which key, model and choice of the Brick the reply went out on, as it was when the reply began (read from
+                    // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
+                    const sentOn = config.ownKey?.assignment !== undefined ? { providerId: config.providerId, model: config.model, assignment: config.ownKey.assignment } : {};
                     this.adminApiService
-                        .reportAiHealth(botId, failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true })
+                        .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
                 }
 
