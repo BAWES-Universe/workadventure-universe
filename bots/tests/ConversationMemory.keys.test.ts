@@ -176,7 +176,6 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             'a <think>x <think>y</think> z</think> b',
             'a <THINK>x</Think>b</think>c <think>never',
             'p [People on map: a] q [People on map: b\nc] r [People on map: d] s',
-            '[People on map: [People on map: x] y]',
             'no markers at all',
         ];
         for (const said of same) {
@@ -270,6 +269,55 @@ describe('ConversationMemory keeps no key from a bot message', () => {
             const started = Date.now();
             mem.addMessage('bot-1', 1, said, 'bot', 'space');
             expect(Date.now() - started).toBeLessThan(3000);
+        }
+    });
+    it('takes out a People marker that a numbered marker held apart, and keeps none from either reading (CodeRabbit on #2240)', () => {
+        const rows: [string, string][] = [
+            ['Hello [Peo[get_1]ple on map: Sam] there', 'Hello  there'],
+            ['Hello [Peo[get_x]ple on map: Sam] there', 'Hello  there'],
+            ['Hello [People on map: Sam, [get_2]Ana] there', 'Hello  there'],
+            ['Hello [Pe[get_1]ople on [get_22]map: Sam, Ana] there [get_3]', 'Hello  there'],
+            ['Hello [People on map: Sam\nAna] there', 'Hello [People on map: Sam\nAna] there'],
+        ];
+        for (const [said, want] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(mem.getConversationHistory('bot-1', 1)[0].message, said).toBe(want);
+        }
+        // together with a key held apart by a marker in the same message, neither reading brings the marker back
+        const both = new ConversationMemory();
+        both.addMessage('bot-1', 1, 'Hi [Peo[get_1]ple on map: Sam] key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', 'bot', 'space');
+        const kept = both.getConversationHistory('bot-1', 1)[0].message;
+        expect(kept).not.toMatch(/People|Sam|6d5e|mango|lemon|river|\[get_/);
+        expect(kept).toContain('ok');
+    });
+
+    it.each([
+        'GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です',
+        'OPENAI_API_KEYはsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+        'API_KEY_VALUE是sk_live_abcdefghij1234',
+        'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+        'contraseñare_XWcA8Yvo1234abcd',
+    ])('keeps no key from a line where it follows an ASCII word and a few non-ASCII letters: %s (Opus H1 on #2244)', (said) => {
+        for (const add of ['addMessage', 'addPrivateReply'] as const) {
+            const mem = new ConversationMemory();
+            if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            else mem.addPrivateReply('bot-1', 1, said, 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, add).not.toMatch(/ghp_1234|sk-proj-abcd|sk_live_abcd|re_XWcA/);
+        }
+    });
+});
+
+describe('ConversationMemory: a tool marker the bot\'s own "[hidden]" holds open (Opus L1 on #2244)', () => {
+    it('keeps no tail of a key broken by Indic letters and a marker that a "[hidden]" splits', () => {
+        for (const add of ['addMessage', 'addPrivateReply'] as const) {
+            const mem = new ConversationMemory();
+            const said = 'ghp_123456क्‍ष7890abc[ge[hidden]t_2]defghijABCDEFGHIJ1234';
+            if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            else mem.addPrivateReply('bot-1', 1, said, 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, add).not.toMatch(/defghij|ABCDEFGHIJ|7890abc/);
         }
     });
 });

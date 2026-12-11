@@ -9,7 +9,7 @@
  */
 
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
-import { hiddenBetweenDifferences, hiddenWhere, maybeHidden } from '../server/hiddenReadings';
+import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -239,43 +239,9 @@ export function formatHistoryTime(timestamp: number): string {
  * A tool marker with a number in it (`[get_2]`) is stood in for by STAND_OPEN + its digits + STAND_CLOSE while a bot message is read for keys and codes: private-use characters, which the hider does not read through
  * (a zero-width stand-in is taken out by the hider itself as soon as the text holds any key, and its digits would stay glued to a code next to it).
  */
-const STAND_OPEN = '\ue000';
-const STAND_CLOSE = '\ue001';
 /** Stands in for a "[hidden]" the bot wrote itself while the two readings of its message are laid over each other. */
 const OWN_HIDDEN = '\ue002';
 const STAND_RUN = /\ue000\d*\ue001?|\ue001/g;
-/**
- * The tool markers (`[END_TOOL_REQUEST]`, `[END_TOOL_RESPONSE]`, `[get_…]`) taken out of a text in one pass, also those that only come together once another is taken out from inside them
- * (`[END_[get_2]TOOL_REQUEST]`, `[get_[get_1]2]`). The text is built as it is read; a marker that ends the built text is taken off it, so what is left joins up and is looked at again. A `[` that a
- * `]` has shown cannot begin a marker is not looked at again, so each part of the text is looked at once. With `standIn`, a `[get_…]` with a digit in it is put as STAND_OPEN, its digits, STAND_CLOSE.
- */
-function withoutToolMarkers(text: string, standIn: boolean): string {
-    if (!text.includes(']')) return text;
-    // What is built, one character to a place (a string built a character at a time and read in the middle is flattened at each read)
-    const out: string[] = [];
-    // Where each `[` that may still begin a marker stands in what is built
-    const opens: number[] = [];
-    for (let i = 0; i < text.length; i++) {
-        const one = text[i];
-        if (one === '[') opens.push(out.length);
-        if (one !== ']' || opens.length === 0) {
-            out.push(one);
-            continue;
-        }
-        const from = opens.pop() as number;
-        let end = from + 1;
-        while (end < out.length && /\w/.test(out[end])) end++;
-        // (the characters after the `[` all have to be word characters: a `[` or a `]` or anything else in between is no marker)
-        const name = end === out.length ? out.slice(from + 1, end).join('') : '';
-        if (name === 'END_TOOL_REQUEST' || name === 'END_TOOL_RESPONSE' || /^get_\w+$/.test(name)) {
-            out.length = from;
-            if (standIn && name.startsWith('get_') && /\d/.test(name)) out.push(`${STAND_OPEN}${name.replace(/\D/g, '')}${STAND_CLOSE}`);
-        } else {
-            out.push(one);
-        }
-    }
-    return out.join('');
-}
 /** `<think>…</think>` blocks taken out, in one pass (a regex tries every unclosed opener against the whole rest of the text). An opener with no closer stays, as it did. */
 function withoutThinkBlocks(text: string): string {
     let out = '';
@@ -293,30 +259,6 @@ function withoutThinkBlocks(text: string): string {
     }
     return out + text.slice(last);
 }
-/** `[People on map: …]` taken out, in one pass (the `]` has to come before the end of the line, as in `/\[People on map:.*?\]/`). */
-function withoutPeopleMarkers(text: string): string {
-    const opener = /\[People on map:/g;
-    const lineEnd = /[\n\r\u2028\u2029]/g;
-    let out = '';
-    let last = 0;
-    let close = -2;
-    let end = -2;
-    for (let m = opener.exec(text); m; m = opener.exec(text)) {
-        const from = m.index + m[0].length;
-        if (m.index < last) continue;
-        if (close !== -1 && close < from) close = text.indexOf(']', from);
-        if (end !== -1 && end < from) {
-            lineEnd.lastIndex = from;
-            const found = lineEnd.exec(text);
-            end = found ? found.index : -1;
-        }
-        if (close < 0 || (end >= 0 && end < close)) continue;
-        out += text.slice(last, m.index);
-        last = close + 1;
-        opener.lastIndex = last;
-    }
-    return out + text.slice(last);
-}
 /** What is left of a text to read once what the hider hid is taken away: the more of it, the less was hidden. */
 const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
@@ -326,8 +268,11 @@ const visibleLetters = (text: string): number => text.split(HIDDEN).join('').rep
  */
 function readWithoutOwnHidden(text: string): { out: string; mask: Uint8Array | null } | null {
     if (!text.includes(OWN_HIDDEN)) return null;
-    const gapless = text.split(OWN_HIDDEN).join('');
+    const joined = text.split(OWN_HIDDEN).join('');
+    // A tool marker the bot's own "[hidden]" held open (`[ge[hidden]t_2]`) is whole once the gap is closed, and goes: what is read is then not the text with stretches hidden, so no mask
+    const gapless = withoutToolMarkers(joined, false);
     const out = hideSecrets(gapless);
+    if (gapless !== joined) return { out, mask: null };
     const maskless = maybeHidden(gapless, out);
     if (!maskless) return { out, mask: null };
     const mask = new Uint8Array(text.length);
@@ -412,7 +357,6 @@ export class ConversationMemory {
 
         // Remove tool markers (a marker that was cut open by another one inside it is taken out too, a numbered one stood in for while the message is read)
         cleaned = withoutToolMarkers(cleaned, standIn);
-        cleaned = withoutPeopleMarkers(cleaned);
         return cleaned;
     }
 

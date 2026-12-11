@@ -261,11 +261,6 @@ const BASIC_RUN = /\b(Basic)\s{1,3}(?=[A-Za-z0-9+/]{0,256}\d)(?=[A-Za-z0-9+/]{0,
 const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]+/g;
 /** A Markdown escape inside a key (`sk\_live\_…`): a backslash between a word character and `_` or `-`. */
 const ESCAPED = /(?<=[A-Za-z0-9])\\(?=[_-])/g;
-/** The text as it is read for keys: every invisible character taken out but a joiner between two emoji (a text with a code hidden keeps its emoji sequences), and Markdown escapes read as plain. A text in which nothing is hidden comes back as it was. */
-function readable(text: string): string {
-    const plain = invisibleOut(text, false);
-    return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
-}
 /** What stands before and after a run of invisible characters, as far as two code units reach. */
 const EMOJI_BEFORE = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F)$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
@@ -291,6 +286,160 @@ function invisibleOut(text: string, keepWriting: boolean): string {
         if (keepWriting && JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) return run;
         return '';
     });
+}
+/** What `readableWithInserts` took out of the writing of a text and gives back where it stays visible: a place in the copy, and the characters that go there. */
+interface Insert {
+    at: number;
+    run: string;
+}
+/**
+ * One to twelve letters or marks that are not ASCII, after a run of eight or more characters a key is made of and before one more (a dot counts: a token's parts are joined by dots): a key that is broken in the middle by some Persian or Indic letters is one key to the
+ * eye that wants to read it, and a key whose tail is left showing there is no hidden key.
+ */
+const INTERRUPTERS = /([A-Za-z0-9_.-]{8})((?:(?![\x00-\x7F])[\p{L}\p{M}]){1,12})(?=[A-Za-z0-9_.-])/gu;
+/**
+ * The text as it is read for keys, and what was taken out of it that is part of the writing (so it can be given back). Taken out: every invisible character but a joiner between two emoji (a text with a code
+ * hidden keeps its emoji sequences), Markdown escapes (read as plain; not given back), and the few non-ASCII letters that break a long run of key characters in two. Given back where the text stays visible: the
+ * joiners of Persian and Indic writing, and those letters. A text in which nothing is hidden comes back as it was.
+ */
+function readableWithInserts(text: string, interrupters: boolean): { copy: string; inserts: Insert[]; interrupted: boolean } {
+    const inserts: Insert[] = [];
+    // The invisible characters
+    let copy = '';
+    let last = 0;
+    for (const found of text.matchAll(INVISIBLE)) {
+        const run = found[0];
+        const at = found.index ?? 0;
+        copy += text.slice(last, at);
+        last = at + run.length;
+        const before = text.slice(Math.max(0, at - 2), at);
+        const after = text.slice(at + run.length, at + run.length + 2);
+        if (run === '\u200D' && EMOJI_BEFORE.test(before) && EMOJI_AFTER.test(after)) copy += run;
+        else if (JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) inserts.push({ at: copy.length, run });
+    }
+    copy += text.slice(last);
+    // The Markdown escapes: each place moves up by the escapes in front of it
+    if (copy.includes('\\')) {
+        const escapes = Array.from(copy.matchAll(ESCAPED), (found) => found.index ?? 0);
+        if (escapes.length > 0) {
+            let passed = 0;
+            for (const insert of inserts) {
+                while (passed < escapes.length && escapes[passed] < insert.at) passed++;
+                insert.at -= passed;
+            }
+            copy = copy.replace(ESCAPED, '');
+        }
+    }
+    // The letters that break a key in two (a joiner among them goes back with them)
+    let interrupted = false;
+    if (interrupters && /[^\x00-\x7F]/.test(copy)) {
+        const runs: Array<{ from: number; to: number }> = [];
+        for (const found of copy.matchAll(INTERRUPTERS)) {
+            const from = (found.index ?? 0) + found[1].length;
+            const to = from + found[2].length;
+            // A word that has a non-ASCII letter near its end (`contraseña`, `verificación`) is no broken key: what follows the letters is eight more key characters, or a few after a run that has a digit and a letter
+            if (!/^[A-Za-z0-9_.-]{8}/.test(copy.slice(to, to + 8)) && !(/\d/.test(found[1]) && /[A-Za-z]/.test(found[1]))) continue;
+            runs.push({ from, to });
+        }
+        if (runs.length > 0) {
+            interrupted = true;
+            const kept: Insert[] = [];
+            const given: Insert[] = [];
+            let removed = 0;
+            let next = 0;
+            let out = '';
+            let end = 0;
+            for (const { from, to } of runs) {
+                while (next < inserts.length && inserts[next].at <= from) kept.push({ at: inserts[next].at - removed, run: inserts[next++].run });
+                // a joiner inside the run goes back in its place in it
+                let run = '';
+                let upTo = from;
+                while (next < inserts.length && inserts[next].at < to) {
+                    run += copy.slice(upTo, inserts[next].at) + inserts[next].run;
+                    upTo = inserts[next++].at;
+                }
+                run += copy.slice(upTo, to);
+                out += copy.slice(end, from);
+                given.push({ at: from - removed, run });
+                removed += to - from;
+                end = to;
+            }
+            while (next < inserts.length) kept.push({ at: inserts[next].at - removed, run: inserts[next++].run });
+            out += copy.slice(end);
+            copy = out;
+            inserts.length = 0;
+            // both lists are in order of their places; a joiner at the very place of a given run (never one at its edge: the letter before it is ASCII) comes first
+            let a = 0;
+            let b = 0;
+            while (a < kept.length || b < given.length) inserts.push(b >= given.length || (a < kept.length && kept[a].at <= given[b].at) ? kept[a++] : given[b++]);
+        }
+    }
+    return { copy, inserts, interrupted };
+}
+
+/**
+ * The text a key was looked for in (`copy`, with the writing's joiners taken out), with what was hidden in it (`hidden`), given its joiners back where they stand in visible text:
+ * the pieces of `hidden` between its hidden stretches are found in the copy, in order, and a joiner that lies inside a piece goes back into it. A joiner at the edge of a hidden stretch is not put back.
+ * What cannot be laid over the copy is returned as it is.
+ */
+/** How far before the next piece a piece may be looked for as late as it can lie (a hidden stretch between two visible ones is no longer than this in any text a person writes). */
+const LATE_REACH = 4096;
+function withWritingBack(copy: string, hidden: string, inserts: Insert[]): string {
+    if (inserts.length === 0) return hidden;
+    const pieces = hidden.split(HIDDEN);
+    let out = '';
+    let at = 0;
+    let next = 0;
+    // Where each piece lies as late as it can (found from the end of the copy): a visible word that begins like a hidden one must not be taken for it (`Bearer abcdef… abcdef…`: the second is the visible one)
+    // (the search looks back no further than a hidden stretch can reach, so a piece that is not in the copy at all, one the hider rewrote, never makes it read the whole copy back)
+    const late: number[] = [];
+    let limit = copy.length;
+    for (let i = pieces.length - 1; i >= 1; i--) {
+        const piece = pieces[i];
+        if (piece === '') continue;
+        const floor = Math.max(0, limit - piece.length - LATE_REACH);
+        let place = -1;
+        if (i === pieces.length - 1) place = copy.endsWith(piece) ? copy.length - piece.length : -1;
+        else if (limit - piece.length - 1 >= 0) {
+            const back = copy.slice(floor, limit - 1).lastIndexOf(piece);
+            place = back < 0 ? -1 : floor + back;
+        }
+        if (place >= 0) {
+            late[i] = place;
+            limit = place;
+        }
+    }
+    for (let i = 0; i < pieces.length; i++) {
+        const piece = pieces[i];
+        if (i > 0) out += HIDDEN;
+        if (piece === '') continue;
+        // Where the piece lies in the copy and how much of it is the copy's own words. A piece the hider also rewrote (`Authorization = Bearer …` read as `Authorization: …`) is found by its first
+        // characters and read as far as it agrees with the copy; what follows the rewrite gets no letters back, and the pieces after it are found again by their own words
+        let found = i === 0 ? (copy.startsWith(piece) ? 0 : -1) : late[i] !== undefined && late[i] > at ? late[i] : copy.indexOf(piece, at + 1);
+        let length = piece.length;
+        if (found < 0) {
+            const head = piece.slice(0, 12);
+            found = i === 0 ? (copy.startsWith(head) ? 0 : -1) : copy.indexOf(head, at + 1);
+            if (found < 0) {
+                out += piece;
+                continue;
+            }
+            length = 0;
+            while (length < piece.length && found + length < copy.length && copy[found + length] === piece[length]) length++;
+        }
+        let shown = '';
+        let from = 0;
+        while (next < inserts.length && inserts[next].at <= found) next++;
+        while (next < inserts.length && inserts[next].at < found + length) {
+            const place = inserts[next].at - found;
+            shown += piece.slice(from, place) + inserts[next].run;
+            from = place;
+            next++;
+        }
+        out += shown + piece.slice(from);
+        at = found + length;
+    }
+    return out;
 }
 /**
  * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens
@@ -487,6 +636,85 @@ function hidePiece(text: string): string {
 }
 
 /**
+ * Where the hider may have hidden something in `text`, given what it returned (`out`: the text with each hidden stretch put as HIDDEN). `out` is cut at its HIDDEN marks into the pieces that stayed visible;
+ * the pieces are found in `text` in order, as early as they can be and as late as they can be: a character that is inside a piece wherever the pieces can lie stays visible, and every other one may be hidden
+ * (where the pieces can lie one way only, that is exact; where they could lie two ways, more is hidden, never less). Null when `out` is not `text` with stretches hidden (nothing is then assumed).
+ */
+export function maybeHidden(text: string, out: string): Uint8Array | null {
+    const mask = new Uint8Array(text.length);
+    if (out === text) return mask;
+    if (text.includes(HIDDEN)) return null;
+    const pieces = out.split(HIDDEN);
+    if (pieces.length < 2) return null;
+    const last = pieces.length - 1;
+    const head = pieces[0];
+    const tail = pieces[last];
+    if (!text.startsWith(head) || !text.endsWith(tail) || head.length + tail.length >= text.length) return null;
+    const early: number[] = [];
+    const late: number[] = [];
+    let at = head.length;
+    for (let i = 1; i < last; i++) {
+        const found = text.indexOf(pieces[i], at + 1);
+        if (found < 0) return null;
+        early[i] = found;
+        at = found + pieces[i].length;
+    }
+    if (text.length - tail.length < at + 1) return null;
+    at = text.length - tail.length;
+    for (let i = last - 1; i >= 1; i--) {
+        const from = at - pieces[i].length - 1;
+        const found = from < 0 ? -1 : text.lastIndexOf(pieces[i], from);
+        if (found < 0) return null;
+        late[i] = found;
+        at = found;
+    }
+    if (at < head.length + 1) return null;
+    mask.fill(1);
+    mask.fill(0, 0, head.length);
+    mask.fill(0, text.length - tail.length);
+    for (let i = 1; i < last; i++) {
+        const from = late[i];
+        const to = early[i] + pieces[i].length;
+        if (to > from) mask.fill(0, from, to);
+    }
+    return mask;
+}
+/**
+ * When the two readings cannot be laid over the text (what the hider returned is not the text with stretches replaced: it also took zero-width characters or Markdown escapes out), the reading that shows less is kept
+ * and everything from where the two readings first differ to where they last differ is hidden in it: what one reading hid and the other showed is inside that stretch, so nothing either reading hid is left showing
+ * (the stretch is widened to the blanks around it).
+ */
+export function hiddenBetweenDifferences(shows: string, other: string): string {
+    // two readings that came out the same hid the same: nothing lies between their differences, and the text stays as it came out
+    if (shows === other) return shows;
+    const most = Math.min(shows.length, other.length);
+    let head = 0;
+    while (head < most && shows[head] === other[head]) head++;
+    let tail = 0;
+    while (tail < most - head && shows[shows.length - 1 - tail] === other[other.length - 1 - tail]) tail++;
+    while (head > 0 && !/\s/.test(shows[head - 1])) head--;
+    let end = shows.length - tail;
+    while (end < shows.length && !/\s/.test(shows[end])) end++;
+    return shows.slice(0, head) + HIDDEN + shows.slice(end);
+}
+/** The text with a stretch hidden where `either` says (a stretch is a run of marked characters). */
+export function hiddenWhere(text: string, either: Uint8Array): string {
+    let result = '';
+    for (let i = 0; i < text.length; ) {
+        if (either[i]) {
+            while (i < text.length && either[i]) i++;
+            result += HIDDEN;
+        } else {
+            const from = i;
+            while (i < text.length && !either[i]) i++;
+            result += text.slice(from, i);
+        }
+    }
+    return result;
+}
+
+
+/**
  * The text with every credential in it hidden. Safe to call on any text of any length, any number of times (hiding twice changes nothing more); text
  * with no credential in it comes back unchanged, character for character (invisible characters are only taken out when a credential was found
  * around them: a joiner inside an emoji sequence stays).
@@ -494,7 +722,30 @@ function hidePiece(text: string): string {
 export function hideSecrets(text: string): string {
     if (typeof text !== 'string' || text.length < 4) return text;
     // A key split by invisible characters is read without them; the text is only changed when something was found
-    const plain = readable(text);
+    const first = readableWithInserts(text, false);
+    const asItStands = hideReading(text, first.copy, first.inserts);
+    if (!/[^\x00-\x7F]/.test(first.copy)) return asItStands;
+    // A key broken in the middle by a few non-ASCII letters is read once more with those letters taken out; a stretch is hidden if either reading hides it (taking the letters out can also glue an ASCII word
+    // to a key that follows them, so that its prefix no longer begins a word: the reading with the letters in is the one that finds it then)
+    const second = readableWithInserts(text, true);
+    if (!second.interrupted) return asItStands;
+    const withoutLetters = hideReading(text, second.copy, second.inserts);
+    if (withoutLetters === asItStands) return asItStands;
+    const maskStands = maybeHidden(text, asItStands);
+    const maskWithout = maybeHidden(text, withoutLetters);
+    if (maskStands && maskWithout) {
+        const either = Uint8Array.from(maskStands);
+        for (let i = 0; i < either.length; i++) if (maskWithout[i]) either[i] = 1;
+        return hiddenWhere(text, either);
+    }
+    // The readings cannot be laid over the text: the one that shows less is kept, with everything from where they first differ to where they last differ hidden in it
+    const showing = (out: string): number => out.split(HIDDEN).join('').length;
+    const [shows, other] = showing(withoutLetters) <= showing(asItStands) ? [withoutLetters, asItStands] : [asItStands, withoutLetters];
+    return hiddenBetweenDifferences(shows, other);
+}
+
+/** One reading of a text: what is hidden in its copy (`plain`), with the letters of the writing given back where the text stays visible (`text` comes back as it was when nothing is hidden). */
+function hideReading(text: string, plain: string, inserts: Insert[]): string {
     // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
     const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
@@ -549,7 +800,7 @@ export function hideSecrets(text: string): string {
         carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
-    return hidden === plain ? text : hidden;
+    return hidden === plain ? text : withWritingBack(plain, hidden, inserts);
 }
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */

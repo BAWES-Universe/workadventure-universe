@@ -42,9 +42,16 @@ export function jwtRanges(text: string): Array<[number, number]> {
         at = headerEnd;
         if (text.charCodeAt(headerEnd) !== 46) continue;
         const payloadEnd = runEnd(headerEnd + 1);
-        if (payloadEnd - (headerEnd + 1) < 8 || text.charCodeAt(payloadEnd) !== 46) continue;
-        const signatureEnd = runEnd(payloadEnd + 1);
-        if (signatureEnd - (payloadEnd + 1) < 8) continue;
+        if (payloadEnd - (headerEnd + 1) < 8) continue;
+        const signatureEnd = text.charCodeAt(payloadEnd) === 46 ? runEnd(payloadEnd + 1) : payloadEnd;
+        if (text.charCodeAt(payloadEnd) !== 46 || signatureEnd - (payloadEnd + 1) < 8) {
+            // A payload and its signature with no header in front (`key.eyJ….sig`): the part a key left behind when it was cut at the dot
+            if (runStart > 0 && text.charCodeAt(runStart - 1) === 46 && headerEnd - runStart >= 11 && text.startsWith('eyJ', runStart)) {
+                found.push([runStart, payloadEnd]);
+                at = payloadEnd;
+            }
+            continue;
+        }
         // The header needs eight characters after `eyJ`; the token begins where a word does (the start of the run, or after a dash)
         for (let start = runStart; start + 11 <= headerEnd; start++) {
             if (text.startsWith('eyJ', start) && (start === runStart || text.charCodeAt(start - 1) === 45)) {
