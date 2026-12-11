@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
 
 // The tests resolve Svelte's server build, where onMount does nothing; the card asks Orbit from onMount, so it gets the browser's
 vi.mock("svelte", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("svelte")>();
+    const actual = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
     const internal = await import("svelte/internal");
     return {
         ...actual,
