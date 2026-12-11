@@ -1457,9 +1457,8 @@
                 ><span class="ok"
                     ><IconCheck font-size="18" />
                     {receipt === "live" ? $LL.chat.artifacts.live() : $LL.chat.artifacts.updated()}</span
-                ><span class="receipt-stop" data-testid="artifactReceiptStop">. </span><span class="receipt-body"
-                    >{$LL.chat.artifacts.anyoneSees()}</span
-                ></span
+                ><span class="receipt-stop" data-testid="artifactReceiptStop">{$LL.chat.artifacts.receiptStop()}</span
+                ><span class="receipt-body">{$LL.chat.artifacts.anyoneSees()}</span></span
             >
             {#if link}
                 <span class="old-actions">
@@ -2513,8 +2512,11 @@
         position: absolute;
         width: 1px;
         height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
         overflow: hidden;
-        clip: rect(0 0 0 0);
+        clip: rect(0, 0, 0, 0);
         white-space: nowrap;
     }
     .old-note .receipt-fail {
