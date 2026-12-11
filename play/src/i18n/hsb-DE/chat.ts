@@ -157,6 +157,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} je pře wulki {maxFileSize}.",
         notLogged: "Dyrbiće přizjewjeni być, zo byšće dataju nakładowali.",
         clickToOpen: "Kliknyć, wočinić",
+        gone: "Tuta dataja njeje wjace tu",
     },
     needRefresh: "Waš zwisk je wotběžał. Prošu aktualizujće stronu, zo byšće zwisk k chatej zaso nawjazał.",
     refresh: "aktualizować",
@@ -540,6 +541,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Hišće žane artefakty",
         artifactsMore: "Wjace pokazać",
         artifactsFailed: "Artefakty njejsu so dali začitać.",
+    },
+    audioFile: {
+        cantLoad: "Tuta dataja njeje so dała začitać. Wotewri chat znowa a spytaj hišće raz.",
     },
     githubAccess: {
         titleNotLetIn: "Universe nima přistup k {name}",

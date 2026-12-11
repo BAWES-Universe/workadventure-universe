@@ -41,7 +41,10 @@ function conversationMessages(room: ProximityChatRoom): Readable<readonly ChatMe
 }
 
 function liveSharedItemsStore(messages: Readable<readonly ChatMessage[]>): Readable<SharedItems> {
-    return derived(messages, ($messages, set) => {
+    return derived(messages, ($listed, set) => {
+        // A gallery made of the messages of one send is listed as the files it holds, each with its own kind (a picture, a file…) and
+        // its own deletion: reading its joined content would download every file and know no address yet
+        const $messages = $listed.flatMap((message) => message.galleryMessages ?? [message]);
         const build = () =>
             set(
                 sharedItemsOf(
