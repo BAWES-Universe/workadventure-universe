@@ -50,7 +50,16 @@
     let forwardWasInMore = forwardInMore;
     $: if (forwardInMore !== forwardWasInMore) {
         forwardWasInMore = forwardInMore;
-        closeMore?.();
+        closeMoreKeepingFocus();
+    }
+
+    /** Closes the More menu; when the keyboard focus was in it, the More button gets it, so keyboard users keep their place */
+    function closeMoreKeepingFocus() {
+        if (!closeMore) return;
+        const focused = document.activeElement;
+        const focusWasInMenu = focused instanceof Element && focused.closest(".more-menu") !== null;
+        closeMore();
+        if (focusWasInMenu) moreButton?.focus({ preventScroll: true });
     }
 
     function toggleMore() {

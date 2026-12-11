@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
@@ -28,5 +30,16 @@ describe("what a sheet shows above its title", () => {
         view = new Harness({ target: document.body, props: { closeLabel: "" } });
         await tick();
         expect(document.querySelector(".sh-header")?.classList.contains("with-x")).toBe(false);
+    });
+
+    it("adds no box of its own, so a header that shows nothing leaves no gap above the title", async () => {
+        view = new Harness({ target: document.body, props: { empty: true } });
+        await tick();
+        const header = document.querySelector<HTMLElement>(".sh-header");
+        expect(header).not.toBeNull();
+        expect(header?.children.length).toBe(0);
+        // The styles are not applied in this test environment: the rule itself is pinned
+        const source = readFileSync(resolve(process.cwd(), "src/front/Chat/Bricks/Apps/AppSheet.svelte"), "utf8");
+        expect(source).toMatch(/\n\s*\.sh-header\s*\{[^}]*display:\s*contents/);
     });
 });

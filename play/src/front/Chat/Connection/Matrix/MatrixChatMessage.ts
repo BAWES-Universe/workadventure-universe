@@ -76,6 +76,19 @@ function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefin
 }
 
 /**
+ * Whether what is left of a reply, after cutting the quote that fits the text before an edit, still is the quote's next
+ * lines: its first line is the next line of the edited text. A reply's own quote of something else is not.
+ */
+function quoteGoesOn(rest: string, originalBody: unknown, currentBody: unknown): boolean {
+    if (typeof originalBody !== "string" || typeof currentBody !== "string") return false;
+    const next = currentBody
+        .split("\n")
+        .slice(originalBody.split("\n").length)
+        .find((line) => line !== "");
+    return next !== undefined && rest.split("\n")[0] === `> ${next}`;
+}
+
+/**
  * @param quotedBodies the quoted message's text as it reads now, then (when it was edited) its text before the edit
  */
 function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
@@ -83,8 +96,8 @@ function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): stri
     for (const [index, quotedBody] of quotedBodies.entries()) {
         if (index > 0 && quotedBody === quotedBodies[0]) continue;
         const exact = withoutLoadedQuote(body, quotedBody);
-        // The text before an edit can fit only the start of a longer quote: what is left then still starts with a quote
-        if (exact !== undefined && !(index > 0 && exact.startsWith(">"))) return exact;
+        // The text before an edit can fit only the start of a longer quote: then what is left goes on with the edited text's next line
+        if (exact !== undefined && !(index > 0 && quoteGoesOn(exact, quotedBody, quotedBodies[0]))) return exact;
     }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
@@ -716,6 +729,8 @@ export class MatrixChatMessage implements ChatMessage {
     public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
+            // A live edit of a reply: Forward sends on its own words, as it does after a reload
+            plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,

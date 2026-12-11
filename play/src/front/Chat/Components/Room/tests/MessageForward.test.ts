@@ -171,6 +171,40 @@ describe("Forward on a message's menus", () => {
         expect(destroy).toHaveBeenCalledTimes(1);
     });
 
+    it("gives the keyboard focus to the More button when the menu it was in is closed, and leaves focus alone otherwise", async () => {
+        vi.mocked(showFloatingUi).mockReturnValue(vi.fn());
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }, { mine: true }),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        const menu = document.createElement("div");
+        menu.className = "more-menu";
+        const row = document.createElement("button");
+        menu.append(row);
+        document.body.append(menu);
+        row.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        expect(document.activeElement).toBe(q("messageMoreButton"));
+
+        // Focus somewhere else stays where it is
+        q("messageMoreButton")?.click();
+        await tick();
+        const other = document.createElement("input");
+        document.body.append(other);
+        other.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: false });
+        await tick();
+        expect(document.activeElement).toBe(other);
+    });
+
     it("is the first row of More when asked, and opens the same sheet", async () => {
         shown = new MessageMoreMenu({
             target: document.body,

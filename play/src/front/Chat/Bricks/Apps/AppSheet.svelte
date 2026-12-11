@@ -164,6 +164,10 @@
     .sh-title.with-x {
         padding-inline-end: 40px;
     }
+    /* The wrapper makes no box of its own: a header slot that renders nothing (the Send to sheet without an `about`) adds no flex item, so no extra gap above the title */
+    .sh-header {
+        display: contents;
+    }
     .sh-header.with-x > :global(*) {
         padding-inline-end: 40px;
         box-sizing: border-box;

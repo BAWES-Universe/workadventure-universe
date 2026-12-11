@@ -263,6 +263,28 @@ describe("the plain words of a reply", () => {
         );
     });
 
+    it("keeps the reply's own quote after the target was edited to other words", () => {
+        expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine", "changed")).toBe(
+            "> quoting carol\n\nmine"
+        );
+        expect(asReplyToLoaded("s", "> <Bob> s\n\n> quoting carol\n\nmine", "so it changed")).toBe(
+            "> quoting carol\n\nmine"
+        );
+    });
+
+    it("recomputes a reply's own words when a live edit replaces its content", () => {
+        const event = fakeEvent({ msgtype: "m.text", body: "> <@bob:matrix.test> secret\n\nfirst" });
+        Object.assign(event, { replyEventId: "$earlier" });
+        const message = new MatrixChatMessage(event, fakeRoom);
+        expect(get(message.content).plainBody).toBe("first");
+        message.modifyContent("> <@bob:matrix.test> secret\n\nedited");
+        expect(get(message.content).plainBody).toBe("edited");
+        // not a reply: no plain words of its own
+        const plain = make({ msgtype: "m.text", body: "hello" });
+        plain.modifyContent("hello again");
+        expect(get(plain.content).plainBody).toBeUndefined();
+    });
+
     // Accepted: with no loaded message the body alone cannot tell a second quote block from the reply's own words
     it("cannot tell the reply's own quote from a second quote block when the quoted message is not loaded", () => {
         expect(asReply({ msgtype: "m.text", body: "> <@bob:matrix.test> s\n\n> quoting carol\n\nmine" })).toBe("mine");
