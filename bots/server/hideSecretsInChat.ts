@@ -24,6 +24,15 @@ import { HIDDEN, KNOWN_TOKENS, jwtRanges } from './redactSecrets';
 export { HIDDEN };
 
 /**
+ * Of two readings of the same text, each with its secrets hidden, the one that leaves less showing (the hidden mark is not counted); the first when they tie.
+ * Used where two orders of hiding and tidying each see what the other misses, and a single order cannot be shown to see everything.
+ */
+export function lessShowing(first: string, second: string): string {
+    const showing = (text: string): number => text.split(HIDDEN).join('').length;
+    return showing(second) < showing(first) ? second : first;
+}
+
+/**
  * Provider key prefixes. A STRICT prefix is a key whatever follows it. A LOOSE prefix is short or common enough to begin an ordinary word or a name
  * in snake_case (`re_run_job`), so what follows must also look like a key: a digit, or a long run of both cases.
  */
@@ -250,17 +259,38 @@ const BASIC_RUN = /\b(Basic)\s{1,3}(?=[A-Za-z0-9+/]{0,256}\d)(?=[A-Za-z0-9+/]{0,
 
 /** Characters that take no room and split a key to the eye: zero-width spaces and joiners, the word joiner, the byte order mark. Only those next to a letter, a digit or a key's mark are read out (a joiner inside an emoji sequence is not next to one). */
 const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]+/g;
-const KEY_EDGE = /[A-Za-z0-9_\-.:=…]/;
 /** A Markdown escape inside a key (`sk\_live\_…`): a backslash between a word character and `_` or `-`. */
 const ESCAPED = /(?<=[A-Za-z0-9])\\(?=[_-])/g;
-/** The text as it is read for keys: invisible characters next to a key's characters taken out (read in one pass, so a long run of them costs no more than any other text) and Markdown escapes read as plain. */
+/** The text as it is read for keys: every invisible character taken out but a joiner between two emoji (a text with a code hidden keeps its emoji sequences), and Markdown escapes read as plain. A text in which nothing is hidden comes back as it was. */
 function readable(text: string): string {
-    const plain = text.replace(INVISIBLE, (run, at: number, whole: string) => {
-        const before = at > 0 ? whole[at - 1] : '';
-        const after = whole[at + run.length] ?? '';
-        return (before && KEY_EDGE.test(before)) || (after && KEY_EDGE.test(after)) ? '' : run;
-    });
+    const plain = invisibleOut(text, false);
     return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
+}
+/** What stands before and after a run of invisible characters, as far as two code units reach. */
+const EMOJI_BEFORE = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F)$/u;
+const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
+const NON_ASCII_WORD_BEFORE = /(?![\x00-\x7F])[\p{L}\p{M}]$/u;
+const NON_ASCII_WORD_AFTER = /^(?![\x00-\x7F])[\p{L}\p{M}]/u;
+const JOINERS = /^[\u200C\u200D]+$/;
+/**
+ * The text with the invisible characters that split a key to the eye taken out (zero-width spaces and joiners, the word joiner, the byte order mark), wherever they stand:
+ * between blanks they cut a label from its value, inside a key they split it, and whitespace flattening reads U+FEFF as a blank. For a text that is SHOWN, so that two places
+ * keep theirs because there they are part of the writing: a joiner between two emoji (a family, a flag), and a joiner or non-joiner (U+200C, U+200D only: no script spells with
+ * the others) between two letters or marks that are not ASCII (Persian, Indic scripts; a key is ASCII). A secret read from such a text is still found through them, because
+ * `hideSecrets` reads without any invisible character and changes the text only where it finds one. One pass over each run, so a long run costs no more than any other text.
+ */
+export function withoutKeySplitters(text: string): string {
+    return invisibleOut(text, true);
+}
+/** `keepWriting`: the joiners inside non-ASCII writing stay too (for a text that is shown); a joiner between two emoji always stays. */
+function invisibleOut(text: string, keepWriting: boolean): string {
+    return text.replace(INVISIBLE, (run, at: number, whole: string) => {
+        const before = whole.slice(Math.max(0, at - 2), at);
+        const after = whole.slice(at + run.length, at + run.length + 2);
+        if (run === '\u200D' && EMOJI_BEFORE.test(before) && EMOJI_AFTER.test(after)) return run;
+        if (keepWriting && JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) return run;
+        return '';
+    });
 }
 /**
  * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens

@@ -44,7 +44,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
-import { appendStreamedChunk } from './EmotionParser';
+import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
@@ -129,6 +129,7 @@ import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from '.
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
+import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
 /** Ends a direct-message reply that answers where the bot is or invites the person over because they asked. */
 export { ROOM_CARD_MARK } from './systemPrompt';
@@ -372,6 +373,10 @@ export class AIService {
     private conversationMemory: ConversationMemory;
     /** Own keys whose replies keep failing: told to Sentry once the third in a row fails (8 Dec). */
     private readonly keyFailureRuns = new KeyFailureRuns();
+    /** Replies in a row each own key's model refused: the third tells the owner once (key-refused message). */
+    private readonly refusalRuns = new RefusalRuns();
+    /** Why the last reply of a bot to a person failed on their own key, kept until the chat reads it (see takeKeyFailure). */
+    private readonly keyFailures = new Map<string, KeyFailure>();
     private adminApiUrl: string;
     private credentialCache: Map<string, CachedCredentials> = new Map();
     private readonly CREDENTIAL_TTL = 60 * 60 * 1000; // 1 hour
@@ -1765,6 +1770,8 @@ export class AIService {
         let usageProviderId = providerId;
         // A reply through a person's own key tells Orbit how it went, so a key that keeps failing is marked Down
         let reportHealth = false;
+        // A reply served to someone else (on a lend, or a guest in the Brick's room) must not touch the owner's run of refused replies
+        let servedToOthers = false;
 
         try {
             // Who is talking comes first: a Brick that stands in a room (#2005) is served by who is asking
@@ -1804,6 +1811,10 @@ export class AIService {
             // Usage is recorded against the provider that really answered (Universe AI is its Default, a key is the key)
             usageProviderId = config.providerId;
             reportHealth = resolved.source === 'own-key';
+            // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
+            // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
+            // (anyone the map says is not the Brick's owner counts too, not only whom Orbit flagged: a guest never adds to the owner's run)
+            servedToOthers = visit?.forOthers === true || resolved.forOthers === true;
 
             // Vision routing (per-request decision tree):
             // - Main model itself can see images (supports vision) -> send the
@@ -3452,7 +3463,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                               error: !!lastCall?.failed,
                               errorStatus: lastCall?.status,
                               finishReason,
-                              answered: !!accumulatedContent.trim() || hadToolCalls,
+                              // What the person is shown is the words without the emotion block the chat strips: a reply of only that block has nothing to say
+                              answered: !!parseEmotionsFromResponse(accumulatedContent).cleanedResponse.trim() || hadToolCalls,
                               outputTokens: completionTokens,
                               reasoningTokens: ledger.summary()?.usage.reasoningTokens ?? 0,
                               maxTokens: config.maxTokens,
@@ -3461,8 +3473,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     // Why the provider refused, in fixed words only (#1498 left the status alone, so a refusal that repeated never said why). The
                     // provider's own sentence is never copied: it can quote what was sent (#1841). In the log line only: the span and PostHog keep the status.
                     const said = lastCall?.failed ? (lastCall.refusal ?? refusalReason(lastCall.errorText)) : undefined;
+                    // On a person's own key the failure gets a reason from a short fixed list (key-refused message): the chat shows it to the owner,
+                    // and the same word goes to the log line and the Sentry alert, so we read what they read
+                    const keyFailure = reportHealth && streamCompleted && !abortSignal?.aborted && lastCall ? this.noteKeyFailure(botId, playerId, channel, usageProviderId, config, lastCall, !!problem && !lastCall.failed) : undefined;
                     if (problem) {
-                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}`);
+                        console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}${keyFailure ? ` [${keyFailure.reason}]` : ''}`);
                         parentSpan?.setStatus({ code: 2, message: problem });
                     }
                     // A person's own key that fails reply after reply is told to us once, whatever the provider answered
@@ -3475,7 +3490,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     level: 'error',
                                     // One issue per key: the count grows, nothing else does
                                     fingerprint: ['bot-key-failing', usageProviderId],
-                                    tags: { area: 'bot-key-failing', key: usageProviderId, model: config.model, ...(run.status ? { status: String(run.status) } : {}) },
+                                    tags: { area: 'bot-key-failing', key: usageProviderId, model: config.model, ...(run.status ? { status: String(run.status) } : {}), ...(keyFailure ? { reason: keyFailure.reason } : {}) },
                                     ...(said ? { extra: { said } } : {}),
                                 });
                             } catch (alertError) {
@@ -3667,11 +3682,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     // Says which key, model and choice of the Brick the reply went out on, as it was when the reply began (read from
                     // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
                     // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
-                    const sentOn = config.ownKey?.assignment !== undefined ? {
+                    // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
+                    // The key always goes when it is short text: a reply on a key lent to the Brick's room must be dropped by Orbit as another key's, never
+                    // counted against the owner's. The model and the number go only for the Brick's own choice, never for a reply served to someone else
+                    const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
+                    const sentOn = {
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                        ...(shortText(config.model, 255) ? { model: config.model } : {}),
-                        assignment: config.ownKey.assignment,
-                    } : {};
+                        ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+                        ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                    };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
@@ -4446,6 +4465,90 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private knownBricks = new Set<string>();
     /** Whose each known Brick is, by their Orbit id (from the Brick's own settings): who its own small calls are asked as. */
     private brickOwners = new Map<string, string>();
+    /** The same people by their WorkAdventure uuid, which is what a chat names the person talking by (Orbit sends it with the Brick). */
+    private brickOwnerUuids = new Map<string, string>();
+
+    /**
+     * Notes how the reply that just ended went on a person's own key, and keeps why it failed for the chat (`takeKeyFailure`). A reply that worked
+     * clears the key's run of refusals and any reason kept. `emptyAnswer`: the call did not fail but came back with nothing to say.
+     */
+    private noteKeyFailure(
+        botId: string,
+        playerId: number,
+        channel: 'world' | 'dm',
+        keyId: string,
+        config: AIProviderConfig,
+        lastCall: { failed: boolean; status?: number },
+        emptyAnswer: boolean
+    ): KeyFailure | undefined {
+        const asked = `${botId}:${playerId}`;
+        // What the chat never took of this person's last reply goes first, and lets go of any hold it had on the notice: this reply may be asked to send it
+        this.dropKeyFailure(asked);
+        // A run is one Brick's on one key: a refusal in a stranger's chat is no part of what its owner is told
+        const run = `${botId}:${keyId}`;
+        const reason = lastCall.failed ? failReasonOf(lastCall.status) : emptyAnswer ? 'cut_off' : undefined;
+        // The run is the owner's: a reply that worked for anyone else, a visitor of a Brick standing in a room, says nothing about it
+        const talker = this.whoTalked(botId, playerId, channel);
+        const owner = this.ownerRefOf(botId);
+        // The talker is named by their WorkAdventure uuid; a Brick that stands in a room is known by it, and any other Brick by Orbit's own
+        // id for its owner, and by the uuid Orbit sends with it: either one is the owner
+        const askerIsOwner = !!talker.userId && (talker.userId === owner || talker.userId === this.brickOwnerUuids?.get(botId));
+        if (!lastCall.failed && !emptyAnswer) {
+            if (askerIsOwner) this.refusalRuns.note(run, 'worked');
+            this.dropKeyFailure(asked);
+            return undefined;
+        }
+        // Only a direct chat can show the card, and only it reads the reason back: a failure nearby is kept for no one, and does not use up the
+        // notice that is told once
+        if (channel !== 'dm' || !reason) {
+            this.dropKeyFailure(asked);
+            return undefined;
+        }
+        // Only the owner's own chat counts toward "told once", and only the model refusing the request; anything else leaves the run as it is
+        const noticeNow = askerIsOwner ? this.refusalRuns.note(run, isRefusal(reason) ? 'refused' : 'other') : false;
+        // What a send that ends later is told about: this run of the key, not one that began after it was replaced
+        const runId = this.refusalRuns.runOf(run);
+        // Only the failure that took the hold on the notice can let it go, and only once: one that was told no (a guest's, or a second failure of the owner's
+        // while the first is sending) holds nothing, and must not free what another send owns
+        const hold = noticeNow ? this.refusalRuns.holdOf(run) : undefined;
+        let holding = noticeNow;
+        const failure: KeyFailure = {
+            reason,
+            provider: providerLabelOf(config.settings?.kind),
+            model: modelNameOf(config.model),
+            askerIsOwner,
+            noticeNow,
+            noticeSent: () => {
+                holding = false;
+                this.refusalRuns.told(run, runId);
+            },
+            noticeFailed: () => {
+                if (!holding) return;
+                holding = false;
+                this.refusalRuns.release(run, runId, hold);
+            },
+            noticeHeld: () => holding && this.refusalRuns.renew(run, runId, hold),
+        };
+        // Moved to the end so the oldest is the one forgotten
+        this.dropKeyFailure(asked);
+        this.keyFailures.set(asked, failure);
+        if (this.keyFailures.size > 500) this.keyFailures.delete(this.keyFailures.keys().next().value as string);
+        return failure;
+    }
+
+    /** A failure kept for the chat that the chat never took is replaced or forgotten: if it held the notice, the hold is let go. */
+    private dropKeyFailure(asked: string): void {
+        this.keyFailures.get(asked)?.noticeFailed?.();
+        this.keyFailures.delete(asked);
+    }
+
+    /** Why the last reply of this bot to this person failed on their own key, once; undefined when it did not, or the reply was not on an own key. */
+    takeKeyFailure(botId: string, playerId: number): KeyFailure | undefined {
+        const asked = `${botId}:${playerId}`;
+        const failure = this.keyFailures.get(asked);
+        this.keyFailures.delete(asked);
+        return failure;
+    }
 
     /** Who a Brick's own business is asked as: its owner, by the WorkAdventure id a map told us, else the Orbit id its settings carry. */
     private ownerRefOf(botId: string | undefined): string | undefined {
@@ -4497,13 +4600,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      */
     private helperBricks = new Set<string>();
 
-    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string } | undefined, name?: string): void {
+    noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
         if (name?.trim()) this.brickNames.set(botId, name.trim());
         if (brick && !brick.deleted) this.knownBricks.add(botId);
         else this.knownBricks.delete(botId);
         if (brick && !brick.deleted && brick.ownerId) this.brickOwners.set(botId, brick.ownerId);
         else this.brickOwners.delete(botId);
+        if (brick && !brick.deleted && brick.ownerUuid) this.brickOwnerUuids?.set(botId, brick.ownerUuid);
+        else this.brickOwnerUuids?.delete(botId);
         if (brick?.isDefault && !brick.deleted) this.helperBricks.add(botId);
         else this.helperBricks.delete(botId);
         if (brick && !brick.deleted) this.ownBricks.add(botId);
