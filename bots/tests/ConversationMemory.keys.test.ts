@@ -57,4 +57,219 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         expect(kept[0]).toBe('Done, the file is ready');
         expect(kept[1]).toContain(KEY);
     });
+    it('hides a password whose only digit is in a tool marker the cleaning takes out (CodeRabbit on #2216)', () => {
+        for (const said of ['password: "mango [get_2] lemon river" ok', 'The password is "[get_2]mango lemon river" ok']) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toContain('lemon');
+            expect(kept, said).not.toContain('mango');
+            expect(kept).toContain('ok');
+        }
+    });
+    it('hides a code next to a numbered tool marker also when the same message holds another key, and keeps no digit of the marker (Opus on #2228)', () => {
+        const K = 'sk-live-4f9a8b7c6d5e4f3a2b1c';
+        for (const said of [
+            `${K} ok. Your code is [get_7]123456`,
+            `${K} ok. Your code is 123456[get_7]`,
+            `${K} ok. Your code is 123[get_7]456`,
+            `${K} ok. Your code is 123 456[get_7] ok`,
+            `Your code is [get_7]123456 and key ${K}`,
+            `${K} ok, code[get_1]: 123456`,
+            `${K} ok, your code is [get_12]482913`,
+        ]) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toMatch(/\d{3}/);
+            expect(kept, said).not.toContain('sk-live');
+        }
+        // the marker's digits are never left in what is kept
+        for (const [said, want] of [
+            [`${K} and later [get_3] text`, '[hidden] and later  text'],
+            ['Done [get_5] and [get_6] again', 'Done  and  again'],
+        ] as const) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            if (want !== undefined) expect(kept, said).toBe(want);
+            expect(kept, said).not.toMatch(/[\ue000\ue001]/);
+            expect(kept, said).not.toMatch(/\[get_/);
+        }
+        // (a four-digit PIN is shown as it was before this change: the marker's digit is not part of it)
+        const pin = new ConversationMemory();
+        pin.addMessage('bot-1', 1, 'PIN: [get_1]4821', 'bot', 'space');
+        expect(pin.getConversationHistory('bot-1', 1)[0].message).toBe('PIN: 4821');
+    });
+
+    it('reads a long bot message with a think block or a People marker that never closes in linear time (Opus on #2228)', () => {
+        for (const said of [`<think>${'a '.repeat(35_000)}`, `[People on map: ${'b '.repeat(37_000)}`]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(4000);
+        }
+    });
+    it('hides both a key split by a numbered tool marker and a password whose only digit is in another marker, in either order (Dev desk on #2228)', () => {
+        const key = 'sk-ant-api03-[get_4]AAAAbbbbCCCCddddEEEEffff';
+        const pass = 'password: "mango lemon[get_2] river" ok';
+        for (const said of [`${key} then ${pass}`, `${pass} then ${key}`, `${key}\n${pass}`, `${pass}\n${key}`]) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, said).not.toContain('AAAA');
+            expect(kept, said).not.toContain('bbbb');
+            expect(kept, said).not.toContain('mango');
+            expect(kept, said).not.toContain('lemon');
+            expect(kept, said).not.toContain('river');
+            expect(kept, said).not.toMatch(/\[get_|[\ue000\ue001]/);
+            expect(kept, said).toContain('ok');
+        }
+    });
+    it('reads the union of both readings of a long message with many markers quickly', () => {
+        const said = `${'word [get_1] '.repeat(3000)}password: "mango lemon[get_2] river" ok sk-ant-api03-[get_4]AAAAbbbbCCCCddddEEEEffff`;
+        const mem = new ConversationMemory();
+        const started = Date.now();
+        mem.addMessage('bot-1', 1, said, 'bot', 'space');
+        expect(Date.now() - started).toBeLessThan(4000);
+        const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+        expect(kept).not.toContain('AAAA');
+        expect(kept).not.toContain('mango');
+    });
+    it('hides both secrets in each of the six shapes Opus found, a marker with no digit stood in for no longer switching on a second reading (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-live-4f9a8b7c[get_x]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['AKIAIOSFODNN7[get_y]EXAMPLE and password: "mango [get_2] lemon river" ok', ['EXAMPLE', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8[get_5]b7c6d5e4f3a2b1c and password: "mango [get_2] lemon river" ok', ['b7c6', 'mango', 'lemon', 'river']],
+            ['token ghp_ABCDEFGHIJ[get_q]KLMNOPQRSTUVWXYZ0123456789ab and password: "[get_2]mango lemon river" ok', ['KLMNOP', 'mango', 'lemon', 'river']],
+            ['sk-ant-api03-[get_a]AAAAbbbbCCCCdddd1111eeee and password: "mango [get_2] lemon river" ok', ['AAAAbbbb', 'mango', 'lemon', 'river']],
+        ];
+        for (const [said, leaks] of rows) {
+            for (const text of [said, `${said}\n${said.split(' and ').reverse().join(' and ')}`]) {
+                const mem = new ConversationMemory();
+                mem.addMessage('bot-1', 1, text, 'bot', 'space');
+                const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+                for (const leak of leaks) expect(kept, `${text} -> ${leak}`).not.toContain(leak);
+                expect(kept, text).not.toMatch(/\[get_|[\ue000\ue001]/);
+            }
+        }
+    });
+    it('keeps the digits next to a private-use character the bot itself wrote (Opus on #2228)', () => {
+        const mem = new ConversationMemory();
+        mem.addMessage('bot-1', 1, 'Your code is \ue000482913 ok', 'bot', 'space');
+        expect(mem.getConversationHistory('bot-1', 1)[0].message).not.toMatch(/[\ue000\ue001]/);
+        expect(mem.getConversationHistory('bot-1', 1)[0].message).toContain('ok');
+        const plain = new ConversationMemory();
+        plain.addMessage('bot-1', 1, 'Order \ue000482913 shipped \ue001', 'bot', 'space');
+        expect(plain.getConversationHistory('bot-1', 1)[0].message).toBe('Order 482913 shipped');
+    });
+    it('reads many unclosed think and People openers in linear time and as the regexes did (Opus on #2228)', () => {
+        for (const said of ['<think>'.repeat(140_000), '[People on map: '.repeat(60_000), `${'<THINK> a [People on map: b\n'.repeat(20_000)}end`]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(2500);
+        }
+        const same = [
+            'a <think>x</think> b <think>y</think>c',
+            'a <think>x <think>y</think> z</think> b',
+            'a <THINK>x</Think>b</think>c <think>never',
+            'p [People on map: a] q [People on map: b\nc] r [People on map: d] s',
+            '[People on map: [People on map: x] y]',
+            'no markers at all',
+        ];
+        for (const said of same) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const want = said
+                .replace(/<think>[\s\S]*?<\/think>/gi, '')
+                .replace(/\[People on map:.*?\]/g, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            expect(mem.getConversationHistory('bot-1', 1)[0].message, said).toBe(want);
+        }
+    });
+    it('hides both secrets in a message over 60,000 characters, with a "[hidden]" of the bot\'s own, or with a text the hider rewrites (Opus on #2228)', () => {
+        const core = 'key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok';
+        const aws = 'AKIAIOSFODNN7[get_y]EXAMPLE and password: "mango [get_2] lemon river" ok';
+        const rows: string[] = [
+            `${'filler words go here '.repeat(3100)}${core}`,
+            `${core} ${'filler words go here '.repeat(3100)}`,
+            `${'filler words go here '.repeat(3100)}${aws}`,
+            `As I said, the old one was [hidden]. ${core}`,
+            `${core} then [hidden] and [hidden] again`,
+            `As I said, [hidden]. ${aws}`,
+            `${core} zw\u200bx`,
+            `${core} word\u200b`,
+            `${core} ab\\-cd`,
+            `${aws} zw\u200bx`,
+            `ab\\-cd ${aws}`,
+            `${core} sk\\_test\\_abc zw\u200bx [hidden]`,
+        ];
+        for (const said of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of ['6d5e', 'c99', 'EXAMPLE', 'mango', 'lemon', 'river']) expect(kept, `${said.slice(-90)} -> ${leak}`).not.toContain(leak);
+            expect(kept, said.slice(-90)).not.toMatch(/\[get_|[\ue000-\ue002]/);
+        }
+        // a "[hidden]" the bot wrote is kept as it was where nothing needs hiding
+        const own = new ConversationMemory();
+        own.addMessage('bot-1', 1, 'Done [get_3] and the old one was [hidden].', 'bot', 'space');
+        expect(own.getConversationHistory('bot-1', 1)[0].message).toBe('Done  and the old one was [hidden].');
+    });
+    it('hides a key the bot\'s own "[hidden]" holds apart, with and without a numbered marker or a rewrite in the same message (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok', ['6d5e', 'c99']],
+            ['AKIAIOSFODNN7[hidden]EXAMPLE ok', ['EXAMPLE']],
+            ['sk-ant-api03-[hidden]AAAAbbbbCCCCdddd1111eeee ok', ['AAAAbbbb']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 and password: "mango [get_2] lemon river" ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['password: "mango [get_2] lemon river" and key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok', ['6d5e', 'mango', 'lemon', 'river']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 zw\u200bx ok', ['6d5e']],
+            ['key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok [hidden] and key sk-live-4f9a8b7c[get_3]6d5e4f3a2b1c99', ['6d5e']],
+            [`${'filler words go here '.repeat(3100)}key sk-live-4f9a8b7c[hidden]6d5e4f3a2b1c99 ok`, ['6d5e']],
+        ];
+        for (const [said, leaks] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of leaks) expect(kept, `${said.slice(-90)} -> ${leak}`).not.toContain(leak);
+            expect(kept, said.slice(-90)).not.toMatch(/\[get_|[\ue000-\ue002]/);
+            expect(kept, said.slice(-90)).toContain('ok');
+        }
+        // nothing to hide: the bot's own "[hidden]" and the text around it stay as they were
+        const calm = new ConversationMemory();
+        calm.addMessage('bot-1', 1, 'It was [hidden], the file[hidden]name stays [get_4]', 'bot', 'space');
+        expect(calm.getConversationHistory('bot-1', 1)[0].message).toBe('It was [hidden], the file[hidden]name stays');
+    });
+    it('hides a key or a code that a tool marker cut open by another marker, or by an invisible character, holds apart (Opus on #2228)', () => {
+        const rows: [string, string[]][] = [
+            ['key sk-ab[END_[get_2]TOOL_REQUEST]cdefghijkl1234567890', ['cdefghijkl', '1234567890']],
+            ['The login code is 48[E[get_x]ND_TOOL_REQUEST]2913 ok', ['2913', '482913']],
+            ['Your key is sk-proj-abcdefghij[END_TO\u200bOL_REQUEST]klmnopqrstuvwxyzABCD ok', ['klmnopqr']],
+            ['token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd[get_[get_1]2]efghijklmnopqrstuvwxyz', ['efghijkl', 'abcd']],
+            ['key sk-ab[END_[END_[get_2]TOOL_REQUEST]TOOL_REQUEST]cdefghijkl1234567890', ['cdefghijkl']],
+            ['key sk-ab[END_[get_2]TOOL_REQUEST]cdefghijkl1234567890 and password: "mango [get_2] lemon river" ok', ['cdefghijkl', 'mango', 'lemon', 'river']],
+        ];
+        for (const [said, leaks] of rows) {
+            const mem = new ConversationMemory();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            for (const leak of leaks) expect(kept, `${said} -> ${leak}`).not.toContain(leak);
+            expect(kept, said).not.toMatch(/\[get_|\[END_|[\ue000-\ue002]/);
+        }
+        // markers cut open by markers are gone from what is kept, and the text round them is kept
+        const calm = new ConversationMemory();
+        calm.addMessage('bot-1', 1, 'Done [END_[get_2]TOOL_REQUEST] and [get_[get_1]2] again', 'bot', 'space');
+        expect(calm.getConversationHistory('bot-1', 1)[0].message).toBe('Done  and  again');
+    });
+    it('takes nested and unclosed brackets out of a long bot message in linear time (Opus on #2228)', () => {
+        for (const said of ['['.repeat(60_000) + ']'.repeat(60_000), `[${'a'.repeat(60_000)}${']'.repeat(60_000)}`, '[get_'.repeat(30_000) + '1' + ']'.repeat(30_000), '[get_1]['.repeat(20_000)]) {
+            const mem = new ConversationMemory();
+            const started = Date.now();
+            mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            expect(Date.now() - started).toBeLessThan(3000);
+        }
+    });
 });

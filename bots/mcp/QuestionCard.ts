@@ -7,6 +7,7 @@
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
 import { hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
+import { hideSecretsAsWrittenAndOnOneLine } from '../server/hiddenReadings';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -57,16 +58,14 @@ const BEFORE_MAX = 60;
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, Math.max(0, max - 1)).trimEnd()}…` : value);
 const tidy = (value: unknown, max: number): string => (typeof value === 'string' ? clip(value.replace(/\s+/g, ' ').trim(), max) : '');
 /**
- * A text as one line with every key and code in it hidden. The order matters: the blanks are made plain FIRST and nothing is cut yet (a password's
- * words are only read as one when they sit on one line, as `password: "x7 mango\nlemon river"` shows), then it is hidden whole, then cut to length,
- * then hidden again (cut short, a code could be left with only some of its digits, and those digits would show).
+ * A text as one line with every key and code in it hidden. It is read as it was written AND as one line (a password's words are only read as one when they sit on one line, as
+ * `password: "x7 mango\nlemon river"` shows, and a line break can also keep a code span from being one: `\npl_7Hq2Xk9\n` between backticks), and a stretch is hidden if either reading hides it.
+ * Then it is cut to length, then hidden again (cut short, a code could be left with only some of its digits, and those digits would show).
  */
 const safeLine = (value: unknown, max: number): string => {
     if (typeof value !== 'string') return '';
-    // The invisible characters that split a key are taken out BEFORE the blanks are flattened (flattening reads U+FEFF as a blank, and the key would be split there),
-    // and ONE order is kept: a choice between two readings counts characters, not what they are, and one reading that wins whole leaves the other's secret showing
-    const oneLine = withoutKeySplitters(value).replace(/\s+/g, ' ').trim();
-    return hideSecrets(clip(hideSecrets(oneLine), max));
+    // The invisible characters that split a key are taken out BEFORE the blanks are flattened (flattening reads U+FEFF as a blank, and the key would be split there)
+    return hideSecrets(clip(hideSecretsAsWrittenAndOnOneLine(withoutKeySplitters(value)), max));
 };
 
 export interface QuestionAsked {
@@ -92,7 +91,7 @@ export function readQuestion(args: Record<string, unknown>): { ok: true; asked: 
     for (const item of raw) {
         const object: Record<string, unknown> = item && typeof item === 'object' ? (item as Record<string, unknown>) : { label: item };
         // A key or a code in a name is hidden before the names are compared: two names that differ only by a hidden key would look the same to the person
-        // (see safeLine: one line, hidden whole, then cut, then hidden again)
+        // (see safeLine: read as written and as one line, then cut, then hidden again)
         const label = safeLine(object.label, LABEL_MAX);
         if (!label) return { ok: false, why: 'Every choice needs a short name.' };
         const line = safeLine(object.line, LINE_MAX);
