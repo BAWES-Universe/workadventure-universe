@@ -77,9 +77,13 @@ const CODE_SPANS = /```[\s\S]*?```|`[^`\n]*`/g;
 const QCLOSE = '["\'`”’]?';
 const CREDENTIAL_WORD =
     '(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|passcode|credentials?|bearer|(?:مفتاح|كلمة المرور|كلمة السر)\\p{L}{0,2}|رمز الوصول|سر)';
+/** What may follow a label's colon before its value: up to three blanks or line ends, or any number of blanks and tabs when a line end comes after them (the value is on the next line). */
+const GAP = '(?:\\s{0,3}|[ \\t]*\\r?\\n\\s{0,3})';
+/** The quote that closes a label which was written inside quotes (`'the password is' abc12xyz9`, `"password:"` and the value on the next line): only when a blank follows it, and only after the reading without it has failed (lazy), so a quote that opens the value is read as before. */
+const LABEL_CLOSE = '(?:["\'`”’](?=\\s)){0,1}?';
 /** What may sit between that word and the credential: a colon, "is", "was", "starts with", "begins", quotes, brackets. */
 const LINK =
-    '(?:\\s{0,3}(?:[:=]|->|=>)\\s{0,3}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)\\s{0,3}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})';
+    `(?:\\s{0,3}(?:[:=]|->|=>)${LABEL_CLOSE}${GAP}|\\s+(?:is(?:\\s+as\\s+follows)?|was|are|starts?(?:\\s+with)?|starting(?:\\s+with)?|begins?(?:\\s+with)?|beginning(?:\\s+with)?|reads?|looks?\\s+like|هو)${LABEL_CLOSE}${GAP}:?\\s{0,3}|\\s{0,3}\\(\\s{0,3}|\\s{1,3})`;
 /**
  * Marks a chat writes around a word or its value: bold, strike, code ticks, table bars, `<b>` and `<strong>`: `**Token:** abc…`, `| Token | abc… |`.
  * Bounded, so it is read in linear time.
@@ -133,14 +137,25 @@ function isCredentialRun(run: string): boolean {
     return true;
 }
 
+/** The quote that ends a value opened with each quote: its own (a quote of another kind inside the value is a plain character; an opening quote never closed hides the rest of its line). */
+const OWN_CLOSERS: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’', '`': '`' };
+// (a quote that is part of the value: escaped by a backslash, as in `"abc12\" pwtail"` (a pair of backslashes is no escape); doubled, as in `'it''s9 pwtail'` (a shell joins the words, a CSV or a SQL string doubles the quote); or
+// followed by a character that goes on. A parse with one way to read each run, so a failed match never tries them again)
+/** One reading of a quoted value, unit by unit (the same for the pattern below and for the carry of a long text, so a value the pattern accepts is carried): `closers` is the quote that ends the value. */
+function valueUnits(closers: string): string {
+    return String.raw`\\\\|\\[${closers}]|[^${closers}\\\n]|\\(?![\\${closers}])|[${closers}]{2}|[${closers}](?![${closers}])(?=[^\s,}\]):;.!?])`;
+}
+const QUOTED_BODIES = Object.entries(OWN_CLOSERS)
+    .map(([open, closers]) => String.raw`(?<=${open})(?=(?:${valueUnits(closers)}){0,100}[\d@#$%^&*!])` + String.raw`(?:${valueUnits(closers)}|[${closers}](?![${closers}])(?=[.!?][^\s${closers}])){5,}`)
+    .join('|');
 /**
  * A password's own value: after an opening quote it runs to the closing quote, spaces included (a quote inside it only when a word goes on after it; a quote followed by `.`, `!` or `?` and then a blank ends it, as the end of a sentence does), so the
  * fields beside it in `{"password":"…","name":"Main"}` stay; it needs a digit or a mark in its first hundred characters, so `"is required"` is not one, and then it has no top size (a token of a few thousand characters, then words, is hidden to its closing quote). Unquoted it is the whole word.
  */
-const PASSWORD_BODY = '(?:(?<=["\'“‘`])(?=[^"\'”’`\\n]{0,100}[\\d@#$%^&*!])(?:[^"\'”’`\\n]|["\'”’`](?=[^\\s,}\\]):;.!?]|[.!?][^\\s"\'”’`])){5,}|(?=\\S' + AHEAD + '(?:[\\d@#$%^&*]|!\\S))\\S{5,})';
+const PASSWORD_BODY = `(?:${QUOTED_BODIES}|(?=\\S${AHEAD}(?:[\\d@#$%^&*]|!\\S))\\S{5,})`;
 /** `password: hunter2`, `pwd = P@ssw0rd!`: a password's own value, when it has a digit or a symbol (a plain word after "password is" is not one). */
 const PASSWORD_VALUE = new RegExp(
-    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)\\s{0,3}|\\s{0,3}\\|\\s{0,3}|\\s+is\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])((?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord|password|كلمة المرور|كلمة السر)${QCLOSE}${DECOR}${FOR_WHOM}${DECOR}(?:\\s{0,3}(?:[:=]|->|=>|—|–)${LABEL_CLOSE}${GAP}|\\s{0,3}\\|\\s{0,3}|\\s+is${LABEL_CLOSE}\\s+)${DECOR}${OPEN})((?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -162,7 +177,7 @@ const tokenLike = (run: string): boolean => /\d/.test(run) || (/[A-Z]/.test(run)
  * and never a count, a fraction or a date.
  */
 const PASSWORD_SHORT = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]\\s{0,3}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
+    `(?<![\\p{L}\\p{N}])(?<!\\b(?:boarding|bus|train|day|season|ski|free|press|vip|tests?|checks?|builds?|all|will|did|to|not|can|must|should|and|that|which)\\s)((?:pass|pw)${QCLOSE}\\s{0,3}[:=]${LABEL_CLOSE}${GAP}${DECOR}${OPEN})((?!\\d+/\\d+)(?!\\d{4}-\\d\\d-\\d\\d)(?!\\d{1,3}[- ][a-z]{3,})${PASSWORD_BODY})`,
     'giu'
 );
 
@@ -171,9 +186,43 @@ const SECRET_QUERY =
     /([?&;#](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|key|secret|client_secret|sig|signature|password|passwd|pwd|auth|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&\s#"'<>)]+/gi;
 const LONG_CODE_QUERY = /([?&;#]code=)[A-Za-z0-9._~%-]{20,}/gi;
 
-/** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. */
-const URL_LOGIN = /\b([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
+/** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. A scheme begins after anything that is not a letter or a digit (an underscore in front of `https://` is no reason to leave the login showing). */
+const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
 
+/**
+ * A header given to a command: `curl -H "X-Api-Key: …"`, `--header 'X-Token: …'`, `-HX-Key:…`, `"-H" "X-T: …"`, `-H “X-T: …”`. The name stays, the value goes, whatever the name is (a custom header is a key as often
+ * as not): the whole value, to the quote that closes it (`\"` in a double-quoted value does not close it, a value may span lines, and a quote that is never closed hides the rest of the text, which may
+ * be cut off). Only the headers every request carries by default, whose values are never a secret, stay: see HARMLESS_HEADER.
+ */
+/** Zero-width characters may sit anywhere in a flag, a name or the blanks between them: the text is read without those next to a letter, a digit or a mark (`readable`), and a stream is read as it comes, so they are allowed here. */
+const ZW = String.raw`[\u200B-\u200D\u2060\uFEFF]*`;
+const spread = (word: string): string => word.split('').join(ZW);
+const HEADER_FLAG_CORE = String.raw`(?<![\p{L}\p{N}_-])(?![\u200B-\u200D\u2060\uFEFF])["'“‘]?${ZW}(?:-${ZW}(?:[A-Za-z]${ZW}){0,6}H|-${ZW}-${ZW}${spread('header')})${ZW}["'”’]?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}=?(?:[ \t\u200B-\u200D\u2060\uFEFF]|\\\r?\n){0,40}`;
+const HEADER_FLAG_TEXT = String.raw`${HEADER_FLAG_CORE}\$?`;
+/** The same with the `$` that makes a single-quoted value ANSI-C quoted (`$'X-T: a\'b'`: a backslash escapes the next character). */
+const HEADER_FLAG_ANSI = String.raw`${HEADER_FLAG_CORE}\$`;
+// (a name begins with a character that is not a blank: the blanks before it are the pattern's own, and a name that could begin inside them would be read again from each of them)
+const HEADER_NAME_TEXT = String.raw`[^:"'“”‘’\s][^:"'“”‘’\n]{0,63}`;
+/** The pattern of a header whose value is in the quote `open`…`close` (`escapes`: a backslash in it escapes the next character). Groups: the text before the value, the name, the value. */
+function headerQuoted(open: string, close: string, escapes: boolean, flag = HEADER_FLAG_TEXT): RegExp {
+    // (a lone backslash at the end of the text is part of the value: without it the read would fail at the end and be tried again from every later flag)
+    const inValue = escapes ? String.raw`(?:\\[\s\S]|\\$|[^\\${close}])` : `[^${close}]`;
+    return new RegExp(`(${flag}${open}[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t\\r\\n]*)(${inValue}*)(?=[${close}]|$)`, 'gu');
+}
+/** The patterns for a header whose name is in the quote, with the quote that closes each (ANSI-C quoting before the plain single quote, whose read it would end at a `\'`). */
+const HEADER_QUOTED: Array<[RegExp, string]> = [
+    [headerQuoted('"', '"', true), '"'],
+    [headerQuoted("'", "'", true, HEADER_FLAG_ANSI), "'"],
+    [headerQuoted("'", "'", false), "'"],
+    [headerQuoted('“', '”', false), '”'],
+    [headerQuoted('‘', '’', false), '’'],
+];
+/** A header whose name is not quoted: `-H X-T: value`, `-H X-T:'value'`; its value is the whole shell word that follows (see shellWordEnd). Groups: the text before the value, the name. */
+const HEADER_BARE_START = new RegExp(`(${HEADER_FLAG_TEXT}([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)(?=\\S)`, 'gu');
+/** The start of a header value, to find one that has been opened and not closed. Group 1: the quote of a value in a quote that holds the name too (none for a bare name, whose value is a shell word). */
+const HEADER_OPEN = new RegExp(`${HEADER_FLAG_CORE}(?:(\\$?["'“‘])[ \\t]{0,40}${HEADER_NAME_TEXT}[ \\t]{0,2}:[ \\t]{0,3}|\\$?[A-Za-z0-9_.-]{1,64}[ \\t]{0,2}:[ \\t]*)`, 'gu');
+const HEADER_CLOSE: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
+const HARMLESS_HEADER = /^\s*(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)\s*$/i;
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
@@ -267,24 +316,40 @@ function readable(text: string): string {
  * the value does not follow a letter (the apostrophe of `password isn't` is no quote); `pass` and `pw` count only before a colon or an equals sign.
  */
 const QUOTED_LABEL =
-    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?[^\n"'“‘`]{0,40}(?<![\p{L}\p{N}])["'“‘`]/giu;
+    /(?<![\p{L}\p{N}])(?:(?:passw[o0]rds?|passwd|passwort|pwd|passcode|contrase[ñn]as?|mot de passe|senha|wachtwoord)(?![\p{L}\p{N}])|(?:pass|pw)(?=["'”’`]?\s{0,3}[:=]))["'”’`]?(?:[^\n"'“‘`]{0,39}[:=]["'”’`](?=\s)(?:\s{0,3}|[ \t]*\r?\n\s{0,3})|[^\n"'“‘`]{0,39}[^\s"'“‘`][ \t]*\r?\n\s{0,3}|[^\n"'“‘`]{0,40})(?<![\p{L}\p{N}])["'“‘`]/giu;
 const QUOTE_CHARS = '"\'”’`';
 /** What may follow the quote that ends a quoted value (a blank, a mark that ends a clause or a sentence, a bracket). */
 const AFTER_CLOSING_QUOTE = /[\s,}\]):;.!?]/;
 const SENTENCE_MARKS = '.!?';
 
-/** Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it). */
-function closingOfQuotedValue(text: string, from: number): number {
+/**
+ * Where the quote that ends a value opened at `from` is (the end of the line ends it too), or -1 when it has not come yet (a quote last in the text waits for what follows it), and where a later read of a longer text
+ * goes on. A quote escaped by a backslash, and a quote doubled with another of its kind (`'it''s9 pwtail'`), are part of the value.
+ */
+function scanQuotedValue(text: string, from: number, closers: string): { closing: number; resume: number } {
     for (let at = from; at < text.length; at++) {
         const one = text[at];
-        if (one === '\n') return at;
-        if (!QUOTE_CHARS.includes(one) || at + 1 >= text.length || !AFTER_CLOSING_QUOTE.test(text[at + 1])) continue;
-        if (!SENTENCE_MARKS.includes(text[at + 1])) return at;
+        if (one === '\n') return { closing: at, resume: at };
+        if (one === '\\') {
+            // (what a backslash escapes is part of the value: it may be the next piece of text, which has not come yet)
+            if (at + 1 >= text.length) return { closing: -1, resume: at };
+            if (text[at + 1] !== '\n') at++;
+            continue;
+        }
+        if (!closers.includes(one)) continue;
+        if (at + 1 >= text.length) return { closing: -1, resume: at };
+        const next = text[at + 1];
+        if (closers.includes(next)) {
+            at++;
+            continue;
+        }
+        if (!AFTER_CLOSING_QUOTE.test(next)) continue;
+        if (!SENTENCE_MARKS.includes(next)) return { closing: at, resume: at };
         // a quote and a sentence mark end the value only when a blank, a quote or the end of the text comes next (`"x7 a".b` goes on, as the password pattern reads it); a mark last in the text waits
-        if (at + 2 >= text.length) return -1;
-        if (/[\s"'”’`]/.test(text[at + 2])) return at;
+        if (at + 2 >= text.length) return { closing: -1, resume: at };
+        if (/[\s"'”’`]/.test(text[at + 2])) return { closing: at, resume: at };
     }
-    return -1;
+    return { closing: -1, resume: text.length };
 }
 
 /**
@@ -297,56 +362,312 @@ class QuotedPasswordWatch {
     /** The open value: where its label begins, and how far its end was looked for. */
     private openAt = -1;
     private lookedTo = 0;
+    /** The quote that ends the open value (the one that opened it). */
+    private closers = QUOTE_CHARS;
+    /** Where each value that was read begins (its label) and ends, for a stream: a live show whose line falls inside one is held back to its label (the latest few; the ones before what was shown are forgotten). */
+    private closed: Array<{ from: number; to: number }> = [];
+    /** How far the reply has been shown (set by the stream that reads it). */
+    shown = 0;
+
+    /** `remember`: keep the places of the values that were read (for a stream, which asks `labelAround` where its line may fall). */
+    constructor(private readonly remember = false) {}
+
+    /** Where the label of a value that holds the place `at` begins (-1 when none does). */
+    labelAround(at: number): number {
+        let label = -1;
+        for (const entry of this.closed) if (entry.from < at && at <= entry.to && (label < 0 || entry.from < label)) label = entry.from;
+        return label;
+    }
+
+    private note(from: number, to: number): void {
+        if (!this.remember) return;
+        this.closed = this.closed.filter((entry) => entry.to >= this.shown);
+        if (this.closed.length < 256) this.closed.push({ from, to });
+    }
+
+    /** Where the run of blanks and line ends that ends the text read so far begins (-1 when it does not end in one), and how far the text was read for it (a text only grows between two reads). */
+    private trailFrom = -1;
+    private trailRead = 0;
 
     update(text: string): number {
+        if (text.length < this.trailRead) {
+            this.trailFrom = -1;
+            this.trailRead = 0;
+        }
+        for (let at = this.trailRead; at < text.length; at++) {
+            // (a quick test for the common characters: a regular expression per character was most of the cost of reading a long text)
+            const code = text.charCodeAt(at);
+            if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && /\s/.test(text[at]))) {
+                if (this.trailFrom < 0) this.trailFrom = at;
+            } else this.trailFrom = -1;
+        }
+        this.trailRead = text.length;
         if (this.openAt >= 0) {
-            const closing = closingOfQuotedValue(text, this.lookedTo);
+            const { closing, resume } = scanQuotedValue(text, this.lookedTo, this.closers);
             if (closing < 0) {
-                this.lookedTo = Math.max(this.lookedTo, text.length - 2);
+                this.lookedTo = Math.max(this.lookedTo, resume);
                 return this.openAt;
             }
+            this.note(this.openAt, closing);
             this.openAt = -1;
             this.searchFrom = closing + 1;
         }
+        // A text that ends in a run of blanks may be a label that waits for its value after them (a label, any number of blanks, a line end, then the quote): the quote that opens the value is not here yet, so only
+        // what stands before the run is read, and the search goes on from a little before the run, however long it grows
+        const trailing = this.trailFrom >= 0 ? this.trailFrom : -1;
+        const limit = trailing >= 0 ? Math.min(text.length, trailing + 1) : text.length;
+        const base = Math.max(0, this.searchFrom - 1);
+        const window = limit < text.length || base > 0 ? text.slice(base, limit) : text;
         const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags);
-        label.lastIndex = this.searchFrom;
-        for (let found = label.exec(text); found !== null; found = label.exec(text)) {
-            const opened = found.index + found[0].length;
-            const closing = closingOfQuotedValue(text, opened);
+        label.lastIndex = this.searchFrom - base;
+        for (let found = label.exec(window); found !== null; found = label.exec(window)) {
+            const index = base + found.index;
+            const opened = index + found[0].length;
+            const closers = OWN_CLOSERS[text[opened - 1]] ?? QUOTE_CHARS;
+            // A quote right after `:` or `=` with nothing but blanks after it so far may close a quoted label (`"password:"`, blanks, a line end, then the quote that opens the value) as well as open the value:
+            // the text from the label on is held, and nothing is settled until a character that is no blank comes
+            const mark = text[opened - 2];
+            if ((mark === ':' || mark === '=') && (opened >= text.length || (trailing >= 0 && trailing <= opened))) return index;
+            const { closing, resume } = scanQuotedValue(text, opened, closers);
             if (closing < 0) {
-                this.openAt = found.index;
-                this.lookedTo = Math.max(opened, text.length - 2);
+                this.openAt = index;
+                this.closers = closers;
+                this.lookedTo = Math.max(opened, resume);
                 return this.openAt;
             }
-            label.lastIndex = closing + 1;
+            this.note(index, closing);
+            label.lastIndex = closing + 1 - base;
             this.searchFrom = closing + 1;
+            if (label.lastIndex > window.length) break;
         }
         // (a label or its quote may still be arriving at the end of the text)
-        this.searchFrom = Math.max(this.searchFrom, text.length - 60);
+        this.searchFrom = Math.max(this.searchFrom, trailing >= 0 ? trailing - 100 : text.length - 60);
         return -1;
     }
+}
+
+/**
+ * Where the quote that closes a header value opened with `quote` is, from `from` on (an escaped quote in a double-quoted value does not close it), or -1 when it has not come yet. `next` is where
+ * a later read goes on, and `escaped` says that the text ended right after a backslash (the character that comes next is escaped): a read that goes on never takes that character for a quote.
+ */
+function closingOfHeaderValue(text: string, from: number, quote: string, escapedIn = false): { closing: number; next: number; escaped: boolean } {
+    // (`$'` and `$"` are the quotes of a value read with escapes, as ANSI-C quoting does: a backslash escapes the next character in `$'…'` too)
+    const base = quote.slice(-1);
+    const close = HEADER_CLOSE[base];
+    const escapes = base === '"' || quote === "$'";
+    let at = from;
+    if (escapedIn) {
+        if (from >= text.length) return { closing: -1, next: from, escaped: true };
+        at++;
+    }
+    for (; at < text.length; at++) {
+        if (text[at] === '\\' && escapes) {
+            if (at + 1 >= text.length) return { closing: -1, next: text.length, escaped: true };
+            at++;
+        } else if (text[at] === close) return { closing: at, next: at + 1, escaped: false };
+    }
+    return { closing: -1, next: Math.max(from, text.length), escaped: false };
+}
+
+/**
+ * Finds a header's value that has been opened and not ended yet, in a text that grows: where its flag begins (-1 when there is none). A cut or a live show must not fall inside such a value, or its
+ * end would be shown with no flag in sight. A value ends where its quote closes and the shell word it belongs to ends (what is glued to the closing quote is part of it); the value of a header whose
+ * name is not quoted is the shell word after the name. Each part of the text is read once however it comes.
+ */
+class HeaderValueWatch {
+    private searchFrom = 0;
+    /** Where the flag of the header being read begins (-1 when none is). */
+    private openAt = -1;
+    private phase: 'search' | 'value' | 'tail' = 'search';
+    private quote = '';
+    private lookedTo = 0;
+    /** The text read so far ended right after a backslash. */
+    private escaped = false;
+    /** Where the read of the shell word after the closing quote goes on, the quote it is inside (empty when none), and whether the text ended right after a backslash in it. */
+    private tailAt = 0;
+    private tailQuote = '';
+    private tailEscaped = false;
+    /** The value of a header whose name is not quoted may begin after blanks that have not all come yet: they are skipped before the word is read. */
+    private leading = false;
+    /** The text of the flag and the name up to the value, for a next piece of a long text. */
+    label = '';
+    /** Where the flag of each header value that was read begins, and where its word ends (the latest few; an open one has no end yet): a live show whose window begins inside one is read from its flag. */
+    private closed: Array<{ flag: number; close: number }> = [];
+    private entry: { flag: number; close: number } | null = null;
+    /** How far the reply has been shown (set by the stream that reads it): the values that end before it are forgotten. */
+    shown = 0;
+    private cleanAt = 64;
+
+    /** `remember`: keep the places of the values that were read (for a stream, which asks `flagFor` where a live show must begin). */
+    constructor(private readonly remember = false) {}
+
+    /**
+     * Where a live show must begin so a header value that holds the point already shown is read from its flag: the earliest such flag that falls before `start` (-1 when none).
+     * A value is forgotten once what was shown is well past its end.
+     */
+    flagFor(start: number, shownRaw: number): number {
+        this.closed = this.closed.filter((entry) => shownRaw <= entry.close + 1);
+        let found = -1;
+        for (const entry of this.closed) if (entry.flag < start && (found < 0 || entry.flag < found)) found = entry.flag;
+        return found;
+    }
+
+    private beginWord(at: number, leading = false): void {
+        this.leading = leading;
+        this.entry = { flag: this.openAt, close: Number.MAX_SAFE_INTEGER };
+        // (only a stream that shows a text as it grows needs the values to be remembered: a read of a whole text, or of one piece of it, never asks for them)
+        if (this.remember) {
+            this.closed.push(this.entry);
+            // A value is forgotten by place, once what was shown is past its end (never by how many came after it: a later header must not push out the one the shown point is inside).
+            // The list is cleaned when it has doubled since the last time, so the work of keeping it is the same for every header, however many there are
+            if (this.closed.length > this.cleanAt) {
+                this.closed = this.closed.filter((entry) => this.shown <= entry.close + 1);
+                // (only a memory bound: the values that are not shown yet are the ones within the held part of the text, never this many)
+                if (this.closed.length > 4096) this.closed = this.closed.slice(-2048);
+                this.cleanAt = Math.max(64, this.closed.length * 2);
+            }
+        }
+        this.phase = 'tail';
+        this.tailAt = at;
+        this.tailQuote = '';
+        this.tailEscaped = false;
+    }
+
+    /** Reads on to the end of the shell word the value belongs to: its end (a blank outside every quote), or -1 when the text ends first (the word may go on). */
+    private readWord(text: string): number {
+        for (;;) {
+            if (this.tailQuote) {
+                const read = closingOfHeaderValue(text, this.tailAt, this.tailQuote, this.tailEscaped);
+                if (read.closing < 0) {
+                    this.tailAt = read.next;
+                    this.tailEscaped = read.escaped;
+                    return -1;
+                }
+                this.tailQuote = '';
+                this.tailEscaped = false;
+                this.tailAt = read.closing + 1;
+                continue;
+            }
+            if (this.leading) {
+                while (this.tailAt < text.length && (text[this.tailAt] === ' ' || text[this.tailAt] === '\t')) this.tailAt++;
+                if (this.tailAt >= text.length) return -1;
+                this.leading = false;
+            }
+            if (this.tailAt >= text.length) return -1;
+            const ch = text[this.tailAt];
+            if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return this.tailAt;
+            if (ch === '\\') {
+                if (this.tailAt + 1 >= text.length) return -1;
+                // (a backslash and a line end, CRLF included, is a continuation: the word goes on; a CR that ends the text may be the first half of one)
+                if (text[this.tailAt + 1] === '\r') {
+                    if (this.tailAt + 2 >= text.length) return -1;
+                    this.tailAt += text[this.tailAt + 2] === '\n' ? 3 : 2;
+                } else this.tailAt += 2;
+            } else if (ch === '$' && (text[this.tailAt + 1] === "'" || text[this.tailAt + 1] === '"')) {
+                this.tailQuote = '$' + text[this.tailAt + 1];
+                this.tailAt += 2;
+            } else if (ch === '$' && this.tailAt + 1 >= text.length) {
+                return -1;
+            } else if (HEADER_CLOSE[ch] !== undefined) {
+                this.tailQuote = ch;
+                this.tailAt++;
+            } else this.tailAt++;
+        }
+    }
+
+    /**
+     * What the next piece of a long text needs in front of it when this one ends inside a header's word, so it is read in the state this one ended in: inside the quote of the value (the label of
+     * the header), or inside a quote glued after it, or in a word that goes on, with a backslash or a CR that ended the text kept (the character after it is escaped, or the other half of a line end).
+     */
+    carry(text: string): string {
+        if (this.phase === 'value') return this.label + (this.escaped ? '\\' : '');
+        if (this.phase !== 'tail') return '';
+        if (this.tailQuote) return `-H a:${this.tailQuote}${this.tailEscaped ? '\\' : ''}`;
+        return `-H a:x${text.slice(this.tailAt)}`;
+    }
+
+    /** The text read so far ended inside the quote of a header's value. */
+    inValue(): boolean {
+        return this.phase === 'value';
+    }
+
+    update(text: string): number {
+        for (;;) {
+            if (this.phase === 'value') {
+                const read = closingOfHeaderValue(text, this.lookedTo, this.quote, this.escaped);
+                if (read.closing < 0) {
+                    this.lookedTo = read.next;
+                    this.escaped = read.escaped;
+                    return this.openAt;
+                }
+                this.beginWord(read.closing + 1);
+            }
+            if (this.phase === 'tail') {
+                const end = this.readWord(text);
+                if (end < 0) return this.openAt;
+                if (this.entry) this.entry.close = end;
+                this.entry = null;
+                this.phase = 'search';
+                this.openAt = -1;
+                this.label = '';
+                this.escaped = false;
+                this.searchFrom = end;
+            }
+            // (every flag has a dash: a text with none after the search point is not read by the pattern at all)
+            let found: RegExpExecArray | null = null;
+            if (text.indexOf('-', this.searchFrom) >= 0) {
+                const open = new RegExp(HEADER_OPEN.source, HEADER_OPEN.flags);
+                open.lastIndex = this.searchFrom;
+                found = open.exec(text);
+            }
+            if (found === null) {
+                // (a flag, a name or a quote may still be arriving at the end of the text)
+                this.searchFrom = Math.max(this.searchFrom, text.length - (HEADER_REACH + 40));
+                return -1;
+            }
+            const opened = found.index + found[0].length;
+            this.openAt = found.index;
+            this.label = found[0];
+            if (found[1] !== undefined) {
+                this.phase = 'value';
+                this.quote = found[1];
+                this.lookedTo = opened;
+                this.escaped = false;
+            } else this.beginWord(opened, true);
+        }
+    }
+}
+
+/** What the next piece of a long text needs in front of it when this one ends inside a header's quoted value: the flag and the name up to the value (empty when no header value is open at the end). */
+function openHeaderCarry(read: string): { at: number; carry: string; inValue: boolean } | null {
+    const watch = new HeaderValueWatch();
+    const at = watch.update(read);
+    return at >= 0 ? { at, carry: watch.carry(read), inValue: watch.inValue() } : null;
 }
 
 /**
  * What the next piece of a long text needs in front of it when this one ends inside a password's quoted value: the label up to its opening quote, and a run of digits
  * so the value counts as a password whatever its own words are. Empty when no quoted value is open at the end (`read` ends with the first character of the next piece).
  */
-function openQuoteCarry(read: string): string {
+function openQuoteCarry(read: string): { at: number; carry: string } | null {
     const open = new QuotedPasswordWatch().update(read);
-    if (open < 0) return '';
+    if (open < 0) return null;
     const label = new RegExp(QUOTED_LABEL.source, QUOTED_LABEL.flags.replace('g', 'y'));
     label.lastIndex = open;
     const found = label.exec(read);
-    if (!found) return '';
-    // The value counts as a password by its own first hundred characters (a digit or a mark): a value that has shown none is ordinary words, and carrying a run of digits would
-    // make them one in the next piece; a value whose first hundred characters are not all here yet is carried as a password
+    if (!found) return null;
+    // The value counts as a password by its own first hundred units (a digit or a mark), read as the password pattern reads them: a value that has shown none is ordinary words, and
+    // carrying a run of digits would make them one in the next piece; a value whose first hundred units are not all here yet is carried as a password
     const value = read.slice(open + found[0].length);
-    const qualifies = /^[^"'”’`\n]{0,100}[\d@#$%^&*!]/.test(value);
-    const undecided = /^[^"'”’`\n]{0,99}$/.test(value);
-    if (!qualifies && !undecided) return '';
-    const carry = `${found[0]}0000000`;
+    const units = valueUnits(OWN_CLOSERS[found[0].slice(-1)] ?? QUOTE_CHARS);
+    const qualifies = new RegExp(`^(?:${units}){0,100}[\\d@#$%^&*!]`, 'u').test(value);
+    const undecided = new RegExp(`^(?:${units}){0,99}$`, 'u').test(value);
+    if (!qualifies && !undecided) return null;
+    // (a blank after the digits: a header flag that begins the next piece is still read as a flag, which needs a blank in front of it)
+    // (a long run of blanks in the label is carried as one: the next piece begins with the rest of it)
+    const carry = `${found[0].replace(/[ \t]{4,}/g, ' ')}0000000 `;
     // Only a label a password rule itself reads (`password: "`, `pw: "`) is carried: for `password reset page says: "` it would take the place of the label of a backup-code list for nothing
-    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? carry : '';
+    return [PASSWORD_VALUE, PASSWORD_SHORT].some((rule) => new RegExp(rule.source, rule.flags).test(carry)) ? { at: open, carry } : null;
 }
 
 /** A text longer than this is read in pieces, each cut at a blank, so no pattern ever reads more than a piece however long the text. */
@@ -409,11 +730,246 @@ function hideJwts(text: string): string {
     return out + text.slice(at);
 }
 
+const CURLY_CLOSE: Record<string, string> = { '“': '”', '‘': '’' };
+/**
+ * Where the shell word that begins at `from` ends: at the first blank that is not inside a quote and not escaped. Quotes of any kind are read to the quote that closes them (a backslash escapes the next
+ * character in a double quote and in an ANSI-C `$'…'`), so what is glued to a closing quote is part of the word. A quote that is never closed ends at the end of the text (hide the rest when unsure).
+ */
+function shellWordEnd(text: string, from: number): number {
+    let at = from;
+    while (at < text.length) {
+        const ch = text[at];
+        if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') break;
+        if (ch === '\\') {
+            at += text[at + 1] === '\r' && text[at + 2] === '\n' ? 3 : 2;
+            continue;
+        }
+        let quote = ch;
+        let escapes = ch === '"';
+        if (ch === '$' && (text[at + 1] === "'" || text[at + 1] === '"')) {
+            quote = text[at + 1];
+            escapes = true;
+            at++;
+        }
+        const close = quote === '"' || quote === "'" ? quote : CURLY_CLOSE[quote];
+        if (close) {
+            at++;
+            while (at < text.length && text[at] !== close) at += escapes && text[at] === '\\' ? 2 : 1;
+            at++;
+            continue;
+        }
+        at++;
+    }
+    return Math.min(at, text.length);
+}
+/** What may follow the closing quote of a header value with no harm: marks that end a sentence or close a span (`"X-T: a".`, `"X-T: a")`, a Markdown mark). */
+const AFTER_HEADER_VALUE = /^[.,;:!?)\]}>`*_]+$/;
+
+/**
+ * Hides the values of the headers whose name is in a quote (`-H "X-T: …"`), to the quote that closes them, and what is glued to that quote (`"X-T: a"'b'` is one word to the shell: the
+ * value is `a` and `b`). `close` is the quote that ends the value; a mark that only ends a sentence after it stays.
+ */
+function quotedHeaderSpans(text: string, pattern: RegExp, close: string): Array<[number, number]> {
+    const own = new RegExp(pattern.source, pattern.flags);
+    const spans: Array<[number, number]> = [];
+    for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+        if (HARMLESS_HEADER.test(found[2])) continue;
+        const valueEnd = found.index + found[0].length;
+        let end = valueEnd;
+        let glued = false;
+        if (text[valueEnd] === close) {
+            const tailEnd = shellWordEnd(text, valueEnd + 1);
+            if (tailEnd > valueEnd + 1 && !AFTER_HEADER_VALUE.test(text.slice(valueEnd + 1, tailEnd))) {
+                end = tailEnd;
+                glued = true;
+            }
+        }
+        // (a value that is empty, or already hidden, is left as it is unless something is glued to its quote: `"X-T: "'a'`, `"Authorization: [hidden]"a`)
+        if (!glued && (found[3] === '' || found[3] === HIDDEN)) continue;
+        spans.push([found.index + found[1].length, end]);
+        own.lastIndex = end;
+    }
+    return spans;
+}
+
+/**
+ * Hides the parts of a text that are given as `[from, to)` spans, each with the hidden mark. Spans that overlap are one: the hidden part is their union (a password that begins inside a header's value and goes on
+ * past its end, or a header inside a password's value, hides both whole: each rule reads the text as it came, so neither takes the other's label away).
+ */
+function applySpans(text: string, spans: Array<[number, number]>): string {
+    if (spans.length === 0) return text;
+    spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let out = '';
+    let last = 0;
+    let from = spans[0][0];
+    let to = spans[0][1];
+    const close = (): void => {
+        out += text.slice(last, from) + HIDDEN;
+        hiddenSoFar++;
+        last = to;
+    };
+    for (let k = 1; k < spans.length; k++) {
+        if (spans[k][0] < to) to = Math.max(to, spans[k][1]);
+        else {
+            close();
+            [from, to] = spans[k];
+        }
+    }
+    close();
+    return out + text.slice(last);
+}
+
+/** Hides the values of the headers whose name is not in a quote (`-H X-T: a`, `-H X-T:'a b'`): the whole shell word that follows the name. */
+function bareHeaderSpans(text: string): Array<[number, number]> {
+    const own = new RegExp(HEADER_BARE_START.source, HEADER_BARE_START.flags);
+    const spans: Array<[number, number]> = [];
+    for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+        if (HARMLESS_HEADER.test(found[2])) continue;
+        const valueStart = found.index + found[0].length;
+        const end = shellWordEnd(text, valueStart);
+        if (text.slice(valueStart, end) === HIDDEN) continue;
+        spans.push([found.index + found[1].length, end]);
+        own.lastIndex = end;
+    }
+    return spans;
+}
+
+/** What closes a value stays after the hidden mark (`"`, `}`, `]`, `,`): but the `]` that ends a hidden mark inside the value (a header inside a never closed password) is not one. */
+const closingMarks = (g: string[]): string => (g[2].endsWith(HIDDEN) ? '' : /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+
+/** What a label ends in when its value comes on the next line (`token:`, `login =`, `password was`): the end of a line that an unclosed password value took with it. */
+const SWALLOWED_LABEL = /(?:[:=]|->|=>|—|–|\b(?:is|was|are|were))[ \t\r]*$/i;
+
+/**
+ * An unclosed password value runs to the end of its line, and with it a label that ends the line (`password: 'x9 zz token:`): the value of that label is on the next line, where no rule reads the label
+ * any more. The next line is hidden whole then, when in doubt.
+ */
+function nextLineOfSwallowedLabel(text: string, valueFrom: number, lineBreak: number): [number, number] | null {
+    if (lineBreak < 0 || lineBreak + 1 >= text.length) return null;
+    // (the blanks that end the line are not part of the label: the look-back is taken before them)
+    let tail = lineBreak;
+    while (tail > valueFrom && (text[tail - 1] === ' ' || text[tail - 1] === '\t' || text[tail - 1] === '\r')) tail--;
+    if (!SWALLOWED_LABEL.test(text.slice(Math.max(valueFrom, tail - 80), tail))) return null;
+    // (lines that hold only blanks are skipped: the value is on the first line that holds anything)
+    let start = lineBreak + 1;
+    for (;;) {
+        let k = start;
+        while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
+        if (k >= text.length) return null;
+        if (text[k] !== '\n') break;
+        start = k + 1;
+    }
+    const after = text.indexOf('\n', start);
+    const end = after < 0 ? text.length : after;
+    return end > lineBreak + 1 ? [lineBreak + 1, end] : null;
+}
+
+/** A password span: `[from, to)` of its value, and where its label begins. */
+type PasswordSpan = [number, number, number];
+
+/** The values of the passwords of a text, as `[from, to)` spans (what stays: the label, and the marks that close the value), each with the start of its label as a third number. */
+function passwordSpans(text: string): PasswordSpan[] {
+    const spans: PasswordSpan[] = [];
+    // (the search goes on from the start of each value, not from its end: a second password whose label stands inside the first one's value, and which goes on past it, is found too. The work is bounded
+    // per line of the VALUE (a label may end with a line end, so the value is on the next line), by a few times the length of the line: a line that needs more is hidden from the value to its end, the search
+    // goes on from 256 characters before the last character of that line that is not a blank (a label that ends the line has its value on the next line), and the next line has its own bound)
+    for (const rule of [PASSWORD_VALUE, PASSWORD_SHORT]) {
+        const own = new RegExp(rule.source, rule.flags);
+        let lineEnd = -1;
+        let budget = 0;
+        let resumeAt = 0;
+        let swallowedAt = -1;
+        const swallowed = (valueFrom: number, lineBreak: number, labelFrom: number): void => {
+            if (lineBreak === swallowedAt) return;
+            // (only a QUOTED value that was never closed takes the next line with it: `password: abc12:` is a value that ends in a colon, and the line after it is a line of its own. A value that is no quoted one does not mark the line as read:
+            // a quoted one that ends on the same line, after it, still may)
+            if (!/["'“‘`]/.test(text[valueFrom - 1] ?? '')) return;
+            swallowedAt = lineBreak;
+            const next = nextLineOfSwallowedLabel(text, valueFrom, lineBreak);
+            if (next) spans.push([next[0], next[1], labelFrom]);
+        };
+        for (let found = own.exec(text); found !== null; found = own.exec(text)) {
+            const groups = found as unknown as string[];
+            const from = found.index + groups[1].length;
+            if (from >= lineEnd) {
+                const newline = text.indexOf('\n', from);
+                lineEnd = newline < 0 ? text.length : newline;
+                const lineStart = text.lastIndexOf('\n', from - 1) + 1;
+                budget = 4 * (lineEnd - lineStart) + 1000;
+                let last = lineEnd;
+                while (last > from && (text[last - 1] === ' ' || text[last - 1] === '\t' || text[last - 1] === '\r')) last--;
+                resumeAt = last - 256;
+            }
+            own.lastIndex = Math.max(found.index + 1, from);
+            // (what is counted is the value: the label and the blanks in front of it are read once, by the label alone, and a long run of blanks is no value)
+            budget -= found.index + found[0].length - from + 1;
+            if (budget < 0) {
+                if (lineEnd > from) spans.push([from, lineEnd, found.index]);
+                if (lineEnd < text.length) swallowed(from, lineEnd, found.index);
+                own.lastIndex = Math.max(own.lastIndex, resumeAt);
+                continue;
+            }
+            if (isFilePath(groups[2])) continue;
+            const end = found.index + found[0].length;
+            const to = end - closingMarks(groups).length;
+            if (to > from) spans.push([from, to, found.index]);
+            // (a value that runs to the end of its line, with nothing after it but blanks)
+            let k = end;
+            while (k < text.length && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
+            if (text[k] === '\n' && closingMarks(groups) === '') swallowed(from, k, found.index);
+        }
+    }
+    return spans;
+}
+
+/**
+ * A header's value that holds the start of a password's value hides the whole of that password's value, even where it goes on past the end of the header's own value (`-H "X-T: password: 'abc12"x pwtail more'`):
+ * the header would otherwise take the label away from the password, and the rest of its value would stay in sight. Each span is made to reach the end of every password value that begins inside it.
+ */
+function extendOverPasswords(text: string, spans: Array<[number, number]>): Array<[number, number]> {
+    if (spans.length === 0) return spans;
+    const found = passwordSpans(text);
+    if (found.length === 0) return spans;
+    // (in order of where the value begins, and in order of where the label begins: a longer end only lets in the ones that begin later)
+    const byValue = found.map((_, k) => k).sort((a, b) => found[a][0] - found[b][0]);
+    const byLabel = found.map((_, k) => k).sort((a, b) => found[a][2] - found[b][2]);
+    const firstAt = (list: number[], index: 0 | 2, from: number): number => {
+        let low = 0;
+        let high = list.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (found[list[middle]][index] < from) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    };
+    // (a password whose label is inside a span, and whose value begins after it: the span takes the label away, so the value is hidden as a span of its own, and that span is read in the same way, as the labels inside it go as well)
+    const queue: Array<[number, number]> = spans.map(([from, to]): [number, number] => [from, to]);
+    const added = new Set<number>();
+    const out: Array<[number, number]> = [];
+    for (let at = 0; at < queue.length; at++) {
+        const [from, to] = queue[at];
+        let end = to;
+        for (let k = firstAt(byValue, 0, from); k < byValue.length && found[byValue[k]][0] < end; k++) if (found[byValue[k]][1] > end) end = found[byValue[k]][1];
+        for (let k = firstAt(byLabel, 2, from); k < byLabel.length && found[byLabel[k]][2] < end; k++) {
+            const id = byLabel[k];
+            if (found[id][0] >= end && !added.has(id)) {
+                added.add(id);
+                queue.push([found[id][0], found[id][1]]);
+            }
+        }
+        out.push([from, end]);
+    }
+    return out;
+}
+
 /** One piece of text with every credential hidden. */
 function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
+    for (const [pattern, close] of HEADER_QUOTED) out = applySpans(out, extendOverPasswords(out, quotedHeaderSpans(out, pattern, close)));
+    out = applySpans(out, extendOverPasswords(out, bareHeaderSpans(out)));
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');
@@ -440,8 +996,8 @@ function hidePiece(text: string): string {
         out = replaceAll(out, SHAPED_KEY, () => '', (_g, at) => !code.some(([from, to]) => at >= from && at < to));
     }
     // A password's own value is read first, whole: if its first 8 characters were hidden by the rule below, the rest would no longer show the digit that marks it
-    out = replaceAll(out, PASSWORD_VALUE, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
-    out = replaceAll(out, PASSWORD_SHORT, (g) => g[1], (g) => !isFilePath(g[2]), (g) => /["'”’}\],]+$/.exec(g[2])?.[0] ?? '');
+    // (as spans on the text as it stands, the union of the values that overlap: a second password that begins inside the first one's value and goes on past its end is hidden whole too)
+    out = applySpans(out, passwordSpans(out).map(([from, to]): [number, number] => [from, to]));
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
     out = replaceAll(out, CODE_LIST, (g) => g[1]);
@@ -494,6 +1050,9 @@ export function hideSecrets(text: string): string {
             // (the character after the cut is read with the piece: a quote that ends the piece is closed or not by what follows it)
             const open = new QuotedPasswordWatch().update(whole.slice(from, to + 1));
             if (open > 0) to = from + open;
+            // Nor inside a header's quoted value: the same, back to its flag
+            const headerOpen = new HeaderValueWatch().update(whole.slice(from, to + 1));
+            if (headerOpen > 0) to = from + headerOpen;
             // Never cut between a credential word (or an opened key block) and what follows it: the cut moves back to where that begins
             const unsafe = unsafeFrom(whole.slice(from, to));
             if (unsafe > 0) to = from + unsafe;
@@ -508,6 +1067,17 @@ export function hideSecrets(text: string): string {
                 const head = carry + whole.slice(from, to);
                 if (codeListEnd(head) === head.length) to += 1;
             }
+            // (after the cuts above, which may have moved it to just after a mark inside the words between two codes)
+            if (whole[to]) {
+                // The cut falls where the words and marks between two codes begin (`and`, `or`, `-`, `•`, in any mix and with blanks around: the next piece would begin with them, which are no code, and the list would not go on there):
+                // what is between the codes stays with the codes before it, so the next piece begins at the next code
+                const lead = /^(?:(?:and|or)(?![A-Za-z0-9])|[-*•,;\s])+/i.exec(whole.slice(to, to + 24));
+                if (lead && /[^\s]/.test(lead[0])) {
+                    const head = carry + whole.slice(from, to);
+                    const listEnd = codeListEnd(head);
+                    if (listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*$/i.test(head.slice(listEnd))) to += lead[0].length;
+                }
+            }
         }
         const piece = whole.slice(from, to);
         // What the piece before ended in (a credential word, or a list of codes that goes on) is put in front of this one while it is read, and taken off again
@@ -516,11 +1086,43 @@ export function hideSecrets(text: string): string {
         const both = carry ? hidePiece(read) : hidePiece(piece);
         hidden += carry ? (both.startsWith(shown) ? both.slice(shown.length) : hidePiece(piece)) : both;
         // A password's quoted value that goes on in the next piece is carried with its label (its words must not show for want of it); otherwise what contextAtEnd says
-        carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
+        // (a password nested in a header's quoted value, or a header in a password's: both open at the cut, the one that began first is the outer, so the carry is its label and then the inner's, and neither context is lost)
+        if (to < whole.length) {
+            const quote = openQuoteCarry(`${read}${whole[to]}`);
+            // (a header value that is still open where this piece ends is carried with its own label, whatever the next character is: that character may be its closing quote)
+            const headerHere = openHeaderCarry(read);
+            const header = headerHere?.inValue ? headerHere : openHeaderCarry(`${read}${whole[to]}`);
+            if (quote && header) carry = quote.at < header.at ? `${quote.carry}${header.carry}` : `${header.carry}${quote.carry}`;
+            else carry = quote?.carry || header?.carry || labelBeforeBlankRun(read, whole[to]) || contextAtEnd(read, !/\s/.test(whole[to]));
+        } else carry = '';
         from = to;
     }
     return hidden === plain ? text : hidden;
 }
+
+/**
+ * A piece that ends inside a long run of blanks that follows a credential word (`password:`, 40,000 blanks, a line end, the value): the next piece is read with that label in front of it, and with none of the blanks
+ * (the run goes on in the next piece, or its value begins there; the label would be 32,000 characters away otherwise). Empty when the piece does not end in such a run.
+ */
+function labelBeforeBlankRun(read: string, next: string | undefined): string {
+    // (the text goes on, in a blank or in the value itself: a cut that comes right before the value, after the run, leaves the label further back than the carry of an ordinary cut reaches)
+    if (next === undefined) return '';
+    let end = read.length;
+    while (end > 0 && /[ \t\r\n]/.test(read[end - 1])) end--;
+    if (end === 0 || read.length - end < 4) return '';
+    // (a list of backup codes that goes on across the cut keeps its own carry, which is the label of the list: its codes are separated by blanks, and a run of sixteen would break the list)
+    const listEnd = codeListEnd(read);
+    if (listEnd >= 0 && /^(?:[\s,;]|and|or|[-*•])*$/i.test(read.slice(listEnd))) return '';
+    const label = contextAtEnd(`${read.slice(0, end)} `, true).trimEnd();
+    if (!label) return '';
+    // What the dropped run was is kept in a few characters. The run was at least four blanks long, which is more than a label without a colon reads (a few blanks), so a long run of blanks stands for it (more than any rule reads on one line);
+    // a line end in it lets a value after it qualify for the labels that read one (a colon, an equals sign), with the blanks after the line end as they were, up to as many as any rule reads
+    const run = read.slice(end);
+    const lineEnd = run.lastIndexOf('\n');
+    return `${label}${' '.repeat(CARRIED_BLANKS)}${lineEnd >= 0 ? `\n${' '.repeat(Math.min(CARRIED_BLANKS, run.length - lineEnd - 1))}` : ''}`;
+}
+/** More blanks than any rule of a label reads between the label and its value on one line (the longest takes about nine). */
+const CARRIED_BLANKS = 16;
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */
 function codeListEnd(text: string): number {
@@ -586,10 +1188,14 @@ const KEY_STARTS: readonly string[] = [...STRICT_PREFIXES, ...LOOSE_PREFIXES, 'e
 /** The words and marks after which a secret may follow: a credential word, a header scheme, a link's `://`, a key block, a code word. */
 const TRIGGER =
     /(?<![\p{L}\p{N}])(?:api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|keys?|tokens?|secrets?|passw[o0]rds?|passwd|pwd|passcode|passwort|contrase[ñn]as?|mot de passe|senha|wachtwoord|credentials?|bearer|basic|authorization|otp|codes?|pin|c[oó]digo)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:pass|pw)(?=\s{0,3}[:=])|مفتاح|كلمة|رمز|كود|:\/\/|-----BEGIN/giu;
+/** The flag of a header given to a command (`-H`, `-sSH`, `--header`): what follows it may be a secret for as long as HEADER_REACH (the capital H only: `ls -lh` holds nothing). */
+const HEADER_FLAG = new RegExp(String.raw`(?<![\p{L}\p{N}_-])(?:-${ZW}-${ZW}${spread('header')}|-${ZW}(?:[A-Za-z]${ZW}){0,6}H)`, 'gu');
 /** How far a secret may run after its trigger (a key, a token, a header value): the text since a trigger is held back for this long. */
 const TRIGGER_REACH = 120;
 /** A link's login may run 200 characters before its `@` (URL_LOGIN): its text is held that long. */
 const LINK_REACH = 210;
+/** A header's value may run 600 characters after its flag (HEADER_VALUE): its text is held that long. */
+const HEADER_REACH = 640;
 /** A run of digits (or a digit with a dash or space inside) that may be a code, whose words can come after it ("482913 is your verification code"). */
 const DIGIT_RUN = /\p{Nd}[\p{Nd}\- ]{2,}\p{Nd}|\p{Nd}{4,}/gu;
 /** How far after a digit run its words may come. */
@@ -613,11 +1219,15 @@ function holdFrom(text: string, wordStart?: number): number {
     const blank = wordStart !== undefined ? wordStart : blankIn >= 0 ? tailAt + blankIn + 1 : tailAt;
     let from = couldBeginSecret(text.slice(blank)) ? blank : text.length;
     // What follows a trigger or a run of digits may still turn out to be a secret: it waits until enough has come after it
-    const window = text.slice(-(LINK_REACH + 40));
+    const window = text.slice(-(HEADER_REACH + 40));
     const base = text.length - window.length;
     for (const found of window.matchAll(TRIGGER)) {
         const at = base + (found.index ?? 0);
         if (text.length - at <= (found[0] === '://' ? LINK_REACH : TRIGGER_REACH)) from = Math.min(from, at);
+    }
+    for (const found of window.matchAll(HEADER_FLAG)) {
+        const at = base + (found.index ?? 0);
+        if (text.length - at <= HEADER_REACH) from = Math.min(from, at);
     }
     // Digits wait with whatever is held after them: their words (`... is your code`) are among it, and are not in sight until it is let out
     const heldAt = from;
@@ -635,6 +1245,8 @@ function holdFrom(text: string, wordStart?: number): number {
 const LONG_REPLY = 3_000;
 /** How much of what was already shown a long reply is read again with what follows, so a secret's trigger is still in sight. */
 const CONTEXT_BACK = 400;
+/** A run of blanks this long can take a label out of the hold that follows a credential word: the window of a long reply that begins inside it, or inside the label before it, is moved to the label. */
+const BLANK_RUN = 64;
 
 /**
  * A reply that is written piece by piece (the map's streamed chat): what has come so far is read as one text, and the end of it that could still turn
@@ -654,9 +1266,17 @@ export class StreamHider {
     /** Where the last word of the raw text begins (after the last blank). */
     private wordStart = 0;
     /** Finds a password's quoted value that is still open: its words are held from its label until the quote that ends it comes. */
-    private quoted = new QuotedPasswordWatch();
+    private quoted = new QuotedPasswordWatch(true);
+    /** Finds a header's quoted value that is still open: its text is held from its flag until the quote that ends it comes. */
+    private header = new HeaderValueWatch(true);
     /** `backup codes: ` while a list of backup codes reaches the end of what was shown (the list's label may be far behind the window a long reply is read with), else empty. */
     private listLabel = '';
+    /** The latest run of blanks (and line ends) that was longer than the window reads back, in the raw text: `[from, to)`, and the words in front of it (the label whose value may come after it). */
+    private blankFrom = -1;
+    private blankTo = -1;
+    private blankLabel = '';
+    /** Where the run of blanks that ends the raw text begins (-1 when the text does not end in one). */
+    private blankOpen = -1;
 
     /** The piece to show for this one (empty when it is all held back). */
     push(piece: string): string {
@@ -671,12 +1291,53 @@ export class StreamHider {
         for (let at = this.raw.indexOf('-----BEGIN', Math.max(0, before - 9)); at !== -1; at = this.raw.indexOf('-----BEGIN', at + 1)) {
             if (!this.begins.includes(at)) this.begins.push(at);
         }
+        this.noteBlanks(before, piece);
         if (this.lost) return '';
         // The line of what may be shown can move back when later words reveal a trigger (a last word that now holds a digit): what is out stays out, nothing more is let out until the line is past it again
         let cut = holdFrom(this.raw, this.wordStart);
+        this.quoted.shown = this.shownRaw;
         const open = this.quoted.update(this.raw);
         if (open >= 0 && open < cut) cut = open;
+        this.header.shown = this.shownRaw;
+        const headerOpen = this.header.update(this.raw);
+        if (headerOpen >= 0 && headerOpen < cut) cut = headerOpen;
+        const labelHeld = this.heldLabelOfBlanks();
+        if (labelHeld >= 0 && labelHeld < cut) cut = labelHeld;
+        // The line never falls inside a password's quoted value, closed or not (a header inside it, or a word held back, would put it there): it moves back to the label, which the next read must have in sight
+        const label = this.quoted.labelAround(cut);
+        if (label >= 0 && label < cut) cut = label;
         return cut <= this.shownRaw ? '' : this.show(this.raw.slice(0, cut));
+    }
+
+    /**
+     * Where the label in front of a long run of blanks begins, while its value may still come: the hold after a credential word is TRIGGER_REACH long, and a run of blanks (a line end after it, then the value)
+     * must not use it up. The hold lasts until TRIGGER_REACH characters have come after the run (-1 when there is nothing to hold).
+     */
+    private heldLabelOfBlanks(): number {
+        if (this.blankFrom < 0 || this.raw.length - this.blankTo > TRIGGER_REACH) return -1;
+        let at = -1;
+        for (const found of this.blankLabel.matchAll(TRIGGER)) at = found.index ?? 0;
+        return at < 0 ? -1 : this.blankFrom - this.blankLabel.length + at;
+    }
+
+    /** Keeps the place of a long run of blanks (the label in front of it is out of sight of a window that begins inside it): one pass over each piece. */
+    private noteBlanks(before: number, piece: string): void {
+        for (let i = 0; i < piece.length; i++) {
+            const at = before + i;
+            if (/\s/.test(piece[i])) {
+                if (this.blankOpen < 0) this.blankOpen = at;
+            } else if (this.blankOpen >= 0) {
+                if (at - this.blankOpen >= BLANK_RUN) this.setBlankRun(this.blankOpen, at);
+                this.blankOpen = -1;
+            }
+        }
+        if (this.blankOpen >= 0 && this.raw.length - this.blankOpen >= BLANK_RUN) this.setBlankRun(this.blankOpen, this.raw.length);
+    }
+
+    private setBlankRun(from: number, to: number): void {
+        if (from !== this.blankFrom) this.blankLabel = this.raw.slice(Math.max(0, from - 80), from);
+        this.blankFrom = from;
+        this.blankTo = to;
     }
 
     /** The rest at the end of the reply, when its final message carries no text of its own. */
@@ -701,9 +1362,14 @@ export class StreamHider {
         this.shownRaw = 0;
         this.begins = [];
         this.wordStart = 0;
-        this.quoted = new QuotedPasswordWatch();
+        this.quoted = new QuotedPasswordWatch(true);
+        this.header = new HeaderValueWatch(true);
         this.listLabel = '';
         this.listCodesAt = 0;
+        this.blankFrom = -1;
+        this.blankTo = -1;
+        this.blankLabel = '';
+        this.blankOpen = -1;
     }
 
     /** Where the first code of that list is in the raw text (the window of a long reply begins there, so it never begins inside the label). */
@@ -737,6 +1403,9 @@ export class StreamHider {
                 const blankIn = Math.max(back.lastIndexOf(' '), back.lastIndexOf('\n'));
                 if (blankIn >= 0) start = Math.max(0, start - CONTEXT_BACK) + blankIn + 1;
             }
+            // What was shown ends inside a header's value (its last words were held by another rule): the value is read from its flag, however long it is, so its end is hidden as its start was
+            const heldFlag = this.header.flagFor(start, this.shownRaw);
+            if (heldFlag >= 0) start = heldFlag;
             // A list of backup codes that was still going when the last piece was shown is read with its label in front, so its codes are hidden although the label is out of the window
             const lead = this.listLabel;
             // (the window of such a list begins at its first code, not inside its label, which would be no label)
@@ -763,15 +1432,18 @@ export class StreamHider {
                 const end = text.indexOf('-----END', begin);
                 if (end === -1 || end >= this.shownRaw) start = begin;
             }
-            const shownBefore = hideSecrets(lead + text.slice(start, this.shownRaw));
-            const hidden = hideSecrets(lead + text.slice(start));
+            // A window that begins inside the label in front of a long run of blanks begins before the label; one that begins inside the run is read with the label in front of it (the label's value is after the blanks)
+            if (this.blankFrom >= 0 && start > this.blankFrom - 80 && start <= this.blankFrom) start = Math.max(0, this.blankFrom - 80);
+            const front = lead || (start > this.blankFrom && start <= this.blankTo && this.blankFrom >= 0 ? this.blankLabel : '');
+            const shownBefore = hideSecrets(front + text.slice(start, this.shownRaw));
+            const hidden = hideSecrets(front + text.slice(start));
             if (!hidden.startsWith(shownBefore)) {
                 this.lost = true;
                 return '';
             }
-            const codesAt = StreamHider.listGoesOn(lead + text.slice(start));
+            const codesAt = StreamHider.listGoesOn(front + text.slice(start));
             this.listLabel = codesAt >= 0 ? 'backup codes: ' : '';
-            if (codesAt >= lead.length) this.listCodesAt = start + codesAt - lead.length;
+            if (codesAt >= front.length) this.listCodesAt = start + codesAt - front.length;
             this.shownRaw = text.length;
             const more = hidden.slice(shownBefore.length);
             this.out += more;

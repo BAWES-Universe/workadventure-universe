@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HIDDEN, StreamHider, hideSecrets, hideSecretsInContent, holdsSecret } from '../server/hideSecretsInChat';
+
+// The tests of this file read long texts in one go and take about a minute on a CI runner. A test that runs without a pause keeps the worker from answering the test runner, which gives up after 60 seconds
+// ("Timeout calling onTaskUpdate", with every test passed): a pause after each test lets the runner's messages through.
+afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 // Every key, token and code below is MADE UP (frames of the 6 Dec "tell once" mock use made-up names too): no real credential is in this file.
 
@@ -163,6 +167,735 @@ describe('what a Brick is told', () => {
         expect(BRICK_WORK_RULES).toContain('Never promise how you will behave "from now on"');
         expect(BRICK_WORK_RULES).toContain('is a question: answer it');
     });
+});
+
+describe('a link with a login after an underscore or another mark (vote of 9 Dec)', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+    const logins = ['_https://sara:pw1234@host.example/x', 'x_https://sara:pw1234@host.example/x', 'ahttps://sara:pw1234@host.example/x', '_postgres://app.user:1234?x@host', 'curl "_https://sara:pw1234@host.example/x" ok', 'smtp://user.name:12345#abc@mail.example.com', 'redis://default.user:99?x@host.test'];
+
+    it('hides the login whole in the final text and in every size of stream piece', () => {
+        for (const text of logins) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 3), streamedAt(text, 7), streamedAt(text, 1000)]) {
+                expect(out, text).toContain(HIDDEN);
+                expect(out, text).not.toMatch(/pw1234|1234|12345|99\?x|abc|sara|app\.user/);
+            }
+        }
+    });
+
+    it('keeps a harmless link and its words as they were written', () => {
+        for (const text of ['see https://example.test:8443/health for the page', 'mail alice@example.test about it', '_notes_ are at https://example.test/a_b']) {
+            expect(hideSecrets(text)).toBe(text);
+            expect(streamedAt(text, 3)).toBe(text);
+        }
+    });
+});
+
+describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+    // made-up secret; every text is cut after each of its characters
+    const secret = 'zq7hunterTWO';
+    const fragments = ['zq7', 'hunter', 'TWO', 'terTW'];
+    const heads = ['curl -H "X-Api-Key: ', "curl -H 'X-Api-Key: ", 'curl --header "X-Auth: ', 'curl --header=\'X-Token: ', 'curl -HX-Api-Key:', 'curl -H X-Api-Key:', 'curl -sSH "X-Meta: 5 ', 'curl -H "Accept: text/plain" -H "X-Key: ', 'run: curl -H "X-Api-Key: '];
+
+    it('hides every part of a custom header value, whole, cut off after any character, and in every size of stream piece', () => {
+        for (const head of heads) {
+            for (let cut = 1; cut <= secret.length; cut++) {
+                for (const tail of ['', '" n', "' n", ' https://example.test done']) {
+                    const text = `${head}${secret.slice(0, cut)}${tail}`;
+                    for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 4), streamedAt(text, 1000)]) {
+                        for (const fragment of fragments) if (secret.slice(0, cut).includes(fragment)) expect(out, text).not.toContain(fragment);
+                    }
+                }
+            }
+        }
+    });
+
+    it('hides a long value to its closing quote and keeps the words after it', () => {
+        const text = `curl -H "X-Api-Key: ${'a1B2'.repeat(100)}" https://example.test done`;
+        for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 50)]) {
+            expect(out).not.toContain('a1B2a1B2');
+            expect(out.endsWith('" https://example.test done')).toBe(true);
+        }
+    });
+
+    it('hides the shapes the first rule missed: escaped quotes, many blanks or a continuation, odd names, a quoted flag, curly quotes, a value over several lines, a value over 600 characters (Opus L18)', () => {
+        const S = 'zq7hunterTWO';
+        const texts = [
+            `curl -H "X-Meta: {\\"id\\":\\"${S}\\"}" https://example.test done`,
+            `curl -H "X-T: \\"${S}\\"" done`,
+            `curl -H      "X-T: ${S}" done`,
+            `curl -H \\\n"X-T: ${S}" done`,
+            `curl -H "X.T: ${S}" done`,
+            `curl -H "X T: ${S}" done`,
+            `curl -H "1X: ${S}" done`,
+            `curl -H "_x: ${S}" done`,
+            `curl "-H" "X-T: ${S}" done`,
+            `curl -H “X-T: ${S}” done`,
+            `curl -H ‘X-T: ${S}’ done`,
+            `curl -H "X-T: line one\n${S}" done`,
+            `curl -H "X-T: ${'ab12'.repeat(200)}${S}" done`,
+            `curl -H 'X-T: ${'ab12'.repeat(200)}${S}' done`,
+            `curl -H X.T:${S} done`,
+        ];
+        for (const text of texts) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 64), streamedAt(text, 1000)]) {
+                expect(out, text.slice(0, 40)).not.toContain('zq7');
+                expect(out, text.slice(0, 40)).not.toContain('hunter');
+                expect(out, text.slice(0, 40)).not.toContain('TWO');
+                expect(out, text.slice(0, 40)).not.toContain('ab12ab12');
+            }
+            // what follows the closed value stays
+            expect(hideSecrets(text).endsWith(' done'), text.slice(0, 40)).toBe(true);
+        }
+    });
+
+    it('hides a header value that runs past a piece of a long text, and one cut off inside its quote', () => {
+        const S = 'zq7hunterTWO';
+        for (const lead of ['', 'word '.repeat(7000)]) {
+            const text = `${lead}curl -H "X-T: ${'ab12 '.repeat(8000)}${S}" done and more words`;
+            const out = hideSecrets(text);
+            expect(out).not.toContain('zq7');
+            expect(out).not.toContain('ab12');
+            expect(out.endsWith('" done and more words')).toBe(true);
+        }
+        const cut = `${'word '.repeat(7000)}curl -H "X-T: ${'ab12 '.repeat(8000)}${S}`;
+        expect(hideSecrets(cut)).not.toContain('ab12');
+        expect(streamedAt(`${'word '.repeat(700)}curl -H "X-T: ${'ab12 '.repeat(800)}${S}`, 50)).not.toContain('ab12');
+    });
+
+    it('a streamed long reply whose header value holds escaped quotes keeps holding it back at every piece size (Opus L19 on d2dd47301)', () => {
+        const S = 'zq7hunterTWO';
+        const text = `${'word '.repeat(700)}curl -H "X-Meta: {\\"id\\": \\"x\\", \\"data\\": \\"${'ab12 '.repeat(160)}${S}\\"}" https://example.test done`;
+        expect(text.length).toBeGreaterThan(3_000);
+        for (const size of [1, 2, 3, 5, 7, 20, 64, 333]) {
+            const out = streamedAt(text, size);
+            expect(out, `size ${size}`).not.toContain('zq7');
+            expect(out, `size ${size}`).not.toContain('TWO');
+            expect(out, `size ${size}`).not.toContain('ab12 ab12');
+            expect(out.endsWith('" https://example.test done'), `size ${size}`).toBe(true);
+        }
+        // a piece that ends right after a backslash: the next character is escaped, whatever it is
+        const cut = `${'word '.repeat(700)}curl -H "X-Meta: abc\\`;
+        const hider = new StreamHider();
+        const shown = hider.push(cut) + hider.push(`" more ${S}" done`) + hider.finish();
+        expect(shown).not.toContain('zq7');
+    });
+
+    it('the last words of a long header value, held back by another rule, are hidden in a long streamed reply (Opus L20 on 2ede54627)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        const tails = [`"id": "tok12345"}' https://e.test done`, `\\"id\\": \\"tok12345\\"}' https://e.test done`, `k:tok12345}' https://e.test done`, `}tok12345}' https://e.test done`];
+        for (const tail of tails) {
+            const text = `${'prose '.repeat(570)}curl -H 'X-Meta: {"a": "${words}", ${tail}`;
+            expect(text.length).toBeGreaterThan(3_000);
+            for (const size of [1, 2, 3, 5, 7, 20, 64]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('tok12345');
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('word89x');
+            }
+            expect(hideSecrets(text)).not.toContain('tok12345');
+        }
+    });
+
+    it('a second header that closes right after a long value does not make the long value show its held tail (Opus L20b on 12437ef1c)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        const longValue = `${words} k:tok12345`;
+        const after = [
+            ' -H "X-B: z" https://e.test done',
+            ' -H"X-B:z" https://e.test done',
+            ' -H "Accept: */*" https://e.test done',
+            ' -H "X-B: z" -H "X-C: y" -H "X-D: x" https://e.test done',
+            ' "-H "X-B: z" https://e.test done',
+            ` -H "X-B: z" ${'later prose '.repeat(120)}done`,
+            ' -H bare:z https://e.test done',
+        ];
+        for (const tail of after) {
+            const text = `${'prose '.repeat(570)}curl -H "X-A: ${longValue}"${tail}`;
+            expect(text.length).toBeGreaterThan(3_000);
+            for (const size of [1, 2, 3, 5, 7, 20, 64, 333]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${tail.slice(0, 20)} size ${size}`).not.toContain('tok12345');
+            }
+            expect(hideSecrets(text)).not.toContain('tok12345');
+        }
+        // CodeRabbit's own pushes: a later closed header must not make the held tail of the first one show
+        const hider = new StreamHider();
+        let shown = hider.push(`${'prose '.repeat(570)}curl -H 'X-Meta: ${'alpha '.repeat(200)}`);
+        shown += hider.push("token tailword' -H 'X-T: ok' done ");
+        shown += hider.push('finished and more '.repeat(60));
+        shown += hider.finish();
+        expect(shown).not.toContain('tailword');
+        // the single-quoted JSON form followed by another header
+        const json = `${'prose '.repeat(570)}curl -H 'X-Meta: {"a": "${words}", "id": "tok12345"}' -H 'X-B: q' https://e.test done`;
+        for (const size of [1, 3, 20, 333]) {
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < json.length; i += size) shown += hider.push(json.slice(i, i + size));
+            shown += hider.finish();
+            expect(shown, `json size ${size}`).not.toContain('tok12345');
+        }
+    });
+
+    it('hides what is glued to the closing quote of a header value: it is one word to the shell (CodeRabbit on 12437ef1c)', () => {
+        const hidden = [
+            `curl -H "X-T: abc"'huntertwo' done`,
+            `curl -H "X-T: abc"huntertwo done`,
+            `curl -H "X-T: abc"'hunter two' done`,
+            `curl -H "X-T: abc"$'huntertwo' done`,
+            `curl -H "X-T: abc""huntertwo" done`,
+            `curl -H 'X-T: abc'"hunter two" done`,
+            `curl -H "X-T: abc"'huntertwo`,
+            `curl -H "X-T: abc"\\ huntertwo done`,
+            `curl -H “X-T: abc”'huntertwo' done`,
+        ];
+        for (const text of hidden) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/abc|hunter|two/);
+            expect(streamedAt(text, 3), text).not.toMatch(/abc|hunter|two/);
+        }
+        expect(hideSecrets(`curl -H "X-T: abc"'huntertwo' done`)).toMatch(/ done$/);
+        // marks that only end a sentence or close a span after the quote stay
+        for (const text of ['run curl -H "X-T: abc".', 'run (curl -H "X-T: abc") now', 'run `curl -H "X-T: abc"` now', 'run **curl -H "X-T: abc"** now']) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toContain('abc');
+            expect(out, text).toMatch(/\[hidden\]/);
+            expect(out.length, text).toBeGreaterThan(text.length - 8);
+        }
+    });
+
+    it('hides a header value that begins on the line after its name inside the quote (CodeRabbit on 12437ef1c)', () => {
+        for (const text of ['curl -H "X-T:\nhuntertwo" done', 'curl -H "X-T:\r\n   huntertwo two" done', "curl -H 'X-T: \n\nhuntertwo' done", 'curl -H “X-T:\nhuntertwo” done']) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 1), text).not.toMatch(/hunter|two/);
+        }
+        const started = Date.now();
+        hideSecrets('-H "a:\n'.repeat(20_000));
+        hideSecrets(`-H "a:${'\n'.repeat(60_000)}`);
+        expect(Date.now() - started).toBeLessThan(8_000);
+    });
+
+    it('hides a value glued after an empty or already hidden first component (CodeRabbit on 57a74b78c)', () => {
+        for (const text of [`curl -H "X-T: "'huntertwo' done`, `curl -H 'X-T: '"huntertwo" done`, `curl -H "X-T:"'huntertwo' done`, `curl -H "X-T:"huntertwo done`, `curl -H "Authorization: abcdefghijkl"huntertwo done`, `curl -H "Authorization: abcdefghijkl"'hunter two' done`]) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two|abcdefghijkl/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 2), text).not.toMatch(/hunter|two|abcdefghijkl/);
+        }
+        // an empty value with nothing glued to it stays as it was written
+        for (const text of ['curl -H "X-T:" https://e.test done', "curl -H 'X-T: ' https://e.test done"]) expect(hideSecrets(text), text).toBe(text);
+    });
+
+    it('a header word that goes on after a backslash and a CRLF is followed to its end in a stream (CodeRabbit on 57a74b78c)', () => {
+        const hider = new StreamHider();
+        let shown = hider.push(`${'prose '.repeat(570)}curl -H X-T:abc${String.fromCharCode(92, 13, 10)}'`);
+        shown += hider.push('alpha '.repeat(120));
+        shown += hider.push('alpha '.repeat(120));
+        shown += hider.finish();
+        expect(shown).not.toContain('alpha');
+        // split anywhere: after the backslash, after the CR, after the LF
+        const text = `${'prose '.repeat(570)}curl -H X-T:abc${String.fromCharCode(92, 13, 10)}'${'alpha '.repeat(240)}' done`;
+        for (const size of [1, 2, 3, 5, 7, 64]) {
+            const split = new StreamHider();
+            let out = '';
+            for (let i = 0; i < text.length; i += size) out += split.push(text.slice(i, i + size));
+            out += split.finish();
+            expect(out, `size ${size}`).not.toContain('alpha');
+        }
+    });
+
+    it('a quote glued after a header value is still open at the cut of a long text (CodeRabbit on 57a74b78c)', () => {
+        const words = 'alpha '.repeat(11_000);
+        const shapes: Array<[string, string]> = [
+            [`curl -H "X-T: abc"'`, `${words}" huntertwo more' done`],
+            [`curl -H "X-T: abc"$'`, `${words}\\' huntertwo more' done`],
+            [`curl -H X-T:'`, `${words}" huntertwo more' done`],
+            [`curl -H "X-T: abc"“`, `${words}" huntertwo more” done`],
+        ];
+        for (const [open, rest] of shapes) {
+            // (the cut of a piece of 32,000 characters falls in the tail at some of these shifts)
+            for (let pad = 0; pad < 14; pad++) {
+                const text = `${'p'.repeat(pad)} ${open}${rest}`;
+                const out = hideSecrets(text);
+                expect(out, `${open} pad ${pad}`).not.toMatch(/huntertwo|alpha alpha/);
+            }
+            const text = `${open}${rest}`;
+            expect(hideSecrets(text), open).not.toMatch(/huntertwo|alpha alpha/);
+        }
+    });
+
+    it('a password nested in a long header value keeps the header open across the cut (CodeRabbit on eb27b2295)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `curl -H 'X-T: ${words}password: "x9 ${words}" tailsecret more' done`,
+            `curl -H 'X-T: ${words}password: "x9 ${words}${words}" tailsecret more' done`,
+            `curl -H "X-T: ${words}pw: 'x9 ${words}' tailsecret more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 40)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            expect(hideSecrets(shape), shape.slice(0, 40)).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
+    it('a password value ends only at its own closing quote: a quote of another kind inside it stays hidden (Opus read of 882b9aa7a)', () => {
+        const cases: Array<[string, string]> = [
+            [`echo password: "x9 zz -H 'X-T: zz' pwtail more" done`, `echo password: "[hidden]" done`],
+            [`password: "x9 'a' pwtail" done`, `password: "[hidden]" done`],
+            [`pw: 'x9 "..." pwtail' done`, `pw: '[hidden]' done`],
+            ['password: `x9 \'a\' "b" pwtail` done', 'password: `[hidden]` done'],
+            [`password: “x9 "a" pwtail” done`, `password: “[hidden]” done`],
+            [`password: ‘x9 'a' pwtail’ done`, `password: ‘[hidden]’ done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail|zz|more/);
+        }
+        // the fields beside a quoted password stay, and a value of the same kind inside it still ends where the sentence ends
+        expect(hideSecrets(`{"password":"x9abcd","name":"Main"}`)).toBe(`{"password":"[hidden]","name":"Main"}`);
+        expect(hideSecrets(`password: "x9abcd", then 'a' and "b" stay`)).toMatch(/then 'a' and "b" stay/);
+    });
+
+    it('a quote of another kind inside a long password value does not end it at the cut of a long text (Opus read of 882b9aa7a)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "x9 ${words}'a' pwtail more" done`,
+            `password: "x9 ${words}${words}'a' pwtail more" done`,
+            `pw: 'x9 ${words}"a" pwtail more' done`,
+            `echo password: "x9 ${words}-H 'X-T: zz' pwtail more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 30)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+                expect(out.endsWith(' done'), `${shape.slice(0, 30)} pad ${pad} end`).toBe(true);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 30)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+    });
+
+    it('an escaped quote or a joined quote does not end a password value (Opus read of 5638fd032)', () => {
+        const cases: Array<[string, string]> = [
+            [`{"password":"abc12\\" pwtail","u":"bob"}`, `{"password":"[hidden]","u":"bob"}`],
+            [`{"password":"abc12\\\\","u":"bobtail"}`, `{"password":"[hidden]","u":"bobtail"}`],
+            [`echo password: 'it''s9 pwtail' done`, `echo password: '[hidden]' done`],
+            [`echo password: "it""s9 pwtail" done`, `echo password: "[hidden]" done`],
+            [`pw: 'ab\\' x9 pwtail' done`, `pw: '[hidden]' done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail/);
+        }
+        // a value with no digit or mark is still not a password, and a closed quote with a field after it still ends the value
+        expect(hideSecrets(`{"msg":"is required","id":9}`)).toBe(`{"msg":"is required","id":9}`);
+        expect(hideSecrets(`password: "x9abcd" and "b9" stay`)).toBe(`password: "[hidden]" and "b9" stay`);
+    });
+
+    it('an escaped or a joined quote in a long password value does not end it at the cut of a long text (Opus read of 5638fd032)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `{"password":"x9 ${words}\\" pwtail","u":"bob"}`,
+            `{"password":"x9 ${words}${words}\\" pwtail","u":"bob"}`,
+            `echo password: 'it''s9 ${words}'' pwtail' done`,
+            `echo password: "x9 ${words}\\\\\\" pwtail" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 30)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 30)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+        // a backslash near the cut of a run with no blank: the quote it escapes is read with it
+        for (let at = 31_990; at < 32_006; at++) {
+            const text = `pw:"x9${'ü'.repeat(at - 6)}\\" pwtail more" done`;
+            expect(hideSecrets(text), `backslash at ${at}`).not.toMatch(/pwtail/);
+        }
+    });
+
+    it('a password the pattern accepts by escape units keeps its label across the cut of a long text (CodeRabbit on 2af68a2ab)', () => {
+        const slashes = '\\'.repeat(120);
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "${slashes}9 ${words}tailsecret" done`,
+            `password: "${'\\"'.repeat(60)}9 ${words}tailsecret" done`,
+            `pw: '${'\\\\'.repeat(60)}9 ${words}tailsecret' done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 16)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 16)} stream`).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
+    it('a header inside a long password value stays inside it across the cut, and a password inside a header stays inside that (CodeRabbit on 2af68a2ab)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "abc12 -H 'X-T: ${words}'x pwtail more" done`,
+            `password: "abc12 -H 'X-T: ${words}${words}'x pwtail more" done`,
+            `pw: 'abc12 -H "X-T: ${words}"x pwtail more' done`,
+            `curl -H 'X-T: ${words}password: "x9 ${words}" pwtail more' done`,
+            // (the header begins in the password's value and the cut falls near its end: both are open at the cut, the password the outer)
+            `password: 'abc12 ${'zz '.repeat(7520)}-H "X-T: ${'zz '.repeat(3136)}"x pwtail more' done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/pwtail|zz zz/);
+                // (what comes after the closing quote stays, wherever the cut falls: also right at the header's own closing quote inside the password; Opus on b3e1b1276)
+                expect(out.endsWith(' done'), `${shape.slice(0, 24)} pad ${pad} end`).toBe(true);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 24)} stream`).not.toMatch(/pwtail|zz zz/);
+        }
+    });
+
+    it('a header inside a password that is never closed leaves no stray bracket after the hidden mark (Opus read of a3ea04813)', () => {
+        for (const text of [`password: 'abc12 -H "X-T: zzz zzz`, `password: "abc12 -H 'X-T: zzz zzz`, `pw: "abc12 curl -H 'X-T: zzz zzz`]) {
+            expect(hideSecrets(text), text).toMatch(/\[hidden\]$/);
+            expect(hideSecrets(text), text).not.toMatch(/\]\]/);
+        }
+        // a closing mark that is really there stays
+        expect(hideSecrets(`{"password":"x9abcd"}`)).toBe(`{"password":"[hidden]"}`);
+        expect(hideSecrets(`password: 'abc12 -H "X-T: zzz"x pwtail more' done`)).toBe(`password: '[hidden]' done`);
+    });
+
+    it('a header opened inside a password keeps hiding after the password closes first, across the cut of a long text (CodeRabbit on a3ea04813)', () => {
+        const words = 'zz '.repeat(11_000);
+        const shapes = [
+            `password: "abc12 -H 'X-T: ${words}" tailsecret more' done`,
+            `pw: "abc12 -H 'X-T: ${words}" tailsecret' done`,
+            `password: 'abc12 -H "X-T: ${words}' tailsecret more" done`,
+        ];
+        for (const shape of shapes) {
+            for (let pad = 0; pad < 14; pad++) {
+                const out = hideSecrets(`${'p'.repeat(pad)} ${shape}`);
+                expect(out, `${shape.slice(0, 24)} pad ${pad}`).not.toMatch(/tailsecret|zz zz/);
+            }
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < shape.length; i += 997) shown += stream.push(shape.slice(i, i + 997));
+            shown += stream.finish();
+            expect(shown, `${shape.slice(0, 24)} stream`).not.toMatch(/tailsecret|zz zz/);
+        }
+    });
+
+    it('a password that begins inside a header value and goes on past the header end is hidden whole (CodeRabbit on a3ea04813)', () => {
+        const cases: Array<[string, string]> = [
+            [`curl -H "X-T: password: 'abc12"x pwtail more' done`, `curl -H "X-T: [hidden]' done`],
+            [`curl -H "X-T: password: 'abc12" pwtail more' done`, `curl -H "X-T: [hidden]' done`],
+            [`curl -H 'X-T: password: "abc12 -H z" pwtail' done`, `curl -H 'X-T: [hidden]' done`],
+        ];
+        for (const [text, expected] of cases) {
+            expect(hideSecrets(text), text).toBe(expected);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/pwtail|abc12/);
+        }
+        // a header and a password that do not overlap are hidden as before
+        expect(hideSecrets(`curl -H "X-T: abc" -d 'password: "x9abcd" and more' done`)).toMatch(/-H "X-T: \[hidden\]" -d/);
+    });
+
+    it('a second password of another quote type that begins inside the first one and goes on past it is hidden whole (Opus on b3e1b1276)', () => {
+        const cases = [
+            `curl -H "X-T: pw: 'x9abc" password: \u201cabc12 qq' secrettail more\u201d done`,
+            `password: 'x9abc passwd: \u201cabc12 q' secrettail more\u201d done`,
+            `curl -H 'X-T: pw: "x9abc' password: 'abc12 qq" secrettail more' done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text).not.toMatch(/secrettail|abc12/);
+            for (const size of [1, 2, 3, 7, 64]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toMatch(/secrettail|abc12/);
+        }
+        // the search from each value's start stays linear on many labels in one value that is never closed
+        const many = `password: 'x9abc ${'pw: "y8 '.repeat(20_000)}`;
+        const began = Date.now();
+        hideSecrets(many);
+        expect(Date.now() - began).toBeLessThan(5_000);
+    }, 60_000);
+
+    it('a line of many open password values that goes past the search work is hidden to its end only, later lines stay (Opus on c1f429228)', () => {
+        const line = `my notes: ${"pw: 'x9 and some more words ".repeat(24)}`;
+        const text = `${line}\nplain second line stays\npassword: "tail9secret" then third line stays`;
+        const out = hideSecrets(text);
+        expect(out).not.toMatch(/some more words|tail9secret/);
+        expect(out).toContain('plain second line stays');
+        expect(out).toContain('then third line stays');
+        for (const size of [1, 7, 64]) {
+            const streamed = streamedAt(text, size);
+            expect(streamed, `stream ${size}`).toContain('plain second line stays');
+            expect(streamed, `stream ${size}`).not.toMatch(/some more words|tail9secret/);
+        }
+    });
+
+    it('a password rule that goes past its search work does not leave the other rule unread (CodeRabbit on c1f429228)', () => {
+        for (const [many, later] of [
+            [`password: 'x9 and some more words `, `pw: "tail9secret" end`],
+            [`pw: 'x9 and some more words `, `password: "tail9secret" end`],
+        ]) {
+            const text = `my notes: ${many.repeat(24)}\nplain second line stays\n${later}`;
+            const out = hideSecrets(text);
+            expect(out, many).not.toMatch(/some more words|tail9secret/);
+            expect(out, many).toContain('plain second line stays');
+            expect(out, many).toContain(' end');
+        }
+    });
+
+    it('a password whose value begins on the line after its label is hidden whole, whatever the search work (Opus on 5887a6e3c)', () => {
+        const long = `x9${'qqq '.repeat(280)}Zsecret`;
+        const cases: string[] = [];
+        for (const nl of ['\n', '\r\n']) {
+            cases.push(`password:${nl}"${long}" done`, `pw:${nl}\u201c${long}\u201d done`, `"password":${nl}"${long}" done`);
+            // a short value, after lines of open password values that used up the search work
+            cases.push(`${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} password:${nl}"Hunter2secret99" done`);
+            cases.push(`${"intro pw: 'x9 ".repeat(5)}${'zz '.repeat(400)} pw:${nl}\u201cHunter2secret99\u201d done`);
+        }
+        for (const text of cases) {
+            const out = hideSecrets(text);
+            expect(out, text.slice(0, 40)).not.toMatch(/Zsecret|Hunter2secret99/);
+            expect(out, text.slice(0, 40)).not.toMatch(/qqq qqq/);
+            expect(out.length, `${text.slice(0, 40)} not printed twice`).toBeLessThan(text.length);
+            // (a label that ends a line which an unclosed value took with it hides the next line whole, when in doubt: only the long value that is read on its own keeps what follows it)
+            if (!text.startsWith('intro')) expect(out.endsWith(' done'), text.slice(0, 40)).toBe(true);
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(0, 40)} stream ${size}`).not.toMatch(/Zsecret|Hunter2secret99/);
+        }
+    });
+
+    it('a label at the end of an exhausted line keeps its next-line value hidden past the window edge, and a label swallowed by an unclosed password value hides the next line (Opus on 369dabab0)', () => {
+        const cases = [
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} the password is${' '.repeat(300)}\n"Zsecret99x" done`,
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(400)} the password is${'\t'.repeat(300)}\r\n"Zsecret99x" done`,
+            `password: 'x9 zz token:\n"Zsecret99x" done`,
+            `password: 'x9 zz api key:\r\n"Zsecret99x" done`,
+            `password: 'x9 zz password was\n"Zsecret99x" done`,
+            `password: 'x9 zz login:\n"Zsecret99x" done`,
+            `pw: "x9 zz token:\n\u201cZsecret99x\u201d done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text.slice(-40)).not.toContain('Zsecret99x');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(-40)} stream ${size}`).not.toContain('Zsecret99x');
+        }
+        // an ordinary unclosed value that does not end in a label leaves the next line alone
+        expect(hideSecrets(`password: 'x9 zz and so on\nnext line stays`)).toContain('next line stays');
+    });
+
+    it('a blank line, or many blanks, between a swallowed label and its value do not show the value; a stream agrees with the whole text across a long run of blanks (Opus on 87be45e63)', () => {
+        const pad = 'The weather is fine today and so on. '.repeat(100);
+        const cases = [
+            `password: 'x9 zz token:\n\n"Zsecret99x" done`,
+            `password: 'x9 zz token:\r\n  \t\r\n\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${' '.repeat(100)}\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${' '.repeat(5000)}\n"Zsecret99x" done`,
+            `password: 'x9 zz the key is${'\t'.repeat(300)}\r\n"Zsecret99x" done`,
+            // (long replies are read with a window of context: it begins inside the run of blanks, and the label is out of its sight)
+            `${pad}the password is${' '.repeat(1500)}\n"Zsecret99x" done`,
+            `${pad}the password is${'\n'.repeat(1500)}"Zsecret99x" done`,
+            `${"intro password: 'x9 ".repeat(5)}${'zz '.repeat(1400)} the password is${' '.repeat(1300)}\n"Zsecret99x" done`,
+        ];
+        for (const text of cases) {
+            expect(hideSecrets(text), text.slice(-40)).not.toContain('Zsecret99x');
+            for (const size of [3, 64]) expect(streamedAt(text, size), `${text.slice(-40)} stream ${size}`).not.toContain('Zsecret99x');
+        }
+        // (a stream of one character at a time, across the label and a run of blanks of the window's size)
+        const slow = `${'The weather is fine today. '.repeat(20)}the key is${' '.repeat(500)}\n"Zsecret99x" done`;
+        expect(streamedAt(slow, 1)).not.toContain('Zsecret99x');
+    }, 60_000);
+
+    it('a label followed by any number of blanks or tabs and a line end hides the value on the next line, whole and streamed, long replies too (Dev desk, 9 Dec)', () => {
+        const pad = 'The weather is fine today and so on. '.repeat(100);
+        for (const label of ['api key:', 'the key is', 'password:', 'pass =']) {
+            for (const [count, blank, lineEnd] of [
+                [5, ' ', '\n'],
+                [100, ' ', '\n'],
+                [390, ' ', '\n'],
+                [400, '\t', '\r\n'],
+                [3500, ' ', '\n'],
+            ] as const) {
+                for (const text of [`Please use ${label}${blank.repeat(count)}${lineEnd}"Zsecret99x" done`, `${pad}${label}${blank.repeat(count)}${lineEnd}"Zsecret99x" done`]) {
+                    const name = `${label} ${count} ${JSON.stringify(blank)} ${text.length}`;
+                    expect(hideSecrets(text), name).not.toContain('Zsecret99x');
+                    for (const size of text.startsWith('Please') ? [3] : [64]) expect(streamedAt(text, size), `${name} stream ${size}`).not.toContain('Zsecret99x');
+                }
+            }
+        }
+        // a label with blanks and no line end after them reads as before (a plain word after many blanks is not a value)
+        expect(hideSecrets(`the token:${' '.repeat(50)}is here today`)).toContain('is here today');
+    }, 120_000);
+
+    it('a stream never shows the start of a value that comes after a label, any number of blanks and a line end, and lets the text go once the value is past (Opus on d0cd56eef, L29)', () => {
+        const live = (text: string, size: number): string => {
+            const stream = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < text.length; i += size) shown += stream.push(text.slice(i, i + size));
+            return shown;
+        };
+        const after = ` done and more words follow after the value so that it releases ${'x '.repeat(80)}`;
+        for (const [lead, label, gap, lineEnd] of [
+            ['hello  ', 'password:', 300, '\n'],
+            ['hello  ', 'password:', 3500, '\n'],
+            ['', 'the key is', 300, '\r\n'],
+            ['', 'pw =', 80, '\n'],
+        ] as const) {
+            const text = `${lead}${label}${' '.repeat(gap)}${lineEnd}"Zsecret99x"${after}`;
+            for (const size of [1, 3, 7]) {
+                const shown = live(text, size);
+                expect(shown, `${label} ${gap} stream ${size}`).not.toContain('Zsecr');
+                // (what is held is let out when the value is past)
+                expect(shown, `${label} ${gap} stream ${size} released`).toContain('x x x x');
+            }
+        }
+    }, 60_000);
+
+    it('reads an ANSI-C quoted header value with its escapes (CodeRabbit on 12437ef1c)', () => {
+        for (const text of [`curl -H $'X-T: abc\\'huntertwo' done`, `curl -H $'X-T: abc\\\\\\'huntertwo' done`, `curl -sH $'X-T: abc\\'hunter two\\' more' done`]) {
+            expect(hideSecrets(text), text).not.toMatch(/abc|hunter|two|more/);
+            expect(streamedAt(text, 1), text).not.toMatch(/abc|hunter|two|more/);
+        }
+        expect(hideSecrets(`curl -H $'X-T: abc\\'huntertwo' done`)).toMatch(/ done$/);
+        // an ordinary single quote has no escapes: its value ends at the next quote
+        expect(hideSecrets(`curl -H 'X-T: abc' https://e.test done`)).toBe(`curl -H 'X-T: [hidden]' https://e.test done`);
+    });
+
+    it('hides a quoted value after a header name that is not quoted (CodeRabbit on 12437ef1c)', () => {
+        for (const text of [`curl -H X-T:'huntertwo' done`, `curl -H X-T: 'hunter two' done`, `curl -H X-T:"hunter two" done`, `curl -H X-T:$'hunter\\'two' done`, `curl -H X-T:abc'hunter two'more done`, `curl -H X-T:“hunter two” done`]) {
+            const out = hideSecrets(text);
+            expect(out, text).not.toMatch(/hunter|two|abc|more/);
+            expect(out, text).toMatch(/ done$/);
+            expect(streamedAt(text, 2), text).not.toMatch(/hunter|two|abc|more/);
+        }
+        // the headers every request carries stay, quoted value or not
+        for (const text of [`curl -H Accept:'text/plain' done`, `curl -H Content-Type: "application/json" done`]) expect(hideSecrets(text), text).toBe(text);
+    });
+
+    it('a long reply keeps a header value hidden to its end whatever its flag is spelled like or quoted like (CodeRabbit on 12437ef1c)', () => {
+        const words = 'alpha '.repeat(500);
+        const zw = '\u200B';
+        const heads = [`curl -H${zw} "X-T: `, `curl -${zw}H "X-T: `, `curl -H "X${zw}-T: `, `curl --head${zw}er "X-T: `, `curl -H X-T:'`, `curl -H X-T: '`, `curl -H $'X-T: `];
+        const closes = [`" https://e.test done`, `" https://e.test done`, `" https://e.test done`, `" https://e.test done`, `' https://e.test done`, `' https://e.test done`, `' https://e.test done`];
+        heads.forEach((head, n) => {
+            const text = `${'prose '.repeat(570)}${head}${words}tok12345${closes[n]}`;
+            for (const size of [1, 3, 20, 333]) {
+                const hider = new StreamHider();
+                let shown = '';
+                for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                shown += hider.finish();
+                expect(shown, `${head} size ${size}`).not.toContain('tok12345');
+                expect(shown, `${head} size ${size}`).not.toContain('alpha alpha alpha alpha');
+            }
+            expect(hideSecrets(text), head).not.toContain('tok12345');
+        });
+        // a glued quoted tail with blanks in it, after a value that was held by another rule
+        const glued = `${'prose '.repeat(570)}curl -H "X-A: ${words}k:tok12345"'tail one tok67890 tail two' https://e.test done`;
+        for (const size of [1, 3, 20, 333]) {
+            const hider = new StreamHider();
+            let shown = '';
+            for (let i = 0; i < glued.length; i += size) shown += hider.push(glued.slice(i, i + size));
+            shown += hider.finish();
+            expect(shown, `glued size ${size}`).not.toMatch(/tok12345|tok67890|tail one/);
+        }
+        expect(hideSecrets(glued)).not.toMatch(/tok12345|tok67890|tail one/);
+    });
+
+    it('reads glued tails and bare names in straight-line time (CodeRabbit on 12437ef1c)', () => {
+        const started = Date.now();
+        hideSecrets('-H "a: b"\''.repeat(20_000));
+        hideSecrets('-H a:\'b '.repeat(20_000));
+        hideSecrets('-H "a: b"x'.repeat(20_000));
+        hideSecrets(`-H "a: b"${"'x ".repeat(30_000)}`);
+        hideSecrets('-H $\'a: b\\\''.repeat(15_000));
+        hideSecrets(`-H${'\u200B'.repeat(50_000)}"a: b`);
+        // (a long run of zero-width characters in front of a flag, after quotes, or between the letters of a flag: each attempt to read a flag must begin on a visible character)
+        hideSecrets(`${'\u200B'.repeat(60_000)}-H "a: b"`);
+        hideSecrets(`${'"\u200B'.repeat(30_000)}-H "a: b"`);
+        hideSecrets(`-${'\u200B'.repeat(60_000)}H "a: b"`);
+        hideSecrets(`${'-\u200B'.repeat(30_000)}H "a: b"`);
+        const watch = new StreamHider();
+        for (let i = 0; i < 30_000; i += 1000) watch.push(`${'\u200B'.repeat(1000)}`);
+        watch.push('-H "a: b" done ');
+        watch.finish();
+        expect(Date.now() - started).toBeLessThan(15_000);
+    });
+
+    it('the final text of a reply full of headers is read in straight-line time, and fast (Opus L22 on 5ea0aed2c)', () => {
+        for (const one of [' -H "X-B: z"', ' -H a:b', ' -Ha:b']) {
+            const text = `curl${one.repeat(Math.ceil(1_600_000 / one.length))} https://e.test done`;
+            const started = Date.now();
+            const out = hideSecrets(text);
+            const took = Date.now() - started;
+            expect(out, one).not.toMatch(/X-B: z|a:b/);
+            // (this took 2 to 6 s at 5ea0aed2c, 0.4 to 0.6 s before it: a shared CI runner is slower than a laptop, but not by that much)
+            expect(took, one).toBeLessThan(2_500);
+        }
+    }, 60_000);
+
+    it('a long value stays hidden to its end however many headers come after it (Opus L21 on 1fd4e625a)', () => {
+        const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
+        for (const count of [1, 15, 16, 17, 40, 200]) {
+            for (const later of [' -H "X-B: z"', ' -H X-B:z']) {
+                const text = `${'prose '.repeat(570)}curl -H "X-A: ${words} k:tok12345"${later.repeat(count)} https://e.test done`;
+                for (const size of [1, 2, 7, 64]) {
+                    const hider = new StreamHider();
+                    let shown = '';
+                    for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+                    shown += hider.finish();
+                    expect(shown, `${count} x${later} size ${size}`).not.toContain('tok12345');
+                }
+            }
+        }
+    });
+
+    it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
+        for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
+            expect(hideSecrets(text), text).toBe(text);
+            expect(streamedAt(text, 3), text).toBe(text);
+        }
+    });
+
+    it('is read in straight-line time', () => {
+        const started = Date.now();
+        hideSecrets('-H "a:'.repeat(20_000));
+        hideSecrets('-H a:b '.repeat(20_000));
+        hideSecrets(`curl -H "X: ${'x'.repeat(100_000)}`);
+        hideSecrets(`${'-H "a:x '.repeat(20_000)}\\`);
+        hideSecrets(`${'-H “a:x '.repeat(20_000)}`);
+        hideSecrets(`${'-H \'a:x '.repeat(20_000)}`);
+        const hider = new StreamHider();
+        for (let i = 0; i < 4000; i++) hider.push('-H "a: b" ');
+        hider.finish();
+        expect(Date.now() - started).toBeLessThan(5000);
+    }, 60_000);
 });
 
 describe('StreamHider', () => {
@@ -1194,6 +1927,182 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             'backup codes_ are stored in my_backup_codes_v2 12345678',
         ]) {
             expect(hideSecrets(text)).toBe(text);
+        }
+    });
+});
+
+describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut, nested labels, a colon at the end of a plain value, a long quoted value after a run', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it('A: a label followed by a run of blanks that the 32,000-character cut falls inside still hides its quoted value on the next line', () => {
+        // (the run begins a few characters in; its length puts its end just before, at, and after the cut)
+        for (const end of [31_990, 32_000, 32_001, 32_010, 40_000, 70_000]) {
+            const lead = 'Here it is: password:';
+            const text = `${lead}${' '.repeat(end - lead.length)}\n"Cafe2024 river lemon" thanks`;
+            const out = hideSecrets(text);
+            expect(out, `run to ${end}`).not.toMatch(/Cafe2024|river|lemon/);
+            expect(out.endsWith(' thanks'), `run to ${end}`).toBe(true);
+        }
+    });
+    it('A: the same with a tab in the run, and with the run long enough to be cut twice', () => {
+        for (const gap of [' ', ' \t']) {
+            for (const repeats of [4_000, 40_000]) {
+                const text = `password:${gap.repeat(repeats)}\n"Cafe2024 river lemon" thanks`;
+                const out = hideSecrets(text);
+                expect(out, `${JSON.stringify(gap)} x ${repeats}`).not.toMatch(/Cafe2024|river|lemon/);
+                expect(out.endsWith(' thanks'), `${JSON.stringify(gap)} x ${repeats}`).toBe(true);
+            }
+        }
+    });
+    it('A: plain text with a long run of blanks and no label is left as it is', () => {
+        const text = `Intro.${' '.repeat(40_000)}\n"Cafe2024 river lemon" thanks`;
+        expect(hideSecrets(text)).toBe(text);
+    });
+
+    it('B: a password whose label is inside a header value and whose value comes after it is hidden', () => {
+        for (const text of [`curl -H 'X-T: password:' abc12xyz9 now`, `curl -H "X-T: password: " 'abc12xyz9' now`, `curl -H 'X-T: pw:' Cafe2024river now`, 'curl -H X-T:password: abc12xyz9 now', 'curl -H X-T: password: Cafe2024river now', "curl -H X-T:password: 'abc12 xyz9 pwtail' now", 'curl --header X-T:password:\n  abc12xyz9']) {
+            expect(hideSecrets(text), text).not.toMatch(/abc12xyz9|Cafe2024river|pwtail/);
+        }
+    });
+    it('C: a plain value that ends in a colon does not take the next line with it; an unclosed quoted value still does', () => {
+        expect(hideSecrets('password: abc12:\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\nDeployment succeeded.`);
+        expect(hideSecrets('password: abc12:\r\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\r\nDeployment succeeded.`);
+        expect(hideSecrets("password: 'x9 zz token:\nhunter2secret\nnext line")).toBe(`password: '${HIDDEN}\n${HIDDEN}\nnext line`);
+    });
+
+    it('D: a stream never shows the end of a long quoted password that comes after a label, a long run of blanks and a line end', () => {
+        const value = `Zq9${' lemon river mango'.repeat(40)} endword`;
+        for (const spaces of [100, 5000]) {
+            for (const before of ['', `${'Some words. '.repeat(400)}`]) {
+                const text = `${before}Here is the password:${' '.repeat(spaces)}\n"${value}" thanks for waiting`;
+                for (const size of [1, 3, 7]) {
+                    const live = streamedAt(text, size);
+                    expect(live, `${spaces} blanks, ${before.length} before, stream ${size}`).not.toMatch(/Zq9|lemon|river|mango|endword/);
+                }
+                expect(hideSecrets(text)).not.toMatch(/Zq9|lemon|river|mango|endword/);
+            }
+        }
+    });
+
+    it('L30 (Opus): a label written inside quotes, with its value outside them, hides the value, whole and in every stream', () => {
+        const shapes = [
+            "'the password is' abc12xyz9 ok",
+            '"the password is" abc12xyz9 ok',
+            '"password:"\n"abc12xyz9" ok',
+            "'pass:' abc12xyz9 ok",
+            `"password:"${' '.repeat(300)}\n"abc12xyz9" ok`,
+            `curl -H "X-T: v" "password:"\n"abc12xyz9" ok`,
+            `curl -H 'X-T: v' 'the password is' abc12xyz9 ok`,
+            '"the password was" abc12xyz9 ok',
+            "'the password reads' abc12xyz9 ok",
+            `"the password was"${' '.repeat(300)}\n"abc12xyz9" ok`,
+        ];
+        for (const text of shapes) {
+            expect(hideSecrets(text), text).not.toContain('abc12xyz9');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text} stream ${size}`).not.toContain('abc12xyz9');
+        }
+        // (a quote that opens the value is read as before; a plain word after a quoted label is not a password)
+        expect(hideSecrets('"password": "abc12 xyz9 more" ok')).toBe(`"password": "${HIDDEN}" ok`);
+        expect(hideSecrets("'the password is' required here")).toBe("'the password is' required here");
+    });
+
+    it('CodeRabbit on bdfd800bb, 1: a quote that closes a token label after its colon lets the value after it be read', () => {
+        for (const text of ['"token:" abc12xyz9 ok', '"secret=" abc12xyz9 ok', "'token:' abc12xyz9 ok", `"token:"${' '.repeat(100)}\n"abc12xyz9" ok`]) {
+            expect(hideSecrets(text), text).not.toContain('abc12xyz9');
+            for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${text.slice(0, 30)} stream ${size}`).not.toContain('abc12xyz9');
+        }
+        expect(hideSecrets('"token": "abc12xyz9" ok')).toBe(`"token": "${HIDDEN}" ok`);
+    });
+    it('CodeRabbit on bdfd800bb, 2: a password hidden for its label inside a header does not take the label of another password with it', () => {
+        expect(hideSecrets("curl -H X-T:password: 'Lm4n8p pw: \"Zq9k2x' Zq9k2x")).not.toMatch(/Zq9k2x|Lm4n8p/);
+        expect(hideSecrets('curl -H X-T:password: pw:"Lm4n8pZq9k2x more  doneLm4n8p')).not.toMatch(/Zq9k2x|Lm4n8p/);
+        expect(hideSecrets("curl -H X-T:pw: password:'Zq9k2xpw: Zq9k2x\"\" ")).not.toMatch(/Zq9k2x/);
+    });
+    it('CodeRabbit on bdfd800bb, 3: a stream holds the value of a long quoted password after a QUOTED label, a long run of blanks and a line end', () => {
+        const value = `Zq9${' lemon river mango'.repeat(40)} endword`;
+        for (const spaces of [100, 5000]) {
+            for (const before of ['', 'Some words. '.repeat(400)]) {
+                const text = `${before}Here is "password:"${' '.repeat(spaces)}\n"${value}" thanks for waiting`;
+                for (const size of [1, 3, 7]) expect(streamedAt(text, size), `${spaces} blanks, ${before.length} before, stream ${size}`).not.toMatch(/Zq9|lemon|river|mango|endword/);
+                expect(hideSecrets(text)).not.toMatch(/Zq9|lemon|river|mango|endword/);
+            }
+        }
+    });
+    it('CodeRabbit on bdfd800bb, 4: a bare value that ends in a colon does not mark its line as read for a quoted value after it', () => {
+        expect(hideSecrets("password: abc12,password:'x9-token:\nsample words")).not.toContain('sample words');
+        expect(hideSecrets('password: abc12:\nDeployment succeeded.')).toBe(`password: ${HIDDEN}\nDeployment succeeded.`);
+    });
+    it('CodeRabbit on bdfd800bb, 5: a run of blanks on one line that was too long for the rule stays too long where a piece cut falls in it', () => {
+        const lead = 'Here it is: password:';
+        const short = hideSecrets(`${lead}${' '.repeat(10)}abc12xyz9 ok`);
+        expect(short).toContain('abc12xyz9');
+        for (const end of [31_998, 31_999, 32_000, 32_001, 32_002, 32_003, 32_004]) {
+            const out = hideSecrets(`${lead}${' '.repeat(end - lead.length)}abc12xyz9 ok`);
+            expect(out, `run to ${end}`).toContain('abc12xyz9');
+        }
+        // (a label with no colon reads only a few blanks: the same run after `token` leaves the value as a short run of ten blanks does)
+        const bare = 'Here it is: token';
+        expect(hideSecrets(`${bare}${' '.repeat(10)}abc12xyz9 ok`)).toContain('abc12xyz9');
+        for (const end of [31_998, 31_999, 32_000, 32_001, 32_002, 32_003, 32_004]) expect(hideSecrets(`${bare}${' '.repeat(end - bare.length)}abc12xyz9 ok`), `token, run to ${end}`).toContain('abc12xyz9');
+        // (a line end in the run still lets the value after it qualify, as before)
+        for (const end of [31_998, 32_000, 32_003, 40_000]) expect(hideSecrets(`${lead}${' '.repeat(end - lead.length)}\nabc12xyz9 ok`), `line end, run to ${end}`).not.toContain('abc12xyz9');
+    });
+
+    it('Opus on 8e3917df0: a value that comes right after a long run of blanks and a line end, where a piece cut falls just before it, is hidden as it is without the cut', () => {
+        for (const cut of [32_000, 64_000]) {
+            for (const [label, newline, gap, back] of [['password:', '\n', 200, 0], ['token:', '\r\n', 150, 1], ['"password:"', '\n', 300, 2], ['secret=', '\n', 200, 3], ['my password is', '\n', 200, 6], ['password', '\n', 150, 0]] as const) {
+                const tail = `${label}${' '.repeat(gap)}${newline}abc12xyz9 ok more words here`;
+                const padLen = cut - back - 'abc12xyz9'.length - (tail.length - ' ok more words here'.length - 'abc12xyz9'.length) - 1;
+                const text = `${'lorem ipsum dolor sit amet '.repeat(Math.ceil(cut / 27) + 4).slice(0, padLen)}\n${tail}`;
+                const short = hideSecrets(`${label}${' '.repeat(gap)}${newline}abc12xyz9 ok more words here`);
+                // (labels with a colon or sign must hide it; a bare word label is read the same with or without the cut)
+                if (/[:=]/.test(label)) expect(short, label).not.toContain('abc12xyz9');
+                expect(hideSecrets(text).includes('abc12xyz9'), `${JSON.stringify(label)} cut ${cut} back ${back}`).toBe(short.includes('abc12xyz9'));
+            }
+        }
+    });
+    it('CodeRabbit on 15b54c548: a list of backup codes that goes on across a piece cut stays one list, wherever the cut falls in its blanks', () => {
+        for (const width of [1, 3, 6]) {
+            for (let shift = 0; shift < 12; shift++) {
+                const unit = `12345${' '.repeat(width)}`;
+                const text = `${'x'.repeat(shift)}. backup codes: ${unit.repeat(Math.ceil(33_000 / unit.length))}67890 done`;
+                const out = hideSecrets(text);
+                expect(out.includes('12345') || out.includes('67890'), `width ${width} shift ${shift}`).toBe(false);
+            }
+        }
+    });
+    it('CodeRabbit on 15b54c548 (sweep): a list whose codes are joined by "and" / "or" is not cut right before that word, wherever the cut falls', () => {
+        for (const sep of [' and ', ' or ', ', and ']) {
+            for (let shift = 0; shift < 10; shift++) {
+                const codes = Array.from({ length: Math.ceil(66_000 / (4 + sep.length)) }, (_, i) => `Q${String(i % 1000).padStart(3, '0')}`);
+                const out = hideSecrets(`${'x'.repeat(shift)}. backup codes: ${codes.join(sep)}\nend`);
+                expect(/Q\d{3}/.test(out), `sep ${JSON.stringify(sep)} shift ${shift}`).toBe(false);
+            }
+        }
+    });
+    it('Opus on 4cc07fb55: rarer separators between backup codes (marks around and/or, no blank after the word) are not cut at either, wherever the cut falls', () => {
+        for (const sep of [' - and ', ' and • ', ' -or ', ' and- ', ' -and- ', ' or- ', ' or-', ' or;', ' or•', ' and,', '-or-']) {
+            for (let shift = 0; shift < 10; shift++) {
+                const codes = Array.from({ length: Math.ceil(66_000 / (4 + sep.length)) }, (_, i) => `Q${String(i % 1000).padStart(3, '0')}`);
+                const out = hideSecrets(`${'x'.repeat(shift)}. backup codes: ${codes.join(sep)}\nend`);
+                expect(/Q\d{3}/.test(out), `sep ${JSON.stringify(sep)} shift ${shift}`).toBe(false);
+            }
+        }
+    });
+    it('Opus on afd65ea1b: separators with no blank (`,and,`, `;or;`, `•or•`, `-or-`) between backup codes are not cut at either, also when the cut first moves back into the mark', () => {
+        for (const sep of [',and,', ',or,', ';and;', '•or•', '-or-']) {
+            for (const width of [5, 6, 8]) {
+                for (let shift = 0; shift < 12; shift++) {
+                    const codes = Array.from({ length: Math.ceil(66_000 / (width + sep.length)) }, (_, i) => `Q${String(i % 10 ** (width - 1)).padStart(width - 1, '0')}`);
+                    const out = hideSecrets(`${'x'.repeat(shift)}. backup codes: ${codes.join(sep)}\nend`);
+                    expect(new RegExp(`Q\\d{${width - 1}}`).test(out), `sep ${JSON.stringify(sep)} width ${width} shift ${shift}`).toBe(false);
+                }
+            }
         }
     });
 });
