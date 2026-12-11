@@ -131,20 +131,21 @@ export function appFileLinksOf(result: unknown): string[] {
     const found: string[] = [];
     // The answers to read: the batch's own answer, or each answer a batch that was split (some actions off or waiting for an OK) wrapped under `done`, at the top only
     const answers: unknown[] = [];
-    const gather = (value: unknown, depth: number): void => {
-        if (depth > 2 || value === null || value === undefined) return;
+    // `done` is followed once (the composed wrapper is ours, at the top); lists inside it (an answer that is an MCP content array, a list of such answers) are walked 3 deep
+    const gather = (value: unknown, lists: number, wrapped: boolean): void => {
+        if (lists > 3 || value === null || value === undefined) return;
         if (Array.isArray(value)) {
-            for (const item of value) gather(item, depth + 1);
+            for (const item of value) gather(item, lists + 1, wrapped);
             return;
         }
         if (typeof value === 'object' && 'done' in (value as object) && !('data' in (value as object)) && !('results' in (value as object)) && !('type' in (value as object))) {
-            gather((value as { done: unknown }).done, depth + 1);
+            if (!wrapped) gather((value as { done: unknown }).done, lists, true);
             return;
         }
         answers.push(value);
     };
-    gather(result, 0);
-    if (typeof result === 'object' && result !== null && !Array.isArray(result) && Array.isArray((result as { content?: unknown }).content)) gather((result as { content: unknown[] }).content, 1);
+    gather(result, 0, false);
+    if (typeof result === 'object' && result !== null && !Array.isArray(result) && Array.isArray((result as { content?: unknown }).content)) gather((result as { content: unknown[] }).content, 1, true);
     for (const part of answers) {
         let answer: unknown = typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' ? (part as { text?: unknown }).text : part;
         if (typeof answer === 'string') {

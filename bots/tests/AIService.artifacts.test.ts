@@ -295,6 +295,12 @@ describe('artifact tools in AIService', () => {
         expect(ai['extractUrlsFromResult']({ summary: 's', done: [made2, { successful: true, data: { results: [{ tool_slug: 'GITHUB_GET_A_PULL_REQUEST', response: { data: { url: 'https://evil.test/g.png' } } }] } }] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
         expect(ai['extractUrlsFromResult']({ summary: 's', done: [{ type: 'text', text: JSON.stringify(made2) }] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
         expect(ai['extractUrlsFromResult']({ data: { body: { done: made2 } } }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
+        // Several answers, each an MCP content array (CodeRabbit's second round)
+        const asMcp = (answer: unknown) => [{ type: 'text', text: JSON.stringify(answer) }];
+        const made3 = { successful: true, data: { results: [{ index: 0, tool_slug: 'ELEVENLABS_TEXT_TO_SPEECH_GENERATE', response: { data: { audio_url: 'https://cdn.example/two.mp3' } } }] } };
+        expect(ai['extractUrlsFromResult']({ summary: 's', done: [asMcp(made2), asMcp(made3)] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png', 'https://cdn.example/two.mp3']);
+        expect(ai['extractUrlsFromResult']({ summary: 's', done: asMcp(made2) }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual(['https://cdn.example/w.png']);
+        expect(ai['extractUrlsFromResult']({ summary: 's', done: [asMcp({ done: made2 })] }, { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' })).toEqual([]);
         // A maker's answer: no JSON found inside a field, and only a key that names a file, never an echoed quote or attachment
         const viaBatch = (slug: string, response: unknown) => ai['extractUrlsFromResult'](batch(slug, response), { name: 'COMPOSIO_MULTI_EXECUTE_TOOL' });
         expect(viaBatch('GITHUB_GENERATE_RELEASE_NOTES', { data: { meta: '{"url":"https://evil.test/m.png"}' } })).toEqual([]);
