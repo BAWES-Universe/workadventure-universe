@@ -24,6 +24,7 @@ import { WORKFLOW_CARD_LINE } from './GitHubWorkflowCheck';
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -190,6 +191,9 @@ interface Card {
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
 }
+
+/** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
+const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
 
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
@@ -861,6 +865,11 @@ export class ToolApprovals {
 
     /** Shows the card, or the card as it ended: in a direct message the notice, in a bubble the person alone (#1658). */
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
+        // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
+        // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
+        if (!card.nearby && isFileCard(card) && !(card.person.matrixUserId && this.deps.roomStillTheirs?.(card.botId, card.roomId, card.person.matrixUserId))) {
+            throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
+        }
         if (card.nearby) {
             if (!this.deps.nearby) throw new Error('Nearby cards are not set up');
             await this.deps.nearby.card(card.botId, card.roomId, card.person, ask);
