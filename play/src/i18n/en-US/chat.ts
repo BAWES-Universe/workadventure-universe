@@ -2759,6 +2759,8 @@ const chat: BaseTranslation = {
         updated: "Your page was updated",
         live: "Your page is live",
         anyoneSees: "Anyone with the link sees it now.",
+        // Read only by screen readers between the title and the line (a language that ends a sentence otherwise, e.g. "。", sets its own)
+        receiptStop: ". ",
         history: "Version history",
         tagPublished: "Published",
         tagCurrent: "Current",
