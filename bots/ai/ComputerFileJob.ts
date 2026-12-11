@@ -12,7 +12,7 @@
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
  */
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
-import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, readAsPlain, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { holdsSecret } from '../server/hideSecretsInChat';
 import { startKeyFor } from './ComputerTools';
 
@@ -45,6 +45,11 @@ const ARCHIVE = /\.(zip|7z|rar|tar|tgz|gz|bz2|xz)$/i;
 
 const word = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
+const SECRET_IN_JOB = 'The job text holds what looks like a password or a key, and a card is not a place for one. Leave it out (the computer cannot be handed a password this way), say the job without it, and ask again.';
+
+/** Whether the words hold a credential, as typed and as a person reads them (see `readAsPlain`). */
+const holdsCredential = (text: string): boolean => holdsSecret(text) || holdsSecret(readAsPlain(text));
+
 /** What `runOfferFileTool` needs from the game: Orbit's two reads, and putting a card in the chat. */
 export interface OfferDeps {
     admin: Pick<AdminApiService, 'getBotFile' | 'computerState'>;
@@ -68,7 +73,7 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     // The card line shows every quote mark and backslash with a backslash in front of it, so a text full of them is longer on the card than it is: it must fit the card too
     if (quoted(details).length > CARD_LINE_MAX) return { offered: false, error: `The job text is too long for the card once its quote marks and backslashes are shown (at most ${CARD_LINE_MAX} characters on the card). Say it shorter, with fewer quote marks and backslashes, and ask again.` };
     // The card is a structured message, and the chat's own credential hiding does not read what a card holds: a job text or a job name with a password or a key in it is never put on a card
-    if (holdsSecret(job) || holdsSecret(details)) return { offered: false, error: 'The job text holds what looks like a password or a key, and a card is not a place for one. Leave it out (the computer cannot be handed a password this way), say the job without it, and ask again.' };
+    if (holdsCredential(job) || holdsCredential(details)) return { offered: false, error: SECRET_IN_JOB };
     const gap = word(raw.gap, 300);
     let file;
     try {
@@ -103,6 +108,8 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
         archive: ARCHIVE.test(file.name) || /zip|x-7z|x-rar|x-tar/i.test(file.mimeType ?? ''),
     });
     if (!args) return { offered: false, error: 'The file or the job could not be put on a card, so nothing was asked.' };
+    // Read again the way the card line is made (control characters are spaces there, look-alike letters are the letters they look like): what is shown and sent is checked, not only what was typed
+    if (holdsCredential(args.job) || holdsCredential(args.details)) return { offered: false, error: SECRET_IN_JOB };
     // Off: one card that says so, and asks again when the person says it is on (turning it on starts nothing)
     return deps.propose(state.on ? COMPUTER_FILE_JOB_TOOL : COMPUTER_FILE_OFF_TOOL, args);
 }

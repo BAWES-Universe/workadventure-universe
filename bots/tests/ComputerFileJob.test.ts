@@ -329,6 +329,11 @@ describe('offer_computer_for_file', () => {
         for (const raw of [
             { file: 'f12', job: 'Open it', details: 'Use password: example123 to open the zip' },
             { file: 'f12', job: 'Open it', details: 'The key is sk_demo_' + 'a1b2c3d4e5f6a7b8c9d0e1f2' },
+            // A control character is a space on the card line: "password" + NUL + ":" reads as a label there
+            { file: 'f12', job: 'Open it', details: 'Use password\u0000: example123 to open the zip' },
+            // Cyrillic letters drawn like Latin ones (a, o) read as the word "password"
+            { file: 'f12', job: 'Open it', details: 'Use p\u0430ssw\u043erd: example123 to open the zip' },
+            { file: 'f12', job: 'Use p\u0430ssw\u043erd: example123', details: 'Open it' },
         ]) {
             const { deps, proposed } = offerDeps();
             const out = await runOfferFileTool(raw, deps);
