@@ -20,6 +20,9 @@ const MAX_JSON_HOPS = 2;
 /** A text longer than this is not read as JSON: a file's answer is small, a page is not. */
 const MAX_JSON_CHARS = 2_000_000;
 
+/** Fields that carry text somebody wrote (a body, a snippet, a message): in a maker's answer they are never read for a file. */
+const TEXT_FIELDS = /^(body|text|snippet|message|comment|content|description|summary|notes?)$/i;
+
 /** A sentence this long is text the tool read, not a line that says where a file is. */
 const MAX_SENTENCE_CHARS = 400;
 /** Markup: a picture or link written in HTML or markdown, which a page or a comment holds and a tool's own sentence does not. */
@@ -55,7 +58,7 @@ function sentenceMediaUrl(value: string): string | null {
 }
 
 /** The links of the files a tool's answer hands over, once each, in the order they are met. Handles a link, a field, a list and an MCP answer's JSON text. */
-export function fileLinksOf(result: unknown): string[] {
+export function fileLinksOf(result: unknown, options: { fieldsOnly?: boolean } = {}): string[] {
     const found: string[] = [];
     const seen = new Set<string>();
     // The tool's own words (the answer as text, or the text parts of an MCP answer) are the only place a sentence may name a file: a line inside what the tool READ
@@ -67,7 +70,7 @@ export function fileLinksOf(result: unknown): string[] {
     const walk = (value: unknown, depth: number, hops: number, decorated: boolean): void => {
         if (value === null || value === undefined || depth > MAX_DEPTH) return;
         if (typeof value === 'string') {
-            const link = decorated ? null : wholeMediaUrl(value) ?? (hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
+            const link = decorated ? null : wholeMediaUrl(value) ?? (!options.fieldsOnly && hops === 0 && own.has(value) ? sentenceMediaUrl(value) : null);
             if (link) {
                 if (!seen.has(link)) {
                     seen.add(link);
@@ -90,7 +93,10 @@ export function fileLinksOf(result: unknown): string[] {
             return;
         }
         if (typeof value === 'object') {
-            for (const [key, item] of Object.entries(value as Record<string, unknown>)) walk(item, depth + 1, hops, decorated || DECORATION.test(key));
+            for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+                if (options.fieldsOnly && TEXT_FIELDS.test(key)) continue;
+                walk(item, depth + 1, hops, decorated || DECORATION.test(key));
+            }
         }
     };
     walk(result, 0, 0, false);
@@ -112,38 +118,32 @@ export function appActionMakesFiles(slug: string): boolean {
 }
 
 /**
- * The files an App's answer hands over: only those of an action that makes files (a batch's `results: [{ tool_slug, response }]`), and only a link that is the
- * whole value of a field or the one link of a sentence in its own response. Everything else an App answered (pages, mail, chat, listings, a link someone else
- * wrote such as a download_url) is data the Brick read, never attached.
+ * The files an App's answer hands over: only the batch tool's own result records (`data.results[i] = { tool_slug, response }`, at the top of the answer, never
+ * inside JSON found in a field), only those of an action that makes files, and only a link that is the whole value of a field of its response (a body, a snippet or
+ * a message is text somebody wrote, even when a maker echoes it). Everything else an App answered (pages, mail, chat, listings, a link someone else wrote such as
+ * a download_url, any other tool of the App link) is data the Brick read, never attached.
  */
 export function appFileLinksOf(result: unknown): string[] {
     const found: string[] = [];
-    const walk = (value: unknown, depth: number, hops: number): void => {
-        if (value === null || value === undefined || depth > MAX_DEPTH + 2) return;
-        if (typeof value === 'string') {
-            const text = value.trim();
-            if (hops < MAX_JSON_HOPS && (text.startsWith('{') || text.startsWith('[')) && text.length <= MAX_JSON_CHARS) {
-                try {
-                    walk(JSON.parse(text), 0, hops + 1);
-                } catch {
-                    // not JSON
-                }
+    const parts = Array.isArray(result) ? result : typeof result === 'object' && result !== null && Array.isArray((result as { content?: unknown }).content) ? (result as { content: unknown[] }).content : [result];
+    for (const part of parts) {
+        let answer: unknown = typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' ? (part as { text?: unknown }).text : part;
+        if (typeof answer === 'string') {
+            try {
+                answer = JSON.parse(answer);
+            } catch {
+                continue;
             }
-            return;
         }
-        if (Array.isArray(value)) {
-            for (const item of value) walk(item, depth + 1, hops);
-            return;
+        if (typeof answer !== 'object' || answer === null) continue;
+        const top = answer as { data?: { results?: unknown }; results?: unknown };
+        const results = Array.isArray(top.data?.results) ? top.data.results : Array.isArray(top.results) ? top.results : [];
+        for (const record of results) {
+            if (typeof record !== 'object' || record === null) continue;
+            const { tool_slug: slug, response } = record as { tool_slug?: unknown; response?: unknown };
+            if (typeof slug !== 'string' || !appActionMakesFiles(slug)) continue;
+            for (const link of fileLinksOf(response, { fieldsOnly: true })) if (!found.includes(link)) found.push(link);
         }
-        if (typeof value === 'object') {
-            const record = value as Record<string, unknown>;
-            if (typeof record.tool_slug === 'string' && 'response' in record) {
-                if (appActionMakesFiles(record.tool_slug)) for (const link of fileLinksOf(record.response)) if (!found.includes(link)) found.push(link);
-                return;
-            }
-            for (const item of Object.values(record)) walk(item, depth + 1, hops);
-        }
-    };
-    walk(result, 0, 0);
+    }
     return found;
 }

@@ -7268,7 +7268,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * anywhere else it says in words.
      */
     private extractUrlsFromResult(result: any, tool?: { name: string; readsData?: boolean }): string[] {
-        if (tool && (tool.readsData || isAppAnswer(tool.name))) return appFileLinksOf(result);
+        // The App link's batch tool answers with a record per action it ran; any other tool of the link, and any other answer of data a tool read, attaches nothing
+        if (tool && isBatchTool(tool.name)) return appFileLinksOf(result);
+        if (tool && (tool.readsData || isAppAnswer(tool.name))) return [];
         return fileLinksOf(result);
     }
 
