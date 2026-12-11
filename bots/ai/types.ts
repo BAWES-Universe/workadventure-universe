@@ -24,9 +24,10 @@ export interface AIProviderConfig {
     settings?: Record<string, any>;
     /**
      * Set only for a provider that is a person's own key (#374). `addressTyped` means the person typed the address
-     * (their own computer, or their own NIM), so every call to it goes through the address guard.
+     * (their own computer, or their own NIM), so every call to it goes through the address guard. `assignment` is the number of
+     * the Brick's choice of key and model that Orbit served this answer for; the report of how the reply went names it back.
      */
-    ownKey?: { addressTyped: boolean };
+    ownKey?: { addressTyped: boolean; assignment?: number };
     /**
      * Where the part of the system prompt that stays the same from message to message ends, as character offsets into
      * the system prompt, in order. Only the Claude provider reads this (it marks those ends for Claude's cache); every
@@ -165,6 +166,15 @@ export interface AIStreamChunk {
     toolSignIn?: import('../mcp/ToolSignInCard').ToolSignInCard;
     /** Whoever sends that card says how it went: a card that did not get out is shown again at the next reply. */
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
+    /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
+    usedReviewNotes?: boolean;
+    /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
+    githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
+    /**
+     * A reply written again (a retry) ran a round that asked GitHub (callsGitHub): sent once the round ran, after its GitHub card if any.
+     * A round the step limit dropped, or one of other tools only, never sends it, so neither a reset nor another tool clears a card.
+     */
+    gitHubRan?: boolean;
     content: string; // Token content (empty string if done)
     done: boolean; // Whether this is the final chunk
     /** Set on the only chunk of a reply stopped by a reply limit (#1159). */

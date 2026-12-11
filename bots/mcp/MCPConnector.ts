@@ -10,6 +10,7 @@
  */
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
+import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { withStructured } from './AppUse';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -1382,7 +1383,13 @@ export class MCPConnector {
             const data = structured === undefined || structured === null ? '' : typeof structured === 'string' ? structured : JSON.stringify(structured);
             const reason = [why, data].filter((part) => part !== '').join(' ');
             console.warn(`[MCPConnector] Tool ${toolName} failed`);
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome };
+            // Orbit's own GitHub link (only a call routed through Orbit's link) says why GitHub said no: the owner's card rides beside the
+            // error (permission card, 7 Dec 2026). Any other server's _meta is never read as one
+            const access = link ? readGitHubAccess((response.result._meta as Record<string, unknown> | undefined)?.[GITHUB_ACCESS_META]) : null;
+            // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
+            // game offers none. Decided here from the tool that was refused
+            const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
+            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
         }
 
         if (response.result && Array.isArray(response.result.content)) {

@@ -11,7 +11,8 @@ vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {
         PUSHER_URL: "http://pusher.example.com",
         MATRIX_ADMIN_USER: "admin",
-        MATRIX_DOMAIN: "domain",
+        // Bots are on the game's own Matrix server
+        MATRIX_DOMAIN: "matrix.test",
     };
 });
 vi.mock("../../../Stores/ChatStore.ts", async () => {
@@ -23,6 +24,7 @@ vi.mock("../MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
 
 import { MatrixChatRoom } from "../MatrixChatRoom";
 import type { MatrixChatMessage } from "../MatrixChatMessage";
+import { MediaGroupAssembler } from "../MatrixMediaGroupAssembler";
 
 const ME = "@me:matrix.test";
 const BRICK = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test";
@@ -71,6 +73,7 @@ function roomHolding() {
         type: "direct",
         messages: new SearchableArrayStore<string, MatrixChatMessage>((item) => item.id),
         members: writable([]),
+        mediaGroups: new MediaGroupAssembler(() => undefined),
         noteBubbles: new Map(),
         noteTranscripts: new Map(),
         addEventContentInMemory: () => undefined,

@@ -41,6 +41,7 @@ import { parseNoteTranscript, type NoteTranscript } from "../../Bots/BotTranscri
 import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+import { parseNearbyGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
@@ -155,6 +156,8 @@ export interface ProximityChatMessageOptions {
     replyLimit?: BotReplyLimit;
     /** A tool's sign-in expired and this person manages the bot (#1819): the message is the Reconnect card. */
     toolSignIn?: BotToolSignIn;
+    /** GitHub said no to a bot this person owns (permission card, 7 Dec 2026): the message is that card. */
+    githubAccess?: BotGitHubAccess;
     /** A bot's steps line (#1545): the message is that line. */
     steps?: BotSteps;
     /** A card a bot showed this person alone (#1658): the message is that card. */
@@ -188,6 +191,8 @@ export class ProximityChatMessage implements ChatMessage {
     canDelete = writable(false);
     canReact = writable(false);
     canReply = writable(false);
+    /** Forward is offered on what was said in the conversation, not on a marker, a steps line or a card (nothing is kept, so it can be taken out only). */
+    readonly forwardable: boolean;
     reactions: MapStore<string, ChatMessageReaction> = new MapStore();
     /**
      * Set on the local markers written when this tab joins or leaves a group, so the timeline can draw
@@ -210,6 +215,8 @@ export class ProximityChatMessage implements ChatMessage {
     replyLimit?: BotReplyLimit;
     /** Set on the Reconnect card a bot shows this person alone (#1819). Local and in memory only. */
     toolSignIn?: BotToolSignIn;
+    /** Set on the GitHub card a bot shows its owner alone (permission card, 7 Dec 2026). Local and in memory only. */
+    githubAccess?: BotGitHubAccess;
     /** Set on a card a bot showed this person alone (#1658): the bot's own events change it as the card ends. */
     ask?: Writable<BotAsk | undefined>;
     /** Set on a reply a bot wrote for this person alone (#1658). Local and in memory only. */
@@ -237,6 +244,7 @@ export class ProximityChatMessage implements ChatMessage {
         this.notSent = options.notSent;
         this.replyLimit = options.replyLimit;
         this.toolSignIn = options.toolSignIn;
+        this.githubAccess = options.githubAccess;
         this.spoken = options.spoken;
         this.fromSpaceUserId = options.fromSpaceUserId;
         if (options.steps) this.steps = writable(options.steps);
@@ -250,12 +258,14 @@ export class ProximityChatMessage implements ChatMessage {
             !options.isQuotedMessage &&
             !options.replyLimit &&
             !options.toolSignIn &&
+            !options.githubAccess &&
             !options.steps &&
             !options.ask &&
             !options.privateReply;
         const hasContent = type !== "incoming" && type !== "outcoming";
         this.canReact.set(isConversation && hasContent && options.react !== undefined);
         this.canReply.set(isConversation && hasContent);
+        this.forwardable = isConversation && hasContent;
     }
 
     /**
@@ -332,6 +342,8 @@ export class ProximityChatRoom implements ChatRoom {
     private toolSignInCards = new Map<string, string>();
     /** The newest word of each bot about its card, kept when it takes the card back so an older one arriving late is ignored */
     private toolSignInRevisions = new Map<string, number>();
+    /** The GitHub card each bot showed this person (permission card): the message that holds it, by bot, and its newest word. */
+    private gitHubAccessCards = new Map<string, { messageId: string; revision: number }>();
     private spaceVoiceDraftSubscription: Subscription | undefined;
     private spaceVoiceDoneSubscription: Subscription | undefined;
     /**
@@ -598,6 +610,17 @@ export class ProximityChatRoom implements ChatRoom {
                 return undefined;
         }
     }
+
+    /**
+     * Words from a Brick's card (GitHub access, "Carry on"): sent only while a bubble is joined. With none there is nobody to hear
+     * them, so they are refused and the card keeps offering them, instead of showing as said (CodeRabbit on db226c08).
+     */
+    readonly sendMessageTracked = (message: string): Promise<void> => {
+        if (!this._space || this._space.destroyed)
+            return Promise.reject(new Error("No bubble is joined to send this to"));
+        this.sendMessage(message);
+        return Promise.resolve();
+    };
 
     sendMessage(
         message: string,
@@ -1240,6 +1263,10 @@ export class ProximityChatRoom implements ChatRoom {
             this.onToolSignIn(event, senderSpaceUserId);
             return;
         }
+        if (event.kind === "github") {
+            this.onGitHubAccess(event, senderSpaceUserId);
+            return;
+        }
         if (event.kind !== "card") return;
         const ask = readNearbyBotAsk(event.body, Date.now());
         if (!ask || ask.id !== event.id) return;
@@ -1283,6 +1310,30 @@ export class ProximityChatRoom implements ChatRoom {
             `${toolSignIn.botId}-signin-${event.revision}`
         );
         if (message) this.toolSignInCards.set(toolSignIn.botId, message.id);
+    }
+
+    /**
+     * The card a bot shows its owner alone when GitHub said no to it (permission card, mock approved 7 Dec 2026): pinned above
+     * the message box. The bot's newer card replaces the one it showed; an older one that arrives late is ignored.
+     */
+    private onGitHubAccess(
+        event: { botId: string; botName: string; id: string; revision: number; body: string },
+        senderSpaceUserId: string
+    ): void {
+        const githubAccess = parseNearbyGitHubAccess(event.body, event.botId, event.botName);
+        if (!githubAccess) return;
+        const shown = this.gitHubAccessCards.get(githubAccess.botId);
+        if (shown && event.revision <= shown.revision) return;
+        if (shown) this.messages.delete(shown.messageId);
+        this.gitHubAccessCards.delete(githubAccess.botId);
+        const message = this.addBotCardMessage(
+            senderSpaceUserId,
+            { githubAccess },
+            "",
+            `${githubAccess.botId}-github-${event.revision}`
+        );
+        if (message)
+            this.gitHubAccessCards.set(githubAccess.botId, { messageId: message.id, revision: event.revision });
     }
 
     private addBotCardMessage(
@@ -1347,6 +1398,15 @@ export class ProximityChatRoom implements ChatRoom {
             },
             botSpaceUserId
         );
+    }
+
+    /**
+     * A bot's GitHub card is for the stay it came in (CodeRabbit on db226c08): once the bubble ends it goes, so it is never shown in a
+     * later bubble, nor does its "Carry on" go to the people of another one.
+     */
+    private dropGitHubAccessCards(): void {
+        for (const shown of this.gitHubAccessCards.values()) this.messages.delete(shown.messageId);
+        this.gitHubAccessCards.clear();
     }
 
     /**
@@ -1584,7 +1644,8 @@ export class ProximityChatRoom implements ChatRoom {
         const messages = Array.from(get(this.messages)).filter(
             (message) =>
                 !(message instanceof ProximityChatMessage && message.ask && !get(message.ask)?.answer) &&
-                !(message instanceof ProximityChatMessage && message.toolSignIn)
+                !(message instanceof ProximityChatMessage && message.toolSignIn) &&
+                !(message instanceof ProximityChatMessage && message.githubAccess)
         );
         const unsentDrafts = new Map(get(this._unsentDrafts));
         // Leaving the map ends the stay you're in: close it in the copy, so the next map never receives an open
@@ -1813,6 +1874,8 @@ export class ProximityChatRoom implements ChatRoom {
         }
         this.joinSpaceAbortController = new AbortController();
         this._spaceGeneration++;
+        // A stay that ended without leaveSpace() (left through the space registry) leaves no GitHub card behind for the new one
+        this.dropGitHubAccessCards();
         this._space = await this.spaceRegistry.joinSpace(
             spaceName,
             filterType,
@@ -2228,6 +2291,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this.spaceReplyLimitSubscription?.unsubscribe();
                 this.spaceBotAskSubscription?.unsubscribe();
                 this.dropWaitingAsks();
+                this.dropGitHubAccessCards();
                 this.endVoiceDrafts();
                 this.spaceStreamMessageSubscription?.unsubscribe();
                 this.streamMessages.clear();
@@ -2469,6 +2533,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceReplyLimitSubscription?.unsubscribe();
         this.spaceBotAskSubscription?.unsubscribe();
         this.dropWaitingAsks();
+        this.dropGitHubAccessCards();
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();
@@ -2555,6 +2620,7 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceReplyLimitSubscription?.unsubscribe();
         this.spaceBotAskSubscription?.unsubscribe();
         this.dropWaitingAsks();
+        this.dropGitHubAccessCards();
         this.endVoiceDrafts();
         this.spaceStreamMessageSubscription?.unsubscribe();
         this.streamMessages.clear();

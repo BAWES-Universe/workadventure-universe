@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
@@ -425,8 +425,8 @@ describe('MatrixDmBridge', () => {
         async function sendOne(item: any, uploadAttachment?: (...args: any[]) => Promise<string | null>) {
             const { FileParser } = await import('../services/FileParser');
             vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
-            const axios = (await import('axios')).default;
-            vi.spyOn(axios, 'get').mockResolvedValue({ data: Buffer.from('song'), headers: { 'content-type': 'audio/mpeg' } } as never);
+            const { ourFetch } = await import('../services/OurAddresses');
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('song'), contentType: 'audio/mpeg' });
             deps.uploadAttachment = uploadAttachment;
             const mediaSent = vi.fn();
             await bridge.onEvent(invite());
@@ -3737,7 +3737,7 @@ describe('DmReplyService history', () => {
         });
         expect(reply.text).toBe('Here it is.');
         // The line before the tools stays its own message; no "🔍 tool..." messages any more
-        expect(onInterimMessage.mock.calls).toEqual([["I'll make it."]]);
+        expect(onInterimMessage.mock.calls).toEqual([["I'll make it.", false]]);
         expect(shown.map(([field, text]) => [field.state, text])).toEqual([
             ['working', 'Make a song…'],
             // Both calls ended, so the bot is writing its answer (#1723)
@@ -3944,6 +3944,102 @@ describe('DmReplyService history', () => {
         const reply = await (service as any).replyNow(BOT, person, 'news?', [], {});
         expect(reply.toolSignIn).toEqual(card);
         expect(reply.text).toBe('Not right now.');
+    });
+
+    it('hands back that the reply was made from a review\'s notes, so the chat is checked again before it goes', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        const answering = vi.fn(async function* () {
+            yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: 'Two totals differ in the budget.', done: false };
+            yield { content: '', done: true, metadata: { tokensUsed: 1 } };
+        });
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+            aiService: { generateBotResponseStream: answering },
+            conversationMemory: new ConversationMemory(),
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        });
+        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+        const reply = await (service as any).replyNow(BOT, person, 'report so far', [], {});
+        expect(reply.usedReviewNotes).toBe(true);
+        expect(reply.text).toBe('Two totals differ in the budget.');
+    });
+
+    it('tells the line said before a tool whether the reply so far was made from a review\'s notes', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        const answering = vi.fn(async function* () {
+            yield { content: 'Let me look first.', done: false };
+            yield { content: '', done: false, reset: true };
+            yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: 'The first total is wrong.', done: false };
+            yield { content: '', done: false, reset: true };
+            yield { content: 'Done.', done: false };
+            yield { content: '', done: true, metadata: { tokensUsed: 1 } };
+        });
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+            aiService: { generateBotResponseStream: answering },
+            conversationMemory: new ConversationMemory(),
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        });
+        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+        const interim = vi.fn(async () => undefined);
+        await (service as any).replyNow(BOT, person, 'report so far', [], { onInterimMessage: interim });
+        expect(interim.mock.calls).toEqual([
+            ['Let me look first.', false],
+            ['The first total is wrong.', true],
+        ]);
+    });
+
+    it('a later reply that reads a review\'s words back from the history is held to the same check, until those words leave the history (CodeRabbit round 9)', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const { ConversationMemory } = await import('../memory/ConversationMemory');
+        const service = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        let first = true;
+        const answering = vi.fn(async function* () {
+            if (first) yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: first ? 'Two totals differ in the budget.' : 'The first one is on the Summary tab.', done: false };
+            yield { content: '', done: true, metadata: { tokensUsed: 1 } };
+        });
+        const memory = new ConversationMemory();
+        Object.assign(service, {
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set([BOT]),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+            aiService: { generateBotResponseStream: answering },
+            conversationMemory: memory,
+            conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        });
+        const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+        const one = await (service as any).replyNow(BOT, person, 'report so far', [], {});
+        expect(one.usedReviewNotes).toBe(true);
+        // Not kept yet (it did not reach the person): the next reply is not held
+        first = false;
+        const early = await (service as any).replyNow(BOT, person, 'which one?', [], {});
+        expect(early.usedReviewNotes).toBeUndefined();
+        // Kept once sent; the next reply, with no review tool at all, reads it back and is held to the same check
+        one.keep('$words');
+        const two = await (service as any).replyNow(BOT, person, 'which one?', [], {});
+        expect(two.text).toBe('The first one is on the Summary tab.');
+        expect(two.usedReviewNotes).toBe(true);
+        // A held-back reply's fixed line is kept instead, and is not review words
+        const held = await (service as any).replyNow(BOT, person, 'again', [], {});
+        held.keepWarning('Someone else has joined this chat.', '$warn');
+        expect(memory.getMemory(BOT, (service as any).playerIdFor(ALICE))?.conversationHistory.some((line) => line.message === 'Someone else has joined this chat.' && !line.fromReview)).toBe(true);
     });
 
     it("names a first-time person by their uuid before the model or its tools see them", async () => {
@@ -4748,6 +4844,45 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(keep).toHaveBeenCalledWith('$howitended');
     });
 
+    it('says nothing about a file card\'s result when someone joined while the reply was being written, and says it while the chat is still only theirs (Opus round 11 Info)', async () => {
+        const joins = () => bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'The budget file is now on the computer.', media: [], keep };
+        });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
+    it('a card about a person\'s file, which names them by id only, is shown only in the room of THAT person (CodeRabbit on #2234)', async () => {
+        // the chat id in this room is the one Orbit says is Bob
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-bob', name: 'Bob', isGuest: false } }));
+        await bridge.onEvent(invite());
+        // nothing is known about who the chat id is yet (a restart): not shown to anyone
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(false);
+        await bridge.onEvent(message('hello'));
+        // a card for Alice is not shown in a room whose other member is Bob; one for Bob is; one that names no person is held to the room only
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-alice')).toBe(false);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM, 'uuid-bob')).toBe(true);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(true);
+    });
+
+    it('asks for the reply to a file card\'s result as one that names the person\'s file, so the history keeps it marked (CodeRabbit on #2234)', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true });
+    });
+
+    it('says the result of a file card as before while the chat is still only theirs', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The budget file is now on the computer.');
+    });
+
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
@@ -4770,5 +4905,329 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
     it('ignores taps when no cards are set up', async () => {
         const plain = new MatrixDmBridge(config, makeClient() as never, makeDeps());
         await expect(plain.onEvent(tapEvent(DECIDE))).resolves.toBeUndefined();
+    });
+});
+
+describe('MatrixDmBridge GitHub card (permission card, 7 Dec 2026)', () => {
+    const CARD = { repo: 'BAWES-Universe/universe-ux', account: 'BAWES-Universe', accountType: 'Organization' as const, case: 'not_let_in' as const, yours: false, partly: true };
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const cardsSent = () => client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.['universe.github_access']);
+
+    beforeEach(() => {
+        client = makeClient();
+        deps = makeDeps();
+        bridge = new MatrixDmBridge(config, client as never, deps);
+    });
+
+    it('goes after the reply as a notice while the chat is the bot and its person alone, asked afresh', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'GitHub said no.', media: [], githubAccess: CARD });
+        client.getJoinedMembers.mockClear();
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(1);
+        expect(cardsSent()[0][2]).toMatchObject({ msgtype: 'm.notice', 'universe.github_access': CARD });
+        expect(client.getJoinedMembers).toHaveBeenCalledWith(BOT_USER, ROOM);
+    });
+
+    it('is not sent when someone joined while the reply was being made (the join still waits in line behind it)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async () => {
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
+            return { text: 'GitHub said no.', media: [], githubAccess: CARD };
+        });
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(0);
+    });
+
+    it('is not sent when who is in the room cannot be asked just now', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async () => {
+            client.getJoinedMembers.mockRejectedValue(new Error('homeserver down'));
+            return { text: 'GitHub said no.', media: [], githubAccess: CARD };
+        });
+        await bridge.onEvent(message('commit it'));
+        expect(cardsSent()).toHaveLength(0);
+    });
+
+    describe('for a call the owner approved on a card', () => {
+        it('is a notice in their direct chat while it is theirs alone', async () => {
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+            expect(cardsSent()[0]).toEqual([BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.notice', 'universe.github_access': CARD })]);
+        });
+
+        it('is not sent when the Brick\'s purge begins while who is in the room is being read', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                (bridge as any).purgedBots.add(BOT);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+        });
+
+        it('is not sent when someone joins while who is in the room is being read (the join lands before Matrix answers)', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                await (bridge as any).onMembership({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+        });
+
+        it('is not sent when someone joined whose join still waits behind an earlier event of the room (seen as it was taken in)', async () => {
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                // The router took Carol's join in while Matrix answered, and queued it behind an event of the room still being handled
+                bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+            // Only a join counts early: other events and a leave wait for their turn
+            bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: ALICE, state_key: ALICE, content: { membership: 'leave' } } as any);
+            bridge.seen({ type: 'm.room.message', room_id: ROOM, sender: ALICE, content: { body: 'hi' } } as any);
+            client.getJoinedMembers.mockResolvedValueOnce([ALICE, BOT_USER]);
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+        });
+
+        it('is not sent when an older leave is handled after the same person rejoined (their join already taken in)', async () => {
+            const carol = '@carol:matrix.test';
+            const leave = { type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: '$leave', content: { membership: 'leave' } } as any;
+            const rejoin = { type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: '$rejoin', content: { membership: 'join' } } as any;
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                // Both were taken in while Matrix answered (the leave first); only the older leave has had its turn yet
+                bridge.seen(leave);
+                bridge.seen(rejoin);
+                await (bridge as any).onMembership(leave);
+                return [ALICE, BOT_USER];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(0);
+            // The rejoin's turn, then her real leave: the room is the two of them again and the card goes
+            await (bridge as any).onMembership(rejoin);
+            const left = { ...leave, event_id: '$left-again' };
+            bridge.seen(left);
+            client.getJoinedMembers.mockImplementationOnce(async () => {
+                await (bridge as any).onMembership(left);
+                return [ALICE, BOT_USER, carol];
+            });
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            expect(cardsSent()).toHaveLength(1);
+        });
+
+        it('lets a later leave count again once a join taken in is not handled here after all (given up on, another server\'s, or too old)', async () => {
+            const carol = '@carol:matrix.test';
+            const join = (id: string) => ({ type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: id, content: { membership: 'join' } }) as any;
+            const leave = (id: string) => ({ type: 'm.room.member', room_id: ROOM, sender: carol, state_key: carol, event_id: id, content: { membership: 'leave' } }) as any;
+            // Her leave lands while Matrix answers; it counts only when no join of hers still waits here
+            const cardAfterLeave = async (id: string) => {
+                client.getJoinedMembers.mockImplementationOnce(async () => {
+                    await (bridge as any).onMembership(leave(id));
+                    return [ALICE, BOT_USER, carol];
+                });
+                await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            };
+            const queued = () => (bridge as any).queuedJoins.size;
+            // Given up on (never handled): forgotten through the notice of it
+            bridge.seen(join('$j1'));
+            await bridge.onGaveUp(join('$j1'), 'tries').catch(() => undefined);
+            expect(queued()).toBe(0);
+            await cardAfterLeave('$l1');
+            expect(cardsSent()).toHaveLength(1);
+            // Another server has it now: the router says so
+            bridge.seen(join('$j2'));
+            bridge.forget(join('$j2'));
+            expect(queued()).toBe(0);
+            // Too old: let go by the next look over, as later joins are taken in. The clock only moves forward from now, so the test
+            // holds whatever day it runs (CodeRabbit on 9692a559)
+            const base = Date.now();
+            vi.useFakeTimers();
+            try {
+                vi.setSystemTime(base + 2 * 60 * 1000);
+                bridge.seen(join('$j3'));
+                expect((bridge as any).queuedJoins.has(ROOM)).toBe(true);
+                vi.setSystemTime(base + 2 * 60 * 1000 + 24 * 60 * 60 * 1000 + 2 * 60 * 1000);
+                bridge.seen({ ...join('$other'), room_id: '!elsewhere:matrix.test' });
+                expect((bridge as any).queuedJoins.has(ROOM)).toBe(false);
+            } finally {
+                vi.useRealTimers();
+            }
+            await cardAfterLeave('$l3');
+            expect(cardsSent()).toHaveLength(2);
+        });
+
+        it('is never sent into a room someone else is in, or for another person, and never throws', async () => {
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
+            await bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD);
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER]);
+            await bridge.sendGitHubAccess(BOT, ROOM, BOB, CARD);
+            client.getJoinedMembers.mockRejectedValue(new Error('homeserver down'));
+            await expect(bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD)).resolves.toBeUndefined();
+            expect(cardsSent()).toHaveLength(0);
+            client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER]);
+            client.sendMessage.mockRejectedValueOnce(new Error('M_FORBIDDEN'));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            await expect(bridge.sendGitHubAccess(BOT, ROOM, ALICE, CARD)).resolves.toBeUndefined();
+        });
+    });
+});
+
+describe('MatrixDmBridge a reply made from a file review\'s notes, and a third person who joins (CodeRabbit rounds 9 and 10)', () => {
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const joins = () => bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+    const sentWith = (key: string) => client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.[key]);
+    const offerNote = { kind: 'offer', ask: 'Make a Brick for this?', name: 'Reviewer', line: 'Reads files', instructions: 'Read files' };
+    const appNote = { kind: 'app', app: 'sheets', name: 'Sheets', connectKind: 'connect', state: 'ready', connectionId: 'c1', ask: 'Connect Sheets?', asked: [], other: [] };
+
+    beforeEach(() => {
+        client = makeClient();
+        deps = makeDeps();
+        bridge = new MatrixDmBridge(config, client as never, deps);
+    });
+
+    it('says one fixed line instead, and sends no card, when the person is not alone any more before the words go', async () => {
+        await bridge.onEvent(invite());
+        const keep = vi.fn();
+        const keepWarning = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'Two totals differ in the budget.', media: [], usedReviewNotes: true, newJob: { title: 'Start again' }, keep, keepWarning, bricks: [offerNote] };
+        });
+        await bridge.onEvent(message('report so far'));
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, SOMEONE_JOINED_REVIEW_LINE);
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, 'Two totals differ in the budget.');
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(0);
+        expect(sentWith('universe.brick_offer')).toHaveLength(0);
+        expect(keep).not.toHaveBeenCalled();
+        expect(keepWarning).toHaveBeenCalledWith(SOMEONE_JOINED_REVIEW_LINE, '$evt');
+    });
+
+    it('sends no new-job card and no offer when someone joins while the words are being sent', async () => {
+        await bridge.onEvent(invite());
+        client.sendText.mockImplementationOnce(async () => {
+            await joins();
+            return '$evt';
+        });
+        const claimOffer = vi.fn(async () => 'topic');
+        const claimApp = vi.fn(async () => 'topic');
+        deps.reply.mockResolvedValueOnce({ text: 'Two totals differ in the budget.', media: [], usedReviewNotes: true, newJob: { title: 'Start again' }, bricks: [offerNote, appNote], claimOffer, claimApp });
+        await bridge.onEvent(message('report so far'));
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(0);
+        expect(sentWith('universe.brick_offer')).toHaveLength(0);
+        expect(sentWith('universe.app_offer')).toHaveLength(0);
+        expect(claimOffer).not.toHaveBeenCalled();
+        expect(claimApp).not.toHaveBeenCalled();
+    });
+
+    it('gives a claimed offer back, and sends no card, when someone joins while Orbit is asked', async () => {
+        await bridge.onEvent(invite());
+        const releaseOffer = vi.fn(async () => undefined);
+        const releaseApp = vi.fn(async () => undefined);
+        const claimOffer = vi.fn(async () => {
+            await joins();
+            return 'topic';
+        });
+        const claimApp = vi.fn(async () => 'topic');
+        deps.reply.mockResolvedValueOnce({ text: 'Two totals differ in the budget.', media: [], usedReviewNotes: true, bricks: [offerNote, appNote], claimOffer, releaseOffer, claimApp, releaseApp });
+        await bridge.onEvent(message('report so far'));
+        expect(sentWith('universe.brick_offer')).toHaveLength(0);
+        expect(releaseOffer).toHaveBeenCalledTimes(1);
+        // The App card is not asked for at all once the room is not theirs alone
+        expect(claimApp).not.toHaveBeenCalled();
+        expect(sentWith('universe.app_offer')).toHaveLength(0);
+    });
+
+    it('gives a claimed App offer back when someone joins while Orbit is asked about it', async () => {
+        await bridge.onEvent(invite());
+        const releaseApp = vi.fn(async () => undefined);
+        const claimApp = vi.fn(async () => {
+            await joins();
+            return 'topic';
+        });
+        deps.reply.mockResolvedValueOnce({ text: 'Two totals differ in the budget.', media: [], usedReviewNotes: true, bricks: [appNote], claimApp, releaseApp });
+        await bridge.onEvent(message('report so far'));
+        expect(sentWith('universe.app_offer')).toHaveLength(0);
+        expect(releaseApp).toHaveBeenCalledTimes(1);
+    });
+
+    it('a question card of a review is shown only while the other one in the room is the person the chat is for', async () => {
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(true);
+        // Alice leaves and Bob joins: still two in the room, but the other one is not the person the room was made for
+        await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(false);
+        await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: ALICE, state_key: ALICE, content: { membership: 'leave' } } as any);
+        expect((bridge as any).roomMembers.get(ROOM).size).toBe(2);
+        expect(bridge.roomIsOnlyBrickAnd(BOT, ROOM)).toBe(false);
+    });
+
+    it('still sends the cards of a reply that is not made from a review\'s notes, whoever is in the room', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'Done.', media: [], newJob: { title: 'Start again' } });
+        await bridge.onEvent(message('go'));
+        expect(sentWith('universe.computer_new_job_offer')).toHaveLength(1);
+    });
+
+    it('does not say a line before a tool that came from a review\'s notes once someone joined, and says it while alone', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {
+            await hooks.onInterimMessage('The first total is wrong.', true);
+            await joins();
+            await hooks.onInterimMessage('The second total is wrong too.', true);
+            await hooks.onInterimMessage('Let me look.', false);
+            return { text: '', media: [] };
+        });
+        await bridge.onEvent(message('report so far'));
+        const said = client.sendText.mock.calls.map((call: any[]) => call[2]);
+        expect(said).toContain('The first total is wrong.');
+        expect(said).not.toContain('The second total is wrong too.');
+        expect(said).toContain('Let me look.');
+    });
+    it('does not send or change a steps line that came from a review\'s notes once someone joined (CodeRabbit round 11)', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {
+            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies', true);
+            await joins();
+            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies, then sent it', true);
+            await hooks.onSteps({ kind: 'steps' }, 'Looked something up', false);
+            return { text: '', media: [] };
+        });
+        await bridge.onEvent(message('report so far'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const bodies = client.sendMessage.mock.calls.map((call: any[]) => String(call[2]?.body));
+        expect(bodies).toContain('Made Payroll discrepancies');
+        expect(bodies.some((body: string) => body.includes('then sent it'))).toBe(false);
+        expect(bodies.some((body: string) => body.includes('Looked something up'))).toBe(true);
+    });
+
+    it('says one fixed line, not the answer, when the reply to an approved action was made from a review\'s notes and someone joined meanwhile (CodeRabbit round 11)', async () => {
+        await bridge.onEvent(invite());
+        const keep = vi.fn();
+        const keepWarning = vi.fn();
+        client.sendText.mockResolvedValueOnce('$late');
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'The payroll file has two problems.', media: [], usedReviewNotes: true, keep, keepWarning };
+        });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, SOMEONE_JOINED_REVIEW_LINE);
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
+        expect(keep).not.toHaveBeenCalled();
+        expect(keepWarning).toHaveBeenCalledWith(SOMEONE_JOINED_REVIEW_LINE, '$late');
+    });
+
+    it('says the answer to an approved action as it is while the room is still theirs alone', async () => {
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        const keep = vi.fn();
+        deps.reply.mockResolvedValueOnce({ text: 'The payroll file has two problems.', media: [], usedReviewNotes: true, keep });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
+        expect(keep).toHaveBeenCalledTimes(1);
     });
 });
