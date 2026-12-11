@@ -359,7 +359,7 @@ export class ToolApprovals {
             }
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
-            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName);
+            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
             const facts: CardFacts = {
                 action,
                 title: words ? cardTitle(toolName, words.title) : said.title,
@@ -552,6 +552,15 @@ export class ToolApprovals {
             return true;
         } catch (error) {
             console.warn(`[ToolApprovals] Could not update the card ${id}:`, errorText(error));
+            // How it ended is still owed to the person: when only the edit failed, it goes in the same private chat as a new notice. Taken as shown only once the chat gives back an event id for it
+            if (answer !== undefined && card.eventId && !card.nearby) {
+                try {
+                    card.eventId = await this.sendCard(card, ask, false);
+                    return true;
+                } catch (again) {
+                    console.warn(`[ToolApprovals] Could not send how ${id} ended as a new notice:`, errorText(again));
+                }
+            }
             return false;
         }
     }
@@ -579,7 +588,7 @@ export class ToolApprovals {
                       .then((verdict) => verdict.kind === 'ask' && verdict.notReviewed)
                       .catch(() => false)
                 : false;
-        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName);
+        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
         const facts: CardFacts = {
             action,
             title: said.title,
@@ -859,7 +868,10 @@ export class ToolApprovals {
             return ask.id;
         }
         const content = edit && card.eventId ? askEdit(card.eventId, ask) : askNotice(ask);
-        return this.deps.cards.send(card.botId, card.roomId, content);
+        const sent = await this.deps.cards.send(card.botId, card.roomId, content);
+        // The chat can answer without an event id (nothing was accepted): that is not a card shown, and nothing that waits for the card to show (a confirmation that the person was told) may go
+        if (typeof sent !== 'string' || sent === '') throw new Error('The chat did not take the card');
+        return sent;
     }
 
     /** A short plain line to the person alone: in a direct message in the chat, in a bubble a reply only they see. */

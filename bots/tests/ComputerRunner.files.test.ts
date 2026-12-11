@@ -93,7 +93,7 @@ describe('the words about a file the person brought', () => {
         const marks = bringFailureWhy('a' + String.fromCharCode(0x202e) + 'b' + String.fromCharCode(0x200f) + 'c' + String.fromCharCode(0x2066) + 'd', 'gone');
         expect(marks).not.toMatch(new RegExp('[' + String.fromCharCode(0x202e, 0x200f, 0x2066) + ']'));
         // a job that had begun was stopped, it is never said that it did not start
-        expect(bringFailureWhy('a.xlsx', 'gone', true)).toBe('a.xlsx was removed before the job could start. The job was stopped.');
+        expect(bringFailureWhy('a.xlsx', 'gone', true)).toBe('a.xlsx was removed. The job was stopped.');
     });
 });
 
@@ -156,7 +156,7 @@ describe('a job started with a file the person brought', () => {
         const { orbit, seen } = orbitWith([{ ok: false, reason: 'file_failed', file: 'Budget 2019.xlsx', why: 'gone' }]);
         await run(orbit, { ...FILE_JOB, hasTurn: true });
         expect(seen.turns).toEqual([]);
-        expect(String(finishes(seen)[0].why)).toBe('Budget 2019.xlsx was removed before the job could start. The job was stopped.');
+        expect(String(finishes(seen)[0].why)).toBe('Budget 2019.xlsx was removed. The job was stopped.');
     });
 
     it('waits for a copy that is running (asks without links) and never makes a second copy', async () => {
