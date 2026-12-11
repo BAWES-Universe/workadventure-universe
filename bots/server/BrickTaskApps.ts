@@ -200,7 +200,7 @@ export class TaskApps {
                 name,
                 entry,
                 args,
-                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint! },
+                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...(verdict.kind === 'ask' && verdict.workflowUnchecked ? { workflowUnchecked: true } : {}) },
                 state
             );
         } catch (error) {
@@ -246,7 +246,7 @@ export class TaskApps {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop
-                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint! }, state);
+                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...(verdict.kind === 'ask' && verdict.workflowUnchecked ? { workflowUnchecked: true } : {}) }, state);
                 }
             }
         }

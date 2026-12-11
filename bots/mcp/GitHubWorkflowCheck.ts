@@ -20,6 +20,10 @@ export const WORKFLOW_CARD_LINE = "This changes a GitHub Actions workflow. It ca
 export const WORKFLOW_UNCHECKED_LINE =
     "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
 
+/** What the card shows when its tap finds the change touches a workflow that the card did not ask about: nothing was done. */
+export const WORKFLOW_NOT_ASKED_LINE =
+    "This changes a GitHub Actions workflow, which this card didn't ask about, so nothing was changed. Ask again to see the whole question.";
+
 export interface WorkflowCheck {
     /** The card must also ask about changing a workflow; its tap is that OK too. */
     ask: boolean;

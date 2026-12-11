@@ -20,7 +20,7 @@ import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
-import { WORKFLOW_CARD_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
+import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
@@ -340,7 +340,13 @@ export class ToolApprovals {
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
             // is that card: no second card, so one tap can never run it twice
-            if (this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey)) {
+            const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
+            if (sameCard) {
+                // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
+                if (decision.workflowUnchecked && !decision.coversWorkflows && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
+                    sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
+                    await this.redraw(sameCard.facts.action.id, sameCard, undefined);
+                }
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
@@ -815,6 +821,12 @@ export class ToolApprovals {
             const judged = verdict.kind === 'ask' ? verdict.policyRevision : madeNew ? verdict.policyRevision : undefined;
             if (judged !== undefined && judged !== action.policyRevision) {
                 return void (await finish('notSent', { result: 'The settings changed since, so nothing was done.' }, 'failed'));
+            }
+
+            // The card asked about the call as it was; if the check now finds it changes a workflow, this card did not ask about that (the check was
+            // unfinished when it was shown, or the call changed): nothing runs, and asking again shows the whole question
+            if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
+                return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
             }
 
             started = true;

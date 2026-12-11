@@ -104,6 +104,7 @@ describe("the GitHub permission card's key offer", () => {
 
     it("says copying uses the sign-in, not 'make a new key', when a key Universe can't read is saved for the original", async () => {
         await show({ ...ACCESS, forFork: true }, orbitSays("key_unreadable"));
+        expect(byId("botGitHubAccessTitle")?.textContent).toBe("titleForkSignIn(universe-ux)");
         expect(text()).toContain("lineForkSignIn(universe-ux)");
         expect(text()).not.toContain("lineKeyUnreadable");
         expect(byId("botGitHubAccessUseKey")).toBeNull();
@@ -111,6 +112,7 @@ describe("the GitHub permission card's key offer", () => {
 
     it("still says to make a new key for another tool's refused key", async () => {
         await show({ ...ACCESS, case: "key_refused" }, orbitSays("key_unreadable"));
+        expect(byId("botGitHubAccessTitle")?.textContent).toBe("titleKeyRefused(universe-ux)");
         expect(text()).toContain("lineKeyUnreadable(universe-ux)");
         expect(byId("botGitHubAccessUseKey")).not.toBeNull();
     });

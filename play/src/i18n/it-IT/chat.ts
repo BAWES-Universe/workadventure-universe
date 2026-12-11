@@ -736,6 +736,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una nuova chiave che possa modificare {name}, oppure rimuovila per usare il tuo accesso GitHub.",
         lineKeyUnreadable:
             "Universe non riesce più a leggere la chiave salvata per {name}. Creane una nuova, oppure rimuovila per usare il tuo accesso GitHub.",
+        titleForkSignIn: "Copiare {name} richiede il tuo accesso GitHub",
+        lineForkSignIn:
+            "La tua copia personale usa sempre il tuo accesso GitHub, mai una chiave. Fai entrare Universe in {name} per continuare.",
         removeKey: "Rimuovi la chiave, usa il mio accesso GitHub",
         removingKey: "Rimozione…",
         removeFailed: "Impossibile rimuovere la chiave ora. Riprova.",

@@ -226,6 +226,34 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(withWorkflowLine(many.slice(0, 2), true, true)).toEqual([...many.slice(0, 2), LINE]);
     });
 
+    it('adds the line to a card that is already waiting when the same call asked again could not finish its check', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
+        await s.approvals.propose(input());
+        expect(JSON.stringify(field(s.sent[0].content).lines)).not.toContain('finish checking');
+        const second = await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(second.kind).toBe('waiting');
+        // Still one card (one tap can never run it twice), now edited to carry the line once
+        expect(s.orbit.actions.size).toBe(1);
+        expect(field(s.sent.at(-1)!.content).lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(field(s.sent.at(-1)!.content).lines.filter((line: { text: string }) => line.text === UNCHECKED)).toHaveLength(1);
+    });
+
+    it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        s.decide.mockResolvedValue({ ...ASK, coversWorkflows: true });
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        expect(JSON.stringify(s.sent.at(-1)!.content)).toContain("which this card didn't ask about, so nothing was changed");
+        // A card that did ask about the workflow still runs
+        const asked = setup({ verdict: { ...ASK, coversWorkflows: true } });
+        await asked.approvals.propose(input({ decision: { ...ASK, coversWorkflows: true } }));
+        await asked.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(asked.run).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the line when the call’s own lines fill the card', async () => {
         const { withWorkflowLine } = await import('../ToolApprovals');
         const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));

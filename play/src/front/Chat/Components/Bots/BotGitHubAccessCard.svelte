@@ -280,7 +280,7 @@
                 {:else if view === "read_only"}
                     {text.titleReadOnly({ name })}
                 {:else if view === "key_refused"}
-                    {text.titleKeyRefused({ name })}
+                    {access.forFork ? text.titleForkSignIn({ name }) : text.titleKeyRefused({ name })}
                 {:else}
                     {text.titleNotLetIn({ name })}
                 {/if}

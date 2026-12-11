@@ -710,6 +710,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "{name} を変更できる新しいキーを作るか、キーを削除して GitHub のサインインを使ってください。",
         lineKeyUnreadable:
             "Universe は {name} に保存されたキーを読めなくなりました。新しいキーを作るか、削除して GitHub のサインインを使ってください。",
+        titleForkSignIn: "{name} をコピーするには GitHub のサインインが必要です",
+        lineForkSignIn:
+            "自分用のコピーは、キーではなく必ず GitHub のサインインで作られます。続けるには、Universe を {name} に入れてください。",
         removeKey: "キーを削除して GitHub のサインインを使う",
         removingKey: "削除中…",
         removeFailed: "今はキーを削除できませんでした。もう一度お試しください。",
