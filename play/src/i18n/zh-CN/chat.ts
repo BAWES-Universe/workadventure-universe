@@ -289,6 +289,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} 提出的要求 · {time}",
         madeAt: "{time}",
         backToLatest: "返回最新版本",
+        unpublishFailed: "无法取消发布。请重试。",
+        previewPublished: "已发布",
+        previewChanges: "你的更改",
+        previewOpenFirst: "有更新的版本。请切换到“你的更改”查看后再发布。",
+        offTitle: "此页面已不再发布",
+        offBody: "如果你仍然需要，请询问 {owner}。",
         restoreFailed: "无法恢复。请重试。",
         share: "分享",
         whoCanOpen: "谁可以打开",
@@ -369,6 +375,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "还没有工件",
         artifactsMore: "显示更多",
         artifactsFailed: "无法加载工件。",
+    },
+    file: {
+        gone: "此文件已不存在",
+    },
+    audioFile: {
+        cantLoad: "无法加载此文件。请重新打开聊天后再试。",
     },
     githubAccess: {
         titleNotLetIn: "Universe 无法进入 {name}",

@@ -1757,6 +1757,7 @@ const chat: BaseTranslation = {
             turnOffLine: "Its files are kept. {name} goes back to answers and apps.",
             // The bar above the chat, and the screen from Watch
             barJob: "{job} · {step}",
+            withFiles: "with {count:number} {{file|files}}",
             barQueued: "{count} waiting",
             barJobsWaiting: "{line} · {queued}",
             barAskYou: "Waiting for you · {what}",
@@ -2744,6 +2745,7 @@ const chat: BaseTranslation = {
         previewBar: "Preview · what visitors will see",
         previewPublished: "Published",
         previewChanges: "Your changes",
+        previewOpenFirst: "A newer version came in. Switch to “Your changes” to look at it, then publish.",
         back: "Back",
         updated: "Your page was updated",
         live: "Your page is live",

@@ -954,7 +954,9 @@ export class PersistentMemory extends ConversationMemory {
         spaceName?: string,
         /** False for a line the system wrote in the person's turn: nothing is learned about them from it. */
         learn = true,
-        arrived?: { heard: Heard | undefined }
+        arrived?: { heard: Heard | undefined },
+        /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
+        fromReview = false
     ): void {
         // Get state before update
         const memory = this.getOrCreateMemory(botId, playerId);
@@ -973,7 +975,7 @@ export class PersistentMemory extends ConversationMemory {
         const oldImportantEventsCount = memory.relationship.importantEvents.length;
 
         // Call parent implementation (updates emotions, extracts personal info)
-        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived);
+        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
 
         // Get updated state
         const updatedMemory = this.getOrCreateMemory(botId, playerId);
