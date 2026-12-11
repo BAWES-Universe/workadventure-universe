@@ -216,6 +216,7 @@ const approvals = new ToolApprovals({
         },
     },
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
+    roomIsOnlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),

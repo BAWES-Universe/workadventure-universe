@@ -103,6 +103,8 @@ export interface ApprovalDeps {
     questions?: QuestionCards;
     /** Whether a room is still only the bot's and this person's, asked right before a goal's card goes into it (the card shows what the step would do). */
     roomStillTheirs?: (botId: string, roomId: string, matrixUserId: string) => boolean;
+    /** Whether a direct chat still holds only the Brick and the person it was made for, by what the Brick was last told: for a card whose asker has no chat id (a card the Brick's own tool asked). */
+    roomIsOnlyTheirs?: (botId: string, roomId: string) => boolean;
     /**
      * Whether this room is the person's own direct message with the bot, where a goal's card went. A tap on a goal's card this process
      * does not hold (it restarted since) is believed only from that room, so a tap from any other room neither runs the saved step nor
@@ -867,7 +869,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !(card.person.matrixUserId && this.deps.roomStillTheirs?.(card.botId, card.roomId, card.person.matrixUserId))) {
+        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -933,7 +935,16 @@ export class ToolApprovals {
     }
 
     /** After an approved action ran: a direct message's bot says how it ended in its own words; a bubble gets one plain line. */
+    /** Whether a file card's chat is still only theirs: by their chat id when the card has one, else by the person the chat was made for. A check that cannot be made is not passed. */
+    private fileRoomIsTheirs(card: Card): boolean {
+        const { botId, roomId, person } = card;
+        if (person.matrixUserId) return this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId) === true;
+        return this.deps.roomIsOnlyTheirs?.(botId, roomId) === true;
+    }
+
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
+        // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
+        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
         if (!card.nearby) return void (await this.deps.followUp?.(outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');

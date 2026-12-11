@@ -1536,6 +1536,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return members.size === 2 && members.has(botUserId) && members.has(matrixUserId);
     }
 
+    /** Whether this room still holds only the bot and one other (a direct chat nobody joined), by what the bot was last told: for a card that cannot tell who the other is. */
+    roomIsOnlyBrickAnd(botId: string, roomId: string): boolean {
+        const members = this.roomMembers.get(roomId);
+        if (!members || members.size !== 2 || !members.has(this.botUserId(botId))) return false;
+        // Two is not enough: the other one must be the person this room was made for. The room is registered to the person it was made for, so a different
+        // person who took their place (the first left, another joined) is not this room's registered person, and the card is not shown to them
+        const other = [...members].find((member) => member !== this.botUserId(botId));
+        return !!other && this.directRooms.get(MatrixDmBridge.pair(botId, other)) === roomId;
+    }
+
     /** Whether this room is still only the bot's and this person's, by what the bot was last told (asked right before a card goes into it). */
     roomStillTheirs(botId: string, roomId: string, matrixUserId: string): boolean {
         return this.stillTheirs(roomId, this.botUserId(botId), matrixUserId);
