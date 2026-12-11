@@ -3391,7 +3391,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         : undefined;
                     // Why the provider refused, in fixed words only (#1498 left the status alone, so a refusal that repeated never said why). The
                     // provider's own sentence is never copied: it can quote what was sent (#1841). In the log line only: the span and PostHog keep the status.
-                    const said = lastCall?.failed ? refusalReason(lastCall.errorText) : undefined;
+                    const said = lastCall?.failed ? (lastCall.refusal ?? refusalReason(lastCall.errorText)) : undefined;
                     if (problem) {
                         console.warn(`[AIService] Bot ${botId} did not answer in full on ${config.model} (${usageProviderId}): ${problem}${said ? ` (${said})` : ''}`);
                         parentSpan?.setStatus({ code: 2, message: problem });
@@ -3756,12 +3756,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 if (chunk.done && !chunk.metadata?.cancelled) {
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
-                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText } : { failed: false });
+                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
                 }
                 yield chunk;
             }
         } catch (error) {
-            if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error) });
+            if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
             throw error;
         }
     }

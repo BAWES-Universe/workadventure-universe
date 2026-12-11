@@ -311,6 +311,30 @@ describe("AIService – finding a bot's AI by bot id", () => {
                 warn.mockRestore();
             });
 
+            it("says the param and code from the provider's whole answer, though its sentence for the log is cut at 200 characters (CodeRabbit)", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey({ model: "gpt-6.2-sol" }));
+                mockGenerateStream.mockImplementation(async function* () {
+                    yield {
+                        content: "",
+                        done: true,
+                        metadata: {
+                            tokensUsed: 0,
+                            latency: 10,
+                            error: true,
+                            errorStatus: 400,
+                            errorText: `OpenAI API error: 400 {"error":{"message":"Unsupported parameter…`,
+                            refusal: "a request field is refused; param max_tokens; code unsupported_parameter",
+                        },
+                    };
+                });
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await keyReplies(service, 1);
+                expect(warnLines(warn)[0]).toContain("(a request field is refused; param max_tokens; code unsupported_parameter)");
+                warn.mockRestore();
+            });
+
             it("a reply that works clears the run", async () => {
                 const { admin, memory } = buildMocks();
                 admin.getBotAiCredentials.mockResolvedValue(ownKey());
