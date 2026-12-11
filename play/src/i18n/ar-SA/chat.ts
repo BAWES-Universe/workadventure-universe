@@ -188,6 +188,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     file: {
         fileContentNoEmbed: "المحتوى غير متاح للعرض. يرجى تنزيله",
         clickToOpen: "انقر للفتح",
+        gone: "هذا الملف لم يعد موجودًا",
         download: "تنزيل",
         openCoWebsite: "فتح في الموقع المشترك",
         copy: "نسخ الرابط",
@@ -1114,6 +1115,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewBar: "معاينة · ما سيراه الزوار",
         previewPublished: "المنشور",
         previewChanges: "تغييراتك",
+        previewOpenFirst: "وصلت نسخة أحدث. انتقل إلى «تغييراتك» لتراها، ثم انشر.",
         back: "رجوع",
         updated: "تم تحديث صفحتك",
         live: "صفحتك منشورة الآن",
@@ -1206,6 +1208,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "لا توجد أعمال بعد",
         artifactsMore: "عرض المزيد",
         artifactsFailed: "تعذّر تحميل الأعمال.",
+    },
+    audioFile: {
+        cantLoad: "تعذّر تحميل هذا الملف. أعد فتح الدردشة للمحاولة مرة أخرى.",
     },
     githubAccess: {
         titleNotLetIn: "لا يملك Universe وصولًا إلى {name}",

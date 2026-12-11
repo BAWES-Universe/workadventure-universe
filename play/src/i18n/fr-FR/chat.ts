@@ -208,6 +208,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} est trop volumineux {maxFileSize}.",
         notLogged: "Vous devez être connecté pour télécharger un fichier.",
         clickToOpen: "Cliquer pour ouvrir",
+        gone: "Ce fichier n'existe plus",
     },
     needRefresh: "Votre connexion a expiré, vous devez actualiser la page pour vous reconnecter au chat.",
     refresh: "Rafraichir",
@@ -932,6 +933,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} a demandé · {time}",
         madeAt: "{time}",
         backToLatest: "Revenir à la dernière",
+        unpublishFailed: "Impossible de dépublier. Réessayez.",
+        previewPublished: "Publié",
+        previewChanges: "Vos modifications",
+        previewOpenFirst:
+            "Une version plus récente est arrivée. Passez à « Vos modifications » pour la voir, puis publiez.",
+        offTitle: "Cette page n’est plus publiée",
+        offBody: "Demandez à {owner} si vous en avez encore besoin.",
         restoreFailed: "Impossible de la restaurer. Réessayez.",
         share: "Partager",
         whoCanOpen: "Qui peut l’ouvrir",
@@ -1018,6 +1026,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Aucun artefact pour l’instant",
         artifactsMore: "Afficher plus",
         artifactsFailed: "Impossible de charger les artefacts.",
+    },
+    audioFile: {
+        cantLoad: "Impossible de charger ce fichier. Rouvrez le chat pour réessayer.",
     },
     githubAccess: {
         titleNotLetIn: "Universe n'a pas accès à {name}",

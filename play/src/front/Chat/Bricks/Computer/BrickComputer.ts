@@ -31,6 +31,8 @@ export interface ComputerJob {
     pausedWhy: PausedWhy | null;
     /** The job ran and was paused before, and now waits in line to carry on by itself ("Do this first" put it back). */
     pausedBefore: boolean;
+    /** The names of the chat files copied onto the computer for this job ("with 1 file"). Absent or empty for every job that has none. */
+    files?: string[];
 }
 
 /** How the last job ended, when the person should hear it: nobody answered its handover, or this month's computer time ran out. */
@@ -104,7 +106,17 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
         ready: what && where ? { what, where } : null,
         ...pausedOf(row),
         pausedBefore: row.pausedBefore === true || (typeof row.pauses === "number" && row.pauses > 0),
+        ...filesOf(row.files),
     };
+}
+
+/** The names of the files the job was started with: plain words only, at most a few (the bar says how many, never what is inside). */
+function filesOf(value: unknown): { files: string[] } | Record<string, never> {
+    if (!Array.isArray(value)) return {};
+    const names = value
+        .flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim().slice(0, 255)] : []))
+        .slice(0, 4);
+    return names.length > 0 ? { files: names } : {};
 }
 
 /** A job is paused only while it sits in line marked paused; anything else Orbit says about a pause is ignored. */

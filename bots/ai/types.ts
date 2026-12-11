@@ -165,6 +165,8 @@ export interface AIStreamChunk {
     toolSignIn?: import('../mcp/ToolSignInCard').ToolSignInCard;
     /** Whoever sends that card says how it went: a card that did not get out is shown again at the next reply. */
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
+    /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
+    usedReviewNotes?: boolean;
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**

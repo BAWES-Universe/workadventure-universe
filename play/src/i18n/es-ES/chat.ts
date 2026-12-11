@@ -307,6 +307,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} lo pidió · {time}",
         madeAt: "{time}",
         backToLatest: "Volver a la última",
+        unpublishFailed: "No se pudo dejar de publicar. Inténtalo de nuevo.",
+        previewPublished: "Publicado",
+        previewChanges: "Tus cambios",
+        previewOpenFirst: "Ha llegado una versión más nueva. Pasa a «Tus cambios» para verla y luego publica.",
+        offTitle: "Esta página ya no está publicada",
+        offBody: "Pregunta a {owner} si todavía la necesitas.",
         restoreFailed: "No se pudo restaurar. Inténtalo de nuevo.",
         share: "Compartir",
         whoCanOpen: "Quién puede abrirlo",
@@ -390,6 +396,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Aún no hay artefactos",
         artifactsMore: "Mostrar más",
         artifactsFailed: "No se pudieron cargar los artefactos.",
+    },
+    file: {
+        gone: "Este archivo ya no existe",
+    },
+    audioFile: {
+        cantLoad: "No se pudo cargar este archivo. Vuelve a abrir el chat para intentarlo de nuevo.",
     },
     githubAccess: {
         titleNotLetIn: "Universe no tiene acceso a {name}",

@@ -307,6 +307,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} ho va demanar · {time}",
         madeAt: "{time}",
         backToLatest: "Torna a l'última",
+        unpublishFailed: "No s'ha pogut deixar de publicar. Torna-ho a provar.",
+        previewPublished: "Publicat",
+        previewChanges: "Els teus canvis",
+        previewOpenFirst: "Hi ha una versió més nova. Passa a «Els teus canvis» per veure-la i després publica.",
+        offTitle: "Aquesta pàgina ja no està publicada",
+        offBody: "Pregunta-ho a {owner} si encara la necessites.",
         restoreFailed: "No s'ha pogut restaurar. Torna-ho a provar.",
         share: "Comparteix",
         whoCanOpen: "Qui el pot obrir",
@@ -391,6 +397,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Encara no hi ha cap artefacte",
         artifactsMore: "Mostra'n més",
         artifactsFailed: "No s'han pogut carregar els artefactes.",
+    },
+    file: {
+        gone: "Aquest fitxer ja no hi és",
+    },
+    audioFile: {
+        cantLoad: "No s'ha pogut carregar aquest fitxer. Torna a obrir el xat per provar-ho de nou.",
     },
     githubAccess: {
         titleNotLetIn: "Universe no té accés a {name}",

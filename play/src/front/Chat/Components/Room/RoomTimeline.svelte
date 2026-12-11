@@ -1798,12 +1798,16 @@
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
                         {:else}
-                            <Message
-                                on:updateMessageBody={onUpdateMessageBody}
-                                message={entry.message}
-                                runStart={place?.runStart ?? true}
-                                plain={entry.message.local === true}
-                            />
+                            <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
+                                 as it reads what it shows once, when it is made. -->
+                            {#key entry.message.type}
+                                <Message
+                                    on:updateMessageBody={onUpdateMessageBody}
+                                    message={entry.message}
+                                    runStart={place?.runStart ?? true}
+                                    plain={entry.message.local === true}
+                                />
+                            {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

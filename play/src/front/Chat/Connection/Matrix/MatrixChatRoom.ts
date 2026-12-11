@@ -73,6 +73,8 @@ import {
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
 import { MatrixChatMessage } from "./MatrixChatMessage";
+import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
+import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
@@ -110,9 +112,6 @@ type EventId = string;
 
 type ModerationAction = "ban" | "kick" | "invite" | "redact";
 
-/** Names the files sent together (several files in one send): the bot server reads it to keep the first file's words with the last. */
-const SEND_GROUP_KEY = "universe.send_group";
-
 /**
  * A forward that has not gone through yet: the events built to send (made once, so a try again sends the same ones), the id each is sent under
  * (the chat server takes an event it was sent twice under one id as one, so a send that arrived but was reported lost is not sent again), and how many have gone.
@@ -131,8 +130,6 @@ interface ForwardProgress {
 export const FORWARD_KEEP_TOGETHER_RETRIES_MS: number[] = [2_000, 6_000, 15_000];
 
 const forwardsInProgress = new WeakMap<ForwardMaterial, Map<string, ForwardProgress>>();
-/** How many files the send has (the ones that uploaded): written on each file beside the send mark, so a Brick answers once, when the last has come. */
-const SEND_TOTAL_KEY = "universe.send_total";
 
 /** The id a forwarded event is sent under, made once for it: the same forward tried again is the same id. */
 function forwardTransactionId(): string {
@@ -147,6 +144,14 @@ function sendGroupId(): string {
     return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Files of one send carry the same mark and their number (when there are several), so the other side can tell them from a file sent on its own a moment after. */
+function markAsOneSend(contents: Record<string, unknown>[]): void {
+    if (contents.length < 2) return;
+    const group = sendGroupId();
+    for (const content of contents)
+        Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
 }
 
 export class MatrixChatRoom
@@ -175,6 +180,11 @@ export class MatrixChatRoom
     readonly pinnedMessageIds: Writable<string[]>;
     // Messages read on their own, outside the loaded conversation (an older pin): kept to be told when deleted.
     private readonly detachedMessages = new Map<string, MatrixChatMessage>();
+    /** The files of one send arrive as several messages: they are joined into one gallery (see MatrixMediaGroup). */
+    /** Set when the room is let go: work that was waiting (a decryption) must not put anything back in it. */
+    private destroyed = false;
+
+    private readonly mediaGroups = new MediaGroupAssembler((lead, isFresh) => this.showLiveMessage(lead, isFresh));
     // The pinned list this person sent last, until the room's state shows it.
     private pinsAwaitingEcho: string[] | undefined;
     private pinsEchoTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -196,6 +206,7 @@ export class MatrixChatRoom
     private handleRoomTimelineReset = this.onRoomTimelineReset.bind(this);
     private handleRoomName = this.onRoomName.bind(this);
     private handleRoomRedaction = this.onRoomRedaction.bind(this);
+    private handleRoomRedactionCancelled = this.onRoomRedactionCancelled.bind(this);
     private handleStateEvent = this.onRoomStateEvent.bind(this);
     private handleNewMember = this.onRoomNewMember.bind(this);
     private handleMyMembership = this.onRoomMyMembership.bind(this);
@@ -326,7 +337,7 @@ export class MatrixChatRoom
 
         const result = await Promise.all(decryptMessagesPromises);
         const messages = result.filter((message) => message !== undefined);
-        this.messages.push(...messages);
+        this.messages.push(...this.mediaGroups.joinHistory(messages));
         this.hasPreviousMessage.set(this.timelineWindow.canPaginate(Direction.Backward));
 
         // The first events of a room can all be reactions or deletions: older history holds its latest message,
@@ -368,6 +379,7 @@ export class MatrixChatRoom
         this.matrixRoom.on(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.on(RoomEvent.Name, this.handleRoomName);
         this.matrixRoom.on(RoomEvent.Redaction, this.handleRoomRedaction);
+        this.matrixRoom.on(RoomEvent.RedactionCancelled, this.handleRoomRedactionCancelled);
         this.matrixRoom.on(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.on(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.on(RoomStateEvent.NewMember, this.handleNewMember);
@@ -441,6 +453,8 @@ export class MatrixChatRoom
             if (event.isEncrypted()) {
                 await this.matrixRoom.client.decryptEventIfNeeded(event);
             }
+            // The room was let go while it decrypted: nothing is added to a room nobody shows any more
+            if (this.destroyed) return;
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
             if (event.getType() === "m.room.message") {
@@ -491,6 +505,7 @@ export class MatrixChatRoom
                 this.matrixRoom.getLiveTimeline().getTimelineSet()
             );
             this.messages.clear();
+            const previousGroups = this.mediaGroups.detach();
             try {
                 await this.initMatrixRoomMessagesAndReactions();
             } catch (error) {
@@ -499,8 +514,11 @@ export class MatrixChatRoom
                 this.messages.clear();
                 this.timelineWindow = previousWindow;
                 previousMessages.forEach((message) => this.messages.push(message));
+                // The galleries it shows keep what they held, so a file of one can still be deleted or edited
+                this.mediaGroups.restore(previousGroups);
                 throw error;
             }
+            this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
@@ -543,38 +561,75 @@ export class MatrixChatRoom
         this.handleDeletion(event);
     }
 
+    /**
+     * The server refused a deletion: the SDK shows the message again, so this does too. Of a gallery whose files were deleted together
+     * (a file at a time) the ones that failed come back and the ones that went stay gone.
+     */
+    private onRoomRedactionCancelled(redactionEvent: MatrixEvent) {
+        const id = redactionEvent.getAssociatedId();
+        if (id === undefined) return;
+        const listed = this.messages.get(id);
+        if (listed) {
+            listed.markAsRestored();
+            return;
+        }
+        this.detachedMessages.get(id)?.markAsRestored();
+        if (!this.mediaGroups.undoForget(id)) return;
+        // A file taken out of its send: built again from its event and put back with the others
+        const event = this.matrixRoom.findEventById(id);
+        if (!event) return;
+        this.enqueueListWork(() => {
+            const file = new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct");
+            this.trackTranscript(file);
+            this.addEventContentInMemory(event);
+            const shown = this.mediaGroups.addRestored(file);
+            if (shown) this.showLiveMessage(shown, false);
+            return Promise.resolve();
+        });
+    }
+
     private handleNewMessage(event: MatrixEvent, isFresh = true) {
-        // The list built again after a gap can already hold it: it is never added twice.
+        // The list built again after a gap can already hold it: it is never added twice. A file kept inside a gallery (or held for
+        // one) comes again as an event already seen.
         const eventId = event.getId();
-        const message =
-            (eventId ? this.messages.get(eventId) : undefined) ??
-            new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct");
-        if (!eventId || !this.messages.has(eventId)) this.messages.push(message);
+        if (eventId && this.mediaGroups.hasJoined(eventId)) return;
+        const existing = eventId ? this.messages.get(eventId) : undefined;
+        const message = existing ?? new MatrixChatMessage(event, this.matrixRoom, false, this.type === "direct");
+        // The files of one send arrive one by one: the gallery is shown once its last file is here (or after a short wait for it)
+        const shown = existing ?? this.mediaGroups.addLive(message, isFresh);
         this.trackTranscript(message);
         const senderID = event.getSender();
+        if (!senderID || !get(botsChatIds).includes(senderID)) this.addEventContentInMemory(event);
+        // A gallery is told about when any of its files was fresh (the first file alone does not decide it)
+        if (shown) this.showLiveMessage(shown, this.mediaGroups.takeFresh(shown) ?? isFresh, !existing, event);
+    }
+
+    /**
+     * A new message (or a finished gallery) goes in the list, and its sender stops typing and may be notified. `event` is the one that
+     * brought it, when it is one message: a gallery is told about once, whole.
+     */
+    private showLiveMessage(message: MatrixChatMessage, isFresh: boolean, isNew = true, event?: MatrixEvent) {
+        if (isNew && !this.messages.has(message.id)) this.messages.push(message);
+        const senderID = event?.getSender() ?? message.senderId;
         // The message has arrived, so its sender is no longer typing it.
         if (senderID)
             get(this.members)
                 .find((member) => member.id === senderID)
                 ?.stoppedTyping();
-        if (senderID) {
-            if (get(botsChatIds).includes(senderID)) {
-                return;
-            }
-        }
+        if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
-            // on: its answer follows (#1646)
-            if (!readBotSteps(senderID, event.getContent()) && !readNoteTranscript(senderID, event.getContent())) {
+            // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
+            const content = event?.getContent();
+            if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
                 this.notifyNewMessage(message);
+                message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
             }
         }
-
-        this.addEventContentInMemory(event);
     }
 
     private handleNewMessageReaction(event: MatrixEvent, messages: SearchableArrayStore<string, MatrixChatMessage>) {
@@ -583,7 +638,7 @@ export class MatrixChatRoom
         if (reactionEvent !== undefined) {
             this.addEventContentInMemory(event);
             const { messageId, reactionKey } = reactionEvent;
-            const existingMessageWithReactions = messages.get(messageId);
+            const existingMessageWithReactions = messages.get(messageId) ?? this.mediaGroups.find(messageId);
             if (existingMessageWithReactions) {
                 existingMessageWithReactions.followReactions();
                 const existingMessageReaction = existingMessageWithReactions.reactions.get(reactionKey);
@@ -615,6 +670,15 @@ export class MatrixChatRoom
         message.onCardsChanged = () => {
             if (this.messages.get(message.id) === message) this.messages.update(message);
         };
+        // The files a gallery holds changed (one came late, or was deleted): what is made from the list (the shared files) is told
+        message.onMembersChanged = message.onCardsChanged;
+        // A file that was decrypted late turned out to be one of a send: it goes with the others
+        message.onTagged = () => {
+            if (this.messages.get(message.id) !== message) return;
+            this.mediaGroups.reconcile(message, (left) => {
+                this.messages.delete(left.id);
+            });
+        };
     }
 
     private trackTranscript(message: MatrixChatMessage) {
@@ -640,8 +704,20 @@ export class MatrixChatRoom
             const event_id = eventRelation.event_id;
             if (event_id) {
                 const newContent = event.getOriginalContent()["m.new_content"];
+                // Only the sender of a message can edit it (a gallery's files and the files waiting for one included)
+                const editor = event.getSender();
+                const target =
+                    this.messages.get(event_id) ??
+                    this.mediaGroups.find(event_id) ??
+                    this.detachedMessages.get(event_id);
+                if (target !== undefined && target.senderId !== editor) return;
                 const newBody = newContent.body;
-                this.messages.get(event_id)?.modifyContent(newBody);
+                // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
+                const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
+                // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
+                if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
+                    edited.modifyWords(newBody);
+                else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -679,6 +755,13 @@ export class MatrixChatRoom
         if (messageToUpdate !== undefined) {
             messageToUpdate.markAsRemoved();
             this.removeEventContentInMemory(deletedMessageId);
+            return;
+        }
+        // A later file of a gallery (it is not in the list on its own): the gallery stops showing it
+        const file = this.mediaGroups.forget(deletedMessageId);
+        if (file !== undefined) {
+            file.markAsRemoved();
+            this.removeEventContentInMemory(deletedMessageId);
         }
     }
 
@@ -706,7 +789,9 @@ export class MatrixChatRoom
             return;
         }
 
-        const messageReaction = this.messages.get(reactionSourceMessageId)?.reactions;
+        const messageReaction = (
+            this.messages.get(reactionSourceMessageId) ?? this.mediaGroups.find(reactionSourceMessageId)
+        )?.reactions;
         if (messageReaction === undefined) {
             console.error("Unable to find the message reaction");
             return;
@@ -776,7 +861,7 @@ export class MatrixChatRoom
             // What was read stays, even when a later request failed: the window has moved past those events.
             this.hasPreviousMessage.set(this.timelineWindow.canPaginate(Direction.Backward));
             const messages = pages.flat();
-            if (messages.length > 0) this.messages.unshift(...messages);
+            if (messages.length > 0) this.messages.unshift(...this.mediaGroups.joinHistory(messages));
         }
     }
 
@@ -1107,11 +1192,49 @@ export class MatrixChatRoom
         return "multiple";
     }
 
+    /**
+     * Files sent with no words. As for files sent with words, every file is uploaded FIRST (together), and only then are the messages sent,
+     * back to back and in the order the files were picked, each with the same send mark and the number of files: the other side gets the
+     * send whole and in order (a Brick answers it once, and our chat draws it as one gallery). A file that does not upload is left out, and
+     * the number is of the ones that did; one that the chat server refuses is logged, as before.
+     */
     async sendFiles(files: FileList) {
         try {
-            await Promise.allSettled(Array.from(files).map((file) => this.sendFile(file)));
+            const list = Array.from(files);
+            // The message being replied to is taken now, before any upload: the composer's reply target is global
+            const replyTo = get(selectedChatMessageToReply)?.id;
+            const built = await Promise.allSettled(
+                list.map((file) => this.fileContent(file, undefined, undefined, true))
+            );
+            const contents: Record<string, unknown>[] = [];
+            for (const result of built) {
+                if (result.status === "fulfilled") contents.push(result.value);
+                else console.error(result.reason);
+            }
+            if (replyTo !== undefined) {
+                for (const content of contents)
+                    Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+            }
+            markAsOneSend(contents);
+            await this.sendInOrder(contents);
         } catch (error) {
             console.error(error);
+        }
+    }
+
+    /** One after the other, in the order given. A refused one is logged and the rest still go. */
+    private async sendInOrder(contents: Record<string, unknown>[]): Promise<void> {
+        for (const content of contents) {
+            try {
+                // The messages must go one after the other, in the order picked
+                // eslint-disable-next-line no-await-in-loop
+                await this.matrixRoom.client.sendMessage(
+                    this.matrixRoom.roomId,
+                    content as unknown as RoomMessageEventContent
+                );
+            } catch (error) {
+                console.error(error);
+            }
         }
     }
 
@@ -1160,37 +1283,16 @@ export class MatrixChatRoom
                 Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
         }
         // Files of one send carry the same mark and their number, so the bot server can tell the files of THIS send from a file sent on its own
-        // a moment after. The number is of the files that uploaded: the ones that did not are kept in the composer
-        if (contents.length > 1) {
-            const group = sendGroupId();
-            for (const content of contents)
-                Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
-        }
+        // a moment after, and our chat can draw them as one gallery. The number is of the files that uploaded: the ones that did not are kept in the composer
+        markAsOneSend(contents);
         // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
         // that was refused: it stays in the chat, so the composer must not also keep it
-        for (const content of contents) {
-            try {
-                // The messages must go one after the other, in the order picked
-                // eslint-disable-next-line no-await-in-loop
-                await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content);
-            } catch (error) {
-                console.error(error);
-            }
-        }
+        await this.sendInOrder(contents);
         // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
         // picked meanwhile, for the next message, stays.
         if (replyTo !== undefined && get(selectedChatMessageToReply)?.id === replyTo)
             selectedChatMessageToReply.set(null);
         return failedToUpload;
-    }
-
-    private async sendFile(file: File) {
-        try {
-            return await this.postFile(file);
-        } catch (error) {
-            console.error(error);
-            return;
-        }
     }
 
     /**
@@ -1253,11 +1355,7 @@ export class MatrixChatRoom
                     Object.assign(content, { [FORWARDED_KEY]: field, "m.mentions": {} });
                     contents.push(content);
                 }
-                if (contents.length > 1) {
-                    const group = sendGroupId();
-                    for (const content of contents)
-                        Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
-                }
+                markAsOneSend(contents);
             }
             progress = { contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
             inRooms.set(roomId, progress);
@@ -1443,14 +1541,18 @@ export class MatrixChatRoom
     }
 
     destroy() {
+        this.destroyed = true;
         this.matrixRoom.off(RoomEvent.Timeline, this.handleRoomTimeline);
         this.matrixRoom.off(RoomEvent.TimelineReset, this.handleRoomTimelineReset);
         this.matrixRoom.off(RoomEvent.Name, this.handleRoomName);
         this.matrixRoom.off(RoomEvent.Redaction, this.handleRoomRedaction);
+        this.matrixRoom.off(RoomEvent.RedactionCancelled, this.handleRoomRedactionCancelled);
         this.matrixRoom.off(RoomStateEvent.Events, this.handleStateEvent);
         this.matrixRoom.off(RoomEvent.MyMembership, this.handleMyMembership);
         this.matrixRoom.off(RoomStateEvent.NewMember, this.handleNewMember);
         clearTimeout(this.pinsEchoTimeout);
+        // Files held for a gallery that never came whole are let go too
+        this.mediaGroups?.dispose();
         get(this.members).forEach((member) => {
             member.destroy();
         });

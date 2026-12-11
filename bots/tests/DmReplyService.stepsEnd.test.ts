@@ -241,6 +241,29 @@ describe('GitHub saying no while a repeated reply is written again (permission c
         expect(reply.githubAccess).toBeUndefined();
     });
 
+    it('a reply whose review notes were read only by the retry carries the flag, and the first try\'s flag is kept when only it read them', async () => {
+        for (const [firstTry, retry, expected] of [[false, true, true], [true, false, true], [false, false, false]] as const) {
+            let round = 0;
+            const dm = await service(
+                async function* () {
+                    round += 1;
+                    if (round === 1) {
+                        if (firstTry) yield { content: '', done: false, usedReviewNotes: true };
+                        yield answer;
+                        return;
+                    }
+                    if (retry) yield { content: '', done: false, usedReviewNotes: true };
+                    yield { content: 'A fresh answer.', done: true };
+                },
+                { responseProcessor: repeatThenFresh() }
+            );
+            (dm as any).aiService.isRestingLine = () => false;
+            const reply = await (dm as any).replyNow(BOT, person, 'how is the review', [], { roomId: '!room' });
+            expect(reply.text).toContain('A fresh answer.');
+            expect(reply.usedReviewNotes === true).toBe(expected);
+        }
+    });
+
     it("keeps the retry's own card through its later tool rounds (a follow-up read after GitHub said no)", async () => {
         let round = 0;
         const dm = await service(
@@ -332,5 +355,49 @@ describe('GitHub saying no while a repeated reply is written again (permission c
             const reply = await (dm as any).replyNow(BOT, person, 'commit it', [], { roomId: '!room' });
             expect(reply.githubAccess).toEqual(expected);
         }
+    });
+});
+
+describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
+    it('is told whether the reply so far was made from a review\'s notes, line by line', async () => {
+        const dm = await service(async function* () {
+            yield { content: '', done: false, reset: true, toolSteps: [start] };
+            yield { content: '', done: false, usedReviewNotes: true };
+            yield { content: '', done: false, reset: true, toolSteps: [{ id: 'c2', doing: 'Making Payroll discrepancies', done: 'Made Payroll discrepancies', group: 'tool:y' }] };
+            yield { content: '', done: false, toolStepResults: [{ id: 'c1', ok: true }, { id: 'c2', ok: true }] };
+            yield answer;
+        });
+        const seen: Array<boolean | undefined> = [];
+        await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', onSteps: async (_field: StepsField, _text: string, fromReview?: boolean) => void seen.push(fromReview) });
+        expect(seen[0]).toBe(false);
+        expect(seen.slice(1).every((flag) => flag === true)).toBe(true);
+        expect(seen.length).toBeGreaterThan(1);
+    });
+
+    it('a reply to a line about the person\'s own file is held to the room check, even when no review tool ran (CodeRabbit on #2234)', async () => {
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        const plain = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true });
+        expect(plain.usedReviewNotes === true).toBe(false);
+        const marked = await (dm as any).replyNow(BOT, person, 'a note', [], { roomId: '!room', note: true, namesFile: true });
+        expect(marked.usedReviewNotes).toBe(true);
+    });
+
+    it('the saved line about the person\'s file is marked, so the next reply is room-checked even if the answer to it was never kept (Opus L1 on #2234)', async () => {
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        const memory = (dm as any).conversationMemory;
+        const holds = () => [...(dm as any).playerIds.values()].some((id: number) => memory.holdsReviewWords(BOT, id));
+        // The answer is not kept (the bridge withheld it): only the incoming line is in the history
+        await (dm as any).replyNow(BOT, person, 'a note about a plain thing', [], { roomId: '!room', note: true });
+        expect(holds()).toBe(false);
+        const dm2 = await service(async function* () {
+            throw new Error('the reply was never made');
+        });
+        const memory2 = (dm2 as any).conversationMemory;
+        await (dm2 as any).replyNow(BOT, person, 'The person approved "Use budget.xlsx on the computer"', [], { roomId: '!room', note: true, namesFile: true }).catch(() => undefined);
+        expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
