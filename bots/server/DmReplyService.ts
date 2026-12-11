@@ -128,12 +128,13 @@ export interface DmAttachment {
 
 export interface DmReplyHooks {
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
-    onInterimMessage?: (text: string) => Promise<void>;
+    /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
+    onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
     /**
      * The reply's steps line changed (#1545): the bot started tools, they finished, or the reply ended. The first call
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
-    onSteps?: (field: StepsField, text: string) => Promise<void>;
+    onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -144,6 +145,8 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
+    /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
+    namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
     connectedApp?: { app: string; name: string };
     /** The person tapped this starter under a Brick's hello (#1995): the message is the starter's own words. */
@@ -165,6 +168,8 @@ export interface DmReply {
     failed?: boolean;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
+    keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
@@ -201,6 +206,8 @@ export interface DmReply {
     releaseApp?: () => Promise<void>;
     /** A tool's sign-in expired and this person manages the bot (#1819): the Reconnect card to send after the reply. */
     toolSignIn?: ToolSignInCard;
+    /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
+    usedReviewNotes?: boolean;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
     /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
@@ -345,7 +352,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -624,7 +631,7 @@ export class DmReplyService extends BaseBehavior {
         if (!alreadyKept) {
             // A forwarded message's words are somebody else's: they stay in the history (the Brick reads them as material) but nothing is learned about the person from them, only from what they wrote themselves
             const own = withoutForwardedMaterial(text);
-            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text);
+            memory.addMessage(botId, playerId, original, 'person', DM_SPACE_NAME, !hooks.note && own === text, undefined, hooks.namesFile === true);
             if (!hooks.note && own !== '') memory.extractPersonalInfo(botId, playerId, own, DM_SPACE_NAME);
             noted?.keep();
         }
@@ -662,13 +669,16 @@ export class DmReplyService extends BaseBehavior {
         let completionTokens = 0;
         let providerFailed = false;
         let toolSignIn: ToolSignInCard | undefined;
+        // A review's notes may be in the words the history holds (an earlier answer made from them): a reply that reads them back is held to the same check as one that read them from Orbit
+        let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
         const showStepsNow = async () => {
-            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text());
+            // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
+            if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
         };
         // The App the person just connected is the first thing the line says, shown whatever the bot's tool-calls switch says
         // (it is what they did, not a call the bot made), as in the mock: "Connected Google Calendar · Used Find Events"
@@ -711,7 +721,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim);
+                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -725,6 +735,10 @@ export class DmReplyService extends BaseBehavior {
                 }
                 if (chunk.toolStepResults) {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
+                    continue;
+                }
+                if (chunk.usedReviewNotes) {
+                    usedReviewNotes = true;
                     continue;
                 }
                 if (chunk.githubAccess) {
@@ -813,6 +827,8 @@ export class DmReplyService extends BaseBehavior {
                 // The retry's own tool runs are the newest: their card, or none when they ran without a refusal (tools are not run again for
                 // it). A retry that ran no tool leaves the first try's card, whose refusal still stands
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
+                // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
+                usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -836,7 +852,14 @@ export class DmReplyService extends BaseBehavior {
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+        };
+
+        // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
+        const keepWarning = (words: string, eventId?: string) => {
+            if (!eventId || kept) return;
+            kept = true;
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
         // The line folds into its summary as the answer arrives
@@ -894,6 +917,7 @@ export class DmReplyService extends BaseBehavior {
             text: replyText,
             media,
             keep,
+            keepWarning,
             mediaSent,
             ...(roomLink ? { roomLink } : {}),
             ...(artifacts.length ? { artifacts } : {}),
@@ -905,6 +929,7 @@ export class DmReplyService extends BaseBehavior {
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
+            ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
     }

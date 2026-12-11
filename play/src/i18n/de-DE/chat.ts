@@ -158,6 +158,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} ist zu groß {maxFileSize}.",
         notLogged: "Sie müssen angemeldet sein, um eine Datei hochzuladen.",
         clickToOpen: "Klicken zum Öffnen",
+        gone: "Diese Datei ist nicht mehr da",
     },
     needRefresh:
         "Ihre Verbindung ist abgelaufen. Bitte aktualisieren Sie die Seite, um die Verbindung zum Chat wiederherzustellen.",
@@ -526,6 +527,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} hat gefragt · {time}",
         madeAt: "{time}",
         backToLatest: "Zurück zur neuesten",
+        unpublishFailed: "Die Veröffentlichung konnte nicht zurückgenommen werden. Versuche es erneut.",
+        previewPublished: "Veröffentlicht",
+        previewChanges: "Deine Änderungen",
+        previewOpenFirst:
+            "Es gibt eine neuere Version. Wechsle zu „Deine Änderungen“, sieh sie dir an und veröffentliche dann.",
+        offTitle: "Diese Seite ist nicht mehr veröffentlicht",
+        offBody: "Frag {owner}, falls du sie noch brauchst.",
         restoreFailed: "Wiederherstellen nicht möglich. Versuche es erneut.",
         share: "Teilen",
         whoCanOpen: "Wer es öffnen kann",
@@ -612,6 +620,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsEmpty: "Noch keine Artefakte",
         artifactsMore: "Mehr anzeigen",
         artifactsFailed: "Die Artefakte konnten nicht geladen werden.",
+    },
+    audioFile: {
+        cantLoad: "Diese Datei konnte nicht geladen werden. Öffne den Chat erneut, um es noch einmal zu versuchen.",
     },
     githubAccess: {
         titleNotLetIn: "Universe hat keinen Zugang zu {name}",
