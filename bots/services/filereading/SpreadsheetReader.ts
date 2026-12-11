@@ -337,12 +337,14 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         let text = layout(tabs, maxChars).text;
         // How many tab names the last layout lists (a list that leaves names out is a cut of its own)
         let listed = tabs.length;
+        let lastStarts = new Map<number, number>();
         const rank = { shown: 0, cut: 1, notReached: 2 } as const;
         // A fate only ever gets worse (shown, then cut, then not reached), so this ends; each round lays the text out again until the
         // index and the text agree
         for (let round = 0; round < tabs.length * 3 + 4; round++) {
             const { text: laid, starts, listed: namesListed } = layout(tabs, maxChars);
             text = laid;
+            lastStarts = starts;
             listed = namesListed;
             let changed = false;
             let cutAt = Number.POSITIVE_INFINITY;
@@ -398,7 +400,14 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             };
         }
         const rowCount = tabs.reduce((sum, tab) => sum + (tab.lastRow ?? 0), 0);
-        const shownText = text.length > maxChars ? text.slice(0, maxChars) : text;
+        // A cut tab the index says shows none of its rows shows none: the flag only ever worsens, so a later layout can move the section up (a longer index entry gone) until its first cell would fit, and the
+        // text is then cut where the heading ends, so what the index says is what the text shows
+        let limit = maxChars;
+        for (const tab of tabs) {
+            const start = lastStarts.get(tab.n);
+            if (tab.state === 'read' && tab.fate === 'cut' && tab.rowsShown === false && start !== undefined) limit = Math.min(limit, start + `=== Sheet: ${tab.name} ===\n`.length);
+        }
+        const shownText = text.length > limit ? text.slice(0, limit) : text;
         const notes = [
             `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found`,
             `${counts.read} extracted (first ${READ_LIMITS.sheet.previewRows} rows each)`,

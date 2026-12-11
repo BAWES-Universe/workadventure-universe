@@ -9,6 +9,7 @@
  */
 
 import { HIDDEN, hideSecrets } from '../server/hideSecretsInChat';
+import { hiddenBetweenDifferences, hiddenWhere, maybeHidden } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -285,66 +286,6 @@ function withoutPeopleMarkers(text: string): string {
 const visibleLetters = (text: string): number => text.split(HIDDEN).join('').replace(/[^\p{L}\p{N}]/gu, '').length;
 
 /**
- * Where the hider may have hidden something in `text`, given what it returned (`out`: the text with each hidden stretch put as HIDDEN). `out` is cut at its HIDDEN marks into the pieces that stayed visible;
- * the pieces are found in `text` in order, as early as they can be and as late as they can be: a character that is inside a piece wherever the pieces can lie stays visible, and every other one may be hidden
- * (where the pieces can lie one way only, that is exact; where they could lie two ways, more is hidden, never less). Null when `out` is not `text` with stretches hidden (nothing is then assumed).
- */
-function maybeHidden(text: string, out: string): Uint8Array | null {
-    const mask = new Uint8Array(text.length);
-    if (out === text) return mask;
-    if (text.includes(HIDDEN)) return null;
-    const pieces = out.split(HIDDEN);
-    if (pieces.length < 2) return null;
-    const last = pieces.length - 1;
-    const head = pieces[0];
-    const tail = pieces[last];
-    if (!text.startsWith(head) || !text.endsWith(tail) || head.length + tail.length >= text.length) return null;
-    const early: number[] = [];
-    const late: number[] = [];
-    let at = head.length;
-    for (let i = 1; i < last; i++) {
-        const found = text.indexOf(pieces[i], at + 1);
-        if (found < 0) return null;
-        early[i] = found;
-        at = found + pieces[i].length;
-    }
-    if (text.length - tail.length < at + 1) return null;
-    at = text.length - tail.length;
-    for (let i = last - 1; i >= 1; i--) {
-        const from = at - pieces[i].length - 1;
-        const found = from < 0 ? -1 : text.lastIndexOf(pieces[i], from);
-        if (found < 0) return null;
-        late[i] = found;
-        at = found;
-    }
-    if (at < head.length + 1) return null;
-    mask.fill(1);
-    mask.fill(0, 0, head.length);
-    mask.fill(0, text.length - tail.length);
-    for (let i = 1; i < last; i++) {
-        const from = late[i];
-        const to = early[i] + pieces[i].length;
-        if (to > from) mask.fill(0, from, to);
-    }
-    return mask;
-}
-/**
- * When the two readings cannot be laid over the text (what the hider returned is not the text with stretches replaced: it also took zero-width characters or Markdown escapes out), the reading that shows less is kept
- * and everything from where the two readings first differ to where they last differ is hidden in it: what one reading hid and the other showed is inside that stretch, so nothing either reading hid is left showing
- * (the stretch is widened to the blanks around it).
- */
-function hiddenBetweenDifferences(shows: string, other: string): string {
-    const most = Math.min(shows.length, other.length);
-    let head = 0;
-    while (head < most && shows[head] === other[head]) head++;
-    let tail = 0;
-    while (tail < most - head && shows[shows.length - 1 - tail] === other[other.length - 1 - tail]) tail++;
-    while (head > 0 && !/\s/.test(shows[head - 1])) head--;
-    let end = shows.length - tail;
-    while (end < shows.length && !/\s/.test(shows[end])) end++;
-    return shows.slice(0, head) + HIDDEN + shows.slice(end);
-}
-/**
  * The text read with the bot's own "[hidden]" (stood in for by OWN_HIDDEN) taken out, as a key split by one is one key; what that reading hid is laid back over the text with the stand-ins in it
  * (a stand-in is hidden where the characters on both sides of it are). Null when there is none; `mask` is null when the reading cannot be laid over the text.
  */
@@ -370,18 +311,7 @@ function hiddenByEither(text: string, outs: (string | Uint8Array)[]): string | n
         if (!mask) return null;
         for (let i = 0; i < mask.length; i++) if (mask[i]) either[i] = 1;
     }
-    let result = '';
-    for (let i = 0; i < text.length; ) {
-        if (either[i]) {
-            while (i < text.length && either[i]) i++;
-            result += HIDDEN;
-        } else {
-            const from = i;
-            while (i < text.length && !either[i]) i++;
-            result += text.slice(from, i);
-        }
-    }
-    return result;
+    return hiddenWhere(text, either);
 }
 
 export class ConversationMemory {

@@ -7,6 +7,7 @@
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { hideSecretsAsWrittenAndOnOneLine } from '../server/hiddenReadings';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -58,10 +59,11 @@ const clip = (value: string, max: number) => (value.length > max ? `${value.slic
 const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
 const tidy = (value: unknown, max: number): string => (typeof value === 'string' ? clip(squash(value), max) : '');
 /**
- * A text with every key and code in it hidden: its whitespace is made plain FIRST (a password's words may be spread over lines and tabs, and read whole only once they are one line),
- * then it is hidden, then cut to length, then hidden again (cut to length, a code's label could be left without its digits and the few digits left would show).
+ * A text with every key and code in it hidden: it is read as it was written AND with its whitespace made plain (a password's words may be spread over lines and tabs, and read whole only once they are one
+ * line; a line break can also keep a code span from being one), and a stretch is hidden if either reading hides it; then it is cut to length, then hidden again (cut to length, a code's label could be left
+ * without its digits and the few digits left would show).
  */
-const hidden = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(clip(hideSecrets(squash(value)), max)) : '');
+const hidden = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(clip(hideSecretsAsWrittenAndOnOneLine(value), max)) : '');
 
 export interface QuestionAsked {
     question: string;

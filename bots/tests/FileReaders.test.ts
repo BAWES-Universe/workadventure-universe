@@ -345,6 +345,32 @@ describe('Word tables, links, columns and empty workbooks', () => {
         expect(claimed).toBeGreaterThan(0);
     });
 
+    it('says the first part of a cut tab is shown only when the returned text shows its first cell, at every text limit around a layout that moves (CodeRabbit on #2228)', async () => {
+        const name = 'A'.repeat(16);
+        const sheets = [
+            { name, rows: [['x'.repeat(978)]] },
+            ...Array.from({ length: 66 }, (_, i) => ({ name: `Empty tab ${String(i).padStart(6, '0')}`, rows: [] as unknown[][] })),
+        ];
+        const bytes = workbook(sheets);
+        let none = 0;
+        let some = 0;
+        for (let maxChars = 2250; maxChars <= 2450; maxChars++) {
+            const out = await readDocument(job('spreadsheet', { maxChars }), bytes);
+            const text = out.text!;
+            const shows = new RegExp(`=== Sheet: ${name} ===\\nR\\d+: x`).test(text);
+            const line = /1\. A+ — [^\n]*/.exec(text)?.[0] ?? '';
+            if (/none of their cell text fits/.test(line)) {
+                none++;
+                expect(shows, `maxChars ${maxChars}: the index says none of the row shows`).toBe(false);
+            }
+            if (/only the first part of them shown/.test(line)) {
+                some++;
+                expect(shows, `maxChars ${maxChars}: the index says the first part shows`).toBe(true);
+            }
+        }
+        expect(none + some).toBeGreaterThan(0);
+    });
+
     it('says a workbook of very many empty tabs was cut, and keeps the notice about the tabs left out', async () => {
         const wb = XLSX.utils.book_new();
         for (let i = 1; i <= 320; i++) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), `Empty tab number ${i}`);
