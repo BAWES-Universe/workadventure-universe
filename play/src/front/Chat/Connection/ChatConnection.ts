@@ -202,6 +202,14 @@ export interface ChatRoomModeration {
  */
 export type KeptQuiet = "" | "unsaid" | "stopped";
 
+/**
+ * What a delete of a message is doing, when the chat server has not said yet or said no: "Deleting…" while it is on its way (a
+ * gallery counts the files that went), "Couldn't delete" with Try again when it was refused or never reached the server.
+ */
+export type DeleteState =
+    | { kind: "deleting"; done: number; total: number }
+    | { kind: "failed"; failed: number; total: number };
+
 export interface ChatMessage {
     id: string;
     sender: AnyKindOfUser | undefined;
@@ -264,6 +272,8 @@ export interface ChatMessage {
     local?: boolean;
     /** Set on a message that is still being sent: drawn faded until the chat server has it, and normal from then on. */
     sending?: Readable<boolean>;
+    /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
+    deleteState?: Readable<DeleteState | undefined>;
     /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): while it is the newest message
      * it is a card above the message box, afterwards its question stays in the chat. */
     brickOffer?: BrickOffer;

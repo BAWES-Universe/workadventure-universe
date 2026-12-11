@@ -219,6 +219,12 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "Abre Tus artefactos",
         },
     },
+    deleting: "Eliminando…",
+    deletingFiles: "Eliminando… {done} de {total}",
+    deleteFailed: "No se pudo eliminar. Sigue en el chat.",
+    deleteFailedFiles:
+        "No se {{failed:pudo|pudieron}} eliminar {failed} de {total} archivos. {{failed:Sigue|Siguen}} en el chat.",
+    deleteRetry: "Intentar de nuevo",
     sendTo: {
         title: "Enviar a…",
         titleTo: "Enviar a {who}",
