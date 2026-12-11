@@ -288,6 +288,8 @@ describe("the plain words of a reply", () => {
     it("never shows a line the target's author edited away as the reply's own quote", () => {
         // the target was edited twice and the quote shows the text between the edits, with its blank line left unprefixed
         expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n> old\n\nmine", "s\n\nnew")).toBe("mine");
+        // edited twice, the last text shorter than the first
+        expect(asReplyToLoaded("s\nx", "> <@bob:matrix.test> s\n> x\n\n> old\n\nmine", "a")).toBe("mine");
         // edited once, with two blank lines in the quote before the new text
         expect(asReplyToLoaded("s", "> <@bob:matrix.test> s\n\n\n> new\n\nmine", "s\n\n\nnew")).toBe("mine");
     });

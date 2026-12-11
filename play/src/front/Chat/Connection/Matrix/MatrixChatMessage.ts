@@ -78,13 +78,13 @@ function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefin
 }
 
 /**
- * Whether a quote that fits only the text before an edit may be longer than that text: the edited text has more lines
- * and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
+ * Whether a quote that fits only the text before an edit may be of another text than the two we know (the edited text has
+ * another number of lines, so the target was changed in between) and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
  * quote). Then the lines are most likely the quote's own, and the quote is cut as a block instead.
  */
 function quoteMayGoOn(rest: string, originalBody: string, currentBody: unknown): boolean {
     if (typeof currentBody !== "string") return false;
-    if (currentBody.split("\n").length <= originalBody.split("\n").length) return false;
+    if (currentBody.split("\n").length === originalBody.split("\n").length) return false;
     return rest.startsWith(">") || rest.startsWith("\n");
 }
 
