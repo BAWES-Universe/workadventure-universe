@@ -931,6 +931,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { roomId, note: true }
             );
             if (reply?.text && !reply.failed) {
+                // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
+                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
                 const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text!));
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply

@@ -837,5 +837,7 @@ describe('through the approval machinery', () => {
         await settle();
         expect(t.sent).toHaveLength(2);
         expect(told2).toHaveLength(1);
+        // told as the outcome of a file card, so the chat holds its reply to the room check right before it is sent
+        expect(told2[0]).toMatchObject({ namesFile: true });
     });
 });
