@@ -128,7 +128,8 @@ export interface DmAttachment {
 
 export interface DmReplyHooks {
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
-    onInterimMessage?: (text: string) => Promise<void>;
+    /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
+    onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
     /**
      * The reply's steps line changed (#1545): the bot started tools, they finished, or the reply ended. The first call
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
@@ -717,7 +718,7 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim);
+                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {

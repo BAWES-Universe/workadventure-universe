@@ -1542,7 +1542,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Whether this room still holds only the bot and one other (a direct chat nobody joined), by what the bot was last told: for a card that cannot tell who the other is. */
     roomIsOnlyBrickAnd(botId: string, roomId: string): boolean {
         const members = this.roomMembers.get(roomId);
-        return !!members && members.size === 2 && members.has(this.botUserId(botId));
+        if (!members || members.size !== 2 || !members.has(this.botUserId(botId))) return false;
+        // Two is not enough: the other one must be the person this room was made for. The room is registered to the person it was made for, so a different
+        // person who took their place (the first left, another joined) is not this room's registered person, and the card is not shown to them
+        const other = [...members].find((member) => member !== this.botUserId(botId));
+        return !!other && this.directRooms.get(MatrixDmBridge.pair(botId, other)) === roomId;
     }
 
     /** Whether this room is still only the bot's and this person's, by what the bot was last told (asked right before a card goes into it). */
@@ -2664,7 +2668,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
-                onInterimMessage: async (interim) => {
+                onInterimMessage: async (interim, fromReview) => {
+                    // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
+                    if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                     // A lost "let me look" line must not cost the person the real answer, so it never throws.
                     try {
                         await out.sendText(botUserId, event.room_id, interim);
@@ -2814,8 +2820,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The gentle offer, after the answer and never in the middle of it (#1996). Orbit is asked now, right before
             // the card goes out: once per person and topic on every device, so a second device racing it sends none.
             const offer = reply.text ? reply.bricks?.find((note) => note.kind === 'offer') : undefined;
-            const topic = offer && offer.kind === 'offer' && reply.claimOffer ? await reply.claimOffer() : null;
-            if (offer && offer.kind === 'offer' && topic) {
+            // A card of a reply made from a review's notes is not sent into a room someone has joined (checked before the claim, and again after it was awaited: a claim not used is given back)
+            const offerAlone = offer && alone();
+            const topic = offerAlone && offer.kind === 'offer' && reply.claimOffer ? await reply.claimOffer() : null;
+            if (offer && offer.kind === 'offer' && topic && !alone()) await reply.releaseOffer?.().catch(() => undefined);
+            else if (offer && offer.kind === 'offer' && topic) {
                 const { ask, name, line, instructions } = offer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 3eed7eeb6)
@@ -2837,7 +2846,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
-            const newJob = reply.text ? reply.newJob : undefined;
+            const newJob = reply.text && alone() ? reply.newJob : undefined;
             if (newJob) {
                 const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title } };
                 const txnId = randomUUID();
@@ -2848,8 +2857,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
-            const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp ? await reply.claimApp() : null;
-            if (appOffer && appOffer.kind === 'app' && appTopic) {
+            const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
+            if (appOffer && appOffer.kind === 'app' && appTopic && !alone()) await reply.releaseApp?.().catch(() => undefined);
+            else if (appOffer && appOffer.kind === 'app' && appTopic) {
                 const { app, name, connectKind, state, connectionId, ask, asked, other } = appOffer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
