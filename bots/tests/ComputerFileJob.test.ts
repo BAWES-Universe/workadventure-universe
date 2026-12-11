@@ -377,6 +377,56 @@ describe('the tap that starts the job', () => {
         expect(await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5)).toMatch(/in line/);
     });
 
+    it('confirms only after the card shows the result: the confirmation is handed over to run then, and not sent before (CodeRabbit round 8, second look)', async () => {
+        const ack = vi.fn(async () => true);
+        const withAck = { startComputerJob: admin.startComputerJob, ackComputerStart: ack };
+        const later: Array<() => Promise<void>> = [];
+        await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5, (task) => void later.push(task));
+        const key = admin.startComputerJob.mock.calls[0][2].startKey;
+        expect(ack).not.toHaveBeenCalled();
+        expect(later).toHaveLength(1);
+        await later[0]();
+        expect(ack).toHaveBeenCalledWith('b1', 'uuid-sara', { attempt: key });
+        // nothing made, nothing to confirm: no task is handed over
+        later.length = 0;
+        admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason: 'file_gone' });
+        await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_2', 5, (task) => void later.push(task));
+        expect(later).toHaveLength(0);
+    });
+
+    it('a job of an EARLIER ask is told as that job, nothing new was started, and the earlier job is the one confirmed (CodeRabbit round 8, second look)', async () => {
+        const ack = vi.fn(async () => true);
+        const withAck = { startComputerJob: admin.startComputerJob, ackComputerStart: ack };
+        const cases: Array<[Record<string, unknown>, RegExp]> = [
+            [{ ok: false, reason: 'starting', earlier: { id: 'j-old', status: 'running', attempt: 'old-key-1' } }, /is on the computer/],
+            [{ ok: false, reason: 'starting', queued: true, earlier: { id: 'j-old', status: 'queued', attempt: 'old-key-1' } }, /is in line/],
+            [{ ok: false, reason: 'done', earlier: { id: 'j-old', status: 'done', attempt: 'old-key-1' } }, /has finished/],
+            [{ ok: false, reason: 'ended', earlier: { id: 'j-old', status: 'failed', attempt: 'old-key-1' } }, /has ended without finishing/],
+        ];
+        for (const [answer, words] of cases) {
+            ack.mockClear();
+            const later: Array<() => Promise<void>> = [];
+            admin.startComputerJob.mockResolvedValueOnce(answer);
+            const out = (await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5, (task) => void later.push(task))) as { error: string; outcome: string };
+            expect(out.outcome).toBe('not_sent');
+            expect(out.error).toMatch(/earlier ask/);
+            expect(out.error).toMatch(words);
+            expect(out.error).toMatch(/did not start a new one/);
+            expect(later).toHaveLength(1);
+            await later[0]();
+            // the key of the EARLIER start, never this tap's
+            expect(ack).toHaveBeenCalledTimes(1);
+            expect(ack).toHaveBeenCalledWith('b1', 'uuid-sara', { attempt: 'old-key-1' });
+        }
+        // an older start that has made no job yet: told as being set up, nothing confirmed
+        const later: Array<() => Promise<void>> = [];
+        admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason: 'setting_up', earlier: { id: null, status: null, attempt: 'old-key-2' } });
+        const out = (await startFileJob(withAck as never, 'b1', 'uuid-sara', ARGS, 'att_1', 5, (task) => void later.push(task))) as { error: string; outcome: string };
+        expect(out.outcome).toBe('not_sent');
+        expect(out.error).toMatch(/still being set up/);
+        expect(later).toHaveLength(0);
+    });
+
     it('never says it failed when it may have started', async () => {
         for (const reason of ['unknown', 'setting_up', 'earlier']) {
             admin.startComputerJob.mockResolvedValueOnce({ ok: false, reason });
@@ -512,6 +562,43 @@ describe('through the approval machinery', () => {
         await approvals.handleTap('b1', ROOM, SARA, tap);
         await settle();
         expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands the confirmation of a start to the card: it runs after the card shows the result, and never when the card could not be shown', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        for (const cardWorks of [true, false]) {
+            const orbit = new FakeOrbit();
+            const order: string[] = [];
+            let sends = 0;
+            const approvals = new ToolApprovals({
+                orbit: orbit as never,
+                cards: {
+                    send: async () => {
+                        sends += 1;
+                        // the first send is the card itself, the second is its change to the result
+                        if (sends >= 2) {
+                            if (!cardWorks) throw new Error('chat is down');
+                            order.push('card shows the result');
+                        }
+                        return `$card${sends}`;
+                    },
+                    say: async () => undefined,
+                },
+                gate: { decide: async (): Promise<GateDecision> => fileJobVerdict(COMPUTER_FILE_JOB_TOOL) } as never,
+                tools: {
+                    find: async (_bot: string, name: string) => fileJobEntry('b1', name),
+                    run: (async (_bot: string, _entry: unknown, _name: string, _args: unknown, _uuid: string, use: { afterCard?: (task: () => Promise<void>) => void }) => {
+                        use.afterCard?.(async () => void order.push('confirmed'));
+                        return 'It started on the computer.';
+                    }) as never,
+                },
+                now: () => 1_000,
+            });
+            await approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: COMPUTER_FILE_JOB_TOOL, entry: fileJobEntry('b1', COMPUTER_FILE_JOB_TOOL)!, args: { ...ARGS }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
+            await approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
+            await settle();
+            expect(order, cardWorks ? 'card shown' : 'card not shown').toEqual(cardWorks ? ['card shows the result', 'confirmed'] : []);
+        }
     });
 
     it('is not started by someone else’s tap', async () => {

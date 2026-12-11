@@ -67,7 +67,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -536,7 +536,8 @@ export class ToolApprovals {
     }
 
     /** Redraws the card at the action's revision with how it ended (or none, while it waits). */
-    private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<void> {
+    /** True when the card now shows its words (sent or changed); false when it could not be sent. */
+    private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
         if (action) card.facts = { ...card.facts, action };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
@@ -548,8 +549,10 @@ export class ToolApprovals {
                 // This process did not send the card (it restarted since): the ended card goes in as a new notice
                 card.eventId = await this.sendCard(card, ask, false);
             }
+            return true;
         } catch (error) {
             console.warn(`[ToolApprovals] Could not update the card ${id}:`, errorText(error));
+            return false;
         }
     }
 
@@ -759,6 +762,8 @@ export class ToolApprovals {
         let recorded = false;
         // The GitHub card an approved call came back with, shown after the run is told
         let showAccess: (() => Promise<void>) | undefined;
+        // What a tool asks to be done once the card SHOWS how its run ended (a confirmation that the person was told); never done when the card could not be shown
+        const afterCard: Array<() => Promise<void>> = [];
         try {
             const claim = await this.deps.orbit.claim(botId, id);
             if (!claim.claimed) {
@@ -774,7 +779,8 @@ export class ToolApprovals {
                     return null;
                 });
                 recorded = done !== null;
-                await this.redraw(id, card, done ?? action, { ...picked, ...answer });
+                const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
+                if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
                 if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
             };
 
@@ -794,7 +800,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {

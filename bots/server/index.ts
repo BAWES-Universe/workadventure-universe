@@ -201,7 +201,7 @@ const approvals = new ToolApprovals({
         find: async (botId, toolName, serverId) => (isComputerFileTool(toolName) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
-            if (toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId);
+            if (toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
             if (toolName === COMPUTER_FILE_OFF_TOOL) {
                 return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
