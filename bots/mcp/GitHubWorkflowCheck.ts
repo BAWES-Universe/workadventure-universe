@@ -16,20 +16,31 @@ export const WORKFLOW_TOOLS: ReadonlySet<string> = new Set(['github_write_files'
 /** The line the ask card adds (the agreed words). */
 export const WORKFLOW_CARD_LINE = "This changes a GitHub Actions workflow. It can run with this repository's secrets.";
 
+/** The line a card adds when Orbit could not finish the check (the call checks again and asks again if it changes a workflow). */
+export const WORKFLOW_UNCHECKED_LINE =
+    "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, you'll be asked again before it goes ahead.";
+
 export interface WorkflowCheck {
     /** The card must also ask about changing a workflow; its tap is that OK too. */
     ask: boolean;
     /** Nothing may run: the words the person is told. */
     stop?: string;
+    /**
+     * Orbit could not finish the check (its sign-in is due for renewal or needs Reconnect, or GitHub could not be read just now). Only ever true, and
+     * only with `ask: false`. Missing (an older Orbit, or a finished check) is the normal path: the check is taken as done.
+     */
+    unchecked?: true;
 }
 
 /** Orbit's answer, or null when it is not one. */
 export function readWorkflowCheck(value: unknown): WorkflowCheck | null {
     if (!value || typeof value !== 'object') return null;
-    const found = value as { ask?: unknown; stop?: unknown };
+    const found = value as { ask?: unknown; stop?: unknown; unchecked?: unknown };
     if (typeof found.ask !== 'boolean') return null;
     if (found.stop !== undefined && (typeof found.stop !== 'string' || !found.stop.trim() || found.stop.length > 500)) return null;
-    return { ask: found.ask, ...(typeof found.stop === 'string' ? { stop: found.stop } : {}) };
+    // Said only as true and only with `ask: false` (and no stop): anything else is a finished check
+    const unchecked = found.unchecked === true && !found.ask && found.stop === undefined;
+    return { ask: found.ask, ...(typeof found.stop === 'string' ? { stop: found.stop } : {}), ...(unchecked ? { unchecked: true as const } : {}) };
 }
 
 const TIMEOUT_MS = 20_000;

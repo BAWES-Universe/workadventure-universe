@@ -210,6 +210,22 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(use.callId).toBe('att_act_1');
     });
 
+    it('says plainly on the card that the check did not finish, with the call asking as it did before and no workflow line', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, you'll be asked again before it goes ahead.";
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        const card = field(s.sent[0].content);
+        expect(card.lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
+        expect(s.orbit.actions.get('act_1')!.coversWorkflows).toBeUndefined();
+        // A finished check (the field absent) leaves the card as it was
+        await s.approvals.propose(input({ decision: ASK, args: { ...ARGS, title: 'Other' } }));
+        expect(JSON.stringify(field(s.sent[1].content).lines)).not.toContain('finish checking');
+        const { withWorkflowLine } = await import('../ToolApprovals');
+        const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
+        expect(withWorkflowLine(many, false, true)[19]).toEqual({ text: UNCHECKED });
+        // A card that asks about the workflow has its own line, never both
+        expect(withWorkflowLine(many.slice(0, 2), true, true)).toEqual([...many.slice(0, 2), LINE]);
+    });
+
     it('keeps the line when the call’s own lines fill the card', async () => {
         const { withWorkflowLine } = await import('../ToolApprovals');
         const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
