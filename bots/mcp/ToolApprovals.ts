@@ -20,6 +20,9 @@ import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
+import { WORKFLOW_CARD_LINE } from './GitHubWorkflowCheck';
+import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
+import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
@@ -112,6 +115,11 @@ export interface ApprovalDeps {
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
+    /**
+     * GitHub said no to an approved call (permission card, 7 Dec 2026): the owner's card, where the card that asked was: to them alone in
+     * the bubble, or a notice in their direct chat while it is still only theirs. Never throws.
+     */
+    gitHubCard?: (place: { botId: string; roomId: string; person: Asker; nearby: boolean }, card: GitHubAccessCard) => Promise<void>;
     now?: () => number;
 }
 
@@ -134,6 +142,11 @@ export interface ProposeInput {
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
     task?: { itemId: string };
+    /**
+     * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
+     * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
+     */
+    ownersCard?: boolean;
 }
 
 export type Proposed =
@@ -157,6 +170,8 @@ interface Card {
     shownAt?: number;
     /** In a bubble (#1658): the card went to the person alone, and its ending is one line for everyone. */
     nearby: boolean;
+    /** A GitHub card from the approved call may be shown to this person (see ProposeInput.ownersCard). */
+    ownersCard?: boolean;
     /** The line for how it ended has been said, so no ending is said twice. */
     said?: boolean;
     /** Says "no answer" for a card nobody answered in a bubble. */
@@ -213,6 +228,19 @@ export const TASK_ALWAYS_ASK: readonly ToolHeading[] = ['makesNew', 'deletesOrSe
 
 const NO_CARD_RESULT = { error: "The card asking for the person's OK could not be shown, so this was not done. Tell them to try again in a moment." };
 
+/** The game shows at most this many lines on a card (ApprovalCard LINES_MAX). */
+const CARD_LINES_MAX = 20;
+
+/**
+ * A card that also asks about changing a GitHub Actions workflow ends with that line, always shown: when the call's own lines fill the card,
+ * the last of them makes room for it.
+ */
+export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean): AskLine[] {
+    if (!coversWorkflows) return lines;
+    const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
+    return [...kept, { text: WORKFLOW_CARD_LINE }];
+}
+
 export class ToolApprovals {
     private readonly cards = new Map<string, Card>();
     private readonly dispatching = new Set<string>();
@@ -262,7 +290,8 @@ export class ToolApprovals {
      */
     async remembered(input: Pick<ProposeInput, 'botId' | 'roomId' | 'person' | 'toolName' | 'entry' | 'args' | 'decision'>): Promise<boolean> {
         const { decision } = input;
-        if (decision.notReviewed || decision.heading === 'deletesOrSends') return false;
+        // A workflow change is asked about every time: no "allow more" covers it
+        if (decision.notReviewed || decision.heading === 'deletesOrSends' || decision.coversWorkflows) return false;
         try {
             const nearby = input.person.playerId !== undefined;
             const grant = await this.deps.orbit.findGrant(input.botId, {
@@ -296,6 +325,7 @@ export class ToolApprovals {
             toolFingerprint: decision.fingerprint,
             policyRevision: decision.policyRevision,
             arguments: args,
+            ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
         };
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
@@ -304,11 +334,11 @@ export class ToolApprovals {
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
-            if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && decision.heading !== 'deletesOrSends') {
+            if (!task && !input.cardOnly && !input.batch && !decision.notReviewed && !decision.coversWorkflows && decision.heading !== 'deletesOrSends') {
                 const grant = await this.deps.orbit.findGrant(botId, base);
                 if (grant) return { kind: 'run' };
             }
-            const offer = input.batch || task ? null : rememberOffer(args, decision.heading, decision.notReviewed);
+            const offer = input.batch || task || decision.coversWorkflows ? null : rememberOffer(args, decision.heading, decision.notReviewed);
             const words = input.batch ? batchWords(input.batch) : null;
             let action: SavedAction;
             let wait: number;
@@ -334,7 +364,7 @@ export class ToolApprovals {
                 action,
                 title: words ? cardTitle(toolName, words.title) : said.title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: [...(words?.lines ?? []), ...said.lines],
+                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
@@ -342,7 +372,16 @@ export class ToolApprovals {
                 ...(said.unfolded ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
-            const card: Card = { botId, roomId, person, facts, waiting: true, nearby, ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}) };
+            const card: Card = {
+                botId,
+                roomId,
+                person,
+                facts,
+                waiting: true,
+                nearby,
+                ...(input.ownersCard ? { ownersCard: true } : {}),
+                ...(input.batch ? { batch: input.batch, lineTitle: cardTitle(toolName, input.toolTitle) } : {}),
+            };
             if (nearby) {
                 // Said before the card can be tapped: how it ends is never said ahead of the line that asks
                 card.askLine = new Promise<void>((resolve) => {
@@ -478,6 +517,8 @@ export class ToolApprovals {
             // Another App's (or grant's) card is not this one, even for the same action
             if (action.connectionRef && action.connectionRef !== serverId) continue;
             if (action.toolName !== toolName || action.toolFingerprint !== decision.fingerprint || action.heading !== decision.heading || card.facts.notReviewed !== decision.notReviewed) continue;
+            // A card that did not ask about a workflow is not the card for a call that changes one (nor the other way round)
+            if ((action.coversWorkflows === true) !== (decision.coversWorkflows === true)) continue;
             if (!(Date.parse(action.reviewExpiresAt) > this.now())) continue;
             if (JSON.stringify(action.arguments) === wanted) return card;
         }
@@ -543,7 +584,7 @@ export class ToolApprovals {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: said.lines,
+            lines: withWorkflowLine(said.lines, action.coversWorkflows === true),
             ...(said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
@@ -693,6 +734,8 @@ export class ToolApprovals {
             cardOnly: true,
             ...(card.batch ? { batch: card.batch } : {}),
             ...(taskItemOf(action.conversationKey) ? { task: { itemId: taskItemOf(action.conversationKey)! } } : {}),
+            // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
+            ...(card.ownersCard ? { ownersCard: true } : {}),
         });
         if (proposed.kind === 'failed') await this.tell(botId, roomId, person, "I couldn't show the card. Try again in a moment.");
         // In a bubble there is no reply to carry the line, so it is said here
@@ -717,6 +760,8 @@ export class ToolApprovals {
         let attempt: { attemptId: string; action: SavedAction } | null = null;
         // Set once Orbit has recorded how this attempt ended, so the catch below does not record it a second time
         let recorded = false;
+        // The GitHub card an approved call came back with, shown after the run is told
+        let showAccess: (() => Promise<void>) | undefined;
         // What a tool asks to be done once the card SHOWS how its run ended (a confirmation that the person was told); never done when the card could not be shown
         const afterCard: Array<() => Promise<void>> = [];
         try {
@@ -756,6 +801,12 @@ export class ToolApprovals {
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
             const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task) });
+            // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
+            const access = pluckGitHubAccess(result);
+            if (access && card.ownersCard && this.deps.gitHubCard) {
+                const place = { botId, roomId, person, nearby: card.nearby };
+                showAccess = () => this.deps.gitHubCard!(place, access).catch(() => undefined);
+            }
             // A batch of actions whose tool answered with its own error may have run some of them: not sure, never "nothing was done"
             // (a single action of an App is run through that batch tool underneath: its card names the action, its entry the batch tool)
             const outcome = (isBatchTool(action.toolName) || entry.appAction !== undefined) && toolErrorMayHaveRun(result) ? 'uncertain' : outcomeOf(result);
@@ -793,6 +844,7 @@ export class ToolApprovals {
         } finally {
             this.dispatching.delete(id);
             card.waiting = false;
+            if (showAccess) await showAccess();
         }
     }
 

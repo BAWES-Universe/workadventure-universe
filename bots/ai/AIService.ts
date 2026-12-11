@@ -27,7 +27,9 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
+import { asksGitHub, isGitHubAction, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
+import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
 import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
@@ -703,6 +705,16 @@ export class AIService {
         });
         return new ToolGate(policy, access, {
             canManageBotTools: (botId, identifier) => this.adminApiService.canManageBotTools(botId, identifier),
+            // What a GitHub change would do to workflows, asked of Orbit before the one card (GitHubWorkflowCheck.ts)
+            checkGitHubWorkflows: (call) =>
+                checkGitHubWorkflows(this.adminApiUrl && process.env.BOT_SERVICE_TOKEN ? { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN } : null, {
+                    botId: call.botId,
+                    serverId: call.serverId,
+                    // The person the call would run for, with the key the reply's own call uses (runsAs): a guest is never checked as the owner
+                    requesterKey: call.runsAs ?? (call.person.signedIn && call.person.identifier ? call.person.identifier : null),
+                    toolName: call.toolName,
+                    args: call.args,
+                }),
         });
     }
 
@@ -837,6 +849,25 @@ export class AIService {
         if (!waiting) return joined;
         // The card is the reply; what the other Apps answered comes with it
         return { ...(card !== null && typeof card === 'object' && !Array.isArray(card) ? (card as Record<string, unknown>) : { result: card }), alsoAnswered: joined };
+    }
+
+    /**
+     * The requester key a reply's call runs with. Someone signed in is counted by who they are. A guest talking to someone else's Brick is
+     * counted by the id their browser keeps, under one name whether or not the game knows them, so each has a day of their own and a reload
+     * gives no new one; the session only when there is no such id. Anyone else: none.
+     */
+    private requesterKeyOf(
+        asker: BotAccessPerson,
+        forOthers: boolean,
+        botId: string,
+        playerId: number | undefined,
+        playerUuid: string | undefined,
+        botClient?: BotClient,
+        spaceName?: string
+    ): string | undefined {
+        if (asker.signedIn && asker.identifier) return asker.identifier;
+        if (!forOthers || playerId === undefined) return undefined;
+        return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
     private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown): GateCall {
@@ -2615,6 +2646,15 @@ export class AIService {
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
                             });
+                            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
+                            const githubAccess = takeGitHubAccess(toolResults, !(options?.onlyForThem || forOthers));
+                            if (githubAccess) {
+                                const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
+                                if (shown) yield { content: '', done: false, githubAccess: shown };
+                            }
+                            // A retry says a round sent GitHub a call (not only asked for one: the gate may have refused it or it waits for an OK, and
+                            // not another tool), so only that can say GitHub's earlier "no" no longer stands
+                            if (isRetry && toolResults.some((tr) => tr.gitHubSent)) yield { content: '', done: false, gitHubRan: true };
                             // A card went to one person alone (#1658): the line everyone reads is the whole reply, said instead of the model's own words
                             if (present !== undefined && toolResults.some((tr) => readsForTheGroup(tr.name))) {
                                 readForTheGroup = true;
@@ -4217,6 +4257,29 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return { tools, toolServerMap, issues };
     }
 
+    /**
+     * The GitHub card for the Brick's owner (permission card, mock approved 7 Dec 2026): in a bubble a private event to them alone, sent
+     * now; in a direct message it is returned for the reply to send as a notice after its words. A Brick's GitHub works only for its
+     * owner, so the person asking is the owner. Never throws.
+     */
+    private showGitHubAccess(
+        card: GitHubAccessCard,
+        botId: string | undefined,
+        channel: 'world' | 'dm',
+        botClient: BotClient | undefined,
+        spaceName: string | undefined,
+        playerId: number | undefined
+    ): GitHubAccessCard | undefined {
+        if (channel === 'dm') return card;
+        if (!botId || !botClient || !spaceName || playerId === undefined) return undefined;
+        try {
+            botClient.sendAskEvent(spaceName, playerId, { kind: 'github', id: `github-${botId}`, revision: nextGitHubCardRevision(), body: JSON.stringify(card) });
+        } catch (error) {
+            console.warn('[AIService] Could not show the GitHub card:', error instanceof Error ? error.message : error);
+        }
+        return undefined;
+    }
+
     /** Who was shown a Reconnect card for which outage (#1819). */
     private readonly signInShown = new ToolSignInShown();
 
@@ -5500,7 +5563,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources
-    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -5518,6 +5581,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const othersRan = new Promise<void>((resolve) => (othersRecorded = resolve));
         // Which App ran each call (its connection), by call: the note names that App, not the first one listed under the tool's name
         const ranOn = new Map<string, string | null | string[]>();
+        // The calls that sent GitHub something (a GitHub tool, or a batch's GitHub action), marked as each is sent: never one the gate
+        // refused, one that waits for an OK, or a batch whose GitHub actions were held back
+        const sentGitHub = new Set<string>();
 
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (toolCall) => {
@@ -6004,15 +6070,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps });
+                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
                             // One check right before the call starts (#1656): the model's list is only a convenience
+                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
+                            // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
+                            const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
                             const verdict = botId
-                                ? await this.toolGate.decide(
-                                      this.gateCallFor(botId, toolCall.name, mcpServerConfig, this.gatePerson(botId, playerId, botClient, spaceName), botClient, parsedArgs)
-                                  )
+                                ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
@@ -6042,7 +6109,6 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 }
                                 release = counted.release;
                             }
-                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // A job that may have run for someone else is not sent again in this reply, whatever the model asks (#2006): the same job with the
                             // same inputs gets the answer of the first try. Orbit never runs the same call twice either, but each ask here is a new call
                             const memory = forOthers && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
@@ -6064,18 +6130,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = await alongside;
                                 break;
                             }
+                            if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
-                                // Someone else is counted by who they are. A guest is counted by the id their browser keeps, under one name whether or not the
-                                // game knows them, so each has a day of their own and a reload gives no new one; the session only when there is no such id
-                                ...(asker.signedIn && asker.identifier
-                                    ? { requesterKey: asker.identifier }
-                                    : forOthers && playerId !== undefined
-                                      ? { requesterKey: `guest:${this.chatCallFor(botId!, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}` }
-                                      : {}),
+                                ...(runsAs ? { requesterKey: runsAs } : {}),
                             });
                             if (memory) (memory.sharedInFlight ??= new Map()).set(repeatKey, running);
                             try {
@@ -6103,13 +6164,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
 
                 // When this call settled, so a quick call is not timed with the slowest one it ran beside (#2061)
-                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now() };
+                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now(), ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}) };
             } catch (error: any) {
                 return {
                     id: toolCall.id,
                     name: toolCall.name,
                     result: { error: error.message || 'Tool execution failed' },
                     endedAt: Date.now(),
+                    ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
             }
         });
@@ -6359,6 +6421,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         toolTimeoutSeconds?: number | null;
         /** Told the connections of the Apps that calls were sent to, when any were (a part that waits for an OK or was held back is not among them). */
         sentTo?: (connections: Array<string | null>) => void;
+        /** Called as a group with a GitHub action is sent (never for one held back, refused or waiting for an OK). */
+        sentGitHub?: () => void;
     }): Promise<unknown> {
         const { botId, args, playerId, botClient, spaceName } = input;
         // One batch of one App's actions, as it is shown on a card and sent. The session id of another App's link is taken out of it, so the
@@ -6460,6 +6524,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const results: Array<{ group: AppPart[]; answer: Awaited<ReturnType<AIService['callMcpTool']>>; outcomes: PartOutcome[] }> = [];
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
+            if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
             const answer = await this.callWithSessionFallback(entry, input.toolName, batchFor(group), input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                 botId,
                 callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
@@ -6606,6 +6671,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             args,
             decision,
             ...(batch ? { batch } : {}),
+            // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
+            // goes to them as it would from a direct call
+            ownersCard: true,
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)
