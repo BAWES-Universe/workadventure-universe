@@ -152,6 +152,20 @@ describe('hideSecretsInContent', () => {
     });
 });
 
+/** Everyday text with an ASCII word, then a few non-ASCII letters, then a key, with no blank between (Opus on #2244): the key is hidden whatever the letters are. */
+const GLUED = [
+    'GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です',
+    'access_tokenはsk-proj-abcdefghijklmnopqrstuvwxyzABCD です',
+    'OPENAI_API_KEYはsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+    'configurationの値はre_XWcA8Yvo1234abcd',
+    'API_KEY_VALUE是sk_live_abcdefghij1234',
+    'deployment用のxoxb-demoteamidxyz-abcdefghijklmn',
+    'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+    'contraseñare_XWcA8Yvo1234abcd',
+    'README.mdにあるトークンはghp_1234567890abcdefghijABCDEFGHIJ1234',
+];
+const GLUED_KEYS = /ghp_1234|sk-proj-abcd|re_XWcA|sk_live_abcd|xoxb-1234/;
+
 describe('what a Brick is told', () => {
     it('never to show part of a key or code, to say "sent" or "changed" only after a tool said so, and not to promise "from now on" (S4, honest receipts)', async () => {
         const { BRICK_WORK_RULES } = await import('../ai/brickRules');
@@ -1289,6 +1303,20 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
                 expect(out, text).toContain('[hidden]');
                 expect(out, text).not.toMatch(/6d5e4f3a|7890abcd|eyJzdWIi|4abcd/);
             }
+        });
+
+        it('hides a key that follows an ASCII word and a few non-ASCII letters with no blank between, as develop does (Opus H1 on #2244)', () => {
+            for (const text of GLUED) {
+                const out = hideSecrets(text);
+                expect(out, text).not.toMatch(GLUED_KEYS);
+                expect(out, text).toContain('[hidden]');
+            }
+            // the same in front of other words, with the key hidden and the rest kept
+            expect(hideSecrets('GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です')).toMatch(/です$/);
+        });
+
+        it('keeps a letter given back where it follows a rewritten piece that begins like the visible word (Opus L1 on #2244)', () => {
+            expect(hideSecrets('Authorization=Bearer abcdefghijklmnop12345 abcdefgh中ijklmnop')).toBe('Authorization: [hidden] abcdefgh中ijklmnop');
         });
 
         it('reads a long text with non-ASCII letters among key characters in linear time (Opus on #2244)', () => {

@@ -291,4 +291,20 @@ describe('ConversationMemory keeps no key from a bot message', () => {
         expect(kept).not.toMatch(/People|Sam|6d5e|mango|lemon|river|\[get_/);
         expect(kept).toContain('ok');
     });
+
+    it.each([
+        'GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です',
+        'OPENAI_API_KEYはsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+        'API_KEY_VALUE是sk_live_abcdefghij1234',
+        'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+        'contraseñare_XWcA8Yvo1234abcd',
+    ])('keeps no key from a line where it follows an ASCII word and a few non-ASCII letters: %s (Opus H1 on #2244)', (said) => {
+        for (const add of ['addMessage', 'addPrivateReply'] as const) {
+            const mem = new ConversationMemory();
+            if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+            else mem.addPrivateReply('bot-1', 1, said, 'space');
+            const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+            expect(kept, add).not.toMatch(/ghp_1234|sk-proj-abcd|sk_live_abcd|re_XWcA/);
+        }
+    });
 });

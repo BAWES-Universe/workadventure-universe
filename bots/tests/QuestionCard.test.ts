@@ -159,4 +159,12 @@ describe('a question card hides a code before it clips the words', () => {
             for (const text of [read.asked.question, read.asked.choices[0].label]) expect(text, said).not.toMatch(/6d5e4f3a|eyJzdWIi|4abcd|defghij/);
         }
     });
+    it('a key glued to an ASCII word and a few non-ASCII letters is hidden on the card (Opus H1 on #2244)', () => {
+        for (const said of ['GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です', 'access_tokenはsk-proj-abcdefghijklmnopqrstuvwxyzABCD です', 'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD', 'contraseñare_XWcA8Yvo1234abcd']) {
+            const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'No' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/ghp_1234|sk-proj-abcd|re_XWcA/);
+        }
+    });
 });
