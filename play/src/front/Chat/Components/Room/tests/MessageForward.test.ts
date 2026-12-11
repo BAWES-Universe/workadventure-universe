@@ -192,6 +192,7 @@ describe("Forward on a message's menus", () => {
         row.focus();
         (shown as unknown as MessageOptions).$set({ forwardInBar: true });
         await tick();
+        await tick();
         expect(document.activeElement).toBe(q("messageMoreButton"));
 
         // Focus somewhere else stays where it is
@@ -203,6 +204,32 @@ describe("Forward on a message's menus", () => {
         (shown as unknown as MessageOptions).$set({ forwardInBar: false });
         await tick();
         expect(document.activeElement).toBe(other);
+    });
+
+    it("gives the keyboard focus to Forward when More goes away with Forward's move, as for a file with no other row", async () => {
+        vi.mocked(showFloatingUi).mockReturnValue(vi.fn());
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("file", FILE),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        const menu = document.createElement("div");
+        menu.className = "more-menu";
+        const row = document.createElement("button");
+        menu.append(row);
+        document.body.append(menu);
+        row.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        await tick();
+        expect(q("messageMoreButton")).toBeNull();
+        expect(document.activeElement).toBe(q("forwardMessageButton"));
     });
 
     it("is the first row of More when asked, and opens the same sheet", async () => {

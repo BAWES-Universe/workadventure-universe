@@ -78,16 +78,14 @@ function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefin
 }
 
 /**
- * Whether what is left of a reply, after cutting the quote that fits the text before an edit, still is the quote's next
- * lines: its first line is the next line of the edited text. A reply's own quote of something else is not.
+ * Whether a quote that fits only the text before an edit may be longer than that text: the edited text has more lines
+ * and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
+ * quote). Then the lines are most likely the quote's own, and the quote is cut as a block instead.
  */
-function quoteGoesOn(rest: string, originalBody: unknown, currentBody: unknown): boolean {
-    if (typeof originalBody !== "string" || typeof currentBody !== "string") return false;
-    const next = currentBody
-        .split("\n")
-        .slice(originalBody.split("\n").length)
-        .find((line) => line !== "");
-    return next !== undefined && rest.split("\n")[0] === `> ${next}`;
+function quoteMayGoOn(rest: string, originalBody: string, currentBody: unknown): boolean {
+    if (typeof currentBody !== "string") return false;
+    if (currentBody.split("\n").length <= originalBody.split("\n").length) return false;
+    return rest.startsWith(">") || rest.startsWith("\n");
 }
 
 /**
@@ -98,8 +96,9 @@ function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): stri
     for (const [index, quotedBody] of quotedBodies.entries()) {
         if (index > 0 && quotedBody === quotedBodies[0]) continue;
         const exact = withoutLoadedQuote(body, quotedBody);
-        // The text before an edit can fit only the start of a longer quote: then what is left goes on with the edited text's next line
-        if (exact !== undefined && !(index > 0 && quoteGoesOn(exact, quotedBody, quotedBodies[0]))) return exact;
+        // The text before an edit can fit only the start of a longer quote (the quote is of a text between two edits, or has the edited text's lines)
+        if (exact !== undefined && !(index > 0 && quoteMayGoOn(exact, quotedBody as string, quotedBodies[0])))
+            return exact;
     }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
