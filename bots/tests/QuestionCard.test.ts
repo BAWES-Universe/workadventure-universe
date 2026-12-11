@@ -49,6 +49,24 @@ describe('a question card hides a code before it clips the words', () => {
         }
     });
 
+    it('hides both a key with an invisible character and a password over two lines in one text (Opus on #2236)', () => {
+        const said = 'sk-proj-abcdefghijklmn\uFEFFopqrstuvwxyz0123456789ABCD and password: "x7 mango\nlemon river" ok';
+        const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'Other way' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) {
+            expect(text).not.toMatch(/mango|lemon|river|x7|opqrst|ABCD|abcdefgh/);
+        }
+    });
+
+    it('keeps a joiner inside an emoji sequence, which is no part of a key', () => {
+        const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+        const read = readQuestion({ question: `Send it ${family}?`, choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        expect(read.asked.question).toBe(`Send it ${family}?`);
+    });
+
     it('plain words are cut as before, and a choice with no secret is unchanged', () => {
         const read = readQuestion({ question: 'Send it now?', choices: [{ label: 'Yes, send', line: 'It goes out at once' }, { label: 'x'.repeat(80) }] });
         expect(read.ok).toBe(true);

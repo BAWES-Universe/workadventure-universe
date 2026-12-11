@@ -6,7 +6,7 @@
  * A choice only picks a direction: nothing is changed, deleted or sent by it. That is why a typed or spoken answer counts
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
-import { hideSecrets, lessShowing } from '../server/hideSecretsInChat';
+import { hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -59,16 +59,14 @@ const tidy = (value: unknown, max: number): string => (typeof value === 'string'
 /**
  * A text as one line with every key and code in it hidden. The order matters: the blanks are made plain FIRST and nothing is cut yet (a password's
  * words are only read as one when they sit on one line, as `password: "x7 mango\nlemon river"` shows), then it is hidden whole, then cut to length,
- * then hidden again (cut short, a code could be left with only some of its digits, and those digits would show). The raw text is also read first, in a second order.
+ * then hidden again (cut short, a code could be left with only some of its digits, and those digits would show).
  */
 const safeLine = (value: unknown, max: number): string => {
     if (typeof value !== 'string') return '';
-    const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
-    const finish = (text: string): string => hideSecrets(clip(hideSecrets(text), max));
-    // Two orders, because each sees what the other misses: the read of the raw text sees a key with an invisible character in it (flattening turns that
-    // into a space and splits the key), the flattened read sees a password over two lines (a hide of the raw text hides only its first line, and what
-    // is left no longer reads as one). The one that leaves less showing is kept.
-    return lessShowing(finish(flat(value)), finish(flat(hideSecrets(value))));
+    // The invisible characters that split a key are taken out BEFORE the blanks are flattened (flattening reads U+FEFF as a blank, and the key would be split there),
+    // and ONE order is kept: a choice between two readings counts characters, not what they are, and one reading that wins whole leaves the other's secret showing
+    const oneLine = withoutKeySplitters(value).replace(/\s+/g, ' ').trim();
+    return hideSecrets(clip(hideSecrets(oneLine), max));
 };
 
 export interface QuestionAsked {

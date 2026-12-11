@@ -264,12 +264,19 @@ const KEY_EDGE = /[A-Za-z0-9_\-.:=…]/;
 const ESCAPED = /(?<=[A-Za-z0-9])\\(?=[_-])/g;
 /** The text as it is read for keys: invisible characters next to a key's characters taken out (read in one pass, so a long run of them costs no more than any other text) and Markdown escapes read as plain. */
 function readable(text: string): string {
-    const plain = text.replace(INVISIBLE, (run, at: number, whole: string) => {
+    const plain = withoutKeySplitters(text);
+    return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
+}
+/**
+ * The text with the invisible characters that sit next to a letter, a digit or a key's mark taken out (a joiner inside an emoji sequence stays). Whitespace
+ * flattening reads some of them (U+FEFF) as a space and would split a key at them, so a text that is flattened is read through this first.
+ */
+export function withoutKeySplitters(text: string): string {
+    return text.replace(INVISIBLE, (run, at: number, whole: string) => {
         const before = at > 0 ? whole[at - 1] : '';
         const after = whole[at + run.length] ?? '';
         return (before && KEY_EDGE.test(before)) || (after && KEY_EDGE.test(after)) ? '' : run;
     });
-    return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
 }
 /**
  * A password's label up to the quote that opens its value: `password: "`, `the wifi password is '`, `{"pwd":"`. The label is a whole word (`passport's` is not one), and the quote that opens
