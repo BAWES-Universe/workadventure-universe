@@ -32,7 +32,7 @@ import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
-import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
+import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
 import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
@@ -76,6 +76,17 @@ const MAX_MADE_MEDIA = 500;
 const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
+/** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
+const isAppAnswer = (name: string): boolean => isBatchTool(name) || linkToolHeading(name) !== null || name.trim().toUpperCase().startsWith('COMPOSIO_');
+/**
+ * Whether a tool's answer is data it READ (an App's page, mail or chat; a search, a fetch, a list), as our own settings say: the App link and its tools, a ready-made
+ * App's server (or one of its actions made its own tool, unless the action makes files), or a name that looks things up. What a tool's answer says never decides it.
+ */
+export function readsData(name: string, servers: Map<string, ToolServerEntry>): boolean {
+    const entry = servers.get(name);
+    if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
+    return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+}
 
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
 export function promptOfToolCall(args: string | undefined): string | null {
@@ -143,6 +154,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
@@ -2657,6 +2669,8 @@ export class AIService {
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
                             });
+                            // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
+                            for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
                             const githubAccess = takeGitHubAccess(toolResults, !(options?.onlyForThem || forOthers));
                             if (githubAccess) {
@@ -4828,7 +4842,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * stopped is not waited for, and a failure adds nothing and never stops the reply.
      */
     private async reviewAppStepCount(
-        results: Array<{ id: string; name: string; result: any }>,
+        results: Array<{ id: string; name: string; result: any; readsData?: boolean }>,
         toolServerMap: Map<string, ToolServerEntry> | undefined,
         counts: Map<string, number>,
         computerOffered: boolean,
@@ -6784,12 +6798,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * them in an artifact by their short names. Only while artifacts are on; the media tools and artifact tools are left
      * out as autoSendMedia leaves them, since they made nothing new. Answers the whole list so far.
      */
-    private noteTurnMedia(toolResults: Array<{ id: string; name: string; result: any }>, list: TurnMedia[]): TurnMedia[] {
+    private noteTurnMedia(toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>, list: TurnMedia[]): TurnMedia[] {
         if (!artifactsEnabled()) return [];
         const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
             if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
-            for (const url of this.extractUrlsFromResult(tr.result)) found.push({ url });
+            for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
         }
         addTurnMedia(list, found, 'tool');
         return list;
@@ -6810,7 +6824,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * limit is for files waiting for someone who left nearby chat (#1544).
      */
     private preQueueToolResults(
-        toolResults: Array<{ id: string; name: string; result: any }>,
+        toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>,
         alreadySentUrls: Set<string>,
         botId?: string,
         playerId?: number,
@@ -6836,7 +6850,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 continue;
             }
 
-            const urls = this.extractUrlsFromResult(tr.result);
+            const urls = this.extractUrlsFromResult(tr.result, tr);
             if (urls.length === 0) continue;
 
             for (const url of urls) {
@@ -6885,7 +6899,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * Non-media results pass through unchanged.
      */
     private async autoSendMedia(
-        toolResults: Array<{ id: string; name: string; result: any }>,
+        toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>,
         botClient?: BotClient,
         spaceName?: string,
         alreadySentUrls?: Set<string>,
@@ -6897,7 +6911,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         priorPendingKeys?: Set<string>,
         /** The one person it all goes to, for a reply written for them alone (#1993). */
         only?: number
-    ): Promise<Array<{ id: string; name: string; result: any }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; readsData?: boolean }>> {
         if (!botClient || !spaceName) return toolResults;
 
         const IMAGE_EXT_SET = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
@@ -6913,7 +6927,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 continue;
             }
 
-            const urls = this.extractUrlsFromResult(tr.result);
+            const urls = this.extractUrlsFromResult(tr.result, tr);
             if (urls.length === 0) continue;
 
             let sentCount = 0;
@@ -7268,12 +7282,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * bot's list with how it was made ("same as Tuesday's song, but slower"). Only tools that make things: the bot's own
      * map, page and artifact tools are left out. Held briefly, by link; nothing here is saved.
      */
-    private noteMadeMedia(toolCalls: ToolCall[], toolResults: Array<{ id: string; name: string; result: any }>): void {
+    private noteMadeMedia(toolCalls: ToolCall[], toolResults: Array<{ id: string; name: string; result: any; readsData?: boolean }>): void {
         for (const tr of toolResults) {
             if (MADE_NOTHING_TOOLS.has(tr.name) || isArtifactTool(tr.name) || isFileTool(tr.name) || isMemoryTool(tr.name) || LOOKS_UP.test(tr.name)) continue;
             let urls: string[];
             try {
-                urls = this.extractUrlsFromResult(tr.result);
+                urls = this.extractUrlsFromResult(tr.result, tr);
             } catch {
                 continue;
             }
@@ -7295,53 +7309,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /**
-     * Extract image/file URLs from a tool result.
-     * Handles: string URLs, { url: "..." } objects, MCP content arrays, and nested results.
+     * The links of the files a tool's answer hands over (a song, a picture it made): a link that is the whole value of a field, or the one bare link of
+     * a short sentence, never one inside text the tool read, such as a pull request page's buttons and badges (ToolFileLinks.ts). An App's answer (GitHub,
+     * Gmail, Slack...) is somebody else's data: only what an action that makes files (an image, a song, a document) answered is attached; what the Brick found
+     * anywhere else it says in words.
      */
-    private extractUrlsFromResult(result: any): string[] {
-        if (!result) return [];
-
-        const MEDIA_URL_PATTERN = /https?:\/\/[^\s"']+\.(png|jpg|jpeg|gif|webp|svg|mp4|webm|mp3|wav|ogg)(\?[^\s"']*)?/gi;
-        const urls: string[] = [];
-        const seen = new Set<string>();
-
-        const addUrl = (url: string) => {
-            // Clean trailing punctuation that could be part of surrounding text
-            const clean = url.replace(/[.,;:!?)"'\]}>]+$/, '');
-            MEDIA_URL_PATTERN.lastIndex = 0;
-            if (MEDIA_URL_PATTERN.test(clean) && !seen.has(clean)) {
-                seen.add(clean);
-                urls.push(clean);
-            }
-        };
-
-        // Case 1: result is a string (common MCP fallback)
-        if (typeof result === 'string') {
-            const matches = result.match(MEDIA_URL_PATTERN);
-            if (matches) matches.forEach(addUrl);
-            return urls;
-        }
-
-        // Case 2: result is an object or array
-        if (typeof result === 'object') {
-            // Walk the result recursively (limited depth)
-            const walk = (obj: any, depth: number) => {
-                if (depth > 4 || obj === null || obj === undefined) return;
-                if (typeof obj === 'string') {
-                    const matches = obj.match(MEDIA_URL_PATTERN);
-                    if (matches) matches.forEach(addUrl);
-                } else if (Array.isArray(obj)) {
-                    obj.forEach(item => walk(item, depth + 1));
-                } else if (typeof obj === 'object') {
-                    for (const val of Object.values(obj)) {
-                        walk(val, depth + 1);
-                    }
-                }
-            };
-            walk(result, 0);
-        }
-
-        return urls;
+    private extractUrlsFromResult(result: any, tool?: { name: string; readsData?: boolean }): string[] {
+        // The App link's batch tool answers with a record per action it ran; any other tool of the link, and any other answer of data a tool read, attaches nothing
+        if (tool && isBatchTool(tool.name)) return appFileLinksOf(result);
+        if (tool && (tool.readsData || isAppAnswer(tool.name))) return [];
+        // A sentence names a file only for a tool whose own name says it makes files (generate_music): a search or a chat history put other people's lines in its text
+        return fileLinksOf(result, { sentences: !!tool && appActionMakesFiles(tool.name) });
     }
 
     /**
@@ -7412,7 +7390,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * Format tool results for AI
      */
-    private formatToolResults(results: Array<{ id: string; name: string; result: any }>, botId?: string, toolServerMap?: Map<string, unknown>): string {
+    private formatToolResults(results: Array<{ id: string; name: string; result: any; readsData?: boolean }>, botId?: string, toolServerMap?: Map<string, unknown>): string {
         return results.map((r) => this.formatToolResult(r, botId, !!toolServerMap?.has(r.name))).join('\n');
     }
 
