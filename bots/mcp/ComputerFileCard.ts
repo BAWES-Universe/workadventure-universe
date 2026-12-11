@@ -37,6 +37,11 @@ export const HANDOFF_MAX_BYTES = 25 * 1024 * 1024;
 
 export const isComputerFileTool = (name: string): boolean => name === COMPUTER_FILE_JOB_TOOL || name === COMPUTER_FILE_OFF_TOOL;
 
+/** The server these two actions are saved under. It is ours and no App can be it: a tool of an App that has one of these NAMES is that App's tool, with its own card, gate and run. */
+export const FILE_JOB_SERVER = 'universe-computer';
+/** Whether a saved action or a call is one of the two built-in cards: the name AND the server are ours. Never the name alone. */
+export const isBuiltInFileAction = (toolName: string, serverId: string | null | undefined): boolean => serverId === FILE_JOB_SERVER && isComputerFileTool(toolName);
+
 /** The longest job text a card takes: the card shows all of it, and the same words are what the computer is given. */
 export const BRIEF_MAX = 1500;
 /** The longest line the card holds (the card and the chat client both cut a line here): a job text whose card line, with its quotes and added backslashes, is longer is never accepted, so the card shows ALL of what is sent. */
@@ -169,7 +174,7 @@ export function fileJobEntry(botId: string, toolName: string): ToolServerEntry |
     if (!isComputerFileTool(toolName)) return null;
     return {
         botId,
-        serverId: 'universe-computer',
+        serverId: FILE_JOB_SERVER,
         serverUrl: '',
         authType: 'none',
         title: toolName === COMPUTER_FILE_OFF_TOOL ? "Brick's computer is off" : 'Use a file on the computer',

@@ -406,7 +406,9 @@ export function bringFailureWhy(file: string, code: string, started = false): st
     const name = file.replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 60) || 'the file';
     const what =
         code === 'gone'
-            ? `${name} was removed before the job could start.`
+            ? started
+                ? `${name} was removed.`
+                : `${name} was removed before the job could start.`
             : code === 'not_yours'
               ? `${name} is no longer yours to use here.`
               : code === 'size'

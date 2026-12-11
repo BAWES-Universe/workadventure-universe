@@ -13,6 +13,7 @@
  */
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
 import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { holdsSecret } from '../server/hideSecretsInChat';
 import { startKeyFor } from './ComputerTools';
 
 export function offerFileToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {
@@ -66,6 +67,8 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     if (details.length > BRIEF_MAX) return { offered: false, error: `The job text is too long for the card (${details.length} characters, at most ${BRIEF_MAX}). Say it shorter, in the person's own words, and ask again.` };
     // The card line shows every quote mark and backslash with a backslash in front of it, so a text full of them is longer on the card than it is: it must fit the card too
     if (quoted(details).length > CARD_LINE_MAX) return { offered: false, error: `The job text is too long for the card once its quote marks and backslashes are shown (at most ${CARD_LINE_MAX} characters on the card). Say it shorter, with fewer quote marks and backslashes, and ask again.` };
+    // The card is a structured message, and the chat's own credential hiding does not read what a card holds: a job text or a job name with a password or a key in it is never put on a card
+    if (holdsSecret(job) || holdsSecret(details)) return { offered: false, error: 'The job text holds what looks like a password or a key, and a card is not a place for one. Leave it out (the computer cannot be handed a password this way), say the job without it, and ask again.' };
     const gap = word(raw.gap, 300);
     let file;
     try {
@@ -73,13 +76,15 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     } catch {
         return { offered: false, error: "I can't find that file in this chat, so nothing was asked." };
     }
+    // Orbit's answer is read as data: a missing file or one without a text record is told in plain words, never thrown
+    if (!file || typeof file !== 'object') return { offered: false, error: "I can't find that file in this chat, so nothing was asked." };
     // The person's own file, sent in this chat (Orbit decides again when the job is made)
     if (file.source !== 'person' || file.mine !== true || file.inThisChat !== true) return { offered: false, error: "That file isn't one they sent in this chat, so nothing was asked." };
     const bytes = file.sizeBytes;
     if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return { offered: false, error: "That file's size isn't known, so it can't go to the computer." };
     if (bytes > HANDOFF_MAX_BYTES) return { offered: false, error: `That file is ${sizeWords(bytes)}, more than the computer takes (${sizeWords(HANDOFF_MAX_BYTES)}). Tell them in one line.` };
     // A real gap only: a file the chat read has no use for the computer unless the Brick says what the chat could not do
-    if (file.text.state === 'kept' && file.text.chars > 0 && !gap) {
+    if (file.text?.state === 'kept' && (file.text.chars ?? 0) > 0 && !gap) {
         return { offered: false, note: 'You could read this file in chat already. Do the job from what you read. Only if there is something in it you could not do here, call this again and say what in gap.' };
     }
     const state = await deps.admin.computerState(deps.botId, deps.userId).catch(() => null);
@@ -113,6 +118,23 @@ const NOT_STARTED: Record<string, string> = {
 };
 
 /**
+ * The moment a tap was first seen, kept by its attempt id: a tap that is run again (the same card answered again, a restart of the answer) makes the same start key, whatever the clock says now.
+ * Bounded: the oldest are dropped, and a dropped tap is a card long closed.
+ */
+const TAP_TIMES_MAX = 500;
+const tapTimes = new Map<string, number>();
+export function tapTime(attemptId: string, now: number): number {
+    const seen = tapTimes.get(attemptId);
+    if (seen !== undefined) return seen;
+    tapTimes.set(attemptId, now);
+    if (tapTimes.size > TAP_TIMES_MAX) {
+        const oldest = tapTimes.keys().next().value;
+        if (oldest !== undefined) tapTimes.delete(oldest);
+    }
+    return now;
+}
+
+/**
  * The tap on "Start on the computer": the job is made from the saved arguments. The key is made from THIS tap (its attempt id) and now, so a tap that is run again is the same job, and a
  * card left for hours cannot start anything in the person's name (Orbit refuses a key older than its consent window, and the card closes when its wait is over).
  * Answers like an App's tool does: a text for the card's last line, or `{ error, outcome: 'not_sent' }` when nothing was made, or `{ error }` when it may have been.
@@ -129,7 +151,7 @@ export async function startFileJob(
 ): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was started.', outcome: 'not_sent' };
-    const startKey = startKeyFor(botId, args.room, attemptId, 'file', now);
+    const startKey = startKeyFor(botId, args.room, attemptId, 'file', tapTime(`${botId}|${args.room}|${attemptId}`, now));
     // Orbit keeps a job made by a start that asks to be confirmed (every start does) unconfirmed until the game says it has seen it, and while one is unconfirmed the person's next start with another key
     // makes nothing and answers `earlier`. A job is seen when the person has been TOLD of it: the confirmation goes after the card shows the result (`afterCard`), never before, so a card that could not
     // be shown leaves the job unconfirmed and the next start meets `earlier` with it (which names it). Best effort: a lost confirmation means the same, once
@@ -197,7 +219,7 @@ export async function askAgainWhenOn(
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was asked.', outcome: 'not_sent' };
     const state = await admin.computerState(botId, personUuid).catch(() => null);
-    if (!state || state.read === false) return { error: "I couldn't check the computer just now, so nothing was asked. Tap again in a moment, or ask me in chat.", outcome: 'not_sent' };
+    if (!state || state.read === false) return { error: "I couldn't check the computer just now, so nothing was asked. Ask me again here in chat in a moment.", outcome: 'not_sent' };
     if (!state.on) return { error: "The computer is still off, so nothing was asked and nothing started. Turn it on under Computer on your Brick page, then ask me again here.", outcome: 'not_sent' };
     const asked = await propose(args);
     if ('error' in asked) return { error: 'I could not show the card, so nothing was asked. Ask me again here.', outcome: 'not_sent' };
