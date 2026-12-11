@@ -35,6 +35,8 @@ export interface SavedAction {
     policyRevision: number;
     arguments: Record<string, unknown>;
     rememberScope: RememberScope | null;
+    /** The card also asked about changing a GitHub Actions workflow (its added line); older Orbits leave it out. */
+    coversWorkflows?: boolean;
     /** When the card closes if nobody answers, on Orbit's clock. */
     reviewExpiresAt: string;
 }
@@ -50,6 +52,8 @@ export interface NewAction {
     policyRevision: number;
     arguments: Record<string, unknown>;
     rememberScope: RememberScope | null;
+    /** The card shows the line about changing a GitHub Actions workflow: its tap is that OK too. Sent only when true. */
+    coversWorkflows?: true;
     reviewMinutes?: number;
 }
 

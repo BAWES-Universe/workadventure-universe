@@ -4,7 +4,8 @@ import { tick } from "svelte";
 import { get, readable, writable } from "svelte/store";
 
 vi.hoisted(() => {
-    (window as unknown as { env: Record<string, unknown> }).env = {};
+    // Bricks are told apart by their chat server, which must be the game's own (BotChatStatus.botIdFromChatId)
+    (window as unknown as { env: Record<string, unknown> }).env = { MATRIX_DOMAIN: "chat.test" };
 });
 
 const ME = "@me:chat.test";

@@ -172,6 +172,55 @@ beforeEach(() => {
     s = setup();
 });
 
+describe('a card that also asks about changing a GitHub workflow (consensus 9 Dec 2026)', () => {
+    const WORKFLOW = { ...ASK, coversWorkflows: true as const };
+    const LINE = { text: "This changes a GitHub Actions workflow. It can run with this repository's secrets." };
+
+    it('is one card with the added line last, saved as covering the workflow, and offers no "allow more"', async () => {
+        await s.approvals.propose(input({ decision: WORKFLOW }));
+        const saved = s.orbit.actions.get('act_1')!;
+        expect(saved).toMatchObject({ coversWorkflows: true, rememberScope: null });
+        const card = field(s.sent[0].content);
+        expect(card.lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, LINE]);
+        expect(JSON.stringify(s.sent[0].content)).not.toContain('allow more');
+    });
+
+    it('is never covered by an "allow more" given before, and never joins a waiting card that did not ask about the workflow', async () => {
+        s.orbit.grants.push({ id: 'g1', toolName: 'create_issue', fixed: { team: 'WEB' } });
+        expect(await s.approvals.remembered(input({ decision: WORKFLOW }))).toBe(false);
+        expect((await s.approvals.propose(input({ decision: WORKFLOW }))).kind).toBe('waiting');
+        expect(s.sent).toHaveLength(1);
+        // The same call without the workflow ask is another card
+        s.orbit.grants = [];
+        await s.approvals.propose(input());
+        expect(s.sent).toHaveLength(2);
+        expect(s.orbit.actions.get('act_2')!.coversWorkflows).toBeUndefined();
+    });
+
+    it('is saved under the Brick’s link the call goes through, and its tap runs on that same link with the claimed attempt as the call id (what Orbit binds the OK to)', async () => {
+        await s.approvals.propose(input({ decision: WORKFLOW }));
+        const saved = s.orbit.actions.get('act_1')!;
+        // connectionRef is the Brick's server row (bot_mcp_servers id): Orbit's link takes the OK only for the server the call is sent to
+        expect(saved.connectionRef).toBe(ENTRY.serverId);
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.find).toHaveBeenCalledWith('b1', 'create_issue', ENTRY.serverId);
+        const [, ranOn, , , , use] = s.run.mock.calls[0] as [string, ToolServerEntry, string, unknown, string, { callId: string }];
+        expect(ranOn.serverId).toBe(saved.connectionRef);
+        expect(use.callId).toBe('att_act_1');
+    });
+
+    it('keeps the line when the call’s own lines fill the card', async () => {
+        const { withWorkflowLine } = await import('../ToolApprovals');
+        const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
+        const lines = withWorkflowLine(many, true);
+        expect(lines).toHaveLength(20);
+        expect(lines[19]).toEqual(LINE);
+        expect(lines[18]).toEqual({ text: '…and 7 more details' });
+        expect(withWorkflowLine(many.slice(0, 3), false)).toEqual(many.slice(0, 3));
+    });
+});
+
 describe('showing the card', () => {
     it('saves the exact call, shows the card and tells the model it is waiting', async () => {
         const result = await s.approvals.propose(input());

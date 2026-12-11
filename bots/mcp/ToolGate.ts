@@ -29,6 +29,7 @@ import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
+import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
 
 export type GateRefusal = 'cannot_check' | 'not_confirmed' | 'changed' | 'off' | 'no_permission' | 'voice_unchecked';
 
@@ -42,6 +43,11 @@ export type GateDecision =
           notReviewed: boolean;
           policyRevision: number;
           fingerprint: string;
+          /**
+           * The call changes a GitHub Actions workflow and Change workflow files asks first (consensus 9 Dec 2026): the one card adds its
+           * line, its tap is that OK too, and it is never remembered ("allow more").
+           */
+          coversWorkflows?: boolean;
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
@@ -64,6 +70,8 @@ export interface GateCall {
     args?: unknown;
     /** The App's name, for the words of an App action's refusal ("Delete for good is off for Sam in Gmail."). */
     appName?: string;
+    /** The requester key the call itself runs with (a guest's `guest:` key included), when the caller knows it: Orbit's checks use the same. */
+    runsAs?: string;
 }
 
 /** One action of a ready-made App's batch call, and what the gate says about it on its own. */
@@ -122,7 +130,10 @@ export class ToolGate {
     constructor(
         private readonly policy: ToolPolicySource,
         private readonly access: Pick<BotAccessGate, 'check'>,
-        private readonly orbit: Pick<AdminApiService, 'canManageBotTools'>,
+        private readonly orbit: Pick<AdminApiService, 'canManageBotTools'> & {
+            /** Asks Orbit what a GitHub change would do to workflows (GitHubWorkflowCheck.ts). Left out, no call is asked about (tests). */
+            checkGitHubWorkflows?: (call: GateCall) => Promise<WorkflowCheck | 'not_github' | 'not_allowed' | null>;
+        },
         private readonly now: () => number = Date.now
     ) {}
 
@@ -243,7 +254,31 @@ export class ToolGate {
             }
             return { kind: 'run', heading, policyRevision: policy.policyRevision, ...(call.fingerprint ? { fingerprint: call.fingerprint } : {}) };
         }
-        return (await this.judgePart(call, policy, { slug: call.toolName, args: {}, index: 0, raw: {} })).decision;
+        const decision = (await this.judgePart(call, policy, { slug: call.toolName, args: {}, index: 0, raw: {} })).decision;
+        return this.withWorkflows(call, policy, decision);
+    }
+
+    /**
+     * A GitHub change that may touch a workflow, with its arguments (a real call, not only offered): Orbit says whether it does and how
+     * Change workflow files judges it. The stricter wins (consensus 9 Dec 2026): Orbit's stop refuses, its ask makes the one card that
+     * asks about both, and anything Orbit could not say lets nothing through.
+     */
+    private async withWorkflows(call: GateCall, policy: ServerPolicy, decision: GateDecision): Promise<GateDecision> {
+        if (decision.kind === 'refuse' || !WORKFLOW_TOOLS.has(call.toolName) || call.args === undefined || !this.orbit.checkGitHubWorkflows) return decision;
+        const found = await this.orbit.checkGitHubWorkflows(call).catch(() => null);
+        // Not Universe's own GitHub, or a person Orbit lets not use it at all (the run is refused by Orbit the same way): judged as before
+        if (found === 'not_github' || found === 'not_allowed') return decision;
+        if (found === null) return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);
+        if (found.stop) return refusal('off', found.stop);
+        if (!found.ask) return decision;
+        return {
+            kind: 'ask',
+            heading: decision.heading ?? 'changesThings',
+            notReviewed: decision.kind === 'ask' ? decision.notReviewed : false,
+            policyRevision: decision.policyRevision ?? policy.policyRevision,
+            fingerprint: call.fingerprint ?? '',
+            coversWorkflows: true,
+        };
     }
 
     /** One action of a Brick's App on its own: Off is refused, permissions by heading still count, then Asks first or Right away. */
