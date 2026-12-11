@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
+import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
@@ -1986,6 +1987,49 @@ export class AdminApiService {
         }
     }
 
+    /** One call about a long review (file reading, step 8). Never throws: Orbit not answering is `unavailable`, and nothing is then claimed about the review. */
+    private async reviewCall(method: 'get' | 'post', path: string, body?: unknown, params?: Record<string, string>): Promise<ReviewAnswer> {
+        try {
+            const botServiceToken = process.env.BOT_SERVICE_TOKEN;
+            if (!this.isConfigured() || !botServiceToken) return { ok: false, reason: 'unavailable' };
+            const response = await axios.request({
+                method,
+                url: resolveAdminApiEndpoint(this.adminApiUrl, path),
+                ...(body === undefined ? {} : { data: body }),
+                ...(params ? { params } : {}),
+                headers: { Authorization: `Bearer ${botServiceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+                timeout: BRICK_CALL_TIMEOUT_MS,
+                // A refusal is an answer (a file that is not theirs, a name the review did not list): it is read, never thrown
+                validateStatus: () => true,
+            });
+            return reviewAnswerOf(response.status, response.data);
+        } catch (error) {
+            console.warn('[AdminApiService] Could not reach Orbit about a review:', error instanceof Error ? error.message : error);
+            return { ok: false, reason: 'unavailable' };
+        }
+    }
+
+    /** Begin the review of a chat file, or carry on the one that was stopped. Orbit reads the file from its own record: only which one (`f12`) is said here. */
+    beginFileReview(viaBotId: string, userId: string, file: string, title: string, members: Array<{ name: string; state?: 'pending' | 'unreadable'; reason?: string }>, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, { userId, origin: { kind: 'dm', ref: chatRef }, file, title, members });
+    }
+
+    /** One file of the review went through (or could not be read), with its short note. */
+    keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number }, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item });
+    }
+
+    /** The review ends: Orbit says finished only when every file it can read is reviewed, otherwise stopped, with the reason. */
+    endFileReview(viaBotId: string, userId: string, reviewId: string, reason: string | undefined, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'end', ...(reason ? { reason } : {}) });
+    }
+
+    /** The latest review of that file, and whether the file is still the one that was reviewed. */
+    readFileReview(viaBotId: string, userId: string, file: string): Promise<ReviewAnswer> {
+        // Only ever asked for from the person's direct chat with the Brick (the tools are offered and run nowhere else): Orbit is told so
+        return this.reviewCall('get', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews`, undefined, { userId, origin: 'dm', file });
+    }
+
     /**
      * The same read, with the job "try again" would carry on (piece 8, `retry=1`): the person's latest ended job on this Brick that failed as ours or that we ended, or null (none, or an
      * Orbit that does not say). One request. Read only. Off and no job when Orbit cannot be asked.
@@ -2306,7 +2350,7 @@ export class AdminApiService {
     async startComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; /** The one chat file the person said yes to copy onto the computer for this job (its short id, `f12`): Orbit checks it against its own record. */ files?: Array<{ ref: string }>; startKey?: string; /** "Try again" (piece 8): the ended job to carry on. */ continuesJobId?: string }
     ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | ({ ok: false; reason: string; queued?: true; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue })> {
         // The key of this start. A caller that asks for the same thing again (a reply written again, a tool call retried) sends the key of the first ask, so Orbit answers with
         // the job that ask made and never makes a second; a deliberate second job is a new ask and has a key of its own
@@ -2347,7 +2391,7 @@ export class AdminApiService {
     private async sendComputerJob(
         viaBotId: string,
         userId: string,
-        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; continuesJobId?: string },
+        ask: { title: string; isGuest?: boolean; brief?: string; writes?: boolean; origin?: { kind: 'dm'; ref: string }; plan?: { app: string; steps?: number; appCannot?: string }; files?: Array<{ ref: string }>; continuesJobId?: string },
         startKey: string
     ): Promise<{ ok: true; job: { id: string; status: string; queuedFor: string | null }; restoredFrom: string | null; continued?: true } | { ok: false; reason: string; app?: string; earlier?: EarlierStart; cannotContinue?: CannotContinue } | 'unclear'> {
         const response = await this.brickCall<{ ok?: unknown; reason?: unknown; app?: unknown; job?: { id?: unknown; status?: unknown; queuedFor?: unknown; attempt?: unknown }; restoredFrom?: unknown; continued?: unknown }>(
@@ -2361,6 +2405,7 @@ export class AdminApiService {
                 ...(ask.writes === undefined ? {} : { writes: ask.writes }),
                 ...(ask.plan ? { plan: ask.plan } : {}),
                 ...(ask.origin ? { origin: ask.origin } : {}),
+                ...(ask.files && ask.files.length > 0 ? { files: ask.files } : {}),
             },
             undefined,
             COMPUTER_START_TIMEOUT_MS,
@@ -2576,8 +2621,8 @@ export class AdminApiService {
      * The jobs Brick is working on now, with the words for the agent (#2000). Orbit gives them a page at a time and every page is read, so no
      * running job stays out of sight when there are many. Throws when Orbit cannot be reached.
      */
-    async computerRunningJobs(): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string }>> {
-        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string }> = [];
+    async computerRunningJobs(): Promise<Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }>> {
+        const found: Array<{ jobId: string; botId: string; title: string; brief: string | null; writes: boolean; hasTurn: boolean; continuesJobId?: string; files?: string[] }> = [];
         const seen = new Set<string>();
         let cursor: string | null = null;
         for (let page = 0; page < RUNNING_PAGES_MAX; page++) {
@@ -2593,7 +2638,7 @@ export class AdminApiService {
                 const job = entry as Record<string, unknown>;
                 if (typeof job?.jobId === 'string' && typeof job.botId === 'string' && typeof job.title === 'string' && !seen.has(job.jobId)) {
                     seen.add(job.jobId);
-                    found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}) });
+                    found.push({ jobId: job.jobId, botId: job.botId, title: job.title, brief: typeof job.brief === 'string' ? job.brief : null, writes: job.writes !== false, hasTurn: job.hasTurn === true, ...(typeof job.continuesJobId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(job.continuesJobId) ? { continuesJobId: job.continuesJobId } : {}), ...(Array.isArray(job.files) && job.files.some((name: unknown) => typeof name === 'string') ? { files: (job.files as unknown[]).filter((name): name is string => typeof name === 'string').slice(0, 4) } : {}) });
                 }
             }
             const next: unknown = response.data?.nextCursor;
@@ -2605,8 +2650,8 @@ export class AdminApiService {
     }
 
     /** One call to a computer's broker route in Orbit that answers with JSON (prepare, cancel): the status is passed on, never thrown for a 4xx or 5xx. */
-    async computerBroker(jobId: string, step: 'prepare' | 'cancel', body: Record<string, unknown>): Promise<{ status: number; data: Record<string, unknown> }> {
-        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`, body).catch((error: unknown) => {
+    async computerBroker(jobId: string, step: 'prepare' | 'cancel' | 'bring', body: Record<string, unknown>, timeoutMs?: number): Promise<{ status: number; data: Record<string, unknown> }> {
+        const response = await this.brickCall<Record<string, unknown>>('post', `api/computer/jobs/${encodeURIComponent(jobId)}/${step}`, body, undefined, timeoutMs).catch((error: unknown) => {
             if (axios.isAxiosError(error) && error.response) return error.response as AxiosResponse<Record<string, unknown>>;
             throw error;
         });

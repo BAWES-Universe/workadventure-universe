@@ -10,6 +10,7 @@
 import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
+import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -45,6 +46,8 @@ export interface AskField {
     options: Array<{ id: AskDecision; label: string }>;
     everyTime?: boolean;
     notReviewed?: boolean;
+    /** Drawn open, not folded to its first lines. */
+    unfolded?: boolean;
     checkAt?: { label: string; url: string };
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
@@ -131,6 +134,8 @@ export interface CardWords {
     title: string;
     lines: AskLine[];
     buttons?: ButtonWords;
+    /** The card is drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the computer). */
+    unfolded?: boolean;
 }
 
 /**
@@ -139,7 +144,10 @@ export interface CardWords {
  * itself that changes what runs. Everything else is the tool's own title and inputs. `appName` is the App's name in Orbit,
  * which is dropped from the front of each action ("GMAIL_FETCH_EMAILS" with "Gmail" is "Fetch emails").
  */
-export function cardWords(toolName: string, toolTitle: string | undefined, args: Record<string, unknown>, inputSchema?: unknown, appName?: string): CardWords {
+export function cardWords(toolName: string, toolTitle: string | undefined, args: Record<string, unknown>, inputSchema?: unknown, appName?: string, serverId?: string | null): CardWords {
+    // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
+    const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
+    if (file) return file;
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);
@@ -235,6 +243,8 @@ export interface CardFacts {
     buttons?: ButtonWords;
     /** A ready-made App's action: the card links to what the Brick may do with the App. */
     app?: { botId: string; serverId: string; name: string };
+    /** Drawn open, not folded to its first lines. */
+    unfolded?: boolean;
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -251,6 +261,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
+        ...(facts.unfolded ? { unfolded: true } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there

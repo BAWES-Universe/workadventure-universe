@@ -16,12 +16,13 @@ import type { AdminApiService, CannotContinue } from '../server/AdminApiService'
 import { CANNOT_CONTINUE_NOTE, cannotContinue, cannotContinueSaid, NEW_JOB_OFFER_NOTE, newJobOfferSaid, RETIRED_NOTE, STALE_CONSENT_NOTE, START_REFUSAL_WORDS, startRefusalSaid, TRY_AGAIN_WORDS, WHICH_EARLIER_DATED_NOTE, WHICH_EARLIER_JOB_NOTE, whichEarlierDatedSaid, whichEarlierJobSaid } from './ComputerTryAgainWords';
 import { quotedTitles, whichDated } from './ComputerControlWords';
 import { computerControlNote, isComputerControlTool } from './ComputerControlTools';
+import { OFFER_FILE_NOTE, OFFER_FILE_TOOL } from '../mcp/ComputerFileCard';
 
 export const COMPUTER_TOOL = 'use_computer';
 
 /** A tool of the Brick's own computer: starting a job, or one of its controls (`ComputerControlTools`). They are offered, gated and kept from anyone but the owner together. */
 export function isComputerTool(name: string): boolean {
-    return name === COMPUTER_TOOL || isComputerControlTool(name);
+    return name === COMPUTER_TOOL || name === OFFER_FILE_TOOL || isComputerControlTool(name);
 }
 
 const TITLE_MAX = 120;
@@ -64,6 +65,7 @@ export function computerToolsNote(): string {
         'Your computer: you have your own computer (use_computer). Choose in this order: answer yourself, then an App you have, then the computer. Use it without hesitation for any job an App or your own knowledge cannot do, such as a page that needs a real browser, files, or code.',
         'It does one writing job at a time: a second job waits its turn, and you say so in one line. Never say how much of their month is left, and never name a price, a size or a machine.',
         'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
+        OFFER_FILE_NOTE,
         computerControlNote(),
     ].join('\n');
 }

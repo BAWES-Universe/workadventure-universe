@@ -20,6 +20,7 @@ vi.mock("../MatrixChatMessage", () => ({
         removed = false;
         destroyed = false;
         body = "";
+        senderId = "@alice:matrix.test";
         constructor(public event: { decrypted: boolean }) {}
         markAsRemoved() {
             this.removed = true;
@@ -34,6 +35,7 @@ vi.mock("../MatrixChatMessage", () => ({
 }));
 
 import { MatrixChatRoom } from "../MatrixChatRoom";
+import { MediaGroupAssembler } from "../MatrixMediaGroupAssembler";
 
 /** Only what reading one message on its own touches: a client that fetches and decrypts it. */
 function roomReading() {
@@ -52,6 +54,7 @@ function roomReading() {
         type: "multiple",
         messages: { get: () => undefined },
         detachedMessages: new Map(),
+        mediaGroups: new MediaGroupAssembler(() => undefined),
         members: writable([]),
     });
     return { room, client };
@@ -78,6 +81,7 @@ describe("a message read on its own, outside the loaded conversation", () => {
         const message = (await room.getMessageById("$old")) as unknown as { body: string };
         room["handleMessageModification"]({
             getRelation: () => ({ event_id: "$old" }),
+            getSender: () => "@alice:matrix.test",
             getOriginalContent: () => ({ "m.new_content": { body: "Meet at the lobby" } }),
         } as never);
         expect(message.body).toBe("Meet at the lobby");
