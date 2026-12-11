@@ -7,7 +7,11 @@ import {
     artifactToolDefinitions,
     artifactsEnabled,
     ARTIFACT_CUT_OFF_MESSAGE,
+    artifactCutOffResult,
     claimsArtifactSaved,
+    cutOffRetryMessage,
+    fileCutOffRetryMessage,
+    NO_FILE_SENT_LINE,
     describeArtifactError,
     NOTHING_SAVED_LINE,
     nothingSavedRetryMessage,
@@ -304,6 +308,21 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('')).toBe(false);
     });
 
+    it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {
+        const real =
+            'The Autonode page is in this chat — open the card and it runs full-screen. What\'s in it: a real three.js landscape, day and night that moves the sun. ' +
+            'A browser that won\'t do WebGL shows a plain fallback. I can\'t open the page myself, so tell me if anything looks off.';
+        expect(claimsArtifactSaved(real)).toBe(true);
+        expect(claimsArtifactSaved('The Autonode page is in this chat — open the card and it runs full-screen.')).toBe(true);
+        // A sentence that says it did not still is no claim, and "in this chat" alone, with no card pointed at, is no claim
+        expect(claimsArtifactSaved("The page couldn't be saved. Tap the card to open it.")).toBe(false);
+        expect(claimsArtifactSaved('Your question is in this chat, a few messages up.')).toBe(false);
+        // A card sent once more (send again) is in the chat, but nothing was made (Sentry on #2211)
+        expect(claimsArtifactSaved("It's in this chat again. Open the card to see it.")).toBe(false);
+        expect(claimsArtifactSaved('Sent it again. The page is in this chat, open the card.')).toBe(false);
+        expect(claimsArtifactSaved('The dashboard is still in this chat above, open the card.')).toBe(false);
+    });
+
     it('does not hear it in a sentence about one saved in an earlier turn (Sentry on #1486)', () => {
         expect(claimsArtifactSaved("Here's the dashboard I built earlier: tap the card to open it.")).toBe(false);
         expect(claimsArtifactSaved('I already made the quests board, it has 3 sections.')).toBe(false);
@@ -446,5 +465,38 @@ describe('in a reply other people read (game #1993)', () => {
         const older = new ArtifactCallError('Invalid request data', 400, 'Invalid request data');
         expect(describeArtifactError(older, true)).toBe("Artifacts can't be opened while other people are here yet. Say so in one short line.");
         expect(describeArtifactError(older)).not.toContain('other people');
+    });
+});
+
+describe('a make or change cut off at the length limit (8 Dec)', () => {
+    it('carries a hard cutOff mark and the same instruction the model always read', () => {
+        expect(artifactCutOffResult()).toEqual({ error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true });
+    });
+
+    it('tells the second try to build in parts, that nothing was saved and nothing was said, and never to claim a save', () => {
+        const message = cutOffRetryMessage('make me an Autonode page');
+        expect(message).toContain('make me an Autonode page');
+        expect(message).toContain('cut off at the length limit');
+        expect(message).toContain('nothing was saved and nothing has been said');
+        expect(message).toContain('make_artifact');
+        expect(message).toContain('change_artifact');
+        expect(message).toContain('in parts');
+        expect(message).toContain('Never say it was made or changed unless the tool said it was saved');
+    });
+});
+
+describe('a file cut off at the length limit: the second try (8 Dec)', () => {
+    it('asks for a shorter or smaller file, says nothing was sent or said yet, and never to claim one was sent', () => {
+        const message = fileCutOffRetryMessage('make me a notes file');
+        expect(message).toContain('make me a notes file');
+        expect(message).toContain('nothing was sent and nothing has been said');
+        expect(message).toContain('make_file');
+        expect(message).toContain('smaller files');
+        // An automatic remake is never smaller or simpler than asked (the #666 rule)
+        expect(message).not.toMatch(/shorter/i);
+        expect(message).toContain('nothing left out or made simpler');
+        expect(message).toContain('Never say a file was made or sent unless the tool said it was');
+        expect(message).not.toContain('make_artifact');
+        expect(NO_FILE_SENT_LINE).toBe('No file was sent.');
     });
 });

@@ -173,7 +173,7 @@ describe('artifact tools in AIService', () => {
         const args = [client as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined] as const;
         const change = { id: 't2', name: 'change_artifact', arguments: JSON.stringify({ id: 'art-1', content: '<h1>half' }) };
         const cutOff = await service()['executeToolCalls']([make, change], ...args, true);
-        expect(cutOff.map((r) => r.result)).toEqual([{ error: expect.stringContaining('cut off') }, { error: expect.stringContaining('cut off') }]);
+        expect(cutOff.map((r) => r.result)).toEqual([{ error: expect.stringContaining('cut off'), cutOff: true }, { error: expect.stringContaining('cut off'), cutOff: true }]);
         expect(orbit.makeArtifact).not.toHaveBeenCalled();
         expect(orbit.changeArtifact).not.toHaveBeenCalled();
         expect(client.sendChatMessage).not.toHaveBeenCalled();
