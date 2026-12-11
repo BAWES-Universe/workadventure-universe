@@ -513,6 +513,59 @@ describe("a deletion left unsent when the page was closed", () => {
         expect(currentDeleteState("$send-1-2")).toBeUndefined();
     });
 
+    it("keeps counting a file whose deletion went through on its gallery after the echo took it out of the gallery", async () => {
+        const redactions = ["$send-1-1", "$send-1-2", "$send-1-0"].map(pendingDeletion);
+        const answers: (() => void)[] = [];
+        const { room } = roomResending(
+            redactions,
+            () =>
+                new Promise((resolve) => {
+                    answers.push(() => resolve({}));
+                })
+        );
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        room["resendUnsentEvents"]();
+        await room["listWork"];
+
+        answers[0]();
+        await settle();
+        room["handleMessageDeletion"]("$send-1-1");
+        answers[1]();
+        await settle();
+        await room["listWork"];
+
+        // Two of the three files have gone (the first is still on its way): "2 of 3", not "1 of 2"
+        expect(currentDeleteState(lead.id)).toEqual({ kind: "deleting", done: 2, total: 3 });
+    });
+
+    it("shows the file that could not be deleted on its own, not inside a gallery whose first file was deleted", async () => {
+        const { room, cancelPendingEvent } = roomResending([pendingDeletion("$send-1-1")], () =>
+            Promise.reject(new Error("offline"))
+        );
+        [0, 1, 2].forEach((place) => room["handleNewMessage"](fileEvent(place, 3, { name: `p${place}.png` })));
+        const lead = get(room.messages)[0];
+        room["handleMessageDeletion"](lead.id);
+        setDeleteState(lead.id, undefined);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        // What the SDK does when the deletion is given up: the pending deletion is cancelled, which says so
+        cancelPendingEvent.mockImplementation(() => room["onRoomRedactionCancelled"](redactionOf("$send-1-1")));
+
+        room["resendUnsentEvents"]();
+        await settle();
+        await room["listWork"];
+
+        // Drawn: the deleted gallery, and the file on its own, with its own line, not deleted
+        const drawn = Array.from(get(room.messages));
+        expect(drawn.map((message) => message.id)).toEqual([lead.id, "$send-1-1"]);
+        expect(lead.galleryMessages?.map((file) => file.id)).toEqual(["$send-1-0", "$send-1-2"]);
+        const file = drawn[1];
+        expect(get(file.isDeleted)).toBe(false);
+        expect(get(file.deleteState ?? writable(undefined))).toEqual({ kind: "failed", failed: 1, total: 1 });
+        expect(currentDeleteState(lead.id)).toBeUndefined();
+        vi.restoreAllMocks();
+    });
+
     it("lets the gallery go when the server's echo took every file with a deletion out of it before they all settled", async () => {
         const redactions = ["$send-1-1", "$send-1-2"].map(pendingDeletion);
         const answers: (() => void)[] = [];

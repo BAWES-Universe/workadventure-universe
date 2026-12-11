@@ -1800,6 +1800,7 @@
                             <BotKeyRefusedCard
                                 keyRefused={entry.message.keyRefused}
                                 sentAt={entry.message.date ?? undefined}
+                                deleted={entry.message.isDeleted}
                             />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />

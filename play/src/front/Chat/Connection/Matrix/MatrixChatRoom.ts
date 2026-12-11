@@ -325,12 +325,15 @@ export class MatrixChatRoom
         const settled = new Set<string>();
         // The galleries that were told "Deleting…": one that no longer holds a deletion (the server's echo took its file out first) is let go
         const told = new Set<MatrixChatMessage>();
+        // The gallery each deletion was counted on: kept when the echo takes a file out of its gallery, so the count stays "2 of 3"
+        const countedOn = new Map<string, MatrixChatMessage>();
         // Said once the list is built, which tells which of the files are kept inside a gallery
         const showProgress = () =>
             this.enqueueListWork(() => {
                 const galleries = new Map<MatrixChatMessage, { total: number; done: number }>();
                 for (const id of deletions) {
-                    const gallery = this.galleryContaining(id);
+                    const gallery = countedOn.get(id) ?? this.galleryContaining(id);
+                    if (gallery) countedOn.set(id, gallery);
                     // A file that has gone keeps no line of its own (a gallery's first file has the gallery's)
                     if (settled.has(id) && gallery?.id !== id && currentDeleteState(id)?.kind === "deleting") {
                         setDeleteState(id, undefined);
@@ -405,7 +408,10 @@ export class MatrixChatRoom
     private showDeleteFailed(messageId: string) {
         this.enqueueListWork(() => {
             // The gallery's first file is the gallery itself: its failure counts with the others (it is sent last, so it fails last)
-            const gallery = this.galleryContaining(messageId);
+            const holder = this.galleryContaining(messageId);
+            // A gallery whose first file was deleted is drawn as deleted, and would hide the failure: the failure stays on the file, which
+            // is taken out of that gallery and shown on its own when its deletion is cancelled (`onRoomRedactionCancelled`)
+            const gallery = holder && !get(holder.isDeleted) ? holder : undefined;
             if (gallery) {
                 // Several files of one gallery can fail one after the other: the line counts them all
                 const before = currentDeleteState(gallery.id);
@@ -674,6 +680,10 @@ export class MatrixChatRoom
             return;
         }
         this.detachedMessages.get(id)?.markAsRestored();
+        // A file kept inside a gallery whose first file was deleted is not drawn at all (the gallery is drawn as deleted), so a file that
+        // could not be deleted would stay hidden while it is still in the chat: it is taken out of that gallery and shown on its own
+        const holder = this.mediaGroups.galleryOf(id);
+        if (holder && get(holder.isDeleted)) this.mediaGroups.forget(id);
         if (!this.mediaGroups.undoForget(id)) return;
         // A file taken out of its send: built again from its event and put back with the others
         const event = this.matrixRoom.findEventById(id);

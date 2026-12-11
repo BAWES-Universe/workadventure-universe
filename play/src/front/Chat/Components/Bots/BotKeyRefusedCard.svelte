@@ -1,9 +1,10 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { readable, type Readable } from "svelte/store";
     import { KEY_REFUSED_BUTTONS_FOR_MS, keyRefusedButtonsFresh, type BotKeyRefused } from "../../Bots/BotKeyRefused";
     import LL from "../../../../i18n/i18n-svelte";
     import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
-    import { IconAlertTriangle, IconBell, IconEye } from "@wa-icons";
+    import { IconAlertTriangle, IconBell, IconEye, IconTrash } from "@wa-icons";
 
     /**
      * The card an owner sees when their own AI key could not answer a Brick (key-refused message, mock approved 8 Dec 2026): the reason in
@@ -13,6 +14,8 @@
     export let keyRefused: BotKeyRefused;
     /** When the card was sent. Its buttons are for the moment it happens: a day later the key may well be fixed, so only the reason stays. */
     export let sentAt: Date | undefined = undefined;
+    /** Whether the notice was deleted (by the bot or a room admin): then the reason and the buttons are gone, as for any deleted message. */
+    export let deleted: Readable<boolean> = readable(false);
     /** What the card counts the time from: moved on when the day is over, so a card left open past it loses its buttons without a reload. */
     let now = Date.now();
     $: fresh = keyRefusedButtonsFresh(sentAt, now);
@@ -76,34 +79,44 @@
         : reasonLine();
 </script>
 
-<div class="key-refused mx-3 mb-3 flex flex-col" data-testid="botKeyRefusedCard" data-reason={keyRefused.reason}>
-    <div class="flex items-start gap-2.5">
-        {#if isNotice}
-            <IconBell class="key-refused-icon" />
-        {:else}
-            <IconAlertTriangle class="key-refused-icon" />
-        {/if}
-        <div class="flex min-w-0 flex-col gap-0.5">
-            <b class="key-refused-title" dir="auto">{title}</b>
-            <p class="key-refused-line m-0" dir="auto">{line}</p>
+{#if $deleted}
+    <p
+        class="mx-3 mb-3 py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50"
+        data-testid="botKeyRefusedDeleted"
+    >
+        <IconTrash font-size={12} />
+        {$LL.chat.messageDeleted()}
+    </p>
+{:else}
+    <div class="key-refused mx-3 mb-3 flex flex-col" data-testid="botKeyRefusedCard" data-reason={keyRefused.reason}>
+        <div class="flex items-start gap-2.5">
+            {#if isNotice}
+                <IconBell class="key-refused-icon" />
+            {:else}
+                <IconAlertTriangle class="key-refused-icon" />
+            {/if}
+            <div class="flex min-w-0 flex-col gap-0.5">
+                <b class="key-refused-title" dir="auto">{title}</b>
+                <p class="key-refused-line m-0" dir="auto">{line}</p>
+            </div>
         </div>
+        {#if keyRefused.wayOut && fresh}
+            <button class="key-refused-cta" on:click={() => press("pick-model")} data-testid="botKeyRefusedPick">
+                {$LL.chat.keyRefused.pickModel()}
+            </button>
+            <button
+                class="key-refused-cta key-refused-cta-outline"
+                on:click={() => press("universe-ai")}
+                data-testid="botKeyRefusedUniverseAi"
+            >
+                {$LL.chat.keyRefused.useUniverseAi()}
+            </button>
+        {/if}
+        <span class="key-refused-who">
+            <IconEye />{isNotice ? $LL.chat.keyRefused.onlyYouOnce() : $LL.chat.keyRefused.onlyYou()}
+        </span>
     </div>
-    {#if keyRefused.wayOut && fresh}
-        <button class="key-refused-cta" on:click={() => press("pick-model")} data-testid="botKeyRefusedPick">
-            {$LL.chat.keyRefused.pickModel()}
-        </button>
-        <button
-            class="key-refused-cta key-refused-cta-outline"
-            on:click={() => press("universe-ai")}
-            data-testid="botKeyRefusedUniverseAi"
-        >
-            {$LL.chat.keyRefused.useUniverseAi()}
-        </button>
-    {/if}
-    <span class="key-refused-who">
-        <IconEye />{isNotice ? $LL.chat.keyRefused.onlyYouOnce() : $LL.chat.keyRefused.onlyYou()}
-    </span>
-</div>
+{/if}
 
 <style>
     /* The same look as the reply-limit card: the chat's ink, a soft violet ring, one gradient button, one outline button. */
