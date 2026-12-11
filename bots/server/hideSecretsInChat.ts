@@ -261,11 +261,6 @@ const BASIC_RUN = /\b(Basic)\s{1,3}(?=[A-Za-z0-9+/]{0,256}\d)(?=[A-Za-z0-9+/]{0,
 const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]+/g;
 /** A Markdown escape inside a key (`sk\_live\_…`): a backslash between a word character and `_` or `-`. */
 const ESCAPED = /(?<=[A-Za-z0-9])\\(?=[_-])/g;
-/** The text as it is read for keys: every invisible character taken out but a joiner between two emoji (a text with a code hidden keeps its emoji sequences), and Markdown escapes read as plain. A text in which nothing is hidden comes back as it was. */
-function readable(text: string): string {
-    const plain = invisibleOut(text, false);
-    return plain.includes('\\') ? plain.replace(ESCAPED, '') : plain;
-}
 /** What stands before and after a run of invisible characters, as far as two code units reach. */
 const EMOJI_BEFORE = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F)$/u;
 const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
@@ -292,35 +287,89 @@ function invisibleOut(text: string, keepWriting: boolean): string {
         return '';
     });
 }
+/** What `readableWithInserts` took out of the writing of a text and gives back where it stays visible: a place in the copy, and the characters that go there. */
+interface Insert {
+    at: number;
+    run: string;
+}
 /**
- * The joiners that stay in a SHOWN text because they are part of its writing (a joiner or non-joiner between two letters of Persian or an Indic script) and that `readable` takes out of the copy
- * a key is looked for in: where each one goes back, as a place in `readable(text)`. (A joiner between two emoji stays in that copy and is no insert.)
+ * One to six letters or marks that are not ASCII, between two runs of eight or more characters a key is made of: a key that is broken in the middle by some Persian or Indic letters is one key to the
+ * eye that wants to read it, and a key whose tail is left showing there is no hidden key.
  */
-function writingJoiners(text: string): Array<{ at: number; run: string }> {
-    const inserts: Array<{ at: number; run: string }> = [];
-    let kept = 0;
+const INTERRUPTERS = /([A-Za-z0-9_-]{8})((?:(?![\x00-\x7F])[\p{L}\p{M}]){1,6})(?=[A-Za-z0-9_-]{8})/gu;
+/**
+ * The text as it is read for keys, and what was taken out of it that is part of the writing (so it can be given back). Taken out: every invisible character but a joiner between two emoji (a text with a code
+ * hidden keeps its emoji sequences), Markdown escapes (read as plain; not given back), and the few non-ASCII letters that break a long run of key characters in two. Given back where the text stays visible: the
+ * joiners of Persian and Indic writing, and those letters. A text in which nothing is hidden comes back as it was.
+ */
+function readableWithInserts(text: string): { copy: string; inserts: Insert[] } {
+    const inserts: Insert[] = [];
+    // The invisible characters
+    let copy = '';
     let last = 0;
     for (const found of text.matchAll(INVISIBLE)) {
         const run = found[0];
         const at = found.index ?? 0;
-        // What `readable` keeps up to here is the text between the runs and the runs it keeps (a joiner between two emoji)
-        kept += at - last;
+        copy += text.slice(last, at);
         last = at + run.length;
         const before = text.slice(Math.max(0, at - 2), at);
         const after = text.slice(at + run.length, at + run.length + 2);
-        if (run === '\u200D' && EMOJI_BEFORE.test(before) && EMOJI_AFTER.test(after)) kept += run.length;
-        else if (JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) inserts.push({ at: kept, run });
+        if (run === '\u200D' && EMOJI_BEFORE.test(before) && EMOJI_AFTER.test(after)) copy += run;
+        else if (JOINERS.test(run) && NON_ASCII_WORD_BEFORE.test(before) && NON_ASCII_WORD_AFTER.test(after)) inserts.push({ at: copy.length, run });
     }
-    if (inserts.length === 0 || !text.includes('\\')) return inserts;
-    // The Markdown escapes `readable` takes out come before some of the places: each place moves up by the escapes in front of it
-    const copy = invisibleOut(text, false);
-    const escapes = Array.from(copy.matchAll(ESCAPED), (found) => found.index ?? 0);
-    let passed = 0;
-    for (const insert of inserts) {
-        while (passed < escapes.length && escapes[passed] < insert.at) passed++;
-        insert.at -= passed;
+    copy += text.slice(last);
+    // The Markdown escapes: each place moves up by the escapes in front of it
+    if (copy.includes('\\')) {
+        const escapes = Array.from(copy.matchAll(ESCAPED), (found) => found.index ?? 0);
+        if (escapes.length > 0) {
+            let passed = 0;
+            for (const insert of inserts) {
+                while (passed < escapes.length && escapes[passed] < insert.at) passed++;
+                insert.at -= passed;
+            }
+            copy = copy.replace(ESCAPED, '');
+        }
     }
-    return inserts;
+    // The letters that break a key in two (a joiner among them goes back with them)
+    if (/[^\x00-\x7F]/.test(copy)) {
+        const runs: Array<{ from: number; to: number }> = [];
+        for (const found of copy.matchAll(INTERRUPTERS)) {
+            const from = (found.index ?? 0) + found[1].length;
+            runs.push({ from, to: from + found[2].length });
+        }
+        if (runs.length > 0) {
+            const kept: Insert[] = [];
+            const given: Insert[] = [];
+            let removed = 0;
+            let next = 0;
+            let out = '';
+            let end = 0;
+            for (const { from, to } of runs) {
+                while (next < inserts.length && inserts[next].at <= from) kept.push({ at: inserts[next].at - removed, run: inserts[next++].run });
+                // a joiner inside the run goes back in its place in it
+                let run = '';
+                let upTo = from;
+                while (next < inserts.length && inserts[next].at < to) {
+                    run += copy.slice(upTo, inserts[next].at) + inserts[next].run;
+                    upTo = inserts[next++].at;
+                }
+                run += copy.slice(upTo, to);
+                out += copy.slice(end, from);
+                given.push({ at: from - removed, run });
+                removed += to - from;
+                end = to;
+            }
+            while (next < inserts.length) kept.push({ at: inserts[next].at - removed, run: inserts[next++].run });
+            out += copy.slice(end);
+            copy = out;
+            inserts.length = 0;
+            // both lists are in order of their places; a joiner at the very place of a given run (never one at its edge: the letter before it is ASCII) comes first
+            let a = 0;
+            let b = 0;
+            while (a < kept.length || b < given.length) inserts.push(b >= given.length || (a < kept.length && kept[a].at <= given[b].at) ? kept[a++] : given[b++]);
+        }
+    }
+    return { copy, inserts };
 }
 
 /**
@@ -556,7 +605,7 @@ function hidePiece(text: string): string {
 export function hideSecrets(text: string): string {
     if (typeof text !== 'string' || text.length < 4) return text;
     // A key split by invisible characters is read without them; the text is only changed when something was found
-    const plain = readable(text);
+    const { copy: plain, inserts } = readableWithInserts(text);
     // A key block is read over the whole text, before it is cut in pieces: a block longer than a piece must not show its body in the second one
     const whole = replaceAll(plain, PRIVATE_KEY);
     let hidden = '';
@@ -611,7 +660,7 @@ export function hideSecrets(text: string): string {
         carry = to < whole.length ? openQuoteCarry(`${read}${whole[to]}`) || contextAtEnd(read, !/\s/.test(whole[to])) : '';
         from = to;
     }
-    return hidden === plain ? text : withWritingBack(plain, hidden, writingJoiners(text));
+    return hidden === plain ? text : withWritingBack(plain, hidden, inserts);
 }
 
 /** Where the last list of backup codes in a text ends (-1 when there is none). */

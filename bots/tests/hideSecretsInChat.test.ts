@@ -1249,6 +1249,36 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hideSecrets(`${persian}${key}`)).not.toContain('4f9a8b7c');
         });
 
+        it('a key broken in the middle by Persian or Indic letters is one key, and those letters stay in text that is shown (Opus on #2244)', () => {
+            const tail = '7890abcdefghijABCDEFGHIJ1234';
+            for (const [head, gap] of [
+                ['ghp_123456', 'क्‍ष'],
+                ['ghp_123456', 'ক্‌ষ'],
+                ['AIzaSyD4abcd', 'می‌خ'],
+                ['re_XWcA8Yvo', 'میخ'],
+                ['sk-ant-api03-AAAA', 'é'],
+                ['sk-live-4f9a8b7c', '中文'],
+            ]) {
+                const text = `${head}${gap}${tail}`;
+                expect(hideSecrets(text), text).toBe('[hidden]');
+            }
+            // the letters come back where the text is shown, and a text with no key is not changed
+            const persian = 'می‌خواهم';
+            expect(hideSecrets(`café and naïve abcdefghéijklmnop ${persian} sk-live-4f9a8b7c6d5e4f3a2b1c99`)).toBe(`café and naïve abcdefghéijklmnop ${persian} [hidden]`);
+            expect(hideSecrets(`abcdefghéijklmnop ${persian}`)).toBe(`abcdefghéijklmnop ${persian}`);
+            // a run of only a few key characters either side is no key run
+            expect(hideSecrets(`abcédefg ${persian} sk-live-4f9a8b7c6d5e4f3a2b1c99`)).toBe(`abcédefg ${persian} [hidden]`);
+        });
+
+        it('reads a long text with non-ASCII letters among key characters in linear time (Opus on #2244)', () => {
+            const key = ' sk-live-4f9a8b7c6d5e4f3a2b1c99';
+            for (const text of ['a'.repeat(200_000) + 'é' + 'b'.repeat(10) + key, 'abcdefghéijklmnop'.repeat(20_000) + key, 'a1b2c3d4é'.repeat(30_000) + key, 'é'.repeat(200_000) + key]) {
+                const started = Date.now();
+                expect(hideSecrets(text)).toContain('[hidden]');
+                expect(Date.now() - started).toBeLessThan(2500);
+            }
+        });
+
         it('a long run of zero-width characters between blanks is read in linear time', () => {
             const run = ZW.repeat(65_536);
             const started = Date.now();

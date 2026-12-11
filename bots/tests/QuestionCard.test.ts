@@ -138,4 +138,12 @@ describe('a question card hides a code before it clips the words', () => {
             }
         }
     });
+    it('a key broken by Indic or Persian letters with a joiner is hidden whole on the card, never shown more than before (Opus on #2244)', () => {
+        for (const said of ['ghp_123456क्‍ष7890abcdefghijABCDEFGHIJ1234', 'ghp_123456ক্‌ষ7890abcdefghijABCDEFGHIJ1234', 'AIzaSyD4abcdمی‌خefghijklmnopqrstuvw1234']) {
+            const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'No' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).toBe('[hidden]');
+        }
+    });
 });
