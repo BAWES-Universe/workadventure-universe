@@ -261,6 +261,41 @@ describe('The send_to_universe_team tool', () => {
             expect(sentOf(both, 0).ref).not.toBe(sentOf(both, 1).ref);
         });
 
+        it('one answer per App for the whole reply: a lookup that fails first never gives a second note when it works later (CodeRabbit)', async () => {
+            let calls = 0;
+            const appsOfferableFor = vi.fn(async () => {
+                calls += 1;
+                if (calls === 1) throw new Error('Orbit said no');
+                return [app()];
+            });
+            const ctx = context({ turn: newReportTurn('$event-2'), userId: 'uuid-alice', admin: { sendBrickReport: vi.fn(async () => kept()), appsOfferableFor } as never });
+            const first = await runReportTool(aboutLinear, ctx);
+            expect(first.sent).toBe(true);
+            // Asked again in the same reply (with words this time): the same note, not a second one, and Orbit is not asked again
+            const again = await runReportTool({ ...aboutLinear, words: 'Linear would not let it in' }, ctx);
+            expect(appsOfferableFor).toHaveBeenCalledTimes(1);
+            expect(ctx.admin.sendBrickReport).not.toHaveBeenCalledWith(expect.objectContaining({ operation: 'app:linear' }));
+            expect(ctx.admin.sendBrickReport.mock.calls.filter((call) => !('draftWords' in (call[0] as object)))).toHaveLength(1);
+            expect(again).toBeDefined();
+        });
+
+        it('two calls side by side share one lookup, and another App is asked about on its own (CodeRabbit)', async () => {
+            let release: () => void = () => undefined;
+            const wait = new Promise<void>((resolve) => (release = resolve));
+            const appsOfferableFor = vi.fn(async () => {
+                await wait;
+                return [app(), app({ key: 'notion', name: 'Notion', connectionId: null, connected: false })];
+            });
+            const ctx = context({ turn: newReportTurn('$event-2'), userId: 'uuid-alice', admin: { sendBrickReport: vi.fn(async () => kept()), appsOfferableFor } as never });
+            const sides = Promise.all([runReportTool(aboutLinear, ctx), runReportTool({ ...aboutLinear, app: ' Linear ' }, ctx), runReportTool({ ...aboutLinear, app: 'notion' }, ctx)]);
+            release();
+            await sides;
+            // Linear once (the second call's key is the same App), Notion on its own
+            expect(appsOfferableFor).toHaveBeenCalledTimes(2);
+            expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
+            expect(ctx.admin.sendBrickReport.mock.calls.map((call) => (call[0] as { operation: string }).operation).sort()).toEqual(['app:linear', 'app:notion']);
+        });
+
         it('says so in the tool\'s own words, and the key can be told by case', () => {
             const text = JSON.stringify(reportToolDefinition());
             expect(text).toContain('"app"');

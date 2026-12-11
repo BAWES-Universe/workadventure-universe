@@ -263,6 +263,9 @@ const sending = new WeakMap<BrickNote[], Map<string, Promise<Record<string, unkn
 /** Per reply, the notes that did not go (refused, taken back, not confirmed), by reference, with what the Brick was told: never sent again in that reply. */
 const notSent = new WeakMap<BrickNote[], Map<string, Record<string, unknown>>>();
 
+/** Per reply, what Orbit's Apps list said about each App key a note named (lookups still under way included, a failed one as "nothing"): one answer per App for the whole reply, so a lookup that fails first and works later never makes a second note. */
+const appLookups = new WeakMap<BrickNote[], Map<string, Promise<AppAboutNote | undefined>>>();
+
 /** This reply's own list in one of the maps above, kept there the moment it is made: two calls side by side share one list. */
 function perReply<T>(lists: WeakMap<BrickNote[], Map<string, T>>, notes: BrickNote[] | null): Map<string, T> {
     if (!notes) return new Map<string, T>();
@@ -349,11 +352,25 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     }
 }
 
-/** Asks Orbit which Apps this Brick may use and names the one the note is about; nothing when Orbit cannot say (the note then goes as before). */
-async function appAboutNote(key: unknown, context: ReportToolContext): Promise<AppAboutNote | undefined> {
-    if (typeof key !== 'string' || !key.trim() || !context.userId || !context.admin.appsOfferableFor) return undefined;
+/**
+ * Asks Orbit which Apps this Brick may use and names the one the note is about; nothing when Orbit cannot say (the note then goes as before).
+ * The first answer for an App (even "nothing") is kept for the rest of the reply and shared by calls side by side, so the note's reference
+ * never changes within a reply; another App is asked about on its own.
+ */
+function appAboutNote(key: unknown, context: ReportToolContext): Promise<AppAboutNote | undefined> {
+    if (typeof key !== 'string' || !key.trim() || !context.userId || !context.admin.appsOfferableFor) return Promise.resolve(undefined);
+    const lookups = perReply(appLookups, context.notes);
+    const wanted = key.trim().toLowerCase();
+    const kept = lookups.get(wanted);
+    if (kept) return kept;
+    const asking = readAppAbout(key, context.admin.appsOfferableFor.bind(context.admin), context.botId, context.userId);
+    lookups.set(wanted, asking);
+    return asking;
+}
+
+async function readAppAbout(key: string, appsOfferableFor: NonNullable<ReportToolContext['admin']['appsOfferableFor']>, botId: string, userId: string): Promise<AppAboutNote | undefined> {
     try {
-        return aboutAnApp(key, await context.admin.appsOfferableFor(context.botId, context.userId));
+        return aboutAnApp(key, await appsOfferableFor(botId, userId));
     } catch (error) {
         console.warn('[ReportTools] Could not read the Apps to name one in a note:', error instanceof Error ? error.message : error);
         return undefined;
