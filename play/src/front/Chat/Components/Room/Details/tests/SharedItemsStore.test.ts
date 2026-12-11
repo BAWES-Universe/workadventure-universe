@@ -51,6 +51,54 @@ describe("what a chat shared, kept up to date", () => {
         unsubscribe();
     });
 
+    it("lists the files of a gallery of one send each as its own picture or file, and drops one that is deleted", () => {
+        const file = (id: string, type: string, name: string) => ({
+            id,
+            type,
+            content: writable<ChatMessageContent>({
+                body: name,
+                url: `blob:${id}`,
+                urls: undefined,
+                filename: name,
+                fileNames: undefined,
+            }),
+            isDeleted: writable(false),
+            sharedFile: { name, size: 10, voice: false },
+            date: null,
+            isMyMessage: false,
+        });
+        const first = file("$a", "image", "a.png");
+        const second = file("$b", "file", "b.pdf");
+        const third = file("$c", "image", "c.png");
+        // The gallery is the message of the first file, which lists each file it holds as the single file it is
+        const gallery = {
+            id: "$a",
+            type: "gallery",
+            content: writable<ChatMessageContent>({
+                body: "",
+                url: undefined,
+                urls: undefined,
+                filename: undefined,
+                fileNames: undefined,
+            }),
+            isDeleted: first.isDeleted,
+            galleryMessages: [first, second, third],
+        } as unknown as ChatMessage;
+        const room = { messages: writable([gallery]) } as unknown as ChatRoom;
+        const shared = sharedItemsStore(room);
+        const unsubscribe = shared.subscribe(() => undefined);
+
+        // Newest first, each in the tab of its own kind
+        expect(get(shared).media.map((item) => item.name)).toEqual(["c.png", "a.png"]);
+        expect(get(shared).files.map((item) => item.name)).toEqual(["b.pdf"]);
+
+        second.isDeleted.set(true);
+
+        expect(get(shared).files).toEqual([]);
+        expect(get(shared).media).toHaveLength(2);
+        unsubscribe();
+    });
+
     it("follows a text's edits", () => {
         const text = countedMessage("$text", "nothing yet");
         const room = { messages: writable([text.message]) } as unknown as ChatRoom;

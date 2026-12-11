@@ -27,7 +27,9 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
+import { asksGitHub, isGitHubAction, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
+import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
 import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
@@ -137,6 +139,7 @@ import {
     type ArtifactCard,
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
@@ -147,6 +150,8 @@ import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './C
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
 import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
+import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
+import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
@@ -704,6 +709,16 @@ export class AIService {
         });
         return new ToolGate(policy, access, {
             canManageBotTools: (botId, identifier) => this.adminApiService.canManageBotTools(botId, identifier),
+            // What a GitHub change would do to workflows, asked of Orbit before the one card (GitHubWorkflowCheck.ts)
+            checkGitHubWorkflows: (call) =>
+                checkGitHubWorkflows(this.adminApiUrl && process.env.BOT_SERVICE_TOKEN ? { adminApiUrl: this.adminApiUrl, serviceToken: process.env.BOT_SERVICE_TOKEN } : null, {
+                    botId: call.botId,
+                    serverId: call.serverId,
+                    // The person the call would run for, with the key the reply's own call uses (runsAs): a guest is never checked as the owner
+                    requesterKey: call.runsAs ?? (call.person.signedIn && call.person.identifier ? call.person.identifier : null),
+                    toolName: call.toolName,
+                    args: call.args,
+                }),
         });
     }
 
@@ -838,6 +853,25 @@ export class AIService {
         if (!waiting) return joined;
         // The card is the reply; what the other Apps answered comes with it
         return { ...(card !== null && typeof card === 'object' && !Array.isArray(card) ? (card as Record<string, unknown>) : { result: card }), alsoAnswered: joined };
+    }
+
+    /**
+     * The requester key a reply's call runs with. Someone signed in is counted by who they are. A guest talking to someone else's Brick is
+     * counted by the id their browser keeps, under one name whether or not the game knows them, so each has a day of their own and a reload
+     * gives no new one; the session only when there is no such id. Anyone else: none.
+     */
+    private requesterKeyOf(
+        asker: BotAccessPerson,
+        forOthers: boolean,
+        botId: string,
+        playerId: number | undefined,
+        playerUuid: string | undefined,
+        botClient?: BotClient,
+        spaceName?: string
+    ): string | undefined {
+        if (asker.signedIn && asker.identifier) return asker.identifier;
+        if (!forOthers || playerId === undefined) return undefined;
+        return `guest:${this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}`;
     }
 
     private gateCallFor(botId: string, toolName: string, entry: ToolServerEntry, person: BotAccessPerson, botClient?: BotClient, args?: unknown): GateCall {
@@ -2028,7 +2062,8 @@ export class AIService {
                       providerId,
                       this.gatePerson(botId, playerId, botClient, spaceName),
                       computerOn,
-                      instantListing
+                      instantListing,
+                      computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
@@ -2615,10 +2650,23 @@ export class AIService {
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
                             });
+                            // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
+                            const githubAccess = takeGitHubAccess(toolResults, !(options?.onlyForThem || forOthers));
+                            if (githubAccess) {
+                                const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
+                                if (shown) yield { content: '', done: false, githubAccess: shown };
+                            }
+                            // A retry says a round sent GitHub a call (not only asked for one: the gate may have refused it or it waits for an OK, and
+                            // not another tool), so only that can say GitHub's earlier "no" no longer stands
+                            if (isRetry && toolResults.some((tr) => tr.gitHubSent)) yield { content: '', done: false, gitHubRan: true };
                             // A card went to one person alone (#1658): the line everyone reads is the whole reply, said instead of the model's own words
                             if (present !== undefined && toolResults.some((tr) => readsForTheGroup(tr.name))) {
                                 readForTheGroup = true;
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
+                            }
+                            // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
+                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                                yield { content: '', done: false, usedReviewNotes: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
@@ -3943,7 +3991,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * Build tool definitions for function calling
      */
-    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
+    private async buildTools(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService, channel: 'world' | 'dm' = 'world', providerId?: string, asking?: BotAccessPerson, computerOn = false, instant: InstantListing | null = null, fileOffer = false): Promise<{ tools: any[]; toolServerMap: Map<string, ToolServerEntry>; issues: ToolIssue[] | undefined }> {
         const tools: any[] = [];
         const toolServerMap = new Map<string, ToolServerEntry>();
         // Undefined when the tool servers could not be asked: nothing is known then
@@ -4139,7 +4187,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (artifactsEnabled() && (botClient || channel === 'dm') && adminApiService?.isConfigured?.()) {
             tools.push(...artifactToolDefinitions({ ...(files ? { findWith: FIND_FILES_TOOL } : {}), fileWith: this.makeFileOn() }));
         }
-        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled() }));
+        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled(), reviews: channel === 'dm' && !botClient }));
         // Tool: make a real .md, .csv or .xlsx file from text or rows and send it as the chat's file card. Needs the uploader, and a chat to send it in.
         if ((botClient || channel === 'dm') && this.makeFileOn()) tools.push(makeFileToolDefinition());
 
@@ -4160,6 +4208,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Tool: a job on the Brick's own computer (game #2000), the last way after an answer and an app. Only when it is on for its owner.
         // With it, Brick's controls of those jobs: see them, pause, carry on, do first, cancel one, stop, pass words on (computers full plan, piece 5)
         if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
+        // Tool: ask the owner, with a card, whether to use the computer on a file they sent (file reading, steps 6 and 7). Offered when the computer is on, and when it could be turned on (the card then says it is off)
+        if (channel === 'dm' && fileOffer && !botClient && this.approvals) tools.push(offerFileToolDefinition());
         // Tools: Instant Apps, exactly the list Orbit gave for this Brick. Owner only, in their Brick's direct messages.
         if (channel === 'dm' && !botClient) {
             if (instant) tools.push(...instantToolDefinitions(instant));
@@ -4179,7 +4229,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '')).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -4234,6 +4284,29 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
 
         return { tools, toolServerMap, issues };
+    }
+
+    /**
+     * The GitHub card for the Brick's owner (permission card, mock approved 7 Dec 2026): in a bubble a private event to them alone, sent
+     * now; in a direct message it is returned for the reply to send as a notice after its words. A Brick's GitHub works only for its
+     * owner, so the person asking is the owner. Never throws.
+     */
+    private showGitHubAccess(
+        card: GitHubAccessCard,
+        botId: string | undefined,
+        channel: 'world' | 'dm',
+        botClient: BotClient | undefined,
+        spaceName: string | undefined,
+        playerId: number | undefined
+    ): GitHubAccessCard | undefined {
+        if (channel === 'dm') return card;
+        if (!botId || !botClient || !spaceName || playerId === undefined) return undefined;
+        try {
+            botClient.sendAskEvent(spaceName, playerId, { kind: 'github', id: `github-${botId}`, revision: nextGitHubCardRevision(), body: JSON.stringify(card) });
+        } catch (error) {
+            console.warn('[AIService] Could not show the GitHub card:', error instanceof Error ? error.message : error);
+        }
+        return undefined;
     }
 
     /** Who was shown a Reconnect card for which outage (#1819). */
@@ -4408,7 +4481,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         else this.ownBricks.delete(botId);
     }
 
-    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). */
+    /** Every Brick that lives in no room and is not deleted: the ones that may have a computer (game #2000) or reminders (#2002). This says what kind of Brick it is, never whose it is: who owns it is decided by Orbit on every start (`not_owner`). */
     private ownBricks = new Set<string>();
     /** The names of the bots this server answered for in direct messages. */
     private brickNames = new Map<string, string>();
@@ -4667,6 +4740,44 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             onStarted: pretendRunnerOn() ? (jobId) => void runPretendJob(admin, botId, jobId) : undefined,
         });
         // A job started or queued changes what the bar says: read it fresh next time
+        this.computerOnCache.delete(`${botId}|${userId}`);
+        return result;
+    }
+
+    /** Whether this person's own Brick has a computer that could be turned on (it is not on now): as the last read of it said. */
+    private computerCouldBeOn(botId: string, playerId: number): boolean {
+        const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+        return !!userId && this.ownBricks.has(botId) && this.computerOnCache.get(`${botId}|${userId}`)?.available === true;
+    }
+
+    /**
+     * Runs offer_computer_for_file for the person in this direct message (file reading, steps 6 and 7): checks the file against Orbit's record and shows the card. It starts nothing: only a
+     * tap on the card does (`startFileJob`, wired in server/index.ts).
+     */
+    private async runOfferFileCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        const userId = memory?.userUuid;
+        const room = memory?.dmRoomId;
+        const approvals = this.approvals;
+        const chat = where.botId && where.playerId !== undefined ? this.chatCallFor(where.botId, where.playerId) : null;
+        // Only the Brick's owner, in their own direct chat with it, not a guest: the same as the computer itself
+        if (!admin || !where.botId || !userId || !room || !approvals || !chat || chat.chat.kind !== 'dm' || memory?.isGuest === true || !this.ownBricks.has(where.botId)) return { error: "That can't be done in this chat right now." };
+        const botId = where.botId;
+        const result = await runOfferFileTool(args, {
+            admin,
+            call: { botId, ...chat },
+            botId,
+            userId,
+            room,
+            propose: async (toolName, shown) => {
+                const entry = fileJobEntry(botId, toolName);
+                if (!entry) return { error: 'That could not be asked.' };
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName) });
+                return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
+            },
+        });
+        // What the bar says may change with a card's answer: read it fresh next time
         this.computerOnCache.delete(`${botId}|${userId}`);
         return result;
     }
@@ -5178,6 +5289,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                           ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                       }),
             ...(artifactsEnabled() ? { sendArtifact: (id: string) => this.sendArtifactCardAgain(id, { botClient, admin, spaceName, botId, playerId, present }) } : {}),
+            // A review that did not finish shows the person a card: what is left, and "Continue review" or "Report so far" (their pick comes back as their next message)
+            ...(where.channel === 'dm' && !botClient ? { askNotFinished: (question: string, choices: Array<{ label: string; line?: string }>) => this.askPerson(botId, { question, choices, before: 'review the files' }, playerId, botClient, spaceName, true, true) } : {}),
         });
     }
 
@@ -5489,7 +5602,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources
-    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -5507,6 +5620,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const othersRan = new Promise<void>((resolve) => (othersRecorded = resolve));
         // Which App ran each call (its connection), by call: the note names that App, not the first one listed under the tool's name
         const ranOn = new Map<string, string | null | string[]>();
+        // The calls that sent GitHub something (a GitHub tool, or a batch's GitHub action), marked as each is sent: never one the gate
+        // refused, one that waits for an OK, or a batch whose GitHub actions were held back
+        const sentGitHub = new Set<string>();
 
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (toolCall) => {
@@ -5526,7 +5642,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -5837,9 +5953,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case START_REVIEW_TOOL:
+                        // A reply cut off at its length cap can end inside the list of files, and the cut arguments are mended before they are read: a review of a list that may be cut short is never started
+                        if (replyCutOff) {
+                            result = { error: 'That request was cut off before it was complete, so no review was started. Say so in one plain sentence and, if they still want it, ask for it again with fewer files in one go.' };
+                            break;
+                        }
+                        result = await this.runFileToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { botClient, adminApiService, spaceName, botId, playerId, abortSignal, source, present, vision, channel }
+                        );
+                        break;
+
                     case FIND_FILES_TOOL:
                     case OPEN_FILE_TOOL:
                     case SEND_AGAIN_TOOL:
+                    case KEEP_NOTE_TOOL:
+                    case FINISH_REVIEW_TOOL:
+                    case READ_REVIEW_TOOL:
                         result = await this.runFileToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -5923,6 +6055,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case OFFER_FILE_TOOL:
+                        result = await this.runOfferFileCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
+                        break;
+
                     case COMPUTER_JOBS_TOOL:
                     case PAUSE_JOB_TOOL:
                     case RESUME_JOB_TOOL:
@@ -5989,15 +6125,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps });
+                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
                             // One check right before the call starts (#1656): the model's list is only a convenience
+                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
+                            // Who the call runs for, as Orbit is told: the gate's own checks name the same person (GitHubWorkflowCheck)
+                            const runsAs = botId ? this.requesterKeyOf(asker, forOthers, botId, playerId, playerUuid, botClient, spaceName) : undefined;
                             const verdict = botId
-                                ? await this.toolGate.decide(
-                                      this.gateCallFor(botId, toolCall.name, mcpServerConfig, this.gatePerson(botId, playerId, botClient, spaceName), botClient, parsedArgs)
-                                  )
+                                ? await this.toolGate.decide({ ...this.gateCallFor(botId, toolCall.name, mcpServerConfig, asker, botClient, parsedArgs), ...(runsAs ? { runsAs } : {}) })
                                 : ({ kind: 'refuse', why: 'cannot_check', line: CANNOT_CHECK_TOOL_LINE } as GateDecision);
                             if (verdict.kind === 'refuse') {
                                 result = this.toolNotRun(verdict);
@@ -6027,7 +6164,6 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 }
                                 release = counted.release;
                             }
-                            const asker = this.gatePerson(botId, playerId, botClient, spaceName);
                             // A job that may have run for someone else is not sent again in this reply, whatever the model asks (#2006): the same job with the
                             // same inputs gets the answer of the first try. Orbit never runs the same call twice either, but each ask here is a new call
                             const memory = forOthers && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
@@ -6049,18 +6185,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = await alongside;
                                 break;
                             }
+                            if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
                                 ...(verdict.heading ? { heading: verdict.heading } : {}),
                                 ...(forOthers ? { forOthers: true } : {}),
-                                // Someone else is counted by who they are. A guest is counted by the id their browser keeps, under one name whether or not the
-                                // game knows them, so each has a day of their own and a reload gives no new one; the session only when there is no such id
-                                ...(asker.signedIn && asker.identifier
-                                    ? { requesterKey: asker.identifier }
-                                    : forOthers && playerId !== undefined
-                                      ? { requesterKey: `guest:${this.chatCallFor(botId!, playerId, botClient, spaceName)?.person.identifier || (playerUuid && !playerUuid.startsWith('temp-') ? playerUuid : playerId)}` }
-                                      : {}),
+                                ...(runsAs ? { requesterKey: runsAs } : {}),
                             });
                             if (memory) (memory.sharedInFlight ??= new Map()).set(repeatKey, running);
                             try {
@@ -6088,13 +6219,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
 
                 // When this call settled, so a quick call is not timed with the slowest one it ran beside (#2061)
-                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now() };
+                return { id: toolCall.id, name: toolCall.name, result, endedAt: Date.now(), ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}) };
             } catch (error: any) {
                 return {
                     id: toolCall.id,
                     name: toolCall.name,
                     result: { error: error.message || 'Tool execution failed' },
                     endedAt: Date.now(),
+                    ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
             }
         });
@@ -6182,7 +6314,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         botClient?: BotClient,
         spaceName?: string,
         /** A card the Brick must show to recover (the credit ran out), whatever the setting for asking which way to go says. */
-        recovery = false
+        recovery = false,
+        /** The card names things from the person's own files: shown only while the chat is still only theirs and the Brick's. */
+        onlyWhileAlone = false
     ): Promise<Record<string, unknown>> {
         const inWords = 'A question card could not be shown here. Ask in one short sentence in words instead.';
         const chat = botId && playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
@@ -6198,6 +6332,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             roomId: chat.chat.ref,
             person: { uuid: chat.person.identifier, name: chat.person.name, ...(nearby && playerId !== undefined ? { playerId } : {}) },
             asked: (read as { ok: true; asked: QuestionAsked }).asked,
+            ...(onlyWhileAlone ? { onlyWhileAlone: true } : {}),
         });
         // In a bubble the line everyone reads is the bot's whole reply (see the follow-up)
         return asked.kind === 'waiting' && asked.line ? { ...asked.result, [SHARED_LINE]: asked.line } : asked.result;
@@ -6344,6 +6479,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         toolTimeoutSeconds?: number | null;
         /** Told the connections of the Apps that calls were sent to, when any were (a part that waits for an OK or was held back is not among them). */
         sentTo?: (connections: Array<string | null>) => void;
+        /** Called as a group with a GitHub action is sent (never for one held back, refused or waiting for an OK). */
+        sentGitHub?: () => void;
     }): Promise<unknown> {
         const { botId, args, playerId, botClient, spaceName } = input;
         // One batch of one App's actions, as it is shown on a card and sent. The session id of another App's link is taken out of it, so the
@@ -6445,6 +6582,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const results: Array<{ group: AppPart[]; answer: Awaited<ReturnType<AIService['callMcpTool']>>; outcomes: PartOutcome[] }> = [];
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
+            if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
             const answer = await this.callWithSessionFallback(entry, input.toolName, batchFor(group), input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                 botId,
                 callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
@@ -6591,6 +6729,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             args,
             decision,
             ...(batch ? { batch } : {}),
+            // A card is only ever asked for a call made for the Brick's own people (never forOthers): a GitHub card from the approved call
+            // goes to them as it would from a direct call
+            ownersCard: true,
         });
         if (proposed.kind === 'run') return { kind: 'run' };
         // The line everyone in the bubble reads travels with the result: it is the bot's whole reply (see the follow-up)

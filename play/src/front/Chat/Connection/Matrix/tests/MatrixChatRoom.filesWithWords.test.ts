@@ -320,4 +320,88 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
 
         expect(sendMessage).not.toHaveBeenCalled();
     });
+    describe("files sent with no words (sendFiles)", () => {
+        it("uploads EVERY file before the first message is sent, and sends them in the order they were picked", async () => {
+            const log: string[] = [];
+            uploadContent.mockImplementation(async (file: File) => {
+                // The first file is the slowest to upload: it is still sent first
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, file.name === "a.png" ? 20 : 0);
+                });
+                log.push(`uploaded ${file.name}`);
+                return { content_uri: `mxc://matrix.test/${file.name}` };
+            });
+            sendMessage.mockImplementation((_room: string, content: { url: string }) => {
+                log.push(`sent ${content.url.split("/").pop()}`);
+                return Promise.resolve({ event_id: "$sent" });
+            });
+
+            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+
+            expect(log.slice(0, 3).sort()).toEqual(["uploaded a.png", "uploaded b.png", "uploaded c.png"]);
+            expect(log.slice(3)).toEqual(["sent a.png", "sent b.png", "sent c.png"]);
+        });
+
+        it("marks the files of one send with the same group and their number, as a send with words does", async () => {
+            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+
+            const contents = sendMessage.mock.calls.map(([, content]) => content);
+            expect(new Set(contents.map((content) => content["universe.send_group"])).size).toBe(1);
+            expect(contents[0]["universe.send_group"]).toEqual(expect.any(String));
+            expect(contents.map((content) => content["universe.send_total"])).toEqual([3, 3, 3]);
+            // Without words: each keeps its own name as its body, and none carries a caption
+            expect(contents.map((content) => content.body)).toEqual(["a.png", "b.png", "c.png"]);
+            expect(contents.every((content) => content.filename === undefined)).toBe(true);
+        });
+
+        it("marks nothing on a file sent alone", async () => {
+            await build().sendFiles(listOf(picture("a.png")));
+
+            expect(sendMessage.mock.calls[0][1]["universe.send_group"]).toBeUndefined();
+            expect(sendMessage.mock.calls[0][1]["universe.send_total"]).toBeUndefined();
+        });
+
+        it("leaves out a file that did not upload and counts only the ones that did", async () => {
+            uploadContent.mockImplementation((file: File) =>
+                file.name === "b.png"
+                    ? Promise.reject(new Error("too big"))
+                    : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+            );
+
+            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+
+            const contents = sendMessage.mock.calls.map(([, content]) => content);
+            expect(contents.map((content) => content.body)).toEqual(["a.png", "c.png"]);
+            expect(contents.map((content) => content["universe.send_total"])).toEqual([2, 2]);
+        });
+
+        it("goes on with the rest when the chat server refuses one of the messages", async () => {
+            sendMessage.mockImplementationOnce(() => Promise.reject(new Error("refused")));
+
+            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+
+            expect(sendMessage).toHaveBeenCalledTimes(3);
+        });
+
+        it("replies to the message chosen when the send began, on each file, and leaves the choice to its caller", async () => {
+            selectedChatMessageToReply.set({ id: "$question" } as never);
+            uploadContent.mockImplementationOnce(() => {
+                selectedChatMessageToReply.set({ id: "$elsewhere" } as never);
+                return Promise.resolve({ content_uri: "mxc://matrix.test/slow" });
+            });
+
+            await build().sendFiles(listOf(picture("a.png"), picture("b.png")));
+
+            expect(sendMessage.mock.calls.map(([, content]) => content["m.relates_to"])).toEqual([
+                { "m.in_reply_to": { event_id: "$question" } },
+                { "m.in_reply_to": { event_id: "$question" } },
+            ]);
+        });
+
+        it("sends nothing for an empty list", async () => {
+            await build().sendFiles(listOf());
+
+            expect(sendMessage).not.toHaveBeenCalled();
+        });
+    });
 });
