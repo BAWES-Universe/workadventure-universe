@@ -266,6 +266,30 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(ofFirst()).toBe(edits);
     });
 
+    it('does not draw the waiting card again when the slow edit returns while the tap is still running its tool; the end of the run draws it', async () => {
+        let release: () => void = () => undefined;
+        let finish: (value: unknown) => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        held.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await held.approvals.propose(input());
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(held.run).toHaveBeenCalledTimes(1);
+        const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
+        const before = ofFirst();
+        release();
+        await edited;
+        await settle();
+        // Only the released edit itself landed: no second send of the waiting view while the tool runs
+        expect(ofFirst()).toBe(before + 1);
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+    });
+
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
         await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
         s.decide.mockResolvedValue({ ...ASK, coversWorkflows: true });

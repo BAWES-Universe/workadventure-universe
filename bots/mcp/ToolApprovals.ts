@@ -346,8 +346,9 @@ export class ToolApprovals {
                 if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
                     sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
                     await this.redraw(sameCard.facts.action.id, sameCard, undefined);
-                    // A tap that settled the card while this edit was on its way: the chat may have taken the edit last, so it shows the card's real state again
-                    if (!sameCard.waiting || this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
+                    // A tap that settled the card while this edit was on its way: the chat may have taken the edit last, so it shows the card's real state again.
+                    // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
+                    if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
