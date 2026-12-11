@@ -129,8 +129,23 @@ export function appActionMakesFiles(slug: string): boolean {
  */
 export function appFileLinksOf(result: unknown): string[] {
     const found: string[] = [];
-    const parts = Array.isArray(result) ? result : typeof result === 'object' && result !== null && Array.isArray((result as { content?: unknown }).content) ? (result as { content: unknown[] }).content : [result];
-    for (const part of parts) {
+    // The answers to read: the batch's own answer, or each answer a batch that was split (some actions off or waiting for an OK) wrapped under `done`, at the top only
+    const answers: unknown[] = [];
+    const gather = (value: unknown, depth: number): void => {
+        if (depth > 2 || value === null || value === undefined) return;
+        if (Array.isArray(value)) {
+            for (const item of value) gather(item, depth + 1);
+            return;
+        }
+        if (typeof value === 'object' && 'done' in (value as object) && !('data' in (value as object)) && !('results' in (value as object)) && !('type' in (value as object))) {
+            gather((value as { done: unknown }).done, depth + 1);
+            return;
+        }
+        answers.push(value);
+    };
+    gather(result, 0);
+    if (typeof result === 'object' && result !== null && !Array.isArray(result) && Array.isArray((result as { content?: unknown }).content)) gather((result as { content: unknown[] }).content, 1);
+    for (const part of answers) {
         let answer: unknown = typeof part === 'object' && part !== null && (part as { type?: unknown }).type === 'text' ? (part as { text?: unknown }).text : part;
         if (typeof answer === 'string') {
             try {

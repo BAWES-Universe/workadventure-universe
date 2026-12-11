@@ -411,7 +411,7 @@ describe('MatrixDmBridge', () => {
             throw new Error('Orbit down');
         });
         deps.reply.mockResolvedValueOnce({ text: 'Here it is.', media: [song, lost], mediaSent });
-        vi.spyOn(bridge as any, 'prepareMedia').mockResolvedValue({ mxc: 'mxc://x/y', mimeType: 'audio/mpeg', filename: 'song.mp3', size: 1, copy: null });
+        vi.spyOn(bridge as any, 'prepareMedia').mockResolvedValue({ mxc: 'mxc://x/y', mimeType: 'audio/mpeg', filename: 'song.mp3', size: 1, data: Buffer.from('s') });
         vi.spyOn(bridge as any, 'sendMedia').mockImplementation(async (_bot: unknown, _room: unknown, item: any) => {
             if (item === lost) throw new Error('too big');
         });
@@ -462,6 +462,37 @@ describe('MatrixDmBridge', () => {
             const one = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
             expect(one).toHaveLength(1);
             expect(one[0]).not.toHaveProperty('universe.send_group');
+        });
+
+        it('makes no copy on our uploader of a file whose message was not sent (CodeRabbit on #2237)', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('pic'), contentType: 'image/png' } as never);
+            const upload = vi.fn(async () => 'https://uploader.test/upload-file/a.png');
+            deps.uploadAttachment = upload;
+            (client.sendMessage as any).mockRejectedValue(new Error('matrix said no'));
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/b.png')] });
+            await bridge.onEvent(message('show me'));
+            expect(upload).not.toHaveBeenCalled();
+            (client.sendMessage as any).mockReset();
+        });
+
+        it('holds only so many bytes for a gallery: a file past the budget goes on its own, untagged, after the others', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.alloc(30 * 1024 * 1024), contentType: 'image/png' } as never);
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/b.png'), item('https://files.test/c.png')] });
+            await bridge.onEvent(message('show me'));
+            const sent = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(sent).toHaveLength(3);
+            expect(sent.map((content: any) => content['universe.send_total'])).toEqual([2, 2, undefined]);
+            expect(sent[2]).not.toHaveProperty('universe.send_group');
         });
 
         it('tags nothing on a reply of one file', async () => {

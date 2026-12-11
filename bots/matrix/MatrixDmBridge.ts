@@ -334,8 +334,11 @@ interface PreparedMedia {
     mimeType: string;
     filename: string;
     size: number;
-    copy: string | null;
+    /** The bytes, kept until the file is said in the chat: its copy on our uploader is made only after that, so a file that is never sent leaves no copy behind. */
+    data: Buffer;
 }
+/** The most bytes a reply's files may be held in memory for while the whole gallery is made ready; a file past it is sent on its own afterwards. */
+const GALLERY_HOLD_BYTES = 64 * 1024 * 1024;
 /** On a kept message (never on a live event): the files sent before it in the same send, oldest first, so a resting Brick gets every file of one send, not only the last (game #2166). */
 const EARLIER_FILES_KEY = 'universe.earlier_files';
 /** On a kept message: how many files of the same send were left out because there were more than the Brick is given, or had no usable address. */
@@ -2951,6 +2954,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // so it is told before the first goes out: a file that fails to fetch is not counted, and the gallery never waits for it
             const files = reply.media ?? [];
             const ready = new Map<PendingMedia, PreparedMedia>();
+            const later = new Set<PendingMedia>();
+            let held = 0;
             if (files.length >= 2) {
                 for (const item of files) {
                     if (!alone()) {
@@ -2958,7 +2963,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         break;
                     }
                     try {
-                        ready.set(item, await this.prepareMedia(botUserId, item));
+                        const file = await this.prepareMedia(botUserId, item);
+                        // Held only within the budget: a file past it is made ready again when its turn comes, and goes on its own
+                        if (held + file.size > GALLERY_HOLD_BYTES) {
+                            later.add(item);
+                            continue;
+                        }
+                        held += file.size;
+                        ready.set(item, file);
                     } catch (error: any) {
                         parts.missed = true;
                         console.warn(`[MatrixDmBridge] Could not prepare media from bot ${botId}:`, error?.message ?? error);
@@ -2967,7 +2979,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
             for (const item of files) {
-                if (files.length >= 2 && !ready.has(item)) continue;
+                if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
                 if (!alone()) {
                     parts.missed = true;
                     break;
@@ -2980,7 +2992,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, filesSend, ready.get(item)))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4086,8 +4098,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
-     * A file made ready to send: read through the one address rulebook, uploaded to Matrix, and a copy kept on our uploader (the one place the file's list keeps it).
-     * Nothing is said in the chat yet, so a reply of several files knows how many will go before the first does.
+     * A file made ready to send: read through the one address rulebook and uploaded to Matrix. Nothing is said in the chat yet, so a reply of several files knows how many
+     * will go before the first does. The copy on our uploader (the one place the file's list keeps it) is made after the file is sent, as it always was.
      */
     private async prepareMedia(botUserId: string, item: PendingMedia): Promise<PreparedMedia> {
         const { FileParser } = await import('../services/FileParser');
@@ -4104,7 +4116,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             new URL(item.url).pathname.split('/').pop() ||
             `${item.mediaType}`;
         const mxc = await this.client.uploadMedia(botUserId, data, mimeType, filename);
-        return { mxc, mimeType, filename, size: data.length, copy: await this.keepCopy(item, data, mimeType, filename) };
+        return { mxc, mimeType, filename, size: data.length, data };
     }
 
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
@@ -4123,7 +4135,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
         // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return file.copy;
+        return this.keepCopy(item, file.data, file.mimeType, file.filename);
     }
 
     /**
