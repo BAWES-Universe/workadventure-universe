@@ -409,8 +409,8 @@ export class MatrixChatRoom
         this.enqueueListWork(() => {
             // The gallery's first file is the gallery itself: its failure counts with the others (it is sent last, so it fails last)
             const holder = this.galleryContaining(messageId);
-            // A gallery whose first file was deleted is drawn as deleted, and would hide the failure: the file that could not be deleted
-            // comes back on its own (its deletion is cancelled right after), with its own "Couldn't delete" and Try again
+            // A gallery whose first file was deleted is drawn as deleted, and would hide the failure: the failure stays on the file, which
+            // is taken out of that gallery and shown on its own when its deletion is cancelled (`onRoomRedactionCancelled`)
             const gallery = holder && !get(holder.isDeleted) ? holder : undefined;
             if (gallery) {
                 // Several files of one gallery can fail one after the other: the line counts them all
@@ -680,6 +680,10 @@ export class MatrixChatRoom
             return;
         }
         this.detachedMessages.get(id)?.markAsRestored();
+        // A file kept inside a gallery whose first file was deleted is not drawn at all (the gallery is drawn as deleted), so a file that
+        // could not be deleted would stay hidden while it is still in the chat: it is taken out of that gallery and shown on its own
+        const holder = this.mediaGroups.galleryOf(id);
+        if (holder && get(holder.isDeleted)) this.mediaGroups.forget(id);
         if (!this.mediaGroups.undoForget(id)) return;
         // A file taken out of its send: built again from its event and put back with the others
         const event = this.matrixRoom.findEventById(id);
