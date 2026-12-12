@@ -2475,6 +2475,10 @@ const chat: BaseTranslation = {
                 // Connected page
                 bricksUsing: "Your Bricks using it",
                 bricksUsingNone: "No Brick uses it yet.",
+                letBrickUse: "Let {brick:string} use {app:string}",
+                forBrick: "Connecting for {brick:string}. An App you connect here is added to {brick:string}.",
+                forBrickStop: "Stop connecting for {brick:string}",
+                forBrickFailed: "Connected, but {brick:string} couldn't be added. Open the App to add it.",
                 addBrick: "Add a Brick",
                 addBrickTitle: "Add a Brick to {app:string}",
                 addBrickSub: "Pick a Brick that may use {app:string}.",
