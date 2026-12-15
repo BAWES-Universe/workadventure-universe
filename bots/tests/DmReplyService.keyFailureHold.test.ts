@@ -44,3 +44,22 @@ describe('the failure kept for a reply that has words', () => {
         expect(noticeFailed).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('the fixed line about files that did not arrive (game #2247)', () => {
+    it('is kept in the history once it reached the chat, so the next turn knows which file is missing', async () => {
+        const dm = await service(undefined);
+        const reply = await (dm as any).replyNow(BOT, person, 'send me the PDFs', [], { roomId: '!room' });
+        const line = '2 of 3 files reached this chat. Missing: bravo.pdf. Ask me and I will send just that one again.';
+        reply.keepNotice(line, '$evt');
+        const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
+        expect(JSON.stringify(memory.conversationHistory)).toContain('Missing: bravo.pdf');
+    });
+
+    it('is not kept when Matrix gave the line no event (it never reached the person)', async () => {
+        const dm = await service(undefined);
+        const reply = await (dm as any).replyNow(BOT, person, 'send me the PDFs', [], { roomId: '!room' });
+        reply.keepNotice('No file went with that message. Ask me and I will send it.', undefined);
+        const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
+        expect(JSON.stringify(memory.conversationHistory)).not.toContain('No file went');
+    });
+});

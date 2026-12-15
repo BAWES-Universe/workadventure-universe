@@ -1,0 +1,123 @@
+/**
+ * What a direct-message reply says about the files that were to go with it, against what really arrived (game #2247).
+ *
+ * The words of a reply go first and its files after (the files are fetched and uploaded one by one). A file that cannot be fetched or sent was only a
+ * log line, so the person read "the files are in this chat" and no file came. Two fixed lines close that gap, written from what Matrix really took, never
+ * from the model:
+ *  - some or all of the files that were to go did not arrive: how many did, and which did not;
+ *  - the words say a file is attached or in the chat and no file went with the reply at all.
+ * Both go in the chat after the reply and are kept in its history, so the Brick's next turn knows which files are missing and sends only those.
+ */
+
+/** Words that name a file a person opens (not a page, a list or an email). */
+const FILE_NOUN =
+  "(?:files?|pdfs?|documents?|attachments?|docs?|spreadsheets?)";
+/** "I've attached", "I just sent", "just uploaded", "now added": the Brick saying it put something in the chat. */
+const PUT_VERB =
+  "(?:attached|sent|dropped|added|posted|shared|uploaded|delivered|included)";
+const PUT_START = `(?:i(?:'|’)?ve|i have|i(?:'|’)?m sending|i|just|now|we(?:'|’)?ve)\\s+(?:just\\s+|now\\s+|all\\s+)?${PUT_VERB}`;
+/** "the files are attached", "your PDFs are in this chat", "both documents are below". */
+const IS_THERE = new RegExp(
+  `\\b${FILE_NOUN}\\b[^.!?\\n]{0,40}\\b(?:is|are|were|have been|has been)\\s+(?:now\\s+|all\\s+)?(?:attached|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below)\\b`
+);
+/** "attached are", "attached below", "see attached". */
+const ATTACHED_HERE =
+  /\b(?:attached (?:are|is|below|here)|see attached|attached (?:the|your|all))\b/;
+/** "here are your PDFs." / "here are the three files for you": the whole sentence is the offer, not the start of a list. */
+const HERE_ARE_FILES = new RegExp(
+  `\\bhere (?:are|is)\\s+(?:the |your |all |all of the |these )?(?:(?:\\d+|one|two|three|four|five|six|both) )?${FILE_NOUN}\\s*(?:$|!|for you\\b|below\\b|attached\\b|as asked\\b|as requested\\b)`
+);
+const PUT_FILES = new RegExp(
+  `\\b${PUT_START}\\b[^.!?\\n]{0,60}\\b(?:${FILE_NOUN}|them|all three|all (?:two|four|five|six))\\b`
+);
+/** A sentence that says it did not, or only offers or asks. */
+const NOT_DONE =
+  /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|weren(?:'|’)?t|was not|were not|didn(?:'|’)?t|did not|failed|unable|not able|won(?:'|’)?t|no file|nothing was|if you|want me|shall i|should i|would you|do you|can i|may i|let me know|i can|i could|i will|i(?:'|’)?ll|i would|i(?:'|’)?d)\b/;
+/** A sentence about a file sent in an earlier turn (it is in the chat already, and the Brick may say so truthfully). */
+const EARLIER =
+  /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|above|up there|you sent|you attached|you uploaded|you shared|you gave|your upload)\b/;
+
+/**
+ * Whether the words say a file was put in this chat now. Read one sentence at a time and only when no file went with the reply. A sentence that says it
+ * did not, offers to, asks, or is about a file from earlier in the chat does not count.
+ */
+export function claimsFilesSent(reply: string): boolean {
+  const text = reply.toLowerCase();
+  if (!text.trim()) return false;
+  const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
+  return sentences.some((sentence) => {
+    if (!sentence.trim() || NOT_DONE.test(sentence) || EARLIER.test(sentence))
+      return false;
+    return (
+      PUT_FILES.test(sentence) ||
+      IS_THERE.test(sentence) ||
+      ATTACHED_HERE.test(sentence) ||
+      HERE_ARE_FILES.test(`${sentence}!`)
+    );
+  });
+}
+
+/** How many names a line spells out before it says "and N more". */
+const NAMES_SHOWN = 5;
+/** A file name as the chat shows it: a name from an email or a tool is somebody else's text, so only plain characters and a short length reach the history the Brick reads. */
+export function plainFileName(name: string | undefined, url: string): string {
+  let candidate = name?.trim();
+  if (!candidate) {
+    try {
+      candidate = decodeURIComponent(
+        new URL(url).pathname.split("/").pop() ?? ""
+      );
+    } catch {
+      candidate = "";
+    }
+  }
+  const plain = candidate
+    .replace(/[^\p{L}\p{N} ._()\-]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return "a file";
+  return plain.length > 60 ? `${plain.slice(0, 57)}...` : plain;
+}
+
+function listed(names: string[]): string {
+  const shown = names.slice(0, NAMES_SHOWN).join(", ");
+  return names.length > NAMES_SHOWN
+    ? `${shown} and ${names.length - NAMES_SHOWN} more`
+    : shown;
+}
+
+/**
+ * The fixed line about the files of a reply, or null when nothing needs saying.
+ * `names` are the plain names of the files that were to go, `arrived` how many of them Matrix took.
+ */
+export function filesNotice(input: {
+  names: string[];
+  arrived: Set<number> | number[];
+  claimedWithNone: boolean;
+}): string | null {
+  const { names, claimedWithNone } = input;
+  const arrived = new Set(input.arrived);
+  if (names.length === 0)
+    return claimedWithNone
+      ? "No file went with that message. Ask me and I will send it."
+      : null;
+  const missing = names.filter((_, index) => !arrived.has(index));
+  if (missing.length === 0) return null;
+  const total = names.length;
+  if (arrived.size === 0) {
+    return total === 1
+      ? `That file did not reach this chat: ${listed(
+          missing
+        )}. Ask me and I will send it again.`
+      : `None of the ${total} files reached this chat: ${listed(
+          missing
+        )}. Ask me and I will send them again.`;
+  }
+  return `${
+    arrived.size
+  } of ${total} files reached this chat. Missing: ${listed(
+    missing
+  )}. Ask me and I will send ${
+    missing.length === 1 ? "just that one" : "just those"
+  } again.`;
+}

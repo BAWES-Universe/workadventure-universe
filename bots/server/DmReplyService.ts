@@ -178,6 +178,11 @@ export interface DmReply {
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
+    /**
+     * Kept in the history after the reply when a fixed line told the person which files did not arrive (game #2247), so the next turn knows what is missing and
+     * sends only that. Call it once the line reached them (with the event Matrix gave it).
+     */
+    keepNotice?: (words: string, eventId?: string) => void;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
@@ -868,6 +873,12 @@ export class DmReplyService extends BaseBehavior {
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
+        // The fixed line about files that did not arrive (game #2247) is the Brick's own last word in this chat: the next turn reads it, so it knows what is missing
+        const keepNotice = (words: string, eventId?: string) => {
+            if (!eventId || !words.trim()) return;
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+        };
+
         // The line folds into its summary as the answer arrives
         if (steps) {
             steps.end();
@@ -928,6 +939,7 @@ export class DmReplyService extends BaseBehavior {
             media,
             keep,
             keepWarning,
+            keepNotice,
             mediaSent,
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),

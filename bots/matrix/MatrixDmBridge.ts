@@ -28,6 +28,7 @@ import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
+import { claimsFilesSent, filesNotice, plainFileName } from '../ai/FileDelivery';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
@@ -2993,6 +2994,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // instead of a bubble each. A reply of one file is not a send of several and carries none. The count is of the files that are ready (fetched and uploaded),
             // so it is told before the first goes out: a file that fails to fetch is not counted, and the gallery never waits for it
             const files = reply.media ?? [];
+            // The files Matrix took (by place in the reply's list), and whether a third person's joining stopped the rest: both decide the fixed line about files that did not arrive (game #2247)
+            const arrived = new Set<number>();
+            let stopped = false;
             const ready = new Map<PendingMedia, PreparedMedia>();
             const later = new Set<PendingMedia>();
             let held = 0;
@@ -3000,6 +3004,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 for (const item of files) {
                     if (!alone()) {
                         parts.missed = true;
+                        stopped = true;
                         break;
                     }
                     try {
@@ -3018,10 +3023,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
-            for (const item of files) {
+            for (const [index, item] of files.entries()) {
                 if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
                 if (!alone()) {
                     parts.missed = true;
+                    stopped = true;
                     break;
                 }
                 // Whether the send was begun: a purge that starts while a file is on its way does not undo a file that got through (it is still recorded)
@@ -3044,6 +3050,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The list keeps our own copy (#1572), so a tool link that expires or is signed cannot lose the file.
                 // A file Matrix did not accept (or gave no id for) leaves the answer unproved; one it accepted was counted already
                 if (!fileEvent) parts.missed = true;
+                else arrived.add(index);
                 if (sent) {
                     try {
                         reply.mediaSent?.(sent.copy ? { ...item, originalUrl: item.originalUrl ?? item.url, url: sent.copy } : item);
@@ -3053,6 +3060,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             await proveIfWhole();
+            // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
+            // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
+            // next turn sends only the missing files. Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
+            const claimedWithNone = files.length === 0 && !reply.artifacts?.length && claimsFilesSent(reply.text);
+            const filesLine = stopped || !alone() ? null : filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone });
+            if (filesLine) {
+                const lineEvent = await out.sendText(botUserId, event.room_id, filesLine).catch((error) => {
+                    console.warn(`[MatrixDmBridge] Could not tell the person which files did not arrive from bot ${botId}:`, error?.message ?? error);
+                    return undefined;
+                });
+                if (lineEvent) reply.keepNotice?.(filesLine, lineEvent);
+            }
             answered = true;
             // The GitHub card comes after the Brick's own line about it (permission card mock: words first, then the card)
             await sendGitHubAccess();
