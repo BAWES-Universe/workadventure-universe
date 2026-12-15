@@ -51,6 +51,14 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "I've sent you the files over Signal.",
         "I've sent you the files on Messenger.",
         'I sent you the PDF on Linear.',
+        "I've sent you the file in our CRM.",
+        "I've sent you the file via our portal.",
+        "I've sent you the file on our intranet.",
+        "I've sent you the file through our vendor portal.",
+        'I attached the file in this portal.',
+        'I sent you the file on this page of the wiki.',
+        "I've sent you the file over this VPN.",
+        "I've sent you the file via this link.",
         '',
     ])('does not count "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(false);
