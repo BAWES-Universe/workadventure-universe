@@ -27,7 +27,7 @@ const HERE_ARE_FILES = new RegExp(
 const PUT_FILES = new RegExp(`\\b${PUT_START}\\b[^.!?\\n]{0,60}\\b(?:${FILE_NOUN}|them|all three|all (?:two|four|five|six))\\b`);
 /** A sentence that says it did not, or only offers or asks. */
 const NOT_DONE =
-    /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|weren(?:'|’)?t|was not|were not|didn(?:'|’)?t|did not|failed|unable|not able|won(?:'|’)?t|no file|nothing was|if you|want me|shall i|should i|would you|do you|can i|may i|let me know|i can|i could|i will|i(?:'|’)?ll|i would|i(?:'|’)?d)\b/;
+    /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|weren(?:'|’)?t|was not|were not|didn(?:'|’)?t|did not|failed|unable|not able|won(?:'|’)?t|no file|nothing was|if you|want me|shall i|should i|would you|do you|can i|may i|let me know|i can|i could|i will|i(?:'|’)?ll|i would|i(?:'|’)?d|not|never|no longer|\w+n(?:'|’)t)\b/;
 /** A sentence about a file sent in an earlier turn (it is in the chat already, and the Brick may say so truthfully). */
 const EARLIER = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|above|up there|you sent|you attached|you uploaded|you shared|you gave|your upload)\b/;
 
@@ -50,8 +50,18 @@ export function claimsFilesSent(reply: string): boolean {
     if (!text.trim()) return false;
     const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
     return sentences.some((sentence) => {
-        if (!sentence.trim() || NOT_DONE.test(sentence) || EARLIER.test(sentence) || ELSEWHERE.test(sentence)) return false;
-        return (PUT_FILES.test(sentence) && HERE.test(sentence)) || IS_THERE.test(sentence) || ATTACHED_HERE.test(sentence) || HERE_ARE_FILES.test(`${sentence}!`);
+        // Another place, an earlier file, and "in this chat" are read over the whole sentence: a place named after a comma still says where it went
+        if (!sentence.trim() || EARLIER.test(sentence) || ELSEWHERE.test(sentence)) return false;
+        // A claim and its "not", "can't" or "if you want" must stand in the same clause: "I have not attached the files" is no claim, and a courtesy
+        // clause after a real one ("I attached the files here, let me know if they open") never cancels it
+        return sentence
+            .split(/[,;:\u2014\u2013]|\s-\s|\bbut\b/)
+            .some(
+                (clause) =>
+                    clause.trim() !== '' &&
+                    !NOT_DONE.test(clause) &&
+                    ((PUT_FILES.test(clause) && HERE.test(sentence)) || IS_THERE.test(clause) || ATTACHED_HERE.test(clause) || HERE_ARE_FILES.test(`${clause}!`))
+            );
     });
 }
 

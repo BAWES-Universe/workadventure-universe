@@ -18,6 +18,10 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "Here's your PDF.",
         'I attached the contract for your review.',
         'I added the file to our chat.',
+        // a courtesy clause after a real claim never cancels it (GPT read on #2254)
+        'I attached the files here, let me know if they open.',
+        'I attached the files here.',
+        "I've attached the PDFs here, but tell me if you want them as one file.",
     ])('counts "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(true);
     });
@@ -41,6 +45,12 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         'I attached the invoice to the email to Bob.',
         "I've added the spreadsheet to the shared folder.",
         "I've posted the docs in the #general channel.",
+        // a "not" in the clause of the claim (GPT read on #2254)
+        'I have not attached the files.',
+        'I never sent the PDFs here.',
+        "I haven't attached the documents yet, sorry.",
+        'The files are not attached.',
+        "I couldn't attach the files, but here is what they say.",
         'I attached the PDF on Jira.',
         'The file is in Confluence.',
         'I put the PDF on the Trello card.',
