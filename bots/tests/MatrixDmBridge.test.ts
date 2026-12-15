@@ -614,6 +614,12 @@ describe('MatrixDmBridge', () => {
             const { said } = await reply([], {}, claim);
             expect(said).toEqual([claim, 'No file went with that message. Ask me and I will send it.']);
             (client.sendText as any).mockClear();
+            const two = "I retrieved three PDFs. They're here in this chat now.";
+            expect((await reply([], {}, two)).said).toEqual([two, 'No file went with that message. Ask me and I will send it.']);
+            (client.sendText as any).mockClear();
+            const link = 'The documents are here: https://example.com/report.pdf';
+            expect((await reply([], {}, link)).said).toEqual([link]);
+            (client.sendText as any).mockClear();
             const earlier = 'The three PDFs are already here in the chat.';
             expect((await reply([], {}, earlier)).said).toEqual([earlier]);
         });

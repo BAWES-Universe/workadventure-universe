@@ -21,6 +21,10 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         // a courtesy clause after a real claim never cancels it (GPT read on #2254)
         'I attached the files here, let me know if they open.',
         'I attached the files here.',
+        // a file named in one sentence and claimed in the next (GPT re-read on 2a021f91)
+        "I retrieved three PDFs. They're here in this chat now.",
+        'Three PDFs. They are attached to this message.',
+        'I found the documents.\nThey are attached below.',
         // a plain claim with no "attached" in it (GPT re-read on #2254)
         'The three PDFs are here in the chat now.',
         'Your documents are now here in this chat.',
@@ -57,6 +61,17 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         'None of the files are attached here.',
         'Zero files are attached here.',
         'Nothing is attached here.',
+        // unrelated pronouns, an email, an earlier delivery, a file that is not named, a refusal before it
+        'I found three PDFs in your email. They are from the bank.',
+        "I retrieved three PDFs. They're attached to the email I sent Sarah.",
+        'Sarah wrote to you. They are here in the chat for you to answer.',
+        "I couldn't open the three PDFs. They are not attached here.",
+        'I sent the PDFs earlier. They are here in the chat above.',
+        'I found three PDFs. They are already here in the chat.',
+        "I couldn't find the files. They're here if you want to look.",
+        // a link is another place (Opus delta on 2a021f91)
+        'The documents are here: https://example.com/report.pdf',
+        'The files are here: www.example.com/files',
         'I have not attached the files.',
         'I never sent the PDFs here.',
         "I haven't attached the documents yet, sorry.",
