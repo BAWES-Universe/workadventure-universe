@@ -86,3 +86,34 @@ export function withoutToolMarkers(text: string, standIn: boolean): string {
     }
     return out.join('');
 }
+
+/** A numbered marker as the stand-in reads it (`withoutToolMarkers(text, true)`): the open stand-in, its digits, the close stand-in. */
+const STAND_RUN = new RegExp(`${STAND_OPEN}\\d*${STAND_CLOSE}?|${STAND_CLOSE}`, 'g');
+
+/**
+ * A text on one line with every key and code hidden, read with its tool markers taken out AND with the digits of its numbered markers kept (`password: "[get_2]mango lemon river"`: the marker holds the
+ * only digit that shows the words are a password; and a key held apart by a marker is one key only once the marker is gone): a stretch is hidden if either reading hides it. Cannot be laid over
+ * the text (what the hider returned is no longer the text with stretches hidden): the reading that shows less is kept with what lies between where the two differ hidden in it.
+ */
+export function hideSecretsWithAndWithoutMarkers(value: string): string {
+    const plain = withoutToolMarkers(value, false);
+    const marked = withoutToolMarkers(value, true);
+    const outPlain = hideSecretsAsWrittenAndOnOneLine(plain);
+    if (marked === plain || !marked.includes(STAND_OPEN)) return outPlain;
+    const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+    // (a marker that a numbered one held open is whole again once the stand-in is gone, and goes then)
+    const outMarked = oneLine(withoutToolMarkers(hideSecretsAsWrittenAndOnOneLine(marked).replace(STAND_RUN, ''), false));
+    if (outMarked === outPlain) return outPlain;
+    // both are read over the text on one line (the stand-ins taken out of the marked reading, as the markers are in the plain one)
+    const base = oneLine(plain.replace(/\ue002/g, ''));
+    const maskPlain = maybeHidden(base, outPlain);
+    const maskMarked = maybeHidden(base, outMarked);
+    if (maskPlain && maskMarked) {
+        const either = Uint8Array.from(maskPlain);
+        for (let i = 0; i < either.length; i++) if (maskMarked[i]) either[i] = 1;
+        return hiddenWhere(base, either);
+    }
+    const showing = (out: string): number => out.split(HIDDEN).join('').length;
+    const [shows, other] = showing(outPlain) <= showing(outMarked) ? [outPlain, outMarked] : [outMarked, outPlain];
+    return hiddenBetweenDifferences(shows, other);
+}

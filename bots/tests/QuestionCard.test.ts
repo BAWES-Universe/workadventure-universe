@@ -167,4 +167,20 @@ describe('a question card hides a code before it clips the words', () => {
             for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/ghp_1234|sk-proj-abcd|re_XWcA/);
         }
     });
+    it('hides a password whose only digit is in a tool marker, in the question, a label and a line (CodeRabbit on #2240)', () => {
+        for (const said of ['password: "[get_2]mango lemon river" ok', 'The password: "mango [get_2] lemon river" is set', 'password: "[END_TOOL_REQUEST]mango[get_3] lemon river" ok']) {
+            const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+            const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+            const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+            expect(asQuestion.ok && asLabel.ok && asLine.ok).toBe(true);
+            if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+            for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/mango|lemon|river/);
+        }
+    });
+    it('still hides a key a marker holds apart, and leaves plain words with a marker in them alone (CodeRabbit on #2240)', () => {
+        const key = readQuestion({ question: 'ghp_123456[get_2]7890abcdefghijABCDEFGHIJ1234 ok', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(key.ok && key.asked.question).toBe('[hidden] ok');
+        const plain = readQuestion({ question: 'Pick [get_2] one thing, or [get_3] another', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(plain.ok && plain.asked.question).toBe('Pick one thing, or another');
+    });
 });
