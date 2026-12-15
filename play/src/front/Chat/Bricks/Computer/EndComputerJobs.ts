@@ -23,8 +23,13 @@ export async function checkStopped(brickId: string, shown: string[]): Promise<St
     return jobsStopEnds(view).some((job) => ids.has(job.id)) ? "going" : "stopped";
 }
 
-/** The Stop on its way for each Brick: one more tap (another button, a sheet opened again) joins it, so a Stop is never sent twice for one wish. */
+/**
+ * The Stop on its way for each Brick and set of jobs: one more tap for the same jobs (another button, a sheet opened again) joins it, so a Stop is never
+ * sent twice for one wish. A Stop for other jobs (one started since) is its own request: it never inherits the answer of a Stop that did not name them.
+ */
 const stopsOnTheWay = new Map<string, Promise<StopResult>>();
+const stopKey = (brickId: string, shown: string[]): string =>
+    `${brickId}\u0000${[...new Set(shown)].sort().join("\u0000")}`;
 
 /**
  * Stops the jobs the person saw, once. A request Orbit does not accept is not the end of the story: the computer is read again, because the
@@ -32,15 +37,16 @@ const stopsOnTheWay = new Map<string, Promise<StopResult>>();
  * still shows the job is "going"; one that cannot be read is "unknown".
  */
 export function stopJobs(brickId: string, shown: string[]): Promise<StopResult> {
-    const running = stopsOnTheWay.get(brickId);
+    const key = stopKey(brickId, shown);
+    const running = stopsOnTheWay.get(key);
     if (running) return running;
     const call = (async (): Promise<StopResult> => {
         const accepted = await brickComputerAction(brickId, "stop", undefined, shown);
         return accepted ? "stopped" : await checkStopped(brickId, shown);
     })();
-    stopsOnTheWay.set(brickId, call);
+    stopsOnTheWay.set(key, call);
     const forget = () => {
-        if (stopsOnTheWay.get(brickId) === call) stopsOnTheWay.delete(brickId);
+        if (stopsOnTheWay.get(key) === call) stopsOnTheWay.delete(key);
     };
     call.then(forget, forget);
     return call;

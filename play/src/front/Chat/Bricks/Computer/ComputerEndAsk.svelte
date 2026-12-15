@@ -8,7 +8,7 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { brickComputerJobAction, brickComputers } from "./BrickComputerStore";
-    import { endQuestion, holdsComputer, isPaused, type EndQuestion } from "./BrickComputer";
+    import { endQuestion, holdsComputer, isPaused, jobsStopEnds, type EndQuestion } from "./BrickComputer";
     import { jobTitle, refusalWords } from "./ComputerJobWords";
     import { checkStopped, stopJobs, stopTroubleWords, type StopResult } from "./EndComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
@@ -44,8 +44,15 @@
     /** What was asked, kept while the request is out: the jobs going away from the page must not blank the sheet before the answer. */
     let shown: EndQuestion | null = null;
     $: if (asked) shown = asked;
-    // Nothing left to ask about: the question goes away by itself. When a Stop or Cancel was already tapped, the jobs being gone IS the confirmation
-    $: if (view && !asked) finish(busy || phase !== "asking");
+    // Which of the jobs this question named are still on the computer. A Stop that was tapped is confirmed only when none of them is left: the question
+    // vanishing at one job (the other ended by itself) must never close it as stopped while the last one still runs
+    $: remaining = view ? jobsStopEnds(view).filter((each) => named.includes(each.id)) : [];
+    $: tried = busy || phase !== "asking";
+    // Nothing left to ask about: the question goes away by itself. When a Stop or Cancel was already tapped, the named jobs being gone IS the confirmation
+    $: if (view && !asked) {
+        if (!tried) finish(false);
+        else if (remaining.length === 0) finish(true);
+    }
     $: stopping = "stop" in what;
 
     function troubleLine(why: "going" | "unknown"): string {
@@ -93,12 +100,15 @@
         }
         if (done) return;
         trouble = result;
+        // The request is over: Check again is drawn enabled, so the keyboard can land on it (a disabled button takes no focus)
+        busy = false;
         phase = "trouble";
     }
 
-    function run(call: () => Promise<boolean | string | null>, ended: boolean) {
+    function run(call: () => Promise<boolean | string | null>, ended: boolean, ids: string[]) {
         if (busy) return;
         busy = true;
+        named = ids;
         call()
             .then((outcome) => {
                 if (outcome === true) {
@@ -120,14 +130,20 @@
     };
 
     function end() {
-        if (!asked || busy) return;
+        if (busy) return;
         if (stopping) {
-            if (asked.kind !== "all") return;
-            // The jobs this question named go with the Stop: Orbit ends those, never one that began since (GPT's seventh note D2)
-            stopThem(asked.jobs.map((job) => job.id));
-        } else if (asked.kind === "one") {
+            // The jobs this question named go with the Stop: Orbit ends those, never one that began since (GPT's seventh note D2). Stop again names
+            // only the ones still there
+            const ids =
+                phase === "trouble"
+                    ? remaining.map((each) => each.id)
+                    : asked?.kind === "all"
+                    ? asked.jobs.map((each) => each.id)
+                    : [];
+            if (ids.length > 0) stopThem(ids);
+        } else if (asked?.kind === "one") {
             const jobId = asked.job.id;
-            run(() => cancel(jobId), true);
+            run(() => cancel(jobId), true, [jobId]);
         }
     }
 
@@ -147,7 +163,7 @@
     >
         {#if phase === "stopping" || phase === "checking"}
             <!-- The request is out: the sheet says so instead of going blank, and sends nothing more -->
-            <div class="ea-wait" role="status" data-testid="computerEndAskWorking">
+            <div class="ea-wait" role="status" tabindex="-1" use:focusFirst data-testid="computerEndAskWorking">
                 <span class="ea-spin"><IconLoader2 font-size="22" /></span>
                 <h2 id="computer-end-ask" class="ea-title ea-title-wait">
                     {phase === "stopping" ? $LL.chat.brick.computer.stopping() : $LL.chat.brick.computer.checking()}
@@ -175,7 +191,7 @@
                 <button
                     type="button"
                     class="ea-btn coral"
-                    disabled={busy || !asked}
+                    disabled={busy || remaining.length === 0}
                     data-testid="computerEndAskEnd"
                     on:click={end}>{$LL.chat.brick.computer.stopAgain()}</button
                 >
@@ -305,6 +321,10 @@
         align-items: center;
         gap: 10px;
         padding-inline-end: 40px;
+    }
+    /* The status holds the keyboard while the request is out (the button that was tapped is gone): it is not something to press, so it shows no ring */
+    .ea-wait:focus {
+        outline: none;
     }
     .ea-title-wait {
         padding-inline-end: 0;

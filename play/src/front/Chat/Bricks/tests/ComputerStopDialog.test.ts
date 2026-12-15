@@ -57,6 +57,7 @@ import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenHost from "../Computer/BrickScreenHost.svelte";
 import { brickScreenStore, closeBrickScreen, openBrickScreen } from "../Computer/BrickScreenStore";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
+import { stopJobs } from "../Computer/EndComputerJobs";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
 const brick = { id: BRICK, name: "Taxi Brick" };
@@ -140,7 +141,8 @@ describe("Stop inside the Watch dialog (#2252)", () => {
     const inSheet = (id: string) => document.querySelector<HTMLElement>(`[data-modal] [data-testid="${id}"]`);
     const words = (element: HTMLElement | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
     const sheetOpen = () => document.querySelector("[data-modal]") !== null;
-    const stopRequests = () => game.brickComputerAction.mock.calls.filter((call) => call[1] === "stop");
+    const stopRequests = () =>
+        (game.brickComputerAction.mock.calls as unknown[][]).filter((call) => call[1] === "stop");
 
     async function openScreen(read: unknown) {
         game.getBrickComputer.mockResolvedValue(read);
@@ -228,6 +230,19 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(game.warn).not.toHaveBeenCalled();
         });
 
+        it("tells the person as a notice when the screen was left before the Stop could not be confirmed (CodeRabbit)", async () => {
+            await openScreen(working);
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("brickScreenStop")?.click();
+            await settle();
+            piece?.$destroy();
+            piece = undefined;
+            slow.refuse(new Error("nope"));
+            await settle();
+            expect(game.warn).toHaveBeenCalledWith("It's still running");
+        });
+
         it("says it could not confirm when neither Orbit nor the read answers, and Check again finds the job gone", async () => {
             const onClose = await openScreen(working);
             game.brickComputerAction.mockRejectedValue(new Error("offline"));
@@ -269,6 +284,24 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(outcome).toBe("not-ended");
             expect(game.warn).toHaveBeenCalledWith("It's still running");
         });
+    });
+
+    it("a Stop for other jobs is its own request and never inherits the answer of one already out (opus read M2)", async () => {
+        game.getBrickComputer.mockResolvedValue(two);
+        await loadBrickComputer(BRICK);
+        const first = held();
+        game.brickComputerAction.mockReturnValueOnce(first.promise);
+        const one = stopJobs(BRICK, ["j1"]);
+        // The same jobs again join it; a new job set (the hotel began since) does not
+        void stopJobs(BRICK, ["j1"]);
+        game.brickComputerAction.mockResolvedValueOnce(resting);
+        const both = stopJobs(BRICK, ["j2", "j1"]);
+        await settle();
+        expect(stopRequests()).toHaveLength(2);
+        expect(stopRequests()[1]?.[4]).toEqual(["j2", "j1"]);
+        first.answer(resting);
+        expect(await one).toBe("stopped");
+        expect(await both).toBe("stopped");
     });
 
     describe("several jobs (the question sheet over the dialog)", () => {
@@ -357,6 +390,46 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(onClose).toHaveBeenCalledTimes(1);
             expect(sheetOpen()).toBe(false);
             expect(stopRequests()).toHaveLength(1);
+        });
+
+        it("puts the keyboard on Check again when the Stop could not be confirmed (CodeRabbit)", async () => {
+            await openAsked();
+            game.brickComputerAction.mockRejectedValue(new Error("nope"));
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(document.activeElement).toBe(inSheet("computerEndAskCheck"));
+        });
+
+        it("never closes as stopped while a named job still runs: one of two ends by itself and Orbit refuses the Stop (opus read M1)", async () => {
+            const onClose = await openAsked();
+            game.brickComputerAction.mockRejectedValue(new Error("nope"));
+            // The first job ended by itself meanwhile: the fresh read shows only the hotel, which still runs
+            game.getBrickComputer.mockResolvedValue(
+                computer({ machine: "working", job: job({ id: "j2", title: "Hotel" }) })
+            );
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(onClose).not.toHaveBeenCalled();
+            expect(sheetOpen()).toBe(true);
+            expect(words(inSheet("computerEndAskTrouble"))).toBe("It's still running");
+            // Stop again names only the job that is still there
+            game.brickComputerAction.mockResolvedValue(resting);
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(stopRequests()).toHaveLength(2);
+            expect(stopRequests()[1]?.[4]).toEqual(["j2"]);
+            expect(onClose).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps the keyboard inside the sheet while it says Stopping… (the tapped button is gone) (opus read Low)", async () => {
+            await openAsked();
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(document.activeElement).toBe(inSheet("computerEndAskWorking"));
+            slow.answer(resting);
+            await settle();
         });
 
         it("tells the person as a notice when the sheet was closed and the Stop then could not be confirmed", async () => {

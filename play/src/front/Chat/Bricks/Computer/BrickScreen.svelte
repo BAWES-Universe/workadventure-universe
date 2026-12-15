@@ -10,7 +10,7 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { brickComputerAction, brickComputers, brickTakeOver, followBrickComputer } from "./BrickComputerStore";
     import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
-    import { checkStopped } from "./EndComputerJobs";
+    import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
@@ -135,6 +135,8 @@
                 () => closeStopped(brickAtTap),
                 (why) => {
                     if (!gone && brick.id === brickAtTap) stopTrouble = why;
+                    // The screen went away before the answer: nobody is looking at it, so the person hears it as a notice
+                    else warningMessageStore.addWarningMessage(stopTroubleWords($LL, why));
                 }
             ).finally(() => {
                 busy = false;
