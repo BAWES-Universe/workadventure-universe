@@ -21,6 +21,10 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         // a courtesy clause after a real claim never cancels it (GPT read on #2254)
         'I attached the files here, let me know if they open.',
         'I attached the files here.',
+        // where the files CAME FROM is not where they went (GPT re-read on d72cb922)
+        "I retrieved three PDFs from your email. They're here in this chat now.",
+        'I found three PDFs in your inbox. They are here in this chat now.',
+        "I pulled three PDFs out of your Drive. They're attached to this message.",
         // a file named in one sentence and claimed in the next (GPT re-read on 2a021f91)
         "I retrieved three PDFs. They're here in this chat now.",
         'Three PDFs. They are attached to this message.',
@@ -81,6 +85,12 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "I emailed you the PDF. It's attached.",
         // a bare "below" is a comparison
         'I checked the spreadsheet. It is below budget.',
+        // a destination in the sentence before is another place, even when a source is named too
+        "I retrieved three PDFs from your email and sent them to Sarah. They're here.",
+        'I saved the PDF from Gmail to your Dropbox. It is here.',
+        // a bare "below" is a comparison, also in the plain claim shape (GPT re-read on d72cb922)
+        'The spreadsheet is below budget.',
+        'The documents are below the limit.',
         'I have not attached the files.',
         'I never sent the PDFs here.',
         "I haven't attached the documents yet, sorry.",

@@ -16,7 +16,7 @@ const PUT_VERB = '(?:attached|sent|dropped|added|posted|shared|uploaded|delivere
 const PUT_START = `(?:i(?:'|’)?ve|i have|i(?:'|’)?m sending|i|just|now|we(?:'|’)?ve)\\s+(?:just\\s+|now\\s+|all\\s+)?${PUT_VERB}`;
 /** "the files are attached", "your PDFs are in this chat", "both documents are below". */
 const IS_THERE = new RegExp(
-    `\\b${FILE_NOUN}\\b[^.!?\\n]{0,40}\\b(?:is|are|were|have been|has been)\\s+(?:now\\s+|all\\s+)?(?:attached|here\\b|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below)\\b`
+    `\\b${FILE_NOUN}\\b[^.!?\\n]{0,40}\\b(?:is|are|were|have been|has been)\\s+(?:now\\s+|all\\s+)?(?:attached|here\\b|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below\\s*$)`
 );
 /** "attached are", "attached below", "see attached". */
 const ATTACHED_HERE = /\b(?:attached (?:are|is|below|here)|see attached|attached (?:the|your|all))\b/;
@@ -37,6 +37,21 @@ const EARLIER = /\b(?:earlier|before|previously|already|yesterday|ago|last time|
  */
 const ELSEWHERE =
     /\b(?:e-?mails?|e-?mailed|mailed|mail|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|discord|teams?|folder|folders|channel|channels|server|repo|repository|github|bucket|s3|calendar|ticket|issue|workspace|board|website|site|jira|confluence|trello|asana|telegram|whatsapp|airtable|figma|clickup|basecamp|shared (?:docs?|sheets?|documents?|spreadsheets?|files?))\b|\bhttps?:|\bwww\b|[#@]\w|\b(?:via|over|through|by|on|in|at) (?!this (?:chat|conversation|message|thread|reply)\b|here\b|our (?:chat|conversation)\b|the (?:chat|conversation|message|thread|reply)\b|your (?:chat|reply|message)\b|a (?:moment|minute|second|bit)\b|total\b|full\b)[a-z]|\b(?:to|with|for|into|onto) (?!you\b|me\b|this (?:chat|conversation|message|thread|reply)\b|the (?:chat|conversation|message|thread|reply)\b|our (?:chat|conversation)\b|your (?:chat|reply|message|review|records|reference)\b)[a-z]/;
+/**
+ * Where a file CAME FROM is not where it went: "I retrieved three PDFs from your email." says the source. Read before the look-back sentence is checked for another
+ * place, so "...from your email. They're here in this chat now." is still a claim about this chat, while "I sent the PDF to Sarah by email." (a destination) is not.
+ */
+const SOURCE =
+    /\b(?:from|out of|pulled from|found in|saw in|read in|located in)\s+(?:(?:your|my|the|our|a|an)\s+)?(?:[\w'-]+\s+){0,2}?(?:e-?mails?|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|folder|server|repo|repository|github|bucket|website|site|shared \w+)\b/g;
+const FIND_VERB = /\b(?:found|saw|read|located|retrieved|fetched|got|pulled|downloaded|there (?:are|were))\b/;
+const SOURCE_IN =
+    /\bin\s+(?:(?:your|my|the|our|a|an)\s+)?(?:[\w'-]+\s+){0,2}?(?:e-?mails?|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|folder|server|repo|repository|github|bucket|website|site|shared \w+)\b/g;
+function namesAnotherPlace(sentence: string): boolean {
+    let rest = sentence.replace(SOURCE, ' ');
+    // "I found three PDFs in your inbox": with a verb that finds or fetches, "in <a place>" says where they were, not where they went
+    if (FIND_VERB.test(rest)) rest = rest.replace(SOURCE_IN, ' ');
+    return ELSEWHERE.test(rest);
+}
 /** The words put the file in THIS chat: here, this chat, attached to the reply, below, for you. */
 const HERE =
     /\b(?:here|this (?:chat|conversation|message|thread)|the (?:chat|conversation)|attached|below|to you|for you|sent you|send you|gave you|in your chat|our (?:chat|conversation)|for your (?:review|records|reference))\b/;
@@ -77,7 +92,7 @@ export function claimsFilesSent(reply: string): boolean {
                             FILE_WORD.test(sentences[index - 1]) &&
                             !NOT_DONE.test(sentences[index - 1]) &&
                             !EARLIER.test(sentences[index - 1]) &&
-                            !ELSEWHERE.test(sentences[index - 1])))
+                            !namesAnotherPlace(sentences[index - 1])))
             );
     });
 }
