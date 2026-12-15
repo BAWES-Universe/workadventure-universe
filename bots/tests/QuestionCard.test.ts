@@ -245,4 +245,18 @@ describe('a question card hides a code before it clips the words', () => {
             expect(Date.now() - started).toBeLessThan(1500);
         }
     });
+    it('hides a key a glyph sits inside and another is glued in front of, in a text with many glue glyphs or a long one (Opus L1 on #2245)', () => {
+        const key = 'ghp_1234567890abcdefghijABCDEFGHIJ1234';
+        const inside = `${key.slice(0, 5)}\ue002${key.slice(5)}`;
+        const many = Array.from({ length: 9 }, (_, i) => `w${i}\ue002v`).join(' ');
+        // (the key comes first, so the cut to the card's size keeps it; what makes the text hard to read is what follows)
+        for (const said of [`token\ue000${inside} ${many}`, `token\ue001${inside} ${many}`, `token\ue000${inside} ${'Some words here. '.repeat(1300)}`]) {
+            const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+            const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+            const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+            expect(asQuestion.ok && asLabel.ok && asLine.ok).toBe(true);
+            if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+            for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said.slice(0, 60))).not.toMatch(/ghp_|12 ?34567890|abcdefghij/);
+        }
+    });
 });

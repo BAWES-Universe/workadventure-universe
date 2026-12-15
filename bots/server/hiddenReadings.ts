@@ -148,7 +148,8 @@ export function readEitherWithoutStandIns(text: string, read: (text: string) => 
         return parts.join('');
     };
     const withBlanks = read(written((at) => glue.has(at)));
-    const others = [written(() => false)];
+    // (and the reading the card had before: U+E000 and U+E001 a blank wherever they are, U+E002 nothing, so that a text no longer than develop's reading is never read less)
+    const others = [written(() => false), written((at) => /[\ue000\ue001]/.test(text.slice(runs[at].from, runs[at].to)))];
     if (text.length <= STAND_IN_TRIES_UP_TO) for (const only of Array.from(glue).slice(0, STAND_IN_TRIES)) others.push(written((at) => at === only));
     const outs = [...new Set(others.map((other) => read(other)))].filter((out) => out !== withBlanks);
     const bare = (out: string): string => out.replace(/\s+/g, '');
