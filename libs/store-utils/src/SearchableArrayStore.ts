@@ -112,7 +112,7 @@ export class SearchableArrayStore<K, V> extends Array<V> implements Readable<Arr
         for (const item of removedItems) {
             const key = this.getKeyCallback(item);
             // A key that was put in again by another item stays
-            if (this.storesByKey.get(key) === item) this.storesByKey.delete(key);
+            if (sameKey<unknown>(this.storesByKey.get(key), item)) this.storesByKey.delete(key);
         }
 
         // An item whose key is already in the list replaces it in its place (as `push` does), it is not put in twice
@@ -122,7 +122,8 @@ export class SearchableArrayStore<K, V> extends Array<V> implements Readable<Arr
             if (this.storesByKey.has(key) || added.some((other) => sameKey(this.getKeyCallback(other), key))) {
                 const at = added.findIndex((other) => sameKey(this.getKeyCallback(other), key));
                 if (at === -1) {
-                    this.update(item);
+                    // Not announced yet: the list is told once, when everything is in place
+                    this.replace(item);
                 } else {
                     added[at] = item;
                 }
@@ -153,11 +154,16 @@ export class SearchableArrayStore<K, V> extends Array<V> implements Readable<Arr
     }
 
     update(value: V) {
+        this.replace(value);
+        this.store.set(this);
+    }
+
+    /** Puts the item in the place of the one with its key, without telling the subscribers. */
+    private replace(value: V) {
         this.storesByKey.set(this.getKeyCallback(value), value);
         const index = super.findIndex((item) => sameKey(this.getKeyCallback(item), this.getKeyCallback(value)));
 
         this[index] = value;
-        this.store.set(this);
     }
 
     private separateNewAndUpdatedItems(items: V[]): { newItems: V[]; updatedItems: V[] } {
