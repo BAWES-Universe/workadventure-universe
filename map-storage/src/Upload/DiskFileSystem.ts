@@ -106,14 +106,30 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     private async writeExclusive(fullPath: string, content: string): Promise<boolean> {
+        let fd: number;
         try {
-            await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
-            return true;
+            // Flag "wx": fails if the path exists, decided by the file system. From here on this request owns the file.
+            fd = await fs.open(fullPath, "wx");
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code === "EEXIST") {
                 return false;
             }
             throw e;
+        }
+        try {
+            await fs.writeFile(fd, content, { encoding: "utf-8" });
+            return true;
+        } catch (e) {
+            // The write failed part-way (full disk): remove the partial file this request created, so a later
+            // create-only request is not refused by a broken file. Never done when the create answered "exists".
+            try {
+                await fs.rm(fullPath, { force: true });
+            } catch (removeError) {
+                console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, removeError);
+            }
+            throw e;
+        } finally {
+            await fs.close(fd);
         }
     }
 

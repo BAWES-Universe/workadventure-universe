@@ -86,6 +86,42 @@ describe("DiskFileSystem create-only write", () => {
         link.mockRestore();
     });
 
+    it("in the no-hard-link fallback, a write that fails half-way removes the partial file this request created", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (
+            target: string | number,
+            data: string,
+            options?: object
+        ) => Promise<void>;
+        const failing = vi
+            .spyOn(fsExtraDefault, "writeFile")
+            // The first write goes to the temporary file and works; the fallback's own write fails (full disk).
+            .mockImplementationOnce(realWrite as never)
+            .mockImplementationOnce((async (target: string | number, _data: string, options?: object) => {
+                await realWrite(target, "par", options); // part of the content reaches the disk ...
+                throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); // ... then it fails
+            }) as never);
+        await expect(disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).rejects.toThrow("no space");
+        failing.mockRestore();
+        link.mockRestore();
+        expect(await disk.fileExists("a/b.wam")).toBe(false);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).toBe(true);
+    });
+
+    it("in the fallback, a file that already exists is never deleted when the create answers 'exists'", async () => {
+        await disk.writeStringAsFile("a/b.wam", "theirs");
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "mine")).toBe(false);
+        link.mockRestore();
+        expect(await disk.readFileAsString("a/b.wam")).toBe("theirs");
+    });
+
     it("fileExists is exact: a longer name or a directory with that name is not the file", async () => {
         await disk.writeStringAsFile("a/b.txt.bak", "x");
         await disk.writeStringAsFile("c/d.txt/inner.txt", "x");
