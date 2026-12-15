@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
 const person = { matrixUserId: '@alice:matrix.test', uuid: 'uuid-alice', name: 'Alice', isGuest: false };
 
-async function service(failure: Record<string, unknown> | undefined) {
+async function service(failure: Record<string, unknown> | undefined, before: Record<string, unknown>[] = []) {
     const { DmReplyService } = await import('../server/DmReplyService');
     const { ConversationMemory } = await import('../memory/ConversationMemory');
     const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
@@ -21,6 +21,7 @@ async function service(failure: Record<string, unknown> | undefined) {
         shouldShowToolCalls: async () => true,
         aiService: {
             generateBotResponseStream: vi.fn(async function* () {
+                for (const chunk of before) yield chunk;
                 yield { content: 'Here is the start of it.', done: true };
             }),
             botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
@@ -61,5 +62,23 @@ describe('the fixed line about files that did not arrive (game #2247)', () => {
         reply.keepNotice('No file went with that message. Ask me and I will send it.', undefined);
         const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
         expect(JSON.stringify(memory.conversationHistory)).not.toContain('No file went');
+    });
+
+    it('carries the review mark of the reply that produced it, so a file named from a review stays held', async () => {
+        const dm = await service(undefined, [{ usedReviewNotes: true }]);
+        const reply = await (dm as any).replyNow(BOT, person, 'send me the PDFs', [], { roomId: '!room' });
+        reply.keepNotice('That file did not reach this chat: "bravo.pdf". Ask me and I will send it again.', '$evt');
+        const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
+        const line = memory.conversationHistory.find((m: { message?: string }) => m.message?.includes('bravo.pdf'));
+        expect(line?.fromReview).toBe(true);
+    });
+
+    it('carries no review mark when the reply used no review notes', async () => {
+        const dm = await service(undefined);
+        const reply = await (dm as any).replyNow(BOT, person, 'send me the PDFs', [], { roomId: '!room' });
+        reply.keepNotice('That file did not reach this chat: "bravo.pdf". Ask me and I will send it again.', '$evt');
+        const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
+        const line = memory.conversationHistory.find((m: { message?: string }) => m.message?.includes('bravo.pdf'));
+        expect(line?.fromReview).toBeUndefined();
     });
 });

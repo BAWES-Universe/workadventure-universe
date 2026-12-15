@@ -876,7 +876,8 @@ export class DmReplyService extends BaseBehavior {
         // The fixed line about files that did not arrive (game #2247) is the Brick's own last word in this chat: the next turn reads it, so it knows what is missing
         const keepNotice = (words: string, eventId?: string) => {
             if (!eventId || !words.trim()) return;
-            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+            // A file made from a review's notes can be named in the line: it carries the reply's review mark, so the next turn is held to the same room check (CodeRabbit on #2254)
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // The line folds into its summary as the answer arrives
