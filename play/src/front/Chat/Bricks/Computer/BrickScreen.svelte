@@ -109,13 +109,16 @@
     )
         closeStopped(brick.id);
 
+    // Counts the Stops tapped on this screen: a check that was started for an earlier Stop says nothing about a newer one
+    let stopRun = 0;
     function checkAgain() {
         if (checking) return;
         const brickAtTap = brick.id;
+        const runAtTap = stopRun;
         checking = true;
         void checkStopped(brickAtTap, stopNamed)
             .then((result) => {
-                if (gone || brick.id !== brickAtTap) return;
+                if (gone || brick.id !== brickAtTap || runAtTap !== stopRun) return;
                 if (result === "stopped") closeStopped(brickAtTap);
                 else stopTrouble = result;
             })
@@ -133,6 +136,7 @@
             // Pending until the request is over, whatever came of it (a question hands the next tap to its sheet): a second tap never sends a second Stop
             busy = true;
             acting = "stop";
+            stopRun += 1;
             closed = false;
             stopTrouble = null;
             stopNamed = jobsStopEnds(view).map((each) => each.id);

@@ -200,6 +200,32 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(stopRequests()).toHaveLength(1);
         });
 
+        it("ignores a check that was started for an earlier Stop once a newer Stop has begun (CodeRabbit)", async () => {
+            const onClose = await openScreen(working);
+            // The first Stop fails and the computer cannot be read: the screen says it could not confirm
+            game.brickComputerAction.mockRejectedValue(new Error("offline"));
+            game.getBrickComputer.mockRejectedValue(new Error("offline"));
+            byId("brickScreenStop")?.click();
+            await settle();
+            expect(byId("brickScreenStopTrouble")).not.toBeNull();
+            // Check again is on its way (its read is held) when the page reads two jobs and the person stops again
+            const check = held();
+            game.getBrickComputer.mockReset();
+            game.getBrickComputer.mockReturnValueOnce(check.promise);
+            byId("brickScreenStopCheck")?.click();
+            await settle();
+            game.getBrickComputer.mockResolvedValue(two);
+            await loadBrickComputer(BRICK);
+            await settle();
+            byId("brickScreenStop")?.click();
+            await settle();
+            expect(words(inSheet("computerEndAsk"))).toContain("Stop all 2 jobs?");
+            // The old check now answers: the first job is gone, the second still runs. It must not close the screen for the newer Stop
+            check.answer(computer({ machine: "working", job: job({ id: "j2", title: "Hotel" }) }));
+            await settle();
+            expect(onClose).not.toHaveBeenCalled();
+        });
+
         it("closes on a read where the named job is gone while another job runs now, and sends no Stop for the other (GPT code read)", async () => {
             const onClose = await openScreen(working);
             const slow = held();
