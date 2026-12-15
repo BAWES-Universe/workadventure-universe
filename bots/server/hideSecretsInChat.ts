@@ -692,6 +692,8 @@ export function hiddenBetweenDifferences(shows: string, other: string): string {
     while (head < most && shows[head] === other[head]) head++;
     let tail = 0;
     while (tail < most - head && shows[shows.length - 1 - tail] === other[other.length - 1 - tail]) tail++;
+    // where the reading that shows less has nothing of its own between the two ends (the other only holds more, such as a marker the first one has taken out), there is nothing in it to hide: it stays as it is
+    if (head >= shows.length - tail) return shows;
     while (head > 0 && !/\s/.test(shows[head - 1])) head--;
     let end = shows.length - tail;
     while (end < shows.length && !/\s/.test(shows[end])) end++;
