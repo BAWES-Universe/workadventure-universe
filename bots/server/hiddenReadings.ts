@@ -117,3 +117,11 @@ export function hideSecretsWithAndWithoutMarkers(value: string): string {
     const [shows, other] = showing(outPlain) <= showing(outMarked) ? [outPlain, outMarked] : [outMarked, outPlain];
     return hiddenBetweenDifferences(shows, other);
 }
+
+/**
+ * The private-use characters the readings use as their own stand-ins (U+E000 to U+E002) are taken out of what a person or a model wrote, so only the stand-ins are read as stand-ins. One that sat between two
+ * words becomes a blank, not nothing: deleting it would glue a key to the word in front of it, and a key glued to a word is not hidden (`token\ue000ghp_…`).
+ */
+export function withoutStandIns(text: string): string {
+    return text.replace(/(?<=\S)[\ue000-\ue002]+(?=\S)/g, ' ').replace(/[\ue000-\ue002]/g, '');
+}

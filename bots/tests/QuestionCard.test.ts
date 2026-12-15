@@ -183,4 +183,27 @@ describe('a question card hides a code before it clips the words', () => {
         const plain = readQuestion({ question: 'Pick [get_2] one thing, or [get_3] another', choices: [{ label: 'Yes' }, { label: 'No' }] });
         expect(plain.ok && plain.asked.question).toBe('Pick one thing, or another');
     });
+    it('hides a key after a private-use character (an icon-font glyph) however it is placed, on the question, a label and a line (Opus on #2245)', () => {
+        const keys = [
+            'ghp_1234567890abcdefghijABCDEFGHIJ1234',
+            'sk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+            'AKIAIOSFODNN7EXAMPLE',
+            'xoxb-demoteamidxyz-abcdefghijklmn',
+            'Authorization = Bearer abcdefghijklmnop12345',
+        ];
+        const secret = /ghp_1234|sk-proj-abcd|AKIAIOSF|xoxb-demo|abcdefghijklmnop12345/;
+        for (const glyph of ['\ue000', '\ue001', '\ue000\ue001', '\ue002']) {
+            for (const lead of ['token', 'It was 2']) {
+                for (const key of keys) {
+                    const said = `${lead}${glyph}${key}`;
+                    const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                    const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                    const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                    expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                    if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                    for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(secret);
+                }
+            }
+        }
+    });
 });
