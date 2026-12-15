@@ -1348,3 +1348,13 @@ describe('hideSecrets: a text of interrupter words, keys and rewritten headers i
         expect(out).not.toContain('ghp_1234');
     });
 });
+
+describe('hiddenBetweenDifferences: a reading with nothing of its own between the two ends (CodeRabbit on #2240)', () => {
+    it('stays as it is when the other reading only holds more', async () => {
+        const { hiddenBetweenDifferences } = await import('../server/hideSecretsInChat');
+        expect(hiddenBetweenDifferences('Hello there', 'Hello [get_ 2] there')).toBe('Hello there');
+        expect(hiddenBetweenDifferences('Hello there', 'Hello there again')).toBe('Hello there');
+        // a stretch that differs is still hidden, with the blanks around it
+        expect(hiddenBetweenDifferences('Hello [hidden] there', 'Hello abc12 there')).toBe('Hello [hidden] there');
+    });
+});
