@@ -120,6 +120,14 @@ describe("AIService – why a reply on a person's own key failed", () => {
     const status = (errorStatus?: number) => async function* () {
         yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus, errorText: "OpenAI API error: words that never leave the bot server" } };
     };
+    // A 400 that says the conversation is too long (the usual context_length_exceeded)
+    const tooLong400 = async function* () {
+        yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 This model's maximum context length is exceeded: too many tokens" } };
+    };
+    // The same words, but the provider also turned the key down or blocked the text: not only a long input
+    const tooLongAndBlocked400 = async function* () {
+        yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 too many tokens, and this text breaks our content policy" } };
+    };
     const emptyAnswer = async function* () {
         yield { content: "", done: true, metadata: { tokensUsed: 3, latency: 10, error: false } };
     };
@@ -184,6 +192,27 @@ describe("AIService – why a reply on a person's own key failed", () => {
         mockGenerateStream.mockImplementation(status(413));
         await ask(service);
         expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+    });
+
+    it("a 400 that says the conversation is too long has no reason and never counts as the model refusing (a model change would not shorten it)", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(tooLong400);
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+        // Three in a row owe the owner no notice; a plain 400 that says nothing about length still does
+        await ask(service);
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)).toBeUndefined();
+        mockGenerateStream.mockImplementation(status(400));
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.reason).toBe("model_refused");
+    });
+
+    it("a 400 that says too long AND names another kind still counts as the model refusing", async () => {
+        const { service } = await setup();
+        mockGenerateStream.mockImplementation(tooLongAndBlocked400);
+        await ask(service);
+        expect(service.takeKeyFailure("bot-1", 42)?.reason).toBe("model_refused");
     });
 
     it("is not the owner's card when someone else is talking, or when no owner is known", async () => {
