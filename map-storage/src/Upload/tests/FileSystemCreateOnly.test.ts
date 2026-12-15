@@ -136,6 +136,64 @@ describe("DiskFileSystem create-only write", () => {
         expect(await disk.readFileAsString("a/b.wam")).toBe("theirs");
     });
 
+    it("in the fallback, a file that takes the name while the cleanup is running is never removed (CodeRabbit on #2260)", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (
+            target: string | number,
+            data: string,
+            options?: object
+        ) => Promise<void>;
+        const failing = vi
+            .spyOn(fsExtraDefault, "writeFile")
+            .mockImplementationOnce(realWrite as never)
+            .mockImplementationOnce((async (target: string | number, _data: string, options?: object) => {
+                await realWrite(target, "par", options); // part of the content reaches the disk ...
+                throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); // ... then it fails
+            }) as never)
+            .mockImplementation(realWrite as never);
+        // The cleanup looks at the file once and then removes it. Right after that first look, somebody deletes the
+        // partial file and writes a newer one under the same name: that one must survive.
+        const realStat = fsExtraDefault.stat.bind(fsExtraDefault) as (target: string) => Promise<unknown>;
+        const looking = vi.spyOn(fsExtraDefault, "stat").mockImplementationOnce((async (target: string) => {
+            const answer = await realStat(target);
+            await fsExtraDefault.remove(path.join(dir, "a", "b.wam"));
+            await realWrite(path.join(dir, "a", "b.wam"), "newer");
+            return answer;
+        }) as never);
+        await expect(disk.writeStringAsFileIfAbsent("a/b.wam", "mine")).rejects.toThrow("no space");
+        looking.mockRestore();
+        failing.mockRestore();
+        link.mockRestore();
+        expect(await disk.readFileAsString("a/b.wam")).toBe("newer");
+        expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual(["b.wam"]); // nothing left aside either
+    });
+
+    it("the temporary name does not depend on the file's name: a long valid name works (CodeRabbit on #2260)", async () => {
+        const longName = `${"x".repeat(240)}.wam`; // 245 bytes: valid, but too long once a suffix is added to it
+        expect(await disk.writeStringAsFileIfAbsent(`a/${longName}`, "content")).toBe(true);
+        expect(await disk.readFileAsString(`a/${longName}`)).toBe("content");
+    });
+
+    it("listing skips temporary files and an entry that vanishes while listing, and keeps the rest (CodeRabbit on #2260)", async () => {
+        await disk.writeStringAsFile("m/one.wam", "1");
+        await disk.writeStringAsFile("m/gone.wam", "2");
+        await disk.writeStringAsFile("m/two.wam", "3");
+        await disk.writeStringAsFile("m/.0b9f3a52-4f5c-4a8e-9c1d-6a7f1e2b3c4d.tmp", "half");
+        const realStat = fsExtraDefault.promises.stat.bind(fsExtraDefault.promises) as (
+            target: string
+        ) => Promise<unknown>;
+        const vanishing = vi.spyOn(fsExtraDefault.promises, "stat").mockImplementation((async (target: string) => {
+            if (target.endsWith("gone.wam")) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+            return realStat(target);
+        }) as never);
+        const listed = await disk.listFiles("m");
+        vanishing.mockRestore();
+        expect(listed.sort()).toEqual(["one.wam", "two.wam"]);
+    });
+
     it("in the fallback, a failing close never replaces a successful create", async () => {
         const link = vi
             .spyOn(fsExtraDefault, "link")

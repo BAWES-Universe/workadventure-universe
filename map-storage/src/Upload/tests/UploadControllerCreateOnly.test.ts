@@ -69,10 +69,11 @@ function setup() {
         }),
     } as unknown as Express;
     const storage = slowFileSystem();
-    new UploadController(app, storage.fileSystem, {} as unknown as MapListService);
+    const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
+    new UploadController(app, storage.fileSystem, { updateWAMFileInCache } as unknown as MapListService);
     const put = handlers.put;
     if (!put) throw new Error("The PUT route was not registered");
-    return { put, ...storage };
+    return { put, updateWAMFileInCache, ...storage };
 }
 
 /** Sends one PUT with a JSON body and resolves with the HTTP status the handler answered. */
@@ -180,5 +181,50 @@ describe("PUT upload", () => {
             send(ctx.put, "/rooms/b/notes.txt", { v: 2 }),
         ]);
         expect(ctx.maxRunning()).toBe(2);
+    });
+
+    describe("a create-only retry repairs the maps list (CodeRabbit on #2260)", () => {
+        const wam = {
+            version: "1.0.0",
+            mapUrl: "https://maps.example.test/a.tmj",
+            entities: {},
+            areas: [],
+            entityCollections: [],
+        };
+
+        it("when the file is already there, the maps list is brought up to date from the stored file, which stays untouched", async () => {
+            ctx.files.set("rooms/a/map.wam", JSON.stringify(wam));
+            const status = await send(
+                ctx.put,
+                "/rooms/a/map.wam",
+                { ...wam, mapUrl: "https://maps.example.test/other.tmj" },
+                { "If-None-Match": "*" }
+            );
+            expect(status).toBe(412);
+            expect(ctx.updateWAMFileInCache).toHaveBeenCalledTimes(1);
+            expect(ctx.updateWAMFileInCache).toHaveBeenCalledWith(
+                "storage.example.test",
+                "/rooms/a/map.wam",
+                expect.objectContaining({ mapUrl: wam.mapUrl })
+            );
+            expect(ctx.files.get("rooms/a/map.wam")).toBe(JSON.stringify(wam));
+            expect(ctx.writes).toEqual([]);
+        });
+
+        it("a stored file that is not a valid WAM, or a file that is not a WAM, does not touch the list", async () => {
+            ctx.files.set("rooms/a/map.wam", "not json");
+            ctx.files.set("rooms/a/notes.txt", "{}");
+            expect(await send(ctx.put, "/rooms/a/map.wam", wam, { "If-None-Match": "*" })).toBe(412);
+            expect(await send(ctx.put, "/rooms/a/notes.txt", { v: 1 }, { "If-None-Match": "*" })).toBe(412);
+            expect(ctx.updateWAMFileInCache).not.toHaveBeenCalled();
+        });
+
+        it("a list that cannot be updated still gives the 412", async () => {
+            ctx.files.set("rooms/a/map.wam", JSON.stringify(wam));
+            ctx.updateWAMFileInCache.mockRejectedValueOnce(new Error("cache write rejected"));
+            const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            expect(await send(ctx.put, "/rooms/a/map.wam", wam, { "If-None-Match": "*" })).toBe(412);
+            log.mockRestore();
+        });
     });
 });

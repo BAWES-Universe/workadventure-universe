@@ -9,6 +9,11 @@ import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 
+/** Temporary files made by a create-only write are named `.<uuid>.tmp`, in the folder of the file they become. */
+const TEMP_PREFIX = ".";
+const TEMP_SUFFIX = ".tmp";
+const TEMP_NAME = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+
 export class DiskFileSystem implements FileSystemInterface {
     public constructor(private baseDirectory: string) {}
 
@@ -71,7 +76,9 @@ export class DiskFileSystem implements FileSystemInterface {
         // refuses (EEXIST) if the name is taken, decided by the file system, and the final name only ever appears with
         // its full content: a write that fails half-way (full disk) leaves no partial file that a later create-only
         // request would mistake for the real one.
-        const tempPath = path.join(dir, `.${path.basename(fullPath)}.${process.pid}.${randomUUID()}.tmp`);
+        // The temporary name does not contain the file's own name: a valid name close to the file system's length limit
+        // would otherwise be too long once a suffix is added, and an ordinary PUT works where this one would fail.
+        const tempPath = path.join(dir, `${TEMP_PREFIX}${randomUUID()}${TEMP_SUFFIX}`);
         try {
             await fs.writeFile(tempPath, content, { encoding: "utf-8", flag: "wx" });
             try {
@@ -121,22 +128,8 @@ export class DiskFileSystem implements FileSystemInterface {
             return true;
         } catch (e) {
             // The write failed part-way (full disk): remove the partial file this request created, so a later
-            // create-only request is not refused by a broken file. Only if the name still points at the very file
-            // this request opened (same device and inode): never somebody else's file, never on an "exists" answer.
-            try {
-                const mine = await fs.fstat(fd);
-                const current = await fs.stat(fullPath);
-                if (mine.dev === current.dev && mine.ino === current.ino) {
-                    await fs.rm(fullPath, { force: true });
-                }
-            } catch (cleanupError) {
-                if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
-                    console.error(
-                        `[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`,
-                        cleanupError
-                    );
-                }
-            }
+            // create-only request is not refused by a broken file.
+            await this.removePartialFile(fullPath, fd);
             throw e;
         } finally {
             try {
@@ -144,6 +137,55 @@ export class DiskFileSystem implements FileSystemInterface {
             } catch (closeError) {
                 // The create has already succeeded or failed on its own: a failing close never changes that.
                 console.error(`[${new Date().toISOString()}] Could not close ${fullPath}:`, closeError);
+            }
+        }
+    }
+
+    /**
+     * Removes the partial file a failed exclusive create left, and only that file. Looking at the name and then removing
+     * it are two steps another writer could slip between, so the name is first moved aside in one atomic step
+     * (a rename takes whatever is at the name at that moment) and what was moved is then compared with the file this
+     * request opened (same device and inode). Ours: it is deleted. Somebody else's: it is put back without ever
+     * replacing a file that appeared meanwhile, so nobody else's data is lost.
+     */
+    private async removePartialFile(fullPath: string, fd: number): Promise<void> {
+        const asidePath = path.join(path.dirname(fullPath), `${TEMP_PREFIX}${randomUUID()}${TEMP_SUFFIX}`);
+        try {
+            await fs.rename(fullPath, asidePath);
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+                console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, e);
+            }
+            return;
+        }
+        try {
+            const mine = await fs.fstat(fd);
+            const moved = await fs.stat(asidePath);
+            if (mine.dev === moved.dev && mine.ino === moved.ino) {
+                await fs.rm(asidePath, { force: true });
+                return;
+            }
+            // Not ours: another writer replaced the partial file in the meantime. Give it back its name, but only if
+            // the name is still free (exclusive create): a file written since is newer and stays.
+            const theirs = await fs.readFile(asidePath);
+            let restored: number | undefined;
+            try {
+                restored = await fs.open(fullPath, "wx");
+                await fs.writeFile(restored, theirs);
+            } catch (restoreError) {
+                if ((restoreError as NodeJS.ErrnoException).code !== "EEXIST") {
+                    console.error(
+                        `[${new Date().toISOString()}] Could not give ${fullPath} back after moving it aside:`,
+                        restoreError
+                    );
+                }
+            } finally {
+                if (restored !== undefined) await fs.close(restored).catch(() => undefined);
+            }
+            await fs.rm(asidePath, { force: true });
+        } catch (cleanupError) {
+            if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
+                console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, cleanupError);
             }
         }
     }
@@ -252,10 +294,20 @@ export class DiskFileSystem implements FileSystemInterface {
             let results: string[] = [];
             const list = await fs.promises.readdir(dir);
             for (let file of list) {
+                // Temporary files of a create-only write in progress are not part of the store.
+                if (TEMP_NAME.test(file)) continue;
                 file = path.resolve(dir, file);
-                // TODO: Optimize this by using a Promise.all
-                // eslint-disable-next-line no-await-in-loop
-                const stat = await fs.promises.stat(file);
+                let stat: fs.Stats;
+                try {
+                    // TODO: Optimize this by using a Promise.all
+                    // eslint-disable-next-line no-await-in-loop
+                    stat = await fs.promises.stat(file);
+                } catch (statError) {
+                    // An entry removed while the folder is listed (a write that has just finished, a delete) is skipped,
+                    // never a reason to throw away what was already listed.
+                    if ((statError as NodeJS.ErrnoException).code === "ENOENT") continue;
+                    throw statError;
+                }
                 if (stat && stat.isDirectory()) {
                     /* Recurse into a subdirectory */
                     // TODO: Optimize this by using a Promise.all

@@ -325,6 +325,7 @@ export class UploadController {
                         // do not go through this limiter and are not covered.
                         if (createOnly && (await this.fileSystem.fileExists(virtualPath))) {
                             this.discardUploadedFile(file);
+                            await this.repairWamCache(req, filePath, virtualPath);
                             res.status(412).send("File already exists.");
                             return;
                         }
@@ -398,6 +399,7 @@ export class UploadController {
                         if (createOnly) {
                             if (!(await this.fileSystem.writeStringAsFileIfAbsent(virtualPath, content))) {
                                 this.discardUploadedFile(file);
+                                await this.repairWamCache(req, filePath, virtualPath);
                                 res.status(412).send("File already exists.");
                                 return;
                             }
@@ -436,6 +438,25 @@ export class UploadController {
                 });
             }
         );
+    }
+
+    /**
+     * A create-only write is refused because the file exists. If an earlier create-only try wrote the file but failed
+     * before the maps list (the cache behind /maps) was updated, the retry would never get to update it, because it is
+     * refused first. So the refusal also brings the list up to date from the file that is stored, never touching the
+     * file itself. Best effort: a failure here is logged and the answer stays 412.
+     */
+    private async repairWamCache(req: Request, filePath: string, virtualPath: string): Promise<void> {
+        if (path.extname(filePath) !== ".wam") return;
+        try {
+            const stored = await this.fileSystem.readFileAsString(virtualPath);
+            const result = new MapValidator("error", new HttpFileFetcher(req.url)).validateWAMFile(stored);
+            if (!result.ok) return;
+            await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+        } catch (e) {
+            console.error(`[${new Date().toISOString()}]`, e);
+            Sentry.captureException(e);
+        }
     }
 
     /** Removes the temporary file multer wrote for a request that is refused. */
