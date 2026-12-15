@@ -200,6 +200,25 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(stopRequests()).toHaveLength(1);
         });
 
+        it("closes on a read where the named job is gone while another job runs now, and sends no Stop for the other (GPT code read)", async () => {
+            const onClose = await openScreen(working);
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("brickScreenStop")?.click();
+            await settle();
+            game.getBrickComputer.mockResolvedValue(
+                computer({ machine: "working", job: job({ id: "j9", title: "Flights" }) })
+            );
+            await loadBrickComputer(BRICK);
+            await settle();
+            expect(onClose).toHaveBeenCalledTimes(1);
+            expect(stopRequests()).toHaveLength(1);
+            expect(stopRequests()[0]?.[4]).toEqual(["j1"]);
+            // A request left out would be joined by the next test's Stop of the same job
+            slow.answer(resting);
+            await settle();
+        });
+
         it("keeps the screen and says what it knows when Orbit refuses and the job still runs, and a new Stop is a new request", async () => {
             const onClose = await openScreen(working);
             game.brickComputerAction.mockRejectedValue(new Error("nope"));
@@ -398,6 +417,32 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             inSheet("computerEndAskEnd")?.click();
             await settle();
             expect(document.activeElement).toBe(inSheet("computerEndAskCheck"));
+        });
+
+        it("closes on a read where none of the named jobs is left, even though new jobs ask their own question (GPT code read)", async () => {
+            const onClose = await openAsked();
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            // The two jobs the person named are gone; two new ones began meanwhile
+            game.getBrickComputer.mockResolvedValue(
+                computer({
+                    machine: "working",
+                    job: job({ id: "j3", title: "Flights" }),
+                    queued: [{ id: "j4", title: "Car", status: "queued", queuedFor: "turn" }],
+                })
+            );
+            await loadBrickComputer(BRICK);
+            await settle();
+            expect(onClose).toHaveBeenCalledTimes(1);
+            expect(sheetOpen()).toBe(false);
+            // Only the two named jobs were ever asked to stop
+            expect(stopRequests()).toHaveLength(1);
+            expect(stopRequests()[0]?.[4]).toEqual(["j1", "j2"]);
+            slow.answer(resting);
+            await settle();
+            expect(stopRequests()).toHaveLength(1);
         });
 
         it("never closes as stopped while a named job still runs: one of two ends by itself and Orbit refuses the Stop (opus read M1)", async () => {

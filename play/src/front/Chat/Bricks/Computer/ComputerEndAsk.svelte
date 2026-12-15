@@ -48,11 +48,11 @@
     // vanishing at one job (the other ended by itself) must never close it as stopped while the last one still runs
     $: remaining = view ? jobsStopEnds(view).filter((each) => named.includes(each.id)) : [];
     $: tried = busy || phase !== "asking";
-    // Nothing left to ask about: the question goes away by itself. When a Stop or Cancel was already tapped, the named jobs being gone IS the confirmation
-    $: if (view && !asked) {
-        if (!tried) finish(false);
-        else if (remaining.length === 0) finish(true);
-    }
+    // Nothing left to ask about: the question goes away by itself
+    $: if (view && !asked && !tried) finish(false);
+    // A Stop or Cancel that was tapped is confirmed by the jobs it named being gone, whatever else is on the computer now (new jobs began meanwhile and may
+    // still ask their own question): independent of whether a question is still being asked
+    $: if (view && tried && named.length > 0 && remaining.length === 0) finish(true);
     $: stopping = "stop" in what;
 
     function troubleLine(why: "going" | "unknown"): string {

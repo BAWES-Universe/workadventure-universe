@@ -100,7 +100,14 @@
         onClose();
     }
     // The jobs went while a Stop was on its way, or while its trouble is shown: that is the confirmation, so the screen closes without another tap
-    $: if ((stopping || stopTrouble) && view && jobsStopEnds(view).length === 0) closeStopped(brick.id);
+    // Judged on the jobs the tap named: other jobs that began since may still run, and they were never part of this Stop
+    $: namedLeft = view ? jobsStopEnds(view).filter((each) => stopNamed.includes(each.id)).length : -1;
+    $: if (
+        (stopping || stopTrouble) &&
+        view &&
+        (stopNamed.length > 0 ? namedLeft === 0 : jobsStopEnds(view).length === 0)
+    )
+        closeStopped(brick.id);
 
     function checkAgain() {
         if (checking) return;
