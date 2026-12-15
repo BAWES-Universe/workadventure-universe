@@ -1106,6 +1106,22 @@ describe('MatrixDmBridge', () => {
         expect(deps.reply.mock.calls[0][2]).toBe('are you there?');
     });
 
+    it.each(['private', 'group', 'empty', 'denied', 'offline', 'replay'])('reports an exhausted join only to the original DM (%s, #2248)', async (order) => {
+        const worker = new MatrixDmBridge(config, client, deps);
+        await deps.rooms.rememberDmRoom(ROOM, BOT);
+        const join = invite({ origin_server_ts: 1500 });
+        const early = { ...message('hello'), event_id: '$early', origin_server_ts: order === 'empty' ? 1000 : 2000 };
+        const note = { ...message('note', BOT_USER), event_id: '$receipt', content: { 'universe.notice_txn': 'join-note' } };
+        client.getRecentMessages.mockResolvedValue(order === 'replay' ? [note, early] : [early]);
+        if (order === 'group') client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@other:matrix.test']);
+        if (order === 'denied') deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'denied', user: null });
+        if (order === 'offline') deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_down', user: null });
+        const result = await worker.onGaveUp(join, 'tries', { txnId: 'join-note', again: order === 'replay' });
+        expect(result).toEqual(order === 'private' ? { eventId: '$evt' } : order === 'replay' ? { eventId: '$receipt' } : order === 'offline' ? 'failed' : 'nothing');
+        expect(client.sendMessage).toHaveBeenCalledTimes(order === 'private' ? 1 : 0);
+        expect(deps.reply).not.toHaveBeenCalled();
+    });
+
     it.each(['history first', 'live first', 'admission retry', 'same transaction', 'concurrent', 'join order', 'disconnected', 'batch trouble'])('handles join delivery (%s, #2248)', async (order) => {
         const early = { ...message('hello'), event_id: '$early', origin_server_ts: 2000 };
         const join = invite({ origin_server_ts: 1500 });

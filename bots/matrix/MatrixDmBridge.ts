@@ -3222,7 +3222,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         //   look first ("not sure it answered"), never told to send it again. It is never run again by itself either
         // With `delivery` the notice is kept in the outbox until Matrix gives it an event id (GPT's eighth note G): every send uses the one transaction id, and a send whose answer was lost
         // is found in the room before it is sent again. Nothing paid for runs to send it (a fixed note, never a model turn)
-        if (event.type !== 'm.room.message' || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
+        // Exhausted history admission closes the invite, not the individual messages. The shared outbox
+        // still keys this notice by invite. Never re-run a turn or assume a concurrent delivery was free.
+        const missedJoin = why === 'tries' && event.type === 'm.room.member' && event.content?.membership === 'invite' && event.content?.is_direct === true;
+        if ((!missedJoin && event.type !== 'm.room.message') || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
         try {
             const botId = await this.botForRoom(event.room_id, true);
             if (!botId || this.purgedBots.has(botId)) return 'nothing';
@@ -3231,9 +3234,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const config = await (delivery ? this.deps.getBotConfig(botId, true) : this.deps.getBotConfig(botId, true).catch(() => null));
             // A Brick its owner deleted (Undo can still give it back) says nothing, as in `handleMessage`: a notice kept for a retry is not sent after that (CodeRabbit on the round 9 head)
             if (config?.brick?.deleted) return 'nothing';
-            const language = detectLanguage(String(event.content?.body ?? ''));
+            let body = event.content?.body;
+            if (missedJoin) {
+                const user = this.botUserId(botId);
+                if (!config || event.state_key !== user) return 'nothing';
+                const access = await this.access(botId, event.sender, true);
+                if (accessCheckFailed(access)) return 'failed';
+                if (!mayChat(access)) return 'nothing';
+                const direct = await this.isOnlyTheTwoOf(botId, event.sender, event.room_id);
+                if (direct !== true) return direct === null ? 'failed' : 'nothing';
+                const recent = await this.client.getRecentMessages(user, event.room_id, 20);
+                const since = event.origin_server_ts;
+                const waiting = recent.find((m) => m.type === 'm.room.message' && m.sender === event.sender && m.event_id && (since === undefined || (m.origin_server_ts ?? 0) >= since));
+                if (!waiting) return 'nothing';
+                body = waiting.content?.body;
+            }
+            const language = detectLanguage(String(body ?? ''));
             // `lost`: the entry's state lapsed, so whether paid work began is not known: the careful line
-            const state: BotNoteState = why === 'paid' || why === 'lost' ? 'unsure' : 'trouble';
+            const state: BotNoteState = missedJoin || why === 'paid' || why === 'lost' ? 'unsure' : 'trouble';
             if (!delivery) {
                 await this.sendNote(botId, event.room_id, state, language, config);
                 return 'nothing';
