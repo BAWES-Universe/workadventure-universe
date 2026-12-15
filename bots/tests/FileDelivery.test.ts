@@ -116,6 +116,11 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "I've sent you the file via this link.",
         "I've sent you the file to this address.",
         "I've sent you the file to this number.",
+        "I found the PDF and saved it in your Drive. It's here.",
+        "I found the PDF and put it in your Dropbox. It's here.",
+        'I found the PDFs and filed them in your Drive. They are here.',
+        'I found the PDF and dropped it in the team folder. It is here.',
+        'I found the PDF and shared it in Slack. It is here.',
         '',
     ])('does not count "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(false);

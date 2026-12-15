@@ -46,10 +46,12 @@ const SOURCE =
 const FIND_VERB = /\b(?:found|saw|read|located|retrieved|fetched|got|pulled|downloaded|there (?:are|were))\b/;
 const SOURCE_IN =
     /\bin\s+(?:(?:your|my|the|our|a|an)\s+)?(?:[\w'-]+\s+){0,2}?(?:e-?mails?|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|folder|server|repo|repository|github|bucket|website|site|shared \w+)\b/g;
+// "I found the PDF and saved it in your Drive.": with a verb that places a file, "in <a place>" is the destination even when the sentence also found it
+const PLACING_VERB = /\b(?:saved|put|dropped|filed|shared|moved|uploaded|left|placed|stored|added|posted|copied|sent|attached|forwarded|kept)\b/;
 function namesAnotherPlace(sentence: string): boolean {
     let rest = sentence.replace(SOURCE, ' ');
     // "I found three PDFs in your inbox": with a verb that finds or fetches, "in <a place>" says where they were, not where they went
-    if (FIND_VERB.test(rest)) rest = rest.replace(SOURCE_IN, ' ');
+    if (FIND_VERB.test(rest) && !PLACING_VERB.test(rest)) rest = rest.replace(SOURCE_IN, ' ');
     return ELSEWHERE.test(rest);
 }
 /** The words put the file in THIS chat: here, this chat, attached to the reply, below, for you. */
