@@ -74,15 +74,46 @@ export class DiskFileSystem implements FileSystemInterface {
         const tempPath = path.join(dir, `.${path.basename(fullPath)}.${process.pid}.${randomUUID()}.tmp`);
         try {
             await fs.writeFile(tempPath, content, { encoding: "utf-8", flag: "wx" });
-            await fs.link(tempPath, fullPath);
+            try {
+                await fs.link(tempPath, fullPath);
+                return true;
+            } catch (e) {
+                const code = (e as NodeJS.ErrnoException).code;
+                if (code === "EEXIST") {
+                    return false;
+                }
+                if (
+                    code === "EPERM" ||
+                    code === "ENOTSUP" ||
+                    code === "EOPNOTSUPP" ||
+                    code === "EXDEV" ||
+                    code === "ENOSYS"
+                ) {
+                    // This disk cannot hard-link (FAT/exFAT, some network mounts): fall back to an exclusive create
+                    // (flag "wx"), which is still decided by the file system but is not atomic with the content.
+                    return await this.writeExclusive(fullPath, content);
+                }
+                throw e;
+            }
+        } finally {
+            try {
+                await fs.rm(tempPath, { force: true });
+            } catch (e) {
+                // The create has already succeeded or failed on its own: a leftover temporary file never changes that.
+                console.error(`[${new Date().toISOString()}] Could not remove temporary file ${tempPath}:`, e);
+            }
+        }
+    }
+
+    private async writeExclusive(fullPath: string, content: string): Promise<boolean> {
+        try {
+            await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
             return true;
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code === "EEXIST") {
                 return false;
             }
             throw e;
-        } finally {
-            await fs.rm(tempPath, { force: true });
         }
     }
 

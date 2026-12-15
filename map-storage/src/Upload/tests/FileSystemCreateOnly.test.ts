@@ -44,7 +44,11 @@ describe("DiskFileSystem create-only write", () => {
     });
 
     it("a create that fails half-way leaves no file behind, so the next create-only write is not refused by a broken file", async () => {
-        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (file: string, data: string, o: object) => Promise<void>;
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (
+            file: string,
+            data: string,
+            o: object
+        ) => Promise<void>;
         // The disk fills up while the content is being written: part of it is on disk, then the write fails.
         const failing = vi.spyOn(fsExtraDefault, "writeFile").mockImplementationOnce((async (file: string) => {
             await realWrite(file, "par", { flag: "wx" });
@@ -56,6 +60,30 @@ describe("DiskFileSystem create-only write", () => {
         expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual([]); // no temporary file left either
         expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).toBe(true);
         expect(await disk.readFileAsString("a/b.wam")).toBe("whole content");
+    });
+
+    it("a failure to remove the temporary file never turns a successful create into an error", async () => {
+        const rm = vi
+            .spyOn(fsExtraDefault, "rm")
+            .mockImplementationOnce((() =>
+                Promise.reject(Object.assign(new Error("permission denied"), { code: "EACCES" }))) as never);
+        const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "content")).toBe(true);
+        expect(await disk.readFileAsString("a/b.wam")).toBe("content");
+        rm.mockRestore();
+        log.mockRestore();
+    });
+
+    it("on a disk that cannot hard-link it falls back to an exclusive create: still one winner, never an overwrite", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "first")).toBe(true);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "second")).toBe(false);
+        expect(await disk.readFileAsString("a/b.wam")).toBe("first");
+        expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual(["b.wam"]); // no temporary file left
+        link.mockRestore();
     });
 
     it("fileExists is exact: a longer name or a directory with that name is not the file", async () => {
@@ -125,7 +153,8 @@ describe("S3FileSystem create-only write", () => {
                 const name = (command as { constructor: { name: string } }).constructor.name;
                 sent.push(name);
                 if (command instanceof HeadObjectCommand) return Promise.reject(notFound); // "rooms" is not a file
-                if (name === "ListObjectsV2Command") return Promise.resolve({ Contents: [{ Key: "rooms/a.wam" }], IsTruncated: false });
+                if (name === "ListObjectsV2Command")
+                    return Promise.resolve({ Contents: [{ Key: "rooms/a.wam" }], IsTruncated: false });
                 return Promise.resolve({});
             }),
         } as unknown as S3;
