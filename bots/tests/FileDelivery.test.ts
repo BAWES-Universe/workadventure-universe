@@ -21,6 +21,9 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         // a courtesy clause after a real claim never cancels it (GPT read on #2254)
         'I attached the files here, let me know if they open.',
         'I attached the files here.',
+        // a plain claim with no "attached" in it (GPT re-read on #2254)
+        'The three PDFs are here in the chat now.',
+        'Your documents are now here in this chat.',
         "I've attached the PDFs here, but tell me if you want them as one file.",
     ])('counts "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(true);
@@ -46,6 +49,14 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "I've added the spreadsheet to the shared folder.",
         "I've posted the docs in the #general channel.",
         // a "not" in the clause of the claim (GPT read on #2254)
+        // an earlier delivery the Brick truthfully points at (GPT re-read on #2254)
+        'The three PDFs are already here in the chat.',
+        'The three PDFs are here in the chat above.',
+        'The three PDFs I sent earlier are here in the chat.',
+        // none, zero and nothing (Opus delta on d47de3f8)
+        'None of the files are attached here.',
+        'Zero files are attached here.',
+        'Nothing is attached here.',
         'I have not attached the files.',
         'I never sent the PDFs here.',
         "I haven't attached the documents yet, sorry.",

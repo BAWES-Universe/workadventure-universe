@@ -16,7 +16,7 @@ const PUT_VERB = '(?:attached|sent|dropped|added|posted|shared|uploaded|delivere
 const PUT_START = `(?:i(?:'|’)?ve|i have|i(?:'|’)?m sending|i|just|now|we(?:'|’)?ve)\\s+(?:just\\s+|now\\s+|all\\s+)?${PUT_VERB}`;
 /** "the files are attached", "your PDFs are in this chat", "both documents are below". */
 const IS_THERE = new RegExp(
-    `\\b${FILE_NOUN}\\b[^.!?\\n]{0,40}\\b(?:is|are|were|have been|has been)\\s+(?:now\\s+|all\\s+)?(?:attached|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below)\\b`
+    `\\b${FILE_NOUN}\\b[^.!?\\n]{0,40}\\b(?:is|are|were|have been|has been)\\s+(?:now\\s+|all\\s+)?(?:attached|here\\b|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below)\\b`
 );
 /** "attached are", "attached below", "see attached". */
 const ATTACHED_HERE = /\b(?:attached (?:are|is|below|here)|see attached|attached (?:the|your|all))\b/;
@@ -27,7 +27,7 @@ const HERE_ARE_FILES = new RegExp(
 const PUT_FILES = new RegExp(`\\b${PUT_START}\\b[^.!?\\n]{0,60}\\b(?:${FILE_NOUN}|them|all three|all (?:two|four|five|six))\\b`);
 /** A sentence that says it did not, or only offers or asks. */
 const NOT_DONE =
-    /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|weren(?:'|’)?t|was not|were not|didn(?:'|’)?t|did not|failed|unable|not able|won(?:'|’)?t|no file|nothing was|if you|want me|shall i|should i|would you|do you|can i|may i|let me know|i can|i could|i will|i(?:'|’)?ll|i would|i(?:'|’)?d|not|never|no longer|\w+n(?:'|’)t)\b/;
+    /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|weren(?:'|’)?t|was not|were not|didn(?:'|’)?t|did not|failed|unable|not able|won(?:'|’)?t|no file|nothing was|if you|want me|shall i|should i|would you|do you|can i|may i|let me know|i can|i could|i will|i(?:'|’)?ll|i would|i(?:'|’)?d|not|never|no longer|none|zero|nothing|\w+n(?:'|’)t)\b/;
 /** A sentence about a file sent in an earlier turn (it is in the chat already, and the Brick may say so truthfully). */
 const EARLIER = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|above|up there|you sent|you attached|you uploaded|you shared|you gave|your upload)\b/;
 
