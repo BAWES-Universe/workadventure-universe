@@ -72,6 +72,15 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         // a link is another place (Opus delta on 2a021f91)
         'The documents are here: https://example.com/report.pdf',
         'The files are here: www.example.com/files',
+        // the sentence before a pronoun claim is read for an earlier delivery and another place too (Opus delta on 237a7e9f)
+        'You sent me the PDF yesterday. It is here in this chat.',
+        'You shared the documents earlier. They are here in the chat.',
+        'I uploaded the PDF to your Drive. It is here.',
+        "I saved the PDF to your Dropbox. It's here.",
+        'I sent the PDF to Sarah by email. It is attached.',
+        "I emailed you the PDF. It's attached.",
+        // a bare "below" is a comparison
+        'I checked the spreadsheet. It is below budget.',
         'I have not attached the files.',
         'I never sent the PDFs here.',
         "I haven't attached the documents yet, sorry.",

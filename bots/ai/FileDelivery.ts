@@ -36,7 +36,7 @@ const EARLIER = /\b(?:earlier|before|previously|already|yesterday|ago|last time|
  * and that is no claim about this chat.
  */
 const ELSEWHERE =
-    /\b(?:e-?mails?|mail|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|discord|teams?|folder|folders|channel|channels|server|repo|repository|github|bucket|s3|calendar|ticket|issue|workspace|board|website|site|jira|confluence|trello|asana|telegram|whatsapp|airtable|figma|clickup|basecamp|shared (?:docs?|sheets?|documents?|spreadsheets?|files?))\b|\bhttps?:|\bwww\b|[#@]\w|\b(?:via|over|through|by|on|in|at) (?!this (?:chat|conversation|message|thread|reply)\b|here\b|our (?:chat|conversation)\b|the (?:chat|conversation|message|thread|reply)\b|your (?:chat|reply|message)\b|a (?:moment|minute|second|bit)\b|total\b|full\b)[a-z]|\b(?:to|with|for|into|onto) (?!you\b|me\b|this (?:chat|conversation|message|thread|reply)\b|the (?:chat|conversation|message|thread|reply)\b|our (?:chat|conversation)\b|your (?:chat|reply|message|review|records|reference)\b)[a-z]/;
+    /\b(?:e-?mails?|e-?mailed|mailed|mail|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|discord|teams?|folder|folders|channel|channels|server|repo|repository|github|bucket|s3|calendar|ticket|issue|workspace|board|website|site|jira|confluence|trello|asana|telegram|whatsapp|airtable|figma|clickup|basecamp|shared (?:docs?|sheets?|documents?|spreadsheets?|files?))\b|\bhttps?:|\bwww\b|[#@]\w|\b(?:via|over|through|by|on|in|at) (?!this (?:chat|conversation|message|thread|reply)\b|here\b|our (?:chat|conversation)\b|the (?:chat|conversation|message|thread|reply)\b|your (?:chat|reply|message)\b|a (?:moment|minute|second|bit)\b|total\b|full\b)[a-z]|\b(?:to|with|for|into|onto) (?!you\b|me\b|this (?:chat|conversation|message|thread|reply)\b|the (?:chat|conversation|message|thread|reply)\b|our (?:chat|conversation)\b|your (?:chat|reply|message|review|records|reference)\b)[a-z]/;
 /** The words put the file in THIS chat: here, this chat, attached to the reply, below, for you. */
 const HERE =
     /\b(?:here|this (?:chat|conversation|message|thread)|the (?:chat|conversation)|attached|below|to you|for you|sent you|send you|gave you|in your chat|our (?:chat|conversation)|for your (?:review|records|reference))\b/;
@@ -46,7 +46,7 @@ const HERE =
  * look back of one sentence, never further), so "They are from the bank." or a pronoun about a person is no claim.
  */
 const PRON_THERE =
-    /\b(?:they(?:'|\u2019)?re|they are|they were|these are|those are|it(?:'|\u2019)?s|it is)\b[^.!?\n]{0,30}\b(?:attached|here\b|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below)\b/;
+    /\b(?:they(?:'|\u2019)?re|they are|they were|these are|those are|it(?:'|\u2019)?s|it is)\b[^.!?\n]{0,30}\b(?:attached|here\b|in (?:this|the|our|your) (?:chat|conversation|message|thread)|below\s*$)/;
 const FILE_WORD = new RegExp(`\\b${FILE_NOUN}\\b`);
 
 /**
@@ -72,7 +72,12 @@ export function claimsFilesSent(reply: string): boolean {
                         IS_THERE.test(clause) ||
                         ATTACHED_HERE.test(clause) ||
                         HERE_ARE_FILES.test(`${clause}!`) ||
-                        (index > 0 && PRON_THERE.test(clause) && FILE_WORD.test(sentences[index - 1]) && !NOT_DONE.test(sentences[index - 1])))
+                        (index > 0 &&
+                            PRON_THERE.test(clause) &&
+                            FILE_WORD.test(sentences[index - 1]) &&
+                            !NOT_DONE.test(sentences[index - 1]) &&
+                            !EARLIER.test(sentences[index - 1]) &&
+                            !ELSEWHERE.test(sentences[index - 1])))
             );
     });
 }
