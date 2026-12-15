@@ -452,6 +452,11 @@ export class UploadController {
             const stored = await this.fileSystem.readFileAsString(virtualPath);
             const result = new MapValidator("error", new HttpFileFetcher(req.url)).validateWAMFile(stored);
             if (!result.ok) return;
+            // The same two steps a normal upload does after writing a .wam file.
+            uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                console.error(`[${new Date().toISOString()}]`, err);
+                Sentry.captureException(err);
+            });
             await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
         } catch (e) {
             console.error(`[${new Date().toISOString()}]`, e);

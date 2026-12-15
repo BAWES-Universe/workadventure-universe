@@ -17,6 +17,7 @@ vi.mock("../../MapsManager", () => ({ mapsManager: {} }));
 import { UploadController } from "../UploadController";
 import type { FileSystemInterface } from "../FileSystemInterface";
 import type { MapListService } from "../../Services/MapListService";
+import { uploadDetector } from "../../Services/UploadDetector";
 
 type Handler = (req: Request, res: Response, next: NextFunction) => void;
 
@@ -202,6 +203,8 @@ describe("PUT upload", () => {
             );
             expect(status).toBe(412);
             expect(ctx.updateWAMFileInCache).toHaveBeenCalledTimes(1);
+            // eslint-disable-next-line @typescript-eslint/unbound-method -- a mock created by vi.fn()
+            expect(uploadDetector.refresh).toHaveBeenCalledTimes(1); // like a normal upload of a .wam file
             expect(ctx.updateWAMFileInCache).toHaveBeenCalledWith(
                 "storage.example.test",
                 "/rooms/a/map.wam",

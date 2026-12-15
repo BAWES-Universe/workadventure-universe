@@ -146,7 +146,10 @@ export class DiskFileSystem implements FileSystemInterface {
      * it are two steps another writer could slip between, so the name is first moved aside in one atomic step
      * (a rename takes whatever is at the name at that moment) and what was moved is then compared with the file this
      * request opened (same device and inode). Ours: it is deleted. Somebody else's: it is put back without ever
-     * replacing a file that appeared meanwhile, so nobody else's data is lost.
+     * replacing a file that appeared meanwhile, and it is only deleted from its place aside once it is back, so
+     * nobody else's data is lost. While it is aside a reader of that name gets "not found", and while it is copied back
+     * a reader can see it incomplete; a plain overwrite-in-place upload that lands on the partial file in this window
+     * is removed as ours (as before).
      */
     private async removePartialFile(fullPath: string, fd: number): Promise<void> {
         const asidePath = path.join(path.dirname(fullPath), `${TEMP_PREFIX}${randomUUID()}${TEMP_SUFFIX}`);
@@ -169,20 +172,48 @@ export class DiskFileSystem implements FileSystemInterface {
             // the name is still free (exclusive create): a file written since is newer and stays.
             const theirs = await fs.readFile(asidePath);
             let restored: number | undefined;
+            let restoreFailure: unknown;
             try {
                 restored = await fs.open(fullPath, "wx");
                 await fs.writeFile(restored, theirs);
             } catch (restoreError) {
                 if ((restoreError as NodeJS.ErrnoException).code !== "EEXIST") {
-                    console.error(
-                        `[${new Date().toISOString()}] Could not give ${fullPath} back after moving it aside:`,
-                        restoreError
-                    );
+                    restoreFailure = restoreError;
+                }
+            }
+            try {
+                if (restoreFailure === undefined) {
+                    await fs.rm(asidePath, { force: true });
+                    return;
+                }
+                // Giving the file back failed (typically the full disk that made the write fail). Their complete file
+                // is still the moved-aside original, so it is NOT deleted: it goes back under its name, replacing only
+                // the truncated copy this attempt left there (checked by device and inode), or the free name.
+                console.error(
+                    `[${new Date().toISOString()}] Could not give ${fullPath} back by copying; restoring the original:`,
+                    restoreFailure
+                );
+                let nameIsOurPartialCopy = false;
+                let nameIsFree = false;
+                try {
+                    const current = await fs.stat(fullPath);
+                    if (restored !== undefined) {
+                        const copy = await fs.fstat(restored);
+                        nameIsOurPartialCopy = copy.dev === current.dev && copy.ino === current.ino;
+                    }
+                } catch (statError) {
+                    if ((statError as NodeJS.ErrnoException).code === "ENOENT") nameIsFree = true;
+                    else throw statError;
+                }
+                if (nameIsOurPartialCopy || nameIsFree) {
+                    await fs.rename(asidePath, fullPath);
+                } else {
+                    // Something else has taken the name since: that file is the newer one, the original is superseded.
+                    await fs.rm(asidePath, { force: true });
                 }
             } finally {
                 if (restored !== undefined) await fs.close(restored).catch(() => undefined);
             }
-            await fs.rm(asidePath, { force: true });
         } catch (cleanupError) {
             if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
                 console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, cleanupError);
