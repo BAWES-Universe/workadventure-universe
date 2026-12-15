@@ -51,6 +51,32 @@ export class DiskFileSystem implements FileSystemInterface {
         return await fs.pathExists(fullPath);
     }
 
+    async fileExists(virtualPath: string): Promise<boolean> {
+        try {
+            return (await fs.stat(this.getFullPath(virtualPath))).isFile();
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        const fullPath = this.getFullPath(virtualPath);
+        await fs.mkdirp(path.dirname(fullPath));
+        try {
+            // Flag "wx": fail if the path already exists, decided by the file system itself.
+            await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
+            return true;
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+                return false;
+            }
+            throw e;
+        }
+    }
+
     async move(virtualPath: string, newVirtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);

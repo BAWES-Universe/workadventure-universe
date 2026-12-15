@@ -73,7 +73,47 @@ export class S3FileSystem implements FileSystemInterface {
             await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key: path }));
             return true;
         } catch (e) {
-            if (e instanceof NoSuchKey) {
+            // HeadObject has no body, so a missing key comes back as "NotFound" (HTTP 404), not as NoSuchKey.
+            if (
+                e instanceof NoSuchKey ||
+                (e as { name?: string }).name === "NotFound" ||
+                (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404
+            ) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    async fileExists(virtualPath: string): Promise<boolean> {
+        // Exactly this key: HeadObject, not a listing by prefix (which would also match "a.wam.bak" or "a.wam/x").
+        return this.isFile(virtualPath);
+    }
+
+    async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        if (await this.isFile(virtualPath)) {
+            return false;
+        }
+        try {
+            await s3UploadConcurrencyLimit(() =>
+                this.s3.send(
+                    new PutObjectCommand({
+                        Bucket: this.bucketName,
+                        Key: virtualPath,
+                        Body: content,
+                        ContentType: mime.getType(virtualPath) ?? undefined,
+                        // Conditional put: S3 refuses with 412 when the key exists, even against another instance.
+                        // A store that does not know this header ignores it; the check above still applies.
+                        IfNoneMatch: "*",
+                    })
+                )
+            );
+            return true;
+        } catch (e) {
+            if (
+                (e as { name?: string }).name === "PreconditionFailed" ||
+                (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412
+            ) {
                 return false;
             }
             throw e;

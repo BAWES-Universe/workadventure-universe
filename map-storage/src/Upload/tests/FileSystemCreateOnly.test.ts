@@ -1,0 +1,109 @@
+import os from "node:os";
+import path from "node:path";
+import * as fsExtra from "fs-extra";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { S3 } from "@aws-sdk/client-s3";
+import { HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.AUTHENTICATION_TOKEN = "test";
+});
+
+// The module that builds the real, global file system imports the classes under test (a circular import): not needed here.
+vi.mock("../../fileSystem", () => ({ fileSystem: {} }));
+
+import { DiskFileSystem } from "../DiskFileSystem";
+import { S3FileSystem } from "../S3FileSystem";
+
+describe("DiskFileSystem create-only write", () => {
+    let dir: string;
+    let disk: DiskFileSystem;
+    beforeEach(async () => {
+        dir = await fsExtra.mkdtemp(path.join(os.tmpdir(), "map-storage-test-"));
+        disk = new DiskFileSystem(dir);
+    });
+    afterEach(async () => {
+        await fsExtra.remove(dir);
+    });
+
+    it("creates a new file once and refuses to replace it", async () => {
+        expect(await disk.writeStringAsFileIfAbsent("a/b.txt", "first")).toBe(true);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.txt", "second")).toBe(false);
+        expect(await disk.readFileAsString("a/b.txt")).toBe("first");
+    });
+
+    it("lets exactly one of several simultaneous creators win, decided by the file system", async () => {
+        const results = await Promise.all(
+            ["one", "two", "three", "four"].map((v) => disk.writeStringAsFileIfAbsent("race/file.txt", v))
+        );
+        expect(results.filter(Boolean)).toHaveLength(1);
+    });
+
+    it("fileExists is exact: a longer name or a directory with that name is not the file", async () => {
+        await disk.writeStringAsFile("a/b.txt.bak", "x");
+        await disk.writeStringAsFile("c/d.txt/inner.txt", "x");
+        expect(await disk.fileExists("a/b.txt")).toBe(false);
+        expect(await disk.fileExists("c/d.txt")).toBe(false);
+        expect(await disk.fileExists("a/b.txt.bak")).toBe(true);
+        // ... and a create-only write next to them still works
+        expect(await disk.writeStringAsFileIfAbsent("a/b.txt", "new")).toBe(true);
+    });
+});
+
+describe("S3FileSystem create-only write", () => {
+    const notFound = Object.assign(new Error("NotFound"), { name: "NotFound", $metadata: { httpStatusCode: 404 } });
+    const precondition = Object.assign(new Error("PreconditionFailed"), {
+        name: "PreconditionFailed",
+        $metadata: { httpStatusCode: 412 },
+    });
+
+    /** A bucket with these exact keys; HeadObject answers by exact key (as S3 does), PutObject records its input. */
+    function bucket(keys: string[], putError?: Error) {
+        const sent: Array<{ type: string; input: Record<string, unknown> }> = [];
+        const s3 = {
+            send: vi.fn((command: unknown) => {
+                if (command instanceof HeadObjectCommand) {
+                    sent.push({ type: "head", input: command.input as unknown as Record<string, unknown> });
+                    return keys.includes(command.input.Key as string) ? Promise.resolve({}) : Promise.reject(notFound);
+                }
+                if (command instanceof PutObjectCommand) {
+                    sent.push({ type: "put", input: command.input as unknown as Record<string, unknown> });
+                    return putError ? Promise.reject(putError) : Promise.resolve({});
+                }
+                throw new Error("Unexpected S3 command in test");
+            }),
+        } as unknown as S3;
+        return { fs: new S3FileSystem(s3, "bucket"), sent };
+    }
+
+    it("fileExists matches the exact key only: 'a.wam.bak' or a folder 'a.wam/' does not count", async () => {
+        const { fs } = bucket(["rooms/a.wam.bak", "rooms/a.wam/inner.json"]);
+        expect(await fs.fileExists("rooms/a.wam")).toBe(false);
+        expect(await fs.fileExists("rooms/a.wam.bak")).toBe(true);
+    });
+
+    it("creates the file with a conditional put (If-None-Match: *) when the key is not there", async () => {
+        const { fs, sent } = bucket(["rooms/a.wam.bak"]);
+        expect(await fs.writeStringAsFileIfAbsent("rooms/a.wam", "{}")).toBe(true);
+        expect(sent.find((c) => c.type === "put")?.input.IfNoneMatch).toBe("*");
+    });
+
+    it("writes nothing when the key exists", async () => {
+        const { fs, sent } = bucket(["rooms/a.wam"]);
+        expect(await fs.writeStringAsFileIfAbsent("rooms/a.wam", "{}")).toBe(false);
+        expect(sent.some((c) => c.type === "put")).toBe(false);
+    });
+
+    it("answers false when S3 itself refuses the conditional put (another instance created it first)", async () => {
+        const { fs } = bucket([], precondition);
+        expect(await fs.writeStringAsFileIfAbsent("rooms/a.wam", "{}")).toBe(false);
+    });
+
+    it("passes any other S3 error on", async () => {
+        const { fs } = bucket([], new Error("boom"));
+        await expect(fs.writeStringAsFileIfAbsent("rooms/a.wam", "{}")).rejects.toThrow("boom");
+    });
+});

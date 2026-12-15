@@ -28,6 +28,20 @@ function slowFileSystem() {
     let maxRunning = 0;
     const fileSystem = {
         exist: (virtualPath: string) => Promise.resolve(files.has(virtualPath)),
+        fileExists: (virtualPath: string) => Promise.resolve(files.has(virtualPath)),
+        // Like the real stores: the check and the write are one step, decided by the store.
+        writeStringAsFileIfAbsent: async (virtualPath: string, content: string) => {
+            if (files.has(virtualPath)) return false;
+            running++;
+            maxRunning = Math.max(maxRunning, running);
+            writes.push(virtualPath);
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 20);
+            });
+            files.set(virtualPath, content);
+            running--;
+            return true;
+        },
         writeStringAsFile: async (virtualPath: string, content: string) => {
             running++;
             maxRunning = Math.max(maxRunning, running);
@@ -122,6 +136,25 @@ describe("PUT upload", () => {
         expect([first, second].sort()).toEqual([200, 412]);
         expect(ctx.writes).toHaveLength(1);
         expect(ctx.files.get("rooms/a/notes.txt")).toBe(first === 200 ? '{"v":"one"}' : '{"v":"two"}');
+    });
+
+    it("refuses any other If-None-Match value with 400 and writes nothing (it never turns into a plain overwrite)", async () => {
+        ctx.files.set("rooms/a/notes.txt", '{"v":"edited"}');
+        const values = ['"abc"', 'W/"abc"', '"*"', "*, *", "abc"];
+        const statuses = await Promise.all(
+            values.map((value) => send(ctx.put, "/rooms/a/notes.txt", { v: "new" }, { "If-None-Match": value }))
+        );
+        expect(statuses).toEqual(values.map(() => 400));
+        expect(ctx.files.get("rooms/a/notes.txt")).toBe('{"v":"edited"}');
+        expect(ctx.writes).toEqual([]);
+    });
+
+    it("treats a/b and a//b as the same file: their writes are serialized together", async () => {
+        await Promise.all([
+            send(ctx.put, "/rooms/a/notes.txt", { v: 1 }),
+            send(ctx.put, "/rooms//a/notes.txt", { v: 2 }),
+        ]);
+        expect(ctx.maxRunning()).toBe(1);
     });
 
     it("still replaces the file when the caller did not ask for create-only", async () => {
