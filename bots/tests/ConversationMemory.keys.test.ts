@@ -356,4 +356,17 @@ describe('ConversationMemory: a tool marker the bot\'s own "[hidden]" holds open
             }
         }
     });
+
+    it.each(['\ue000', '\ue002'])('keeps the words after a marker the readings disagree about, with no [hidden] where there is no secret (CodeRabbit on #2240)', (glyph) => {
+        for (const said of [`Hello [get_${glyph}2] there`, `Hello [get_${glyph}2] there and more words`]) {
+            for (const add of ['addMessage', 'addPrivateReply'] as const) {
+                const mem = new ConversationMemory();
+                if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+                else mem.addPrivateReply('bot-1', 1, said, 'space');
+                const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+                expect(kept, add).not.toContain('[hidden]');
+                expect(kept, add).toContain('there');
+            }
+        }
+    });
 });
