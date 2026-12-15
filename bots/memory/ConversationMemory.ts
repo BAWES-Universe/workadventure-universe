@@ -9,7 +9,7 @@
  */
 
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
-import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, withoutToolMarkers } from '../server/hiddenReadings';
+import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -371,10 +371,15 @@ export class ConversationMemory {
      * (the private-reply path has no read before this). So the message is read both ways, and a stretch is hidden if either way hides it. A message with no numbered marker is read once, after the cleaning.
      */
     private hiddenBotMessage(message: string): string {
-        // The stand-in characters are the code's own: any in what the bot said are taken out first, so only the stand-ins are read as stand-ins (and a real digit next to one is never lost).
+        // The stand-in characters are the code's own: any in what the bot said is read as a blank and as nothing (see readEitherWithoutStandIns)
+        return readEitherWithoutStandIns(message, (text) => this.hiddenBotMessageRead(text));
+    }
+
+    private hiddenBotMessageRead(message: string): string {
+        // The stand-in characters are the code's own: any in what the bot said is gone by now (see readEitherWithoutStandIns), so only the stand-ins are read as stand-ins (and a real digit next to one is never lost).
         // A "[hidden]" the bot wrote itself (its history holds some) is put aside while the readings are laid over each other, so it is not taken for a stretch the hider hid.
         // (invisible characters that split a key, or a marker, are taken out first, as the hider reads without them)
-        const marked = this.dropMarkers(withoutKeySplitters(message.replace(/[\ue000\ue001\ue002]/g, '')), true);
+        const marked = this.dropMarkers(withoutKeySplitters(message), true);
         // Without its stand-ins a marker that was cut open by a numbered one is whole again, and goes
         const plain = withoutToolMarkers(marked.replace(STAND_RUN, ''), false);
         const numbered = marked.includes(STAND_OPEN);
