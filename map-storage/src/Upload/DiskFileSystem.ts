@@ -1,4 +1,5 @@
 import path from "path";
+import { randomUUID } from "node:crypto";
 import type { Archiver } from "archiver";
 import type { NextFunction, Response } from "express";
 import * as fs from "fs-extra";
@@ -64,16 +65,24 @@ export class DiskFileSystem implements FileSystemInterface {
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
         const fullPath = this.getFullPath(virtualPath);
-        await fs.mkdirp(path.dirname(fullPath));
+        const dir = path.dirname(fullPath);
+        await fs.mkdirp(dir);
+        // Write the whole content to a temporary file in the same folder, then link it to its final name. A link
+        // refuses (EEXIST) if the name is taken, decided by the file system, and the final name only ever appears with
+        // its full content: a write that fails half-way (full disk) leaves no partial file that a later create-only
+        // request would mistake for the real one.
+        const tempPath = path.join(dir, `.${path.basename(fullPath)}.${process.pid}.${randomUUID()}.tmp`);
         try {
-            // Flag "wx": fail if the path already exists, decided by the file system itself.
-            await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
+            await fs.writeFile(tempPath, content, { encoding: "utf-8", flag: "wx" });
+            await fs.link(tempPath, fullPath);
             return true;
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code === "EEXIST") {
                 return false;
             }
             throw e;
+        } finally {
+            await fs.rm(tempPath, { force: true });
         }
     }
 

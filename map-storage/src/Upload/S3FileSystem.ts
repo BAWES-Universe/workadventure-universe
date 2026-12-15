@@ -91,6 +91,8 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean> {
+        // One extra round-trip on purpose: on AWS the conditional put below is enough, but a store that ignores the
+        // IfNoneMatch header would overwrite, and this exact check keeps the guarantee there too.
         if (await this.isFile(virtualPath)) {
             return false;
         }

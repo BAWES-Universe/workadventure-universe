@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import * as fsExtra from "fs-extra";
+import fsExtraDefault from "fs-extra";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { S3 } from "@aws-sdk/client-s3";
 import { HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
@@ -40,6 +41,21 @@ describe("DiskFileSystem create-only write", () => {
             ["one", "two", "three", "four"].map((v) => disk.writeStringAsFileIfAbsent("race/file.txt", v))
         );
         expect(results.filter(Boolean)).toHaveLength(1);
+    });
+
+    it("a create that fails half-way leaves no file behind, so the next create-only write is not refused by a broken file", async () => {
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (file: string, data: string, o: object) => Promise<void>;
+        // The disk fills up while the content is being written: part of it is on disk, then the write fails.
+        const failing = vi.spyOn(fsExtraDefault, "writeFile").mockImplementationOnce((async (file: string) => {
+            await realWrite(file, "par", { flag: "wx" });
+            throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        }) as never);
+        await expect(disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).rejects.toThrow("no space");
+        failing.mockRestore();
+        expect(await disk.fileExists("a/b.wam")).toBe(false);
+        expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual([]); // no temporary file left either
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).toBe(true);
+        expect(await disk.readFileAsString("a/b.wam")).toBe("whole content");
     });
 
     it("fileExists is exact: a longer name or a directory with that name is not the file", async () => {
@@ -100,6 +116,31 @@ describe("S3FileSystem create-only write", () => {
     it("answers false when S3 itself refuses the conditional put (another instance created it first)", async () => {
         const { fs } = bucket([], precondition);
         expect(await fs.writeStringAsFileIfAbsent("rooms/a.wam", "{}")).toBe(false);
+    });
+
+    it("deleting a folder path without a trailing slash deletes its contents; a file already gone succeeds quietly", async () => {
+        const sent: string[] = [];
+        const s3 = {
+            send: vi.fn((command: unknown) => {
+                const name = (command as { constructor: { name: string } }).constructor.name;
+                sent.push(name);
+                if (command instanceof HeadObjectCommand) return Promise.reject(notFound); // "rooms" is not a file
+                if (name === "ListObjectsV2Command") return Promise.resolve({ Contents: [{ Key: "rooms/a.wam" }], IsTruncated: false });
+                return Promise.resolve({});
+            }),
+        } as unknown as S3;
+        await new S3FileSystem(s3, "bucket").deleteFiles("rooms");
+        expect(sent).toContain("DeleteObjectsCommand");
+
+        const goneSent: string[] = [];
+        const s3Gone = {
+            send: vi.fn((command: unknown) => {
+                goneSent.push((command as { constructor: { name: string } }).constructor.name);
+                if (command instanceof HeadObjectCommand) return Promise.reject(notFound);
+                return Promise.resolve({ Contents: [], IsTruncated: false });
+            }),
+        } as unknown as S3;
+        await expect(new S3FileSystem(s3Gone, "bucket").deleteFiles("rooms/already-gone.wam")).resolves.toBeUndefined();
     });
 
     it("passes any other S3 error on", async () => {
