@@ -22,7 +22,7 @@ const IS_THERE = new RegExp(
 const ATTACHED_HERE = /\b(?:attached (?:are|is|below|here)|see attached|attached (?:the|your|all))\b/;
 /** "here are your PDFs." / "here are the three files for you": the whole sentence is the offer, not the start of a list. */
 const HERE_ARE_FILES = new RegExp(
-    `\\bhere (?:are|is)\\s+(?:the |your |all |all of the |these )?(?:(?:\\d+|one|two|three|four|five|six|both) )?${FILE_NOUN}\\s*(?:$|!|for you\\b|below\\b|attached\\b|as asked\\b|as requested\\b)`
+    `\\bhere(?:(?:'|’)s| are| is)\\s+(?:the |your |all |all of the |these )?(?:(?:\\d+|one|two|three|four|five|six|both) )?${FILE_NOUN}\\s*(?:$|!|for you\\b|below\\b|attached\\b|as asked\\b|as requested\\b)`
 );
 const PUT_FILES = new RegExp(`\\b${PUT_START}\\b[^.!?\\n]{0,60}\\b(?:${FILE_NOUN}|them|all three|all (?:two|four|five|six))\\b`);
 /** A sentence that says it did not, or only offers or asks. */
@@ -36,9 +36,10 @@ const EARLIER = /\b(?:earlier|before|previously|already|yesterday|ago|last time|
  * and that is no claim about this chat.
  */
 const ELSEWHERE =
-    /\b(?:e-?mails?|mail|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|discord|teams?|folder|folders|channel|channels|server|repo|repository|github|bucket|s3|calendar|ticket|issue|workspace|board|website|site)\b|[#@]\w|\b(?:to|with|for|into|onto) (?!you\b|me\b|this\b|these\b|those\b|the (?:chat|conversation|message|thread|reply)\b|our (?:chat|conversation)\b|your (?:chat|reply|message)\b)[a-z]/;
+    /\b(?:e-?mails?|mail|inbox|gmail|outlook|drive|dropbox|onedrive|sharepoint|notion|slack|discord|teams?|folder|folders|channel|channels|server|repo|repository|github|bucket|s3|calendar|ticket|issue|workspace|board|website|site|jira|confluence|trello|asana|linear|telegram|whatsapp|airtable|figma|clickup|basecamp|shared (?:docs?|sheets?|documents?|spreadsheets?|files?))\b|[#@]\w|\b(?:to|with|for|into|onto) (?!you\b|me\b|this\b|these\b|those\b|the (?:chat|conversation|message|thread|reply)\b|our (?:chat|conversation)\b|your (?:chat|reply|message|review|records|reference)\b)[a-z]/;
 /** The words put the file in THIS chat: here, this chat, attached to the reply, below, for you. */
-const HERE = /\b(?:here|this (?:chat|conversation|message|thread)|the (?:chat|conversation)|attached|below|to you|for you|in your chat)\b/;
+const HERE =
+    /\b(?:here|this (?:chat|conversation|message|thread)|the (?:chat|conversation)|attached|below|to you|for you|sent you|send you|gave you|in your chat|our (?:chat|conversation)|for your (?:review|records|reference))\b/;
 
 /**
  * Whether the words say a file was put in this chat now. Read one sentence at a time and only when no file went with the reply. A sentence that says it

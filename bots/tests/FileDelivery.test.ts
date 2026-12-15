@@ -14,6 +14,10 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         "I've uploaded them: the files are now in the chat",
         "I've sent the PDF here.",
         'I attached the invoice to this message.',
+        'I just sent you the file.',
+        "Here's your PDF.",
+        'I attached the contract for your review.',
+        'I added the file to our chat.',
     ])('counts "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(true);
     });
@@ -37,6 +41,11 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         'I attached the invoice to the email to Bob.',
         "I've added the spreadsheet to the shared folder.",
         "I've posted the docs in the #general channel.",
+        'I attached the PDF on Jira.',
+        'The file is in Confluence.',
+        'I put the PDF on the Trello card.',
+        'I sent the files via Telegram here.',
+        'The documents are below in the shared doc.',
         '',
     ])('does not count "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(false);
