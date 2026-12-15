@@ -223,4 +223,26 @@ describe('a question card hides a code before it clips the words', () => {
         const read = readQuestion({ question: 'branch\ue0a0main and \ue000 Order \ue001482913 shipped', choices: [{ label: 'Yes' }, { label: 'No' }] });
         expect(read.ok && read.asked.question).toBe('branch\ue0a0main and Order 482913 shipped');
     });
+    it('hides a password or a key a glyph sits in when the text already holds a "[hidden]" beside it, and keeps the words around (Opus N1 on #2245)', () => {
+        for (const glyph of ['\ue000', '\ue001', '\ue002']) {
+            for (const said of [`password: hunter2x[hidden]`, `password: hunter${glyph}2x[hidden]`, `password: hun${glyph}ter2x [hidden] thanks`, `Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyzAB${glyph}CD[hidden]`]) {
+                const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(/hunter|2x|sk-proj|abcdefghij/);
+            }
+        }
+    });
+    it('keeps the words between a glyph and a secret, and reads a glyph-dense text in time (Opus N2 on #2245)', () => {
+        const read = readQuestion({ question: 'Order\ue000 482913 shipped, keep this whole sentence. password: hunter\ue0022x', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(read.ok && read.asked.question).toBe('Order 482913 shipped, keep this whole sentence. password: [hidden]');
+        // (about 0.2 s each here; with the glue list searched for every glyph and a reading for each one the first took 7 s)
+        for (const text of ['a\ue000'.repeat(125_000), 'gh\ue002p_1234567890abcdefghijABCDEFGHIJ1234 '.repeat(4000)]) {
+            const started = Date.now();
+            readQuestion({ question: text, choices: [{ label: text }, { label: 'No' }] });
+            expect(Date.now() - started).toBeLessThan(1500);
+        }
+    });
 });
