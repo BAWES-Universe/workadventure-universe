@@ -170,10 +170,12 @@ export class DiskFileSystem implements FileSystemInterface {
             }
             // Not ours: another writer replaced the partial file in the meantime. Give it back its name, but only if
             // the name is still free (exclusive create): a file written since is newer and stays.
-            const theirs = await fs.readFile(asidePath);
             let restored: number | undefined;
             let restoreFailure: unknown;
             try {
+                // Reading their file is part of giving it back: a read that fails (I/O error) takes the same
+                // rename-back path below instead of leaving their file under a hidden temp name (Opus L1).
+                const theirs = await fs.readFile(asidePath);
                 restored = await fs.open(fullPath, "wx");
                 await fs.writeFile(restored, theirs);
             } catch (restoreError) {

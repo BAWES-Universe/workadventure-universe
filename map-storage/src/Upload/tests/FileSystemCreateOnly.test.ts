@@ -170,6 +170,41 @@ describe("DiskFileSystem create-only write", () => {
         expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual(["b.wam"]); // nothing left aside
     });
 
+    it("in the fallback, if reading somebody else's file back in fails (I/O error), their file is renamed back, not left under a hidden name (Opus L1 on #2260)", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (
+            target: string | number,
+            data: string | Buffer,
+            options?: object
+        ) => Promise<void>;
+        const failing = vi
+            .spyOn(fsExtraDefault, "writeFile")
+            .mockImplementationOnce(realWrite as never)
+            .mockImplementationOnce((async () => {
+                // Somebody replaces the half-written file with their own complete one, then this write fails.
+                await fsExtraDefault.remove(path.join(dir, "a", "b.wam"));
+                await realWrite(path.join(dir, "a", "b.wam"), "their complete file");
+                throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+            }) as never)
+            .mockImplementation(realWrite as never);
+        // The cleanup moved their file aside and now cannot read it.
+        const reading = vi
+            .spyOn(fsExtraDefault, "readFile")
+            .mockImplementationOnce((() =>
+                Promise.reject(Object.assign(new Error("input/output error"), { code: "EIO" }))) as never);
+        const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await expect(disk.writeStringAsFileIfAbsent("a/b.wam", "mine")).rejects.toThrow("no space");
+        log.mockRestore();
+        reading.mockRestore();
+        failing.mockRestore();
+        link.mockRestore();
+        expect(await disk.readFileAsString("a/b.wam")).toBe("their complete file");
+        expect(await fsExtra.readdir(path.join(dir, "a"))).toEqual(["b.wam"]); // nothing left under a hidden name
+    });
+
     it("in the fallback, a file that takes the name while the cleanup is running is never removed (CodeRabbit on #2260)", async () => {
         const link = vi
             .spyOn(fsExtraDefault, "link")
