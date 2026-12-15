@@ -152,6 +152,20 @@ describe('hideSecretsInContent', () => {
     });
 });
 
+/** Everyday text with an ASCII word, then a few non-ASCII letters, then a key, with no blank between (Opus on #2244): the key is hidden whatever the letters are. */
+const GLUED = [
+    'GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です',
+    'access_tokenはsk-proj-abcdefghijklmnopqrstuvwxyzABCD です',
+    'OPENAI_API_KEYはsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+    'configurationの値はre_XWcA8Yvo1234abcd',
+    'API_KEY_VALUE是sk_live_abcdefghij1234',
+    'deployment用のxoxb-demoteamidxyz-abcdefghijklmn',
+    'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+    'contraseñare_XWcA8Yvo1234abcd',
+    'README.mdにあるトークンはghp_1234567890abcdefghijABCDEFGHIJ1234',
+];
+const GLUED_KEYS = /ghp_1234|sk-proj-abcd|re_XWcA|sk_live_abcd|xoxb-1234/;
+
 describe('what a Brick is told', () => {
     it('never to show part of a key or code, to say "sent" or "changed" only after a tool said so, and not to promise "from now on" (S4, honest receipts)', async () => {
         const { BRICK_WORK_RULES } = await import('../ai/brickRules');
@@ -1226,11 +1240,111 @@ describe('hideSecrets and StreamHider: the eighth read (CodeRabbit on #2207, 7 D
             expect(hideSecrets(`${label} \u0664\u0668\u0662\u0669\u0661\u0663`)).not.toMatch(/[\u0660-\u0669]{6}/);
         });
 
+        it('keeps the joiners of Persian and Indic writing in a text where a credential is hidden, and takes them out only where they split a key (CodeRabbit on #2240)', () => {
+            const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+            const indic = '\u0915\u094D\u200D\u0937';
+            const family = '\u{1F468}\u200D\u{1F469}';
+            const key = 'sk-live-4f9a8b7c6d5e4f3a2b1c99';
+            for (const text of [
+                `${persian} ${key} ${indic} ok`,
+                `${key} ${persian} ${indic} ${family} ok`,
+                `${persian} sk-live-4f9a8b7c\u200B6d5e4f3a2b1c99 ${indic} ok`,
+                `${persian} sk\\_live\\_4f9a8b7c6d5e4f3a2b1c99 ${indic} ok`,
+                `${persian} ${indic} ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab ${persian}`,
+            ]) {
+                const hidden = hideSecrets(text);
+                expect(hidden, text).toContain(persian);
+                expect(hidden, text).toContain(indic);
+                expect(hidden, text).not.toMatch(/4f9a8b7c|ABCDEFGH|\u200B/);
+                expect(hidden, text).toContain('[hidden]');
+            }
+            expect(hideSecrets(`${persian} ${key} ${family}`)).toContain(family);
+            // a joiner at the edge of a hidden stretch is the stretch's, a joiner inside the key goes with it
+            expect(hideSecrets(`${persian}${key}`)).not.toContain('4f9a8b7c');
+        });
+
+        it('a key broken in the middle by Persian or Indic letters is one key, and those letters stay in text that is shown (Opus on #2244)', () => {
+            const tail = '7890abcdefghijABCDEFGHIJ1234';
+            for (const [head, gap] of [
+                ['ghp_123456', 'क्‍ष'],
+                ['ghp_123456', 'ক্‌ষ'],
+                ['AIzaSyD4abcd', 'می‌خ'],
+                ['re_XWcA8Yvo', 'میخ'],
+                ['sk-ant-api03-AAAA', 'é'],
+                ['sk-live-4f9a8b7c', '中文'],
+            ]) {
+                const text = `${head}${gap}${tail}`;
+                expect(hideSecrets(text), text).toBe('[hidden]');
+            }
+            // the letters come back where the text is shown, and a text with no key is not changed
+            const persian = 'می‌خواهم';
+            expect(hideSecrets(`café and naïve abcdefghéijklmnop ${persian} sk-live-4f9a8b7c6d5e4f3a2b1c99`)).toBe(`café and naïve abcdefghéijklmnop ${persian} [hidden]`);
+            expect(hideSecrets(`abcdefghéijklmnop ${persian}`)).toBe(`abcdefghéijklmnop ${persian}`);
+            // a run of only a few key characters either side is no key run
+            expect(hideSecrets(`abcédefg ${persian} sk-live-4f9a8b7c6d5e4f3a2b1c99`)).toBe(`abcédefg ${persian} [hidden]`);
+        });
+
+        it('keeps the letters of a gap where the hider also rewrites a later part of the text (Opus Low A on #2244)', () => {
+            const text = 'abcdefgh中ijklmnop Authorization = Bearer abcdefghijklmnop12345 continue';
+            const out = hideSecrets(text);
+            expect(out).toContain('abcdefgh中ijklmnop');
+            expect(out).not.toContain('abcdefghijklmnop12345');
+            expect(out).toContain('continue');
+        });
+
+        it('a key broken by a longer gap, before a dot, with a short tail, is one key (Opus Low B on #2244)', () => {
+            for (const text of [
+                'sk-live-4f9a8b7c漢字かなカタカ6d5e4f3a2b1c99xyz',
+                'ghp_123456رمز‌التحقق7890abcdefghijABCDEFGHIJ1234',
+                'key: eyJhbGciOiJIUzI1NiJ9क्‍ष.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz0123',
+                're_XWcA8Yvo123क्‍ष4abcd',
+            ]) {
+                const out = hideSecrets(text);
+                expect(out, text).toContain('[hidden]');
+                expect(out, text).not.toMatch(/6d5e4f3a|7890abcd|eyJzdWIi|4abcd/);
+            }
+        });
+
+        it('hides a key that follows an ASCII word and a few non-ASCII letters with no blank between, as develop does (Opus H1 on #2244)', () => {
+            for (const text of GLUED) {
+                const out = hideSecrets(text);
+                expect(out, text).not.toMatch(GLUED_KEYS);
+                expect(out, text).toContain('[hidden]');
+            }
+            // the same in front of other words, with the key hidden and the rest kept
+            expect(hideSecrets('GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です')).toMatch(/です$/);
+        });
+
+        it('keeps a letter given back where it follows a rewritten piece that begins like the visible word (Opus L1 on #2244)', () => {
+            expect(hideSecrets('Authorization=Bearer abcdefghijklmnop12345 abcdefgh中ijklmnop')).toBe('Authorization: [hidden] abcdefgh中ijklmnop');
+        });
+
+        it('reads a long text with non-ASCII letters among key characters in linear time (Opus on #2244)', () => {
+            const key = ' sk-live-4f9a8b7c6d5e4f3a2b1c99';
+            for (const text of ['a'.repeat(200_000) + 'é' + 'b'.repeat(10) + key, 'abcdefghéijklmnop'.repeat(20_000) + key, 'a1b2c3d4é'.repeat(30_000) + key, 'é'.repeat(200_000) + key]) {
+                const started = Date.now();
+                expect(hideSecrets(text)).toContain('[hidden]');
+                expect(Date.now() - started).toBeLessThan(2500);
+            }
+        });
+
         it('a long run of zero-width characters between blanks is read in linear time', () => {
             const run = ZW.repeat(65_536);
             const started = Date.now();
             expect(hideSecrets(`a ${run} b`)).toContain('a ');
             expect(Date.now() - started).toBeLessThan(2000);
         });
+    });
+});
+
+describe('hideSecrets: a text of interrupter words, keys and rewritten headers is read in linear time (Opus L2 on #2244)', () => {
+    it('reads about 300K characters of `word + key + Authorization = Bearer …` in well under a second', () => {
+        const unit = 'README.mdにあるghp_1234567890abcdefghijABCDEFGHIJ1234 Authorization = Bearer abcdefghijklmnop12345 ';
+        const text = unit.repeat(Math.ceil(300_000 / unit.length));
+        const started = Date.now();
+        const out = hideSecrets(text);
+        // about 130 ms here; the read that looked back over the whole copy for every rewritten piece took 820 ms
+        expect(Date.now() - started).toBeLessThan(600);
+        expect(out).not.toContain('ghp_1234');
     });
 });

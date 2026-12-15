@@ -127,4 +127,44 @@ describe('a question card hides a code before it clips the words', () => {
         expect(Date.now() - started).toBeLessThan(3000);
         expect(read.ok).toBe(true);
     });
+    it('keeps the words after a header whose rewrite makes the two readings differ in form only (CodeRabbit on #2240)', () => {
+        for (const said of ['Authorization = Bearer abcdefghijklmnop12345 continue', 'Send Authorization = Bearer abcdefghijklmnop12345 and continue now']) {
+            const read = readQuestion({ question: said, choices: [{ label: said }, { label: 'Other way' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label]) {
+                expect(text, said).not.toContain('abcdefghijklmnop');
+                expect(text, said).toMatch(/continue/);
+            }
+        }
+    });
+    it('a key broken by Indic or Persian letters with a joiner is hidden whole on the card, never shown more than before (Opus on #2244)', () => {
+        for (const said of ['ghp_123456क्‍ष7890abcdefghijABCDEFGHIJ1234', 'ghp_123456ক্‌ষ7890abcdefghijABCDEFGHIJ1234', 'AIzaSyD4abcdمی‌خefghijklmnopqrstuvw1234']) {
+            const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'No' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).toBe('[hidden]');
+        }
+    });
+    it('a key broken by a longer gap, a dot, a short tail or a tool marker is hidden whole on the card (Opus Low B on #2244)', () => {
+        for (const said of [
+            'sk-live-4f9a8b7c漢字かなカタカ6d5e4f3a2b1c99xyz',
+            'key: eyJhbGciOiJIUzI1NiJ9क्‍ष.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz0123',
+            're_XWcA8Yvo123क्‍ष4abcd',
+            'ghp_123456क्‍ष7890abc[get_2]defghijABCDEFGHIJ1234',
+        ]) {
+            const read = readQuestion({ question: said, choices: [{ label: said }, { label: 'No' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label]) expect(text, said).not.toMatch(/6d5e4f3a|eyJzdWIi|4abcd|defghij/);
+        }
+    });
+    it('a key glued to an ASCII word and a few non-ASCII letters is hidden on the card (Opus H1 on #2244)', () => {
+        for (const said of ['GitHub_tokenはghp_1234567890abcdefghijABCDEFGHIJ1234 です', 'access_tokenはsk-proj-abcdefghijklmnopqrstuvwxyzABCD です', 'mykey123کلیدsk-proj-abcdefghijklmnopqrstuvwxyzABCD', 'contraseñare_XWcA8Yvo1234abcd']) {
+            const read = readQuestion({ question: said, choices: [{ label: said, line: said }, { label: 'No' }] });
+            expect(read.ok).toBe(true);
+            if (!read.ok) continue;
+            for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/ghp_1234|sk-proj-abcd|re_XWcA/);
+        }
+    });
 });

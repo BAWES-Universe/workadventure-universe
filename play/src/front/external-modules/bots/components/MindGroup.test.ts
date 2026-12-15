@@ -255,6 +255,23 @@ describe("the bot page's Mind group (#1375)", () => {
             expect(onChange).not.toHaveBeenCalled();
         });
 
+        it("keeps asking about Universe AI when a pick that needed a confirmation is kept as it was", async () => {
+            const onChange = await mountOnSaras();
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+
+            card("mine").click();
+            await tick();
+            [...target.querySelectorAll<HTMLButtonElement>(".bp-ask button")]
+                .find((button) => button.textContent?.trim() === "Keep")
+                ?.click();
+            await tick();
+
+            expect(onChange).not.toHaveBeenCalled();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+        });
+
         it("says its owner is told when Orbit can't name them", async () => {
             await mountOnSaras({ currentKey: { ...saraKey, ownerName: null } });
             expect(text()).toContain("Someone else’s key. Its owner pays.");
@@ -464,6 +481,19 @@ describe("the bot page's Mind group (#1375)", () => {
             await settle();
             expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
             expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it("stops asking about Universe AI once the Universe AI card itself is chosen instead", async () => {
+            const onChange = await mountRefusing(refusing());
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+
+            byTestId("bot-runs-on-universe-ai")[0].click();
+            await settle();
+
+            expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ aiProviderRef: "universe-ai" }));
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
         });
 
         it("a card's Pick another model button opens the model list for the key, saving nothing", async () => {

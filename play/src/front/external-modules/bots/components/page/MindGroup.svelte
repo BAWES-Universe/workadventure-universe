@@ -259,6 +259,8 @@
             return;
         }
         pendingId = null;
+        // Another choice was made (and confirmed, if it needed that): a question about switching to Universe AI is no longer asked
+        askUniverseAi = false;
         // Another key or Universe AI starts the bot off on its own model: the only one, the provider's suggested one, or
         // none yet. A key that needs a pick opens its list first, and the bot moves only when a model is saved.
         const key = card.kind === "mine" ? keyOfRef(options, card.id) : undefined;
@@ -272,6 +274,7 @@
 
     function saveModel(model: string) {
         if (!choosing) return;
+        askUniverseAi = false;
         onChange({ ...bot, aiProviderRef: choosing.keyId, aiModel: model });
         choosing = null;
     }
@@ -306,6 +309,7 @@
 
     function pick(event: Event) {
         const value = (event.currentTarget as HTMLSelectElement).value;
+        askUniverseAi = false;
         onChange({ ...bot, aiProviderRef: value || undefined, aiModel: null });
     }
 </script>

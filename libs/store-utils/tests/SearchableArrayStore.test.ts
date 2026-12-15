@@ -173,6 +173,28 @@ describe("SearchableArrayStore", () => {
             expect(store.get(2)).toBe(again);
         });
 
+        it("cuts a fractional start to a whole number like the array method", () => {
+            const negative = filled();
+            negative.splice(-0.5, 0, { id: 9, name: "Nine" });
+            expect(ids(negative)).toEqual([9, 1, 2, 3]);
+            const positive = filled();
+            positive.splice(1.9, 1, { id: 8, name: "Eight" });
+            expect(ids(positive)).toEqual([1, 8, 3]);
+            const notANumber = filled();
+            notANumber.splice(Number.NaN, 0, { id: 7, name: "Seven" });
+            expect(ids(notANumber)).toEqual([7, 1, 2, 3]);
+        });
+
+        it("finds a NaN key again, as a Map does, when it replaces an item", () => {
+            const store = new SearchableArrayStore<number, Item>(getKey);
+            store.push({ id: Number.NaN, name: "first" });
+            store.push({ id: 2, name: "Two" });
+            store.splice(0, 0, { id: Number.NaN, name: "replacement" });
+            expect(Array.from(store, (item) => item.name)).toEqual(["replacement", "Two"]);
+            expect(store.get(Number.NaN)?.name).toBe("replacement");
+            expect("-1" in store).toBe(false);
+        });
+
         it("returns an array that can be pushed to", () => {
             const store = filled();
             const removed = store.splice(0, 2);

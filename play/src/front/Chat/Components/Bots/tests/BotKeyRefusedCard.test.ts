@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { writable } from "svelte/store";
 
 const openBrickMind = vi.fn();
 vi.mock("../../../Bricks/Templates/OpenBrick", () => ({
@@ -41,8 +42,11 @@ describe("the key-refused card (8 Dec mock)", () => {
         target.remove();
     });
 
-    async function show(value: BotKeyRefused, sentAt?: Date) {
-        shown = new BotKeyRefusedCard({ target, props: { keyRefused: value, sentAt } });
+    async function show(value: BotKeyRefused, sentAt?: Date, deleted?: ReturnType<typeof writable<boolean>>) {
+        shown = new BotKeyRefusedCard({
+            target,
+            props: { keyRefused: value, sentAt, ...(deleted ? { deleted } : {}) },
+        });
         await tick();
     }
     const text = () => (target.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -58,6 +62,20 @@ describe("the key-refused card (8 Dec mock)", () => {
         expect(byId("botKeyRefusedUniverseAi")?.textContent?.trim()).toBe("Use Universe AI for this Brick");
         expect(text()).toContain("Sent only to you");
         expect(text()).not.toContain("once");
+    });
+
+    it("turns into the deleted-message line, with no reason and no buttons, when the notice is deleted", async () => {
+        const deleted = writable(false);
+        await show(card(), undefined, deleted);
+        expect(byId("botKeyRefusedPick")).not.toBeNull();
+
+        deleted.set(true);
+        await tick();
+
+        expect(byId("botKeyRefusedCard")).toBeNull();
+        expect(byId("botKeyRefusedPick")).toBeNull();
+        expect(byId("botKeyRefusedDeleted")).not.toBeNull();
+        expect(text()).toContain("Message deleted");
     });
 
     it("opens the Brick's Mind on the press, never changes anything itself", async () => {
