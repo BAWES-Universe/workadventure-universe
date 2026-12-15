@@ -111,6 +111,49 @@ describe("DiskFileSystem create-only write", () => {
         expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "whole content")).toBe(true);
     });
 
+    it("in the fallback, the cleanup never removes a different file that took the name in the meantime", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        const realWrite = fsExtraDefault.writeFile.bind(fsExtraDefault) as (
+            target: string | number,
+            data: string,
+            options?: object
+        ) => Promise<void>;
+        const failing = vi
+            .spyOn(fsExtraDefault, "writeFile")
+            .mockImplementationOnce(realWrite as never)
+            .mockImplementationOnce((async () => {
+                // Somebody replaces the half-written file with their own, then this write fails.
+                await fsExtraDefault.remove(path.join(dir, "a", "b.wam"));
+                await realWrite(path.join(dir, "a", "b.wam"), "theirs");
+                throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+            }) as never);
+        await expect(disk.writeStringAsFileIfAbsent("a/b.wam", "mine")).rejects.toThrow("no space");
+        failing.mockRestore();
+        link.mockRestore();
+        expect(await disk.readFileAsString("a/b.wam")).toBe("theirs");
+    });
+
+    it("in the fallback, a failing close never replaces a successful create", async () => {
+        const link = vi
+            .spyOn(fsExtraDefault, "link")
+            .mockImplementation((() =>
+                Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }))) as never);
+        const realClose = fsExtraDefault.close.bind(fsExtraDefault) as (fd: number) => Promise<void>;
+        const closing = vi.spyOn(fsExtraDefault, "close").mockImplementationOnce((async (fd: number) => {
+            await realClose(fd); // do not leak the descriptor in the test
+            throw Object.assign(new Error("input/output error"), { code: "EIO" });
+        }) as never);
+        const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        expect(await disk.writeStringAsFileIfAbsent("a/b.wam", "content")).toBe(true);
+        expect(await disk.readFileAsString("a/b.wam")).toBe("content");
+        closing.mockRestore();
+        link.mockRestore();
+        log.mockRestore();
+    });
+
     it("in the fallback, a file that already exists is never deleted when the create answers 'exists'", async () => {
         await disk.writeStringAsFile("a/b.wam", "theirs");
         const link = vi

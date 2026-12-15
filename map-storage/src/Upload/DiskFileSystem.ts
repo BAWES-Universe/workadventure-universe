@@ -121,15 +121,30 @@ export class DiskFileSystem implements FileSystemInterface {
             return true;
         } catch (e) {
             // The write failed part-way (full disk): remove the partial file this request created, so a later
-            // create-only request is not refused by a broken file. Never done when the create answered "exists".
+            // create-only request is not refused by a broken file. Only if the name still points at the very file
+            // this request opened (same device and inode): never somebody else's file, never on an "exists" answer.
             try {
-                await fs.rm(fullPath, { force: true });
-            } catch (removeError) {
-                console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, removeError);
+                const mine = await fs.fstat(fd);
+                const current = await fs.stat(fullPath);
+                if (mine.dev === current.dev && mine.ino === current.ino) {
+                    await fs.rm(fullPath, { force: true });
+                }
+            } catch (cleanupError) {
+                if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
+                    console.error(
+                        `[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`,
+                        cleanupError
+                    );
+                }
             }
             throw e;
         } finally {
-            await fs.close(fd);
+            try {
+                await fs.close(fd);
+            } catch (closeError) {
+                // The create has already succeeded or failed on its own: a failing close never changes that.
+                console.error(`[${new Date().toISOString()}] Could not close ${fullPath}:`, closeError);
+            }
         }
     }
 
