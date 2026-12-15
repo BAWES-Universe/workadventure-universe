@@ -195,6 +195,42 @@ describe("SearchableArrayStore", () => {
             expect("-1" in store).toBe(false);
         });
 
+        it("lets go of a NaN value that is removed, so it can be put in again", () => {
+            const store = new SearchableArrayStore<number, number>((value) => value);
+            store.push(Number.NaN);
+            store.splice(0, 1);
+            expect(store.length).toBe(0);
+            expect(store.has(Number.NaN)).toBe(false);
+
+            store.push(Number.NaN);
+            expect(store.length).toBe(1);
+            expect("-1" in store).toBe(false);
+            expect(store.delete(Number.NaN)).toBe(true);
+            expect(store.length).toBe(0);
+        });
+
+        it("tells the subscribers once, when every replacement and insertion is in place", () => {
+            const store = filled();
+            const seen: number[][] = [];
+            let reentered = false;
+            store.subscribe((list) => {
+                seen.push(Array.from(list, (item) => item.id));
+                // A subscriber that puts a pending item in while it is told
+                if (!reentered && list.length === 4 && !store.has(5)) {
+                    reentered = true;
+                    store.push({ id: 5, name: "Five" });
+                }
+            });
+            seen.length = 0;
+
+            store.splice(1, 0, { id: 3, name: "Three again" }, { id: 4, name: "Four" });
+
+            // Never told with the replacement made and the new item still to come
+            expect(seen[0]).toEqual([1, 4, 2, 3]);
+            expect(Array.from(store, (item) => item.id)).toEqual([1, 4, 2, 3, 5]);
+            expect(store.get(3)?.name).toBe("Three again");
+        });
+
         it("returns an array that can be pushed to", () => {
             const store = filled();
             const removed = store.splice(0, 2);

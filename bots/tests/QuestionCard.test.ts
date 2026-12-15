@@ -167,4 +167,96 @@ describe('a question card hides a code before it clips the words', () => {
             for (const text of [read.asked.question, read.asked.choices[0].label, read.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/ghp_1234|sk-proj-abcd|re_XWcA/);
         }
     });
+    it('hides a password whose only digit is in a tool marker, in the question, a label and a line (CodeRabbit on #2240)', () => {
+        for (const said of ['password: "[get_2]mango lemon river" ok', 'The password: "mango [get_2] lemon river" is set', 'password: "[END_TOOL_REQUEST]mango[get_3] lemon river" ok']) {
+            const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+            const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+            const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+            expect(asQuestion.ok && asLabel.ok && asLine.ok).toBe(true);
+            if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+            for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, said).not.toMatch(/mango|lemon|river/);
+        }
+    });
+    it('still hides a key a marker holds apart, and leaves plain words with a marker in them alone (CodeRabbit on #2240)', () => {
+        const key = readQuestion({ question: 'ghp_123456[get_2]7890abcdefghijABCDEFGHIJ1234 ok', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(key.ok && key.asked.question).toBe('[hidden] ok');
+        const plain = readQuestion({ question: 'Pick [get_2] one thing, or [get_3] another', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(plain.ok && plain.asked.question).toBe('Pick one thing, or another');
+    });
+    it('hides a key after a private-use character (an icon-font glyph) however it is placed, on the question, a label and a line (Opus on #2245)', () => {
+        const keys = [
+            'ghp_1234567890abcdefghijABCDEFGHIJ1234',
+            'sk-proj-abcdefghijklmnopqrstuvwxyzABCD',
+            'AKIAIOSFODNN7EXAMPLE',
+            'xoxb-demoteamidxyz-abcdefghijklmn',
+            'Authorization = Bearer abcdefghijklmnop12345',
+        ];
+        const secret = /ghp_1234|sk-proj-abcd|AKIAIOSF|xoxb-demo|abcdefghijklmnop12345/;
+        for (const glyph of ['\ue000', '\ue001', '\ue000\ue001', '\ue002']) {
+            for (const lead of ['token', 'It was 2']) {
+                for (const key of keys) {
+                    const said = `${lead}${glyph}${key}`;
+                    const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                    const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                    const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                    expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                    if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                    for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(secret);
+                }
+            }
+        }
+    });
+    it('hides a key or a password a private-use character sits inside, as well as one it is glued in front of (Opus on #2245)', () => {
+        const secret = /ghp_|1234567890|abcdefghij|hunter|fghijABC|\b2x/;
+        for (const glyph of ['\ue000', '\ue001', '\ue002']) {
+            for (const said of [`gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `ghp_abcde[get_${glyph}2]fghijABCDEFGHIJ1234567890abcd`, `password: hunter${glyph}2x`, `password: hun${glyph}ter2x`, `token${glyph}ghp_1234567890abcdefghijABCDEFGHIJ1234 and gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `token${glyph}gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`]) {
+                const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(secret);
+            }
+        }
+    });
+    it('leaves words alone that have an icon-font glyph between them and no key', () => {
+        const read = readQuestion({ question: 'branch\ue0a0main and \ue000 Order \ue001482913 shipped', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(read.ok && read.asked.question).toBe('branch\ue0a0main and Order 482913 shipped');
+    });
+    it('hides a password or a key a glyph sits in when the text already holds a "[hidden]" beside it, and keeps the words around (Opus N1 on #2245)', () => {
+        for (const glyph of ['\ue000', '\ue001', '\ue002']) {
+            for (const said of [`password: hunter2x[hidden]`, `password: hunter${glyph}2x[hidden]`, `password: hun${glyph}ter2x [hidden] thanks`, `Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyzAB${glyph}CD[hidden]`]) {
+                const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(/hunter|2x|sk-proj|abcdefghij/);
+            }
+        }
+    });
+    it('keeps the words between a glyph and a secret, and reads a glyph-dense text in time (Opus N2 on #2245)', () => {
+        const read = readQuestion({ question: 'Order\ue000 482913 shipped, keep this whole sentence. password: hunter\ue0022x', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(read.ok && read.asked.question).toBe('Order 482913 shipped, keep this whole sentence. password: [hidden]');
+        // (about 0.2 s each here; with the glue list searched for every glyph and a reading for each one the first took 7 s)
+        for (const text of ['a\ue000'.repeat(125_000), 'gh\ue002p_1234567890abcdefghijABCDEFGHIJ1234 '.repeat(4000)]) {
+            const started = Date.now();
+            readQuestion({ question: text, choices: [{ label: text }, { label: 'No' }] });
+            expect(Date.now() - started).toBeLessThan(1500);
+        }
+    });
+    it('hides a key a glyph sits inside and another is glued in front of, in a text with many glue glyphs or a long one (Opus L1 on #2245)', () => {
+        const key = 'ghp_1234567890abcdefghijABCDEFGHIJ1234';
+        const inside = `${key.slice(0, 5)}\ue002${key.slice(5)}`;
+        const many = Array.from({ length: 9 }, (_, i) => `w${i}\ue002v`).join(' ');
+        // (the key comes first, so the cut to the card's size keeps it; what makes the text hard to read is what follows)
+        for (const said of [`token\ue000${inside} ${many}`, `token\ue001${inside} ${many}`, `token\ue000${inside} ${'Some words here. '.repeat(1300)}`]) {
+            const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+            const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+            const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+            expect(asQuestion.ok && asLabel.ok && asLine.ok).toBe(true);
+            if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+            for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said.slice(0, 60))).not.toMatch(/ghp_|12 ?34567890|abcdefghij/);
+        }
+    });
 });
