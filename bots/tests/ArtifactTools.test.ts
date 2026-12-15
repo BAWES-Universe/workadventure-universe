@@ -319,6 +319,8 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('I made the dashboard that is still in your files.')).toBe(false);
         expect(claimsArtifactSaved("I built the artifact \"Timer\" that's still in your files.")).toBe(false);
         expect(claimsArtifactSaved(recall + ', and I just updated the dashboard.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and rebuilt the calculator.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and updated it with a new chart.')).toBe(true);
         expect(claimsArtifactSaved('I just built the dashboard that is still in your files.')).toBe(true);
         expect(claimsArtifactSaved('I made the dashboard. The old one is still in your files.')).toBe(true);
     });

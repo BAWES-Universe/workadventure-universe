@@ -18,7 +18,7 @@ export interface MatrixEvent {
 
 /** What the router gives the handler with an event. */
 export interface EventHooks {
-    /** Admit messages read at join through the same inbox as live deliveries. Resolves on admission, before processing. */
+    /** Admit messages read at join through the same inbox as live deliveries. Runs admitted history in the invite’s turn. */
     enqueueHistory?(messages: MatrixEvent[]): Promise<void>;
     /** Called before something the person pays for begins; throws when that could not be written down (nothing paid for may begin then). */
     paid: () => void | Promise<void>;
@@ -179,7 +179,7 @@ export function createMatrixAppServiceRouter(
             return;
         }
         const events: MatrixEvent[] = Array.isArray(req.body?.events) ? req.body.events : [];
-        const intake = intakes.then(() => takeIn(events, { res, txnId })).catch(() => false);
+        const intake = intakes.then(() => takeIn(events, { res, txnId }, work)).catch(() => false);
         intakes = intake;
         pendingTxns.set(txnId, intake);
         void intake.finally(() => {
@@ -199,7 +199,7 @@ export function createMatrixAppServiceRouter(
      * An event the inbox already holds, or that was handled, is not handled again. A store that is connected but fails leaves Matrix unanswered with a 500, so it sends the transaction
      * again and nothing is lost; a store that is not connected at all is the fallback of before (handle it, remember nothing).
      */
-    const takeIn = async (events: MatrixEvent[], transaction?: { res: Response; txnId: string }): Promise<boolean> => {
+    const takeIn = async (events: MatrixEvent[], transaction: { res: Response; txnId: string } | undefined, dispatch: (event: MatrixEvent, entry?: InboxEntry) => void): Promise<boolean> => {
         const mine: Array<{ event: MatrixEvent; entry?: InboxEntry }> = [];
         try {
             for (const event of events) {
@@ -231,7 +231,7 @@ export function createMatrixAppServiceRouter(
             const undone = await Promise.all(mine.map((one) => (one.entry ? one.entry.undo().catch(() => 'unsure' as const) : Promise.resolve('undone' as const))));
             if (transaction && !transaction.res.headersSent) transaction.res.status(500).json({ errcode: 'M_UNKNOWN', error: 'Could not take the transaction in' });
             mine.forEach((one, index) => {
-                if (undone[index] === 'admitted') work(one.event, one.entry);
+                if (undone[index] === 'admitted') dispatch(one.event, one.entry);
             });
             // History has no HTTP caller. A failed admission must release the invite for recovery.
             if (!transaction) throw error;
@@ -241,15 +241,29 @@ export function createMatrixAppServiceRouter(
         if (transaction) rememberTxn(transaction.txnId);
         // Answer at once: Synapse holds later transactions until this one returns, and a reply can take a while.
         transaction?.res.json({});
-        for (const one of mine) work(one.event, one.entry);
+        for (const one of mine) dispatch(one.event, one.entry);
         return true;
     };
 
-    // Serialize with Synapse intake, but never wait for a reply here. Its room queue is still running the invite.
-    const enqueueHistory = async (messages: MatrixEvent[]): Promise<void> => {
-        const intake = intakes.then(() => takeIn(messages));
+    // The invite already owns this room's turn. Appending earlier messages to its tail would let a later
+    // live event overtake them. Only admission runs on the global chain. Keep each message's own paid fence.
+    const enqueueHistory = async (invite: MatrixEvent, messages: MatrixEvent[]): Promise<void> => {
+        if (messages.some((message) => message.type !== 'm.room.message' || message.room_id !== invite.room_id || message.sender !== invite.sender)) {
+            throw new Error('Unexpected message in join history');
+        }
+        const admitted: Array<{ event: MatrixEvent; entry?: InboxEntry }> = [];
+        const intake = intakes.then(() => takeIn(messages, undefined, (event, entry) => admitted.push({ event, entry })));
         intakes = intake.catch(() => false);
-        await intake;
+        try {
+            await intake;
+        } finally {
+            // Even on a partial failure an admit may already have committed. Finish those entries before
+            // handing the invite back for recovery. A duplicate held by another worker never reaches this list.
+            for (const one of admitted) {
+                // eslint-disable-next-line no-await-in-loop
+                await handle(one.event, one.entry);
+            }
+        }
     };
 
     /** The reports of events that will not be handled, while they are being made: shutdown waits for them (within its own limit), so a notice is not lost to an exit. */
@@ -421,7 +435,9 @@ export function createMatrixAppServiceRouter(
                         paid = true;
                     },
                     durable: entry !== undefined && entry.durable !== false,
-                    ...(entry && entry.durable !== false && event.type === 'm.room.member' && event.content?.membership === 'invite' ? { enqueueHistory } : {}),
+                    ...(entry && entry.durable !== false && event.type === 'm.room.member' && event.content?.membership === 'invite'
+                        ? { enqueueHistory: (messages: MatrixEvent[]) => enqueueHistory(event, messages) }
+                        : {}),
                     ...(entry?.answered ? { answered: (replyId: string) => entry.answered!(replyId) } : {}),
                     ...(entry?.arrived === undefined ? {} : { arrived: entry.arrived }),
                 });

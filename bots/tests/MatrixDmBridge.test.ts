@@ -1106,7 +1106,7 @@ describe('MatrixDmBridge', () => {
         expect(deps.reply.mock.calls[0][2]).toBe('are you there?');
     });
 
-    it.each(['history first', 'live first', 'admission retry', 'same transaction', 'concurrent'])('answers and starts paid work once across workers on redelivery (%s, #2248)', async (order) => {
+    it.each(['history first', 'live first', 'admission retry', 'same transaction', 'concurrent', 'join order', 'disconnected', 'batch trouble'])('handles join delivery (%s, #2248)', async (order) => {
         const early = { ...message('hello'), event_id: '$early', origin_server_ts: 2000 };
         const join = invite({ origin_server_ts: 1500 });
         const held = new Set<string>();
@@ -1120,6 +1120,7 @@ describe('MatrixDmBridge', () => {
                 if (held.has(id)) return false as const;
                 held.add(id);
                 return {
+                    durable: !(order === 'disconnected' && id === early.event_id),
                     admit: async () => {
                         if (id === early.event_id && retry) {
                             retry = false;
@@ -1183,6 +1184,31 @@ describe('MatrixDmBridge', () => {
             await deliver('live', early);
         }
         client.getRecentMessages.mockResolvedValue([early]);
+        if (order === 'join order') {
+            // The later live message is taken in while the earlier one is still only in the room history.
+            const later = { ...message('second'), event_id: '$second', origin_server_ts: 3000 };
+            await deliver('during-join', join, later);
+            expect(paid).toEqual(['$early', '$second']);
+            expect(answered).toEqual(['$early', '$second']);
+            await deliver('replay', early, later);
+            expect(deps.reply).toHaveBeenCalledTimes(2);
+            return;
+        }
+        if (order === 'disconnected') {
+            await deliver('no-store', join);
+            expect(released).toEqual([join]);
+            expect(paid).toEqual([]);
+            expect(deps.reply).not.toHaveBeenCalled();
+            return;
+        }
+        if (order === 'batch trouble') {
+            client.getRecentMessages.mockResolvedValue([early, { ...early, event_id: '$also' }]);
+            deps.reply.mockResolvedValue(null);
+            await deliver('batch', join);
+            expect(client.sendMessage).toHaveBeenCalledTimes(1);
+            expect(deps.reply).toHaveBeenCalledTimes(2);
+            return;
+        }
         if (order === 'admission retry') {
             await deliver('failed', join);
             expect(held.size).toBe(0);
