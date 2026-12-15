@@ -332,4 +332,16 @@ describe('ConversationMemory: a tool marker the bot\'s own "[hidden]" holds open
             }
         }
     });
+
+    it.each(['\ue000', '\ue001', '\ue002'])('keeps no key or password from a line a private-use character sits inside or in front of (Opus on #2245)', (glyph) => {
+        for (const said of [`gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `ghp_abcde[get_${glyph}2]fghijABCDEFGHIJ1234567890abcd`, `password: hunter${glyph}2x`, `password: hun${glyph}ter2x`, `token${glyph}gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `token${glyph}ghp_1234567890abcdefghijABCDEFGHIJ1234`]) {
+            for (const add of ['addMessage', 'addPrivateReply'] as const) {
+                const mem = new ConversationMemory();
+                if (add === 'addMessage') mem.addMessage('bot-1', 1, said, 'bot', 'space');
+                else mem.addPrivateReply('bot-1', 1, said, 'space');
+                const kept = mem.getConversationHistory('bot-1', 1).map((m) => m.message).join('\n');
+                expect(kept, JSON.stringify(said)).not.toMatch(/ghp_|1234567890|abcdefghij|hunter|fghijABC|\b2x/);
+            }
+        }
+    });
 });

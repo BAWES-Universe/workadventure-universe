@@ -206,4 +206,21 @@ describe('a question card hides a code before it clips the words', () => {
             }
         }
     });
+    it('hides a key or a password a private-use character sits inside, as well as one it is glued in front of (Opus on #2245)', () => {
+        const secret = /ghp_|1234567890|abcdefghij|hunter|fghijABC|\b2x/;
+        for (const glyph of ['\ue000', '\ue001', '\ue002']) {
+            for (const said of [`gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `ghp_abcde[get_${glyph}2]fghijABCDEFGHIJ1234567890abcd`, `password: hunter${glyph}2x`, `password: hun${glyph}ter2x`, `token${glyph}ghp_1234567890abcdefghijABCDEFGHIJ1234 and gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`, `token${glyph}gh${glyph}p_1234567890abcdefghijABCDEFGHIJ1234`]) {
+                const asQuestion = readQuestion({ question: said, choices: [{ label: 'Yes' }, { label: 'No' }] });
+                const asLabel = readQuestion({ question: 'Which?', choices: [{ label: said }, { label: 'No' }] });
+                const asLine = readQuestion({ question: 'Which?', choices: [{ label: 'Yes', line: said }, { label: 'No' }] });
+                expect(asQuestion.ok && asLabel.ok && asLine.ok, said).toBe(true);
+                if (!asQuestion.ok || !asLabel.ok || !asLine.ok) continue;
+                for (const text of [asQuestion.asked.question, asLabel.asked.choices[0].label, asLine.asked.choices[0].line ?? '']) expect(text, JSON.stringify(said)).not.toMatch(secret);
+            }
+        }
+    });
+    it('leaves words alone that have an icon-font glyph between them and no key', () => {
+        const read = readQuestion({ question: 'branch\ue0a0main and \ue000 Order \ue001482913 shipped', choices: [{ label: 'Yes' }, { label: 'No' }] });
+        expect(read.ok && read.asked.question).toBe('branch\ue0a0main and Order 482913 shipped');
+    });
 });

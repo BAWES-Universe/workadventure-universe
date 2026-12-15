@@ -118,10 +118,38 @@ export function hideSecretsWithAndWithoutMarkers(value: string): string {
     return hiddenBetweenDifferences(shows, other);
 }
 
+/** How many glue runs are each tried as the only blank (a text with more has the rest read as blanks together, and as nothing together). */
+const STAND_IN_TRIES = 16;
+
 /**
- * The private-use characters the readings use as their own stand-ins (U+E000 to U+E002) are taken out of what a person or a model wrote, so only the stand-ins are read as stand-ins. One that sat between two
- * words becomes a blank, not nothing: deleting it would glue a key to the word in front of it, and a key glued to a word is not hidden (`token\ue000ghp_…`).
+ * A text read for keys that may hold private-use stand-in characters (U+E000 to U+E002), as a person or a model may have written them (icon fonts use them). One that sat between two words glued a key to the word
+ * in front of it when deleted; one inside a key splits it when left as a blank. So the text is read with every one of them a blank where it sat between two words, with every one deleted, and with each of those blanks
+ * alone (a text may have one glyph glued in front of a key and another inside it), and a stretch is hidden if any reading hides it. `read` takes a text with none of them in it. The readings differ in length, so when
+ * one of them hid more than the text held itself, the reading that shows less is kept with everything from where it first differs from the others to where it last differs hidden in it; a text in which none hides
+ * anything is read with the blanks.
  */
-export function withoutStandIns(text: string): string {
-    return text.replace(/(?<=\S)[\ue000-\ue002]+(?=\S)/g, ' ').replace(/[\ue000-\ue002]/g, '');
+export function readEitherWithoutStandIns(text: string, read: (text: string) => string): string {
+    if (!/[\ue000-\ue002]/.test(text)) return read(text);
+    const runs = Array.from(text.matchAll(/[\ue000-\ue002]+/g), (found) => ({ from: found.index ?? 0, to: (found.index ?? 0) + found[0].length }));
+    const isGlue = (run: { from: number; to: number }): boolean => run.from > 0 && !/\s/.test(text[run.from - 1]) && run.to < text.length && !/\s/.test(text[run.to]);
+    const glue = runs.map((run, at) => (isGlue(run) ? at : -1)).filter((at) => at >= 0);
+    // The text with the runs in `blank` as blanks and every other run gone
+    const written = (blank: (at: number) => boolean): string => {
+        let out = '';
+        let from = 0;
+        runs.forEach((run, at) => {
+            out += text.slice(from, run.from) + (blank(at) ? ' ' : '');
+            from = run.to;
+        });
+        return out + text.slice(from);
+    };
+    const withBlanks = read(written((at) => glue.includes(at)));
+    const others = [written(() => false), ...glue.slice(0, STAND_IN_TRIES).map((only) => written((at) => at === only))];
+    const outs = [...new Set(others.map((other) => read(other)))].filter((out) => out !== withBlanks);
+    const own = text.split(HIDDEN).length;
+    const hides = (out: string): boolean => out.split(HIDDEN).length > own;
+    if (!hides(withBlanks) && !outs.some(hides)) return withBlanks;
+    const showing = (out: string): number => out.split(HIDDEN).join('').length;
+    const [shows, ...rest] = [withBlanks, ...outs].sort((x, y) => showing(x) - showing(y));
+    return rest.reduce((kept, other) => (kept === other ? kept : hiddenBetweenDifferences(kept, other)), shows);
 }

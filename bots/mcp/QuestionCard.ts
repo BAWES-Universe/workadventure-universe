@@ -7,7 +7,7 @@
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
 import { hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
-import { hideSecretsWithAndWithoutMarkers, withoutStandIns } from '../server/hiddenReadings';
+import { hideSecretsWithAndWithoutMarkers, readEitherWithoutStandIns } from '../server/hiddenReadings';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -66,8 +66,8 @@ const safeLine = (value: unknown, max: number): string => {
     if (typeof value !== 'string') return '';
     // The invisible characters that split a key are taken out BEFORE the blanks are flattened (flattening reads U+FEFF as a blank, and the key would be split there), and so are the tool markers a
     // model leaves in its words (`[get_2]`: a marker held in the middle of a key keeps its halves apart, and is no part of what a card says)
-    // (the stand-in characters are the code's own: any in what was said is taken out first, a blank where it sat between two words)
-    return hideSecrets(clip(hideSecretsWithAndWithoutMarkers(withoutKeySplitters(withoutStandIns(value))), max));
+    // (the stand-in characters are the code's own: any in what was said is read as a blank and as nothing)
+    return readEitherWithoutStandIns(value, (text) => hideSecrets(clip(hideSecretsWithAndWithoutMarkers(withoutKeySplitters(text)), max)));
 };
 
 export interface QuestionAsked {
