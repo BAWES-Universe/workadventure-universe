@@ -1106,6 +1106,111 @@ describe('MatrixDmBridge', () => {
         expect(deps.reply.mock.calls[0][2]).toBe('are you there?');
     });
 
+    it.each(['history first', 'live first', 'admission retry', 'same transaction', 'concurrent'])('answers and starts paid work once across workers on redelivery (%s, #2248)', async (order) => {
+        const early = { ...message('hello'), event_id: '$early', origin_server_ts: 2000 };
+        const join = invite({ origin_server_ts: 1500 });
+        const held = new Set<string>();
+        const released: MatrixEvent[] = [];
+        const paid: string[] = [];
+        const answered: string[] = [];
+        let retry = order === 'admission retry';
+        const inbox = {
+            owner: 'test',
+            take: async (id: string, event: unknown) => {
+                if (held.has(id)) return false as const;
+                held.add(id);
+                return {
+                    admit: async () => {
+                        if (id === early.event_id && retry) {
+                            retry = false;
+                            throw new Error('store unavailable');
+                        }
+                    },
+                    done: async () => undefined,
+                    paid: async () => void paid.push(id),
+                    answered: async () => void answered.push(id),
+                    release: async () => {
+                        held.delete(id);
+                        released.push(event as MatrixEvent);
+                        return 'again' as const;
+                    },
+                    undo: async () => {
+                        held.delete(id);
+                        return 'undone' as const;
+                    },
+                };
+            },
+            recover: async () => {
+                const recovered = [];
+                for (const event of released.splice(0)) {
+                    const entry = await inbox.take(event.event_id, event);
+                    if (entry) recovered.push({ event, entry });
+                }
+                return recovered;
+            },
+        };
+        // Every reconnect gets a new bridge, so its in-process cache cannot hide a second reply.
+        const deliver = async (txn: string, ...events: MatrixEvent[]) => {
+            const worker = new MatrixDmBridge(config, client, deps);
+            const router = createMatrixAppServiceRouter(config, worker, { inbox });
+            if (txn === 'recover') {
+                expect(await router.recover()).toBe(1);
+                expect(await router.settle(2000)).toBe(true);
+                return;
+            }
+            const app = express();
+            app.use(router);
+            const server = await new Promise<Server>((resolve) => {
+                const s = app.listen(0, () => resolve(s));
+            });
+            try {
+                const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+                const result = await fetch(`${base}/_matrix/app/v1/transactions/${txn}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' },
+                    body: JSON.stringify({ events }),
+                });
+                expect(result.status).toBe(200);
+                await result.json();
+                expect(await router.settle(2000)).toBe(true);
+            } finally {
+                server.close();
+            }
+        };
+
+        if (order === 'live first') {
+            await deps.rooms.rememberDmRoom(ROOM, BOT);
+            await deliver('live', early);
+        }
+        client.getRecentMessages.mockResolvedValue([early]);
+        if (order === 'admission retry') {
+            await deliver('failed', join);
+            expect(held.size).toBe(0);
+            expect(deps.reply).not.toHaveBeenCalled();
+            await deliver('recover');
+        } else if (order === 'concurrent') {
+            await deps.rooms.rememberDmRoom(ROOM, BOT);
+            await Promise.all([deliver('first', join), deliver('other', early)]);
+        } else if (order === 'same transaction') {
+            await deliver('together', join, early);
+        } else {
+            await deliver('invite', join);
+        }
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        await deliver('redelivery', early, join);
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        expect(client.sendText).toHaveBeenCalledTimes(1);
+        expect(paid).toEqual(['$early']);
+        expect(answered).toEqual(['$early']);
+
+        const edit = { ...early, event_id: '$edit', content: { ...early.content, 'm.relates_to': { rel_type: 'm.replace', event_id: '$early' } } };
+        await deliver('followup', edit, { ...early, event_id: '$new' });
+        expect(deps.reply).toHaveBeenCalledTimes(2);
+        expect(client.sendText).toHaveBeenCalledTimes(2);
+        expect(paid).toEqual(['$early', '$new']);
+        expect(answered).toEqual(['$early', '$new']);
+    });
+
     it('answers only the latest early message when the invite has no time to compare against', async () => {
         client.getRecentMessages.mockResolvedValueOnce([
             { ...message('old question'), origin_server_ts: 1000 },
