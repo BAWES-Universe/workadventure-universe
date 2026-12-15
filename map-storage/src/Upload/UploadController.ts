@@ -295,13 +295,30 @@ export class UploadController {
                     // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
                     // Uploads will be serialized.
                     const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
+                    // The limiter is looked up and stored under the SAME key (the storage path). It used to be looked up under
+                    // the request path and stored under the storage path, which never match, so uploads were not serialized.
+                    let limiter = this.uploadLimiter.get(virtualPath);
                     if (limiter === undefined) {
                         limiter = pLimit(1);
                         this.uploadLimiter.set(virtualPath, limiter);
                     }
 
                     await limiter(async () => {
+                        // Create-only write (HTTP "If-None-Match: *"): refuse with 412 if the file already exists, so a
+                        // caller that only means to create a file can never replace one that is there (and may be edited).
+                        // The check and the write run under this file's limiter, so two creators cannot both pass.
+                        if (req.header("if-none-match")?.trim() === "*" && (await this.fileSystem.exist(virtualPath))) {
+                            if (file) {
+                                fs.unlink(file.path, (err) => {
+                                    if (err) {
+                                        console.error(`[${new Date().toISOString()}] Error deleting file:`, err);
+                                    }
+                                });
+                            }
+                            res.status(412).send("File already exists.");
+                            return;
+                        }
+
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`
@@ -420,7 +437,7 @@ export class UploadController {
                 // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
                 // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
+                let limiter = this.uploadLimiter.get(virtualPath);
                 if (limiter === undefined) {
                     limiter = pLimit(1);
                     this.uploadLimiter.set(virtualPath, limiter);

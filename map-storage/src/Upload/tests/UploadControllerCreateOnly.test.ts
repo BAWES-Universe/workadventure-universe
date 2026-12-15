@@ -1,0 +1,151 @@
+import { describe, it, vi, expect, beforeEach } from "vitest";
+import type { Express, NextFunction, Request, Response } from "express";
+
+vi.hoisted(() => {
+    process.env.API_URL = "localhost:50051";
+    process.env.PUSHER_URL = "http://localhost";
+    process.env.MAP_STORAGE_API_TOKEN = "test";
+    process.env.AUTHENTICATION_TOKEN = "test";
+});
+
+vi.mock("../../Services/Authentication", () => ({
+    passportAuthenticator: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock("../../Services/UploadDetector", () => ({ uploadDetector: { refresh: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("../../MapsManager", () => ({ mapsManager: {} }));
+
+import { UploadController } from "../UploadController";
+import type { FileSystemInterface } from "../FileSystemInterface";
+import type { MapListService } from "../../Services/MapListService";
+
+type Handler = (req: Request, res: Response, next: NextFunction) => void;
+
+/** An in-memory file system whose writes take a while, so that overlapping requests really overlap. */
+function slowFileSystem() {
+    const files = new Map<string, string>();
+    const writes: string[] = [];
+    let running = 0;
+    let maxRunning = 0;
+    const fileSystem = {
+        exist: (virtualPath: string) => Promise.resolve(files.has(virtualPath)),
+        writeStringAsFile: async (virtualPath: string, content: string) => {
+            running++;
+            maxRunning = Math.max(maxRunning, running);
+            writes.push(virtualPath);
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, 20);
+            });
+            files.set(virtualPath, content);
+            running--;
+        },
+        readFileAsString: (virtualPath: string) => Promise.resolve(files.get(virtualPath) ?? ""),
+    };
+    return { fileSystem: fileSystem as unknown as FileSystemInterface, files, writes, maxRunning: () => maxRunning };
+}
+
+function setup() {
+    const handlers: { put?: Handler } = {};
+    const app = {
+        get: vi.fn(),
+        post: vi.fn(),
+        patch: vi.fn(),
+        delete: vi.fn(),
+        put: vi.fn((_path: string, ...rest: Handler[]) => {
+            handlers.put = rest[rest.length - 1];
+        }),
+    } as unknown as Express;
+    const storage = slowFileSystem();
+    new UploadController(app, storage.fileSystem, {} as unknown as MapListService);
+    const put = handlers.put;
+    if (!put) throw new Error("The PUT route was not registered");
+    return { put, ...storage };
+}
+
+/** Sends one PUT with a JSON body and resolves with the HTTP status the handler answered. */
+function send(handler: Handler, path: string, body: unknown, headers: Record<string, string> = {}): Promise<number> {
+    return new Promise((resolve, reject) => {
+        const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+        const req = {
+            path,
+            url: path,
+            hostname: "storage.example.test",
+            headers: {},
+            body,
+            file: undefined,
+            is: () => false,
+            header: (name: string) => lower[name.toLowerCase()],
+        } as unknown as Request;
+        let status = 200;
+        const res = {
+            status(code: number) {
+                status = code;
+                return res;
+            },
+            send() {
+                resolve(status);
+                return res;
+            },
+            json() {
+                resolve(status);
+                return res;
+            },
+        } as unknown as Response;
+        handler(req, res, (e?: unknown) => reject(e instanceof Error ? e : new Error(String(e))));
+    });
+}
+
+describe("PUT upload", () => {
+    let ctx: ReturnType<typeof setup>;
+    beforeEach(() => {
+        ctx = setup();
+    });
+
+    it("refuses a create-only write (If-None-Match: *) when the file already exists, and leaves it untouched", async () => {
+        ctx.files.set("rooms/a/notes.txt", '{"v":"edited"}');
+        const status = await send(ctx.put, "/rooms/a/notes.txt", { v: "new" }, { "If-None-Match": "*" });
+        expect(status).toBe(412);
+        expect(ctx.files.get("rooms/a/notes.txt")).toBe('{"v":"edited"}');
+        expect(ctx.writes).toEqual([]);
+    });
+
+    it("accepts a create-only write when the file does not exist", async () => {
+        const status = await send(ctx.put, "/rooms/a/notes.txt", { v: "new" }, { "If-None-Match": "*" });
+        expect(status).toBe(200);
+        expect(ctx.files.get("rooms/a/notes.txt")).toBe('{"v":"new"}');
+    });
+
+    it("lets exactly one of two overlapping create-only writes win", async () => {
+        const [first, second] = await Promise.all([
+            send(ctx.put, "/rooms/a/notes.txt", { v: "one" }, { "If-None-Match": "*" }),
+            send(ctx.put, "/rooms/a/notes.txt", { v: "two" }, { "If-None-Match": "*" }),
+        ]);
+        expect([first, second].sort()).toEqual([200, 412]);
+        expect(ctx.writes).toHaveLength(1);
+        expect(ctx.files.get("rooms/a/notes.txt")).toBe(first === 200 ? '{"v":"one"}' : '{"v":"two"}');
+    });
+
+    it("still replaces the file when the caller did not ask for create-only", async () => {
+        ctx.files.set("rooms/a/notes.txt", '{"v":"old"}');
+        const status = await send(ctx.put, "/rooms/a/notes.txt", { v: "new" });
+        expect(status).toBe(200);
+        expect(ctx.files.get("rooms/a/notes.txt")).toBe('{"v":"new"}');
+    });
+
+    it("writes to the same file one at a time", async () => {
+        await Promise.all([
+            send(ctx.put, "/rooms/a/notes.txt", { v: 1 }),
+            send(ctx.put, "/rooms/a/notes.txt", { v: 2 }),
+            send(ctx.put, "/rooms/a/notes.txt", { v: 3 }),
+        ]);
+        expect(ctx.writes).toHaveLength(3);
+        expect(ctx.maxRunning()).toBe(1);
+    });
+
+    it("does not hold up writes to different files", async () => {
+        await Promise.all([
+            send(ctx.put, "/rooms/a/notes.txt", { v: 1 }),
+            send(ctx.put, "/rooms/b/notes.txt", { v: 2 }),
+        ]);
+        expect(ctx.maxRunning()).toBe(2);
+    });
+});
