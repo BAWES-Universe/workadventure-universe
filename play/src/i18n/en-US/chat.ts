@@ -1815,6 +1815,17 @@ const chat: BaseTranslation = {
             askJustOne: "To end just one, tap the bar and Cancel it there, or tell {name}.",
             keepThem: "Keep them",
             stopAll: "Stop all {count}",
+            // Stop on its way, and when it could not be confirmed (#2252): the person always sees what is happening and how to check again
+            stopping: "Stopping…",
+            stoppingLine: "{name}'s computer is stopping. This can take a moment.",
+            checking: "Checking…",
+            stopUnsureTitle: "Couldn't confirm it stopped",
+            stopUnsureLine:
+                "{name}'s computer didn't answer, so it may still be working. Check again, or stop it again.",
+            stopGoingTitle: "It's still running",
+            stopGoingLine: "The stop didn't go through. Check again, or stop it again.",
+            checkAgain: "Check again",
+            stopAgain: "Stop again",
             // When Orbit says no to a tap on one job
             refusedTakenOver: "You have the screen right now. Hand it back first.",
             refusedEnding: "That job is already ending.",

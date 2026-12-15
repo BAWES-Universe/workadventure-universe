@@ -2,20 +2,36 @@
     // The question asked before something ends (the approved steering mock): Stop that would end several jobs names each, with Keep
     // them or Stop all; Cancel of a job that has run names it back first. It reads the computer as it is now, so a job that ended
     // meanwhile is not asked about, and a question with nothing left to ask goes away by itself.
+    // Once Stop all is tapped the sheet never goes blank (#2252): it says "Stopping…" while the request is out, closes by itself as soon as the
+    // jobs are gone (Orbit's answer, or a read of the computer that finds them gone), and when it cannot be confirmed it says so with a way to check again.
+    import { onDestroy } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { brickComputerAction, brickComputerJobAction, brickComputers } from "./BrickComputerStore";
-    import { endQuestion, holdsComputer, isPaused } from "./BrickComputer";
+    import { brickComputerJobAction, brickComputers } from "./BrickComputerStore";
+    import { endQuestion, holdsComputer, isPaused, type EndQuestion } from "./BrickComputer";
     import { jobTitle, refusalWords } from "./ComputerJobWords";
+    import { checkStopped, stopJobs, stopTroubleWords, type StopResult } from "./EndComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
+    import { IconLoader2 } from "@wa-icons";
 
     export let brick: BrickRef;
     export let what: { stop: true } | { cancel: string };
     /** Called once the question is over: `ended` is true when something was stopped or cancelled, false when kept. */
     export let onDone: (ended: boolean) => void;
 
+    /** A request (or a check of the computer) is on its way: nothing else is sent until it is over. */
     let busy = false;
     let done = false;
+    /** Set when this question goes away (the sheet was closed): an answer that comes after that is told as a notice, never into a sheet that is not there. */
+    let gone = false;
+    onDestroy(() => {
+        gone = true;
+    });
+    /** asking: the question; stopping / checking: a request or a read is on its way; trouble: the Stop could not be confirmed. */
+    let phase: "asking" | "stopping" | "checking" | "trouble" = "asking";
+    let trouble: "going" | "unknown" = "unknown";
+    /** The jobs this question named: what a check of the computer looks for. */
+    let named: string[] = [];
     /** The question ends once, whatever ends it: an answer, a tap, or the jobs going away meanwhile. */
     function finish(ended: boolean) {
         if (done) return;
@@ -25,9 +41,60 @@
 
     $: view = $brickComputers.get(brick.id);
     $: asked = endQuestion(view, what);
-    // Nothing left to ask about (it ended meanwhile): the question goes away by itself
-    $: if (view && !asked && !busy) finish(false);
+    /** What was asked, kept while the request is out: the jobs going away from the page must not blank the sheet before the answer. */
+    let shown: EndQuestion | null = null;
+    $: if (asked) shown = asked;
+    // Nothing left to ask about: the question goes away by itself. When a Stop or Cancel was already tapped, the jobs being gone IS the confirmation
+    $: if (view && !asked) finish(busy || phase !== "asking");
     $: stopping = "stop" in what;
+
+    function troubleLine(why: "going" | "unknown"): string {
+        return why === "going"
+            ? $LL.chat.brick.computer.stopGoingLine()
+            : $LL.chat.brick.computer.stopUnsureLine({ name: brick.name });
+    }
+
+    /** Stop all (and Stop again): one request for the jobs the person saw. */
+    function stopThem(ids: string[]) {
+        if (busy) return;
+        busy = true;
+        phase = "stopping";
+        named = ids;
+        stopJobs(brick.id, ids)
+            .then((result) => settled(result))
+            .catch((error) => console.error(error))
+            .finally(() => {
+                busy = false;
+            });
+    }
+
+    /** Check again: read the computer; the jobs gone means it stopped. */
+    function checkAgain() {
+        if (busy) return;
+        busy = true;
+        phase = "checking";
+        checkStopped(brick.id, named)
+            .then((result) => settled(result))
+            .catch((error) => console.error(error))
+            .finally(() => {
+                busy = false;
+            });
+    }
+
+    function settled(result: StopResult) {
+        if (result === "stopped") {
+            finish(true);
+            return;
+        }
+        // The sheet was closed while the request was out: the person hears it as a notice
+        if (gone) {
+            if (!done) warningMessageStore.addWarningMessage(stopTroubleWords($LL, result));
+            return;
+        }
+        if (done) return;
+        trouble = result;
+        phase = "trouble";
+    }
 
     function run(call: () => Promise<boolean | string | null>, ended: boolean) {
         if (busy) return;
@@ -53,27 +120,72 @@
     };
 
     function end() {
-        if (!asked) return;
+        if (!asked || busy) return;
         if (stopping) {
             if (asked.kind !== "all") return;
             // The jobs this question named go with the Stop: Orbit ends those, never one that began since (GPT's seventh note D2)
-            const confirmed = asked.jobs.map((job) => job.id);
-            run(() => brickComputerAction(brick.id, "stop", undefined, confirmed), true);
+            stopThem(asked.jobs.map((job) => job.id));
         } else if (asked.kind === "one") {
             const jobId = asked.job.id;
             run(() => cancel(jobId), true);
         }
     }
+
+    /** Puts the keyboard on the button the person needs next when a state appears. */
+    function focusFirst(node: HTMLElement) {
+        node.focus();
+    }
 </script>
 
-{#if asked}
-    <div class="ea" role="alertdialog" aria-labelledby="computer-end-ask" data-testid="computerEndAsk">
-        {#if asked.kind === "all"}
+{#if shown}
+    <div
+        class="ea"
+        role="alertdialog"
+        aria-labelledby="computer-end-ask"
+        aria-busy={phase === "stopping" || phase === "checking"}
+        data-testid="computerEndAsk"
+    >
+        {#if phase === "stopping" || phase === "checking"}
+            <!-- The request is out: the sheet says so instead of going blank, and sends nothing more -->
+            <div class="ea-wait" role="status" data-testid="computerEndAskWorking">
+                <span class="ea-spin"><IconLoader2 font-size="22" /></span>
+                <h2 id="computer-end-ask" class="ea-title ea-title-wait">
+                    {phase === "stopping" ? $LL.chat.brick.computer.stopping() : $LL.chat.brick.computer.checking()}
+                </h2>
+            </div>
+            {#if phase === "stopping"}
+                <p class="ea-line">{$LL.chat.brick.computer.stoppingLine({ name: brick.name })}</p>
+            {/if}
+        {:else if phase === "trouble"}
+            <h2 id="computer-end-ask" class="ea-title" data-testid="computerEndAskTrouble">
+                {trouble === "going"
+                    ? $LL.chat.brick.computer.stopGoingTitle()
+                    : $LL.chat.brick.computer.stopUnsureTitle()}
+            </h2>
+            <p class="ea-line" role="alert">{troubleLine(trouble)}</p>
+            <div class="ea-btns">
+                <button
+                    type="button"
+                    class="ea-btn"
+                    disabled={busy}
+                    data-testid="computerEndAskCheck"
+                    use:focusFirst
+                    on:click={checkAgain}>{$LL.chat.brick.computer.checkAgain()}</button
+                >
+                <button
+                    type="button"
+                    class="ea-btn coral"
+                    disabled={busy || !asked}
+                    data-testid="computerEndAskEnd"
+                    on:click={end}>{$LL.chat.brick.computer.stopAgain()}</button
+                >
+            </div>
+        {:else if shown.kind === "all"}
             <h2 id="computer-end-ask" class="ea-title">
-                {$LL.chat.brick.computer.askStopAll({ count: asked.jobs.length })}
+                {$LL.chat.brick.computer.askStopAll({ count: shown.jobs.length })}
             </h2>
             <ul class="ea-lines">
-                {#each asked.jobs as job (job.id)}
+                {#each shown.jobs as job (job.id)}
                     <li>
                         {holdsComputer(job)
                             ? $LL.chat.brick.computer.askStopsNow({ title: jobTitle($LL, job) })
@@ -98,12 +210,12 @@
                     class="ea-btn coral"
                     disabled={busy}
                     data-testid="computerEndAskEnd"
-                    on:click={end}>{$LL.chat.brick.computer.stopAll({ count: asked.jobs.length })}</button
+                    on:click={end}>{$LL.chat.brick.computer.stopAll({ count: shown.jobs.length })}</button
                 >
             </div>
         {:else}
             <h2 id="computer-end-ask" class="ea-title">
-                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, asked.job) })}
+                {$LL.chat.brick.computer.askCancelOne({ title: jobTitle($LL, shown.job) })}
             </h2>
             <p class="ea-line">{$LL.chat.brick.computer.askEndsHere()}</p>
             <div class="ea-btns">
@@ -187,6 +299,32 @@
     }
     .ea-btn.coral {
         background: #e8664f;
+    }
+    .ea-wait {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-inline-end: 40px;
+    }
+    .ea-title-wait {
+        padding-inline-end: 0;
+    }
+    .ea-spin {
+        flex: none;
+        display: grid;
+        place-items: center;
+        color: #a78bfa;
+        animation: ea-turn 1.4s linear infinite;
+    }
+    @keyframes ea-turn {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .ea-spin {
+            animation: none;
+        }
     }
     .ea-btn:disabled {
         opacity: 0.6;

@@ -9,7 +9,8 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { brickComputerAction, brickComputers, brickTakeOver, followBrickComputer } from "./BrickComputerStore";
-    import { canWatch, holdsComputer, personHasScreen, sentenceStart } from "./BrickComputer";
+    import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
+    import { checkStopped } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
@@ -30,7 +31,7 @@
 
     let busy = false;
     // What the tap that is on its way is: its button says so while it goes ("Getting it ready…"), and a restart shows the screen as restarting at once
-    let acting: "take-over" | "anyway" | "restart" | null = null;
+    let acting: "take-over" | "anyway" | "restart" | "stop" | null = null;
     // "Not now" on the block: back to watching, the job keeps waiting for the person. The block comes back with the next tap of Take over
     let notNow = false;
     $: restarting = check?.state === "restarting" || acting === "restart";
@@ -84,6 +85,39 @@
             });
     }
 
+    // A Stop that is on its way (#2252): the screen says so ("Stopping…") instead of going blank when the job ends under it
+    $: stopping = acting === "stop";
+    // A Stop that could not be confirmed: the screen stays, says why, and offers to check again. Cleared by the next Stop or a check that finds it stopped
+    let stopTrouble: "going" | "unknown" | null = null;
+    let checking = false;
+    // The jobs the Stop was for, as the person saw them at the tap: what a check looks for
+    let stopNamed: string[] = [];
+    // Closes once, whichever way it is found out that the jobs are gone (the answer to the tap, a read of the computer, or a check)
+    let closed = false;
+    function closeStopped(brickAtTap: string) {
+        if (closed || gone || brick.id !== brickAtTap) return;
+        closed = true;
+        onClose();
+    }
+    // The jobs went while a Stop was on its way, or while its trouble is shown: that is the confirmation, so the screen closes without another tap
+    $: if ((stopping || stopTrouble) && view && jobsStopEnds(view).length === 0) closeStopped(brick.id);
+
+    function checkAgain() {
+        if (checking) return;
+        const brickAtTap = brick.id;
+        checking = true;
+        void checkStopped(brickAtTap, stopNamed)
+            .then((result) => {
+                if (gone || brick.id !== brickAtTap) return;
+                if (result === "stopped") closeStopped(brickAtTap);
+                else stopTrouble = result;
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                checking = false;
+            });
+    }
+
     function act(action: "stop" | "hand-back" | "fill-details") {
         if (busy) return;
         // Stop ends every job on the computer (asking first when that is several): the screen closes once something has ended
@@ -91,10 +125,20 @@
             const brickAtTap = brick.id;
             // Pending until the request is over, whatever came of it (a question hands the next tap to its sheet): a second tap never sends a second Stop
             busy = true;
-            void askToEnd(brick, { stop: true }, () => {
-                if (!gone && brick.id === brickAtTap) onClose();
-            }).finally(() => {
+            acting = "stop";
+            closed = false;
+            stopTrouble = null;
+            stopNamed = jobsStopEnds(view).map((each) => each.id);
+            void askToEnd(
+                brick,
+                { stop: true },
+                () => closeStopped(brickAtTap),
+                (why) => {
+                    if (!gone && brick.id === brickAtTap) stopTrouble = why;
+                }
+            ).finally(() => {
                 busy = false;
+                acting = null;
             });
             return;
         }
@@ -152,6 +196,12 @@
                 {inControl}
                 active={watching}
             />
+        {:else if stopping}
+            <!-- The job ended under the Stop that is on its way: never a blank screen, the person is told what is happening -->
+            <div class="bs-msg" role="status" data-testid="brickScreenStopping">
+                <span class="bs-spin"><IconLoader2 font-size="26" /></span>
+                <span>{$LL.chat.brick.computer.stopping()}</span>
+            </div>
         {:else}
             <p class="bs-none" data-testid="brickScreenNone">{$LL.chat.brick.computer.screenNone()}</p>
         {/if}
@@ -266,6 +316,37 @@
                         : $LL.chat.brick.computer.screenControlLine({ name: brick.name })}
                 </p>
             {/if}
+            {#if stopTrouble}
+                <!-- The Stop could not be confirmed: the screen stays, says what is known, and offers to check again -->
+                <div class="bs-tray bs-block" role="alert" data-testid="brickScreenStopTrouble">
+                    <span class="bs-ic warn"><IconAlertTriangle font-size="22" /></span>
+                    <span class="bs-tx"
+                        ><span class="bs-h"
+                            >{stopTrouble === "going"
+                                ? $LL.chat.brick.computer.stopGoingTitle()
+                                : $LL.chat.brick.computer.stopUnsureTitle()}</span
+                        ><span class="bs-l"
+                            >{stopTrouble === "going"
+                                ? $LL.chat.brick.computer.stopGoingLine()
+                                : $LL.chat.brick.computer.stopUnsureLine({ name: brick.name })}</span
+                        ></span
+                    >
+                </div>
+                <button
+                    type="button"
+                    class="bs-quiet"
+                    disabled={checking}
+                    data-testid="brickScreenStopCheck"
+                    on:click={checkAgain}
+                    >{checking ? $LL.chat.brick.computer.checking() : $LL.chat.brick.computer.checkAgain()}</button
+                >
+            {/if}
+            {#if stopping && !holdsComputer(job)}
+                <div class="bs-now" role="status" data-testid="brickScreenStoppingNow">
+                    <span class="bs-spin"><IconLoader2 font-size="22" /></span>
+                    <span class="bs-tx"><span class="bs-h">{$LL.chat.brick.computer.stopping()}</span></span>
+                </div>
+            {/if}
             {#if !inControl && holdsComputer(job)}
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
@@ -288,7 +369,11 @@
                     >
                 {:else if holdsComputer(job)}
                     <PageButton tall disabled={busy} testId="brickScreenStop" on:click={() => act("stop")}
-                        >{$LL.chat.brick.computer.stop()}</PageButton
+                        >{stopping
+                            ? $LL.chat.brick.computer.stopping()
+                            : stopTrouble
+                            ? $LL.chat.brick.computer.stopAgain()
+                            : $LL.chat.brick.computer.stop()}</PageButton
                     >
                     <button
                         type="button"

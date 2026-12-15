@@ -2,7 +2,7 @@
     // Where a Brick's computer screen opens (Watch, game #2000). On a phone, or when the chat takes the width, it covers the
     // chat panel. On a computer it is a window beside the chat, so the chat stays in view and the screen has room: the same
     // as the mock (desktop pictures c-d-watch and c-d-control). It reads where the chat is, and follows it when the window changes.
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import { brickScreenStore, closeBrickScreen } from "./BrickScreenStore";
     import BrickScreen from "./BrickScreen.svelte";
 
@@ -40,6 +40,36 @@
 
     // Opened or closed: look again where the chat is
     $: if ($brickScreenStore) schedule();
+
+    // Closing the screen gives the keyboard back to the chat (#2252): to what had it when the screen opened (Watch), or to the chat itself when that is gone
+    // (the job ended, so its button did too). Nothing is taken from a person who has already put the keyboard somewhere else.
+    let opener: HTMLElement | undefined;
+    let wasOpen = false;
+    $: syncFocus(!!$brickScreenStore);
+    function syncFocus(open: boolean) {
+        if (open === wasOpen) return;
+        wasOpen = open;
+        if (open) {
+            const active = document.activeElement;
+            opener = active instanceof HTMLElement && active !== document.body ? active : undefined;
+            return;
+        }
+        const back = opener;
+        opener = undefined;
+        void tick().then(() => giveFocusBack(back));
+    }
+    function giveFocusBack(back: HTMLElement | undefined) {
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        if (back?.isConnected && !(back as HTMLButtonElement).disabled) {
+            back.focus();
+            if (document.activeElement === back) return;
+        }
+        const chat = document.getElementById("chat");
+        if (!chat) return;
+        if (!chat.hasAttribute("tabindex")) chat.setAttribute("tabindex", "-1");
+        chat.focus({ preventScroll: true });
+    }
 
     onMount(() => {
         place();
