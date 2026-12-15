@@ -46,6 +46,11 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         'I put the PDF on the Trello card.',
         'I sent the files via Telegram here.',
         'The documents are below in the shared doc.',
+        // an app that is on no list: a place named after via, over, through, on or in is another place
+        "I've sent you the files via the portal.",
+        "I've sent you the files over Signal.",
+        "I've sent you the files on Messenger.",
+        'I sent you the PDF on Linear.',
         '',
     ])('does not count "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(false);
