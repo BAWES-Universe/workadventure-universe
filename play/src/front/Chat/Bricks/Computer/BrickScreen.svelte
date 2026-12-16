@@ -149,6 +149,8 @@
                     if (runAtTap === stopRun) closeStopped(brickAtTap);
                 },
                 (why) => {
+                    // Watch already found the jobs gone and closed: the Stop that came to nothing afterwards has nothing left to tell
+                    if (closed) return;
                     if (!gone && brick.id === brickAtTap && runAtTap !== stopRun) return;
                     if (!gone && brick.id === brickAtTap) stopTrouble = why;
                     // The screen went away before the answer: nobody is looking at it, so the person hears it as a notice

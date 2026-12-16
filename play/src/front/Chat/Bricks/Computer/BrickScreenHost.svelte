@@ -58,9 +58,21 @@
         opener = undefined;
         void tick().then(() => giveFocusBack(back));
     }
-    function giveFocusBack(back: HTMLElement | undefined) {
+    let focusTimer: ReturnType<typeof setTimeout> | undefined;
+    /** How long to wait for a question that was open over the screen to finish leaving: 40 looks, 50 ms apart. */
+    const SHEET_LOOKS = 40;
+    function giveFocusBack(back: HTMLElement | undefined, looks = 0) {
         const active = document.activeElement;
-        if (active && active !== document.body) return;
+        if (active && active !== document.body) {
+            // The keyboard sits in a question that was open over the screen (Stop all, pending) while it fades out. When it is gone it hands the keyboard to the
+            // screen's own button, which is gone too, and the keyboard falls to the page: wait for it to leave, then look again
+            const sheet = active.closest('[aria-modal="true"]');
+            if (sheet?.isConnected && looks < SHEET_LOOKS) {
+                if (focusTimer !== undefined) clearTimeout(focusTimer);
+                focusTimer = setTimeout(() => giveFocusBack(back, looks + 1), 50);
+            }
+            return;
+        }
         if (back?.isConnected && !(back as HTMLButtonElement).disabled) {
             back.focus();
             if (document.activeElement === back) return;
@@ -78,6 +90,7 @@
     onDestroy(() => {
         window.removeEventListener("resize", schedule);
         if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
+        if (focusTimer !== undefined) clearTimeout(focusTimer);
     });
 
     // One window for both layouts. When the width changes it is moved, not rebuilt, so a Stop still on its way (and the jobs it named)

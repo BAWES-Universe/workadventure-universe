@@ -70,8 +70,16 @@
         // Opened straight at the question: it was the whole errand. Otherwise back to where it was asked from, unless that job is gone
         const back = face.back;
         if (gone) return;
-        if (!back) close();
-        else face = back.face === "activity" && ended ? { face: "list" } : back;
+        // Closing takes the top modal away: while another one sits above this sheet (a verification prompt), that would be the wrong one, so it waits until this sheet is the open one again
+        if (!back) {
+            if (isOpen) close();
+            else closeWhenShown = true;
+        } else face = back.face === "activity" && ended ? { face: "list" } : back;
+    }
+    let closeWhenShown = false;
+    $: if (closeWhenShown && isOpen) {
+        closeWhenShown = false;
+        close();
     }
 </script>
 
