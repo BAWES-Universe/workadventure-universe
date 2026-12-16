@@ -171,6 +171,41 @@ describe('withoutFileClaims: the claim goes, the rest of the words stay', () => 
     });
 });
 
+describe('withoutFileClaims keeps whole sentences and plain markdown (Opus on b66af8fe)', () => {
+    it('a dot inside a file name does not cut the sentence in two', () => {
+        expect(claimsFilesSent('Your report.pdf is attached.')).toBe(true);
+        expect(withoutFileClaims('Your report.pdf is attached.')).toBe('');
+        expect(withoutFileClaims('The total is 3.5 hours. Your report.pdf is attached below.')).toBe('The total is 3.5 hours.');
+    });
+
+    it('a title\'s dot does not end a sentence: nothing like "Dr." is left behind', () => {
+        expect(withoutFileClaims("Dr. Smith's notes: the files are attached.")).toBe('');
+        expect(withoutFileClaims("Here is the summary. Dr. Smith's notes: the files are attached.")).toBe('Here is the summary.');
+    });
+
+    it('takes the stars of a cut bold sentence with it', () => {
+        expect(withoutFileClaims('Total is 3.5 hours. **The PDF is attached below.** Tell me if the rate is wrong.')).toBe('Total is 3.5 hours. Tell me if the rate is wrong.');
+        expect(withoutFileClaims('**Done. The PDF is attached.**')).toBe('**Done.**');
+        expect(withoutFileClaims('**Done.** The PDF is attached below.')).toBe('**Done.**');
+        expect(withoutFileClaims('_The PDF is attached below._ Done.')).toBe('Done.');
+    });
+
+    it('cuts a list line without touching the other bullets', () => {
+        expect(withoutFileClaims('* The PDF is attached below.\n* Another item.')).toBe('* Another item.');
+    });
+
+    it('never reads or cuts a code block or a quoted line', () => {
+        const code = 'Here is the code:\n```\nI have attached the files here.\n```\nAnything else.';
+        expect(claimsFilesSent(code)).toBe(false);
+        expect(withoutFileClaims(code)).toBe(code);
+        const quote = '> I have attached the files here.\nOk.';
+        expect(claimsFilesSent(quote)).toBe(false);
+        expect(withoutFileClaims(quote)).toBe(quote);
+        // a claim next to a code block is cut, the block stays
+        expect(withoutFileClaims('The PDF is attached below.\n```\nls\n```')).toBe('```\nls\n```');
+    });
+});
+
 describe('plainFileName: a name from somebody else is plain text before the Brick reads it', () => {
     it('keeps an ordinary name', () => {
         expect(plainFileName('Invoice (March) - 2.pdf', 'https://x.test/a')).toBe('Invoice (March) - 2.pdf');

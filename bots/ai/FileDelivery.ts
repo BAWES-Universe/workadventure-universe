@@ -103,32 +103,78 @@ function claimingSentences(parts: string[]): number[] {
     return claims;
 }
 
-/** The words cut into sentences, each followed by the stops that ended it: decimals ("3.5") do not end one. */
+/**
+ * The words cut into sentences, each followed by the stops that ended it. A "." ends a sentence only before a space, another stop, a closing mark or the end, so a dot inside
+ * a name ("Your report.pdf is attached.") or a number ("3.5") never cuts one, and a title ("Dr. Smith") does not end one either.
+ */
+const SENTENCE_STOPS = /((?:(?<!\b(?:dr|mr|mrs|ms|prof|sr|jr|st|vs|inc|ltd)|\be\.g|\bi\.e)\.(?=[\s.!?)\]*_"'’”]|$)|[!?\n])+)/i;
 function sentenceParts(reply: string): string[] {
-    return reply.split(/((?:(?<!\d)\.|\.(?!\d)|[!?\n])+)/);
+    return reply.split(SENTENCE_STOPS);
+}
+
+/**
+ * Lines that quote or show text rather than say it: a code block and a quoted line ("> ...") are never read as the Brick's claim and are never cut. Each is held aside and
+ * stands in the words as a marker with no letters in it, so the sentences around it are read as before.
+ */
+const HELD_LINE = /\u0000(\d+)\u0000/g;
+function holdQuotedLines(reply: string): { words: string; held: string[] } {
+    const held: string[] = [];
+    let fenced = false;
+    const lines = reply.split('\n').map((line) => {
+        const fence = /^\s*(?:```|~~~)/.test(line);
+        if (fence) fenced = !fenced;
+        if (!fence && !fenced && !/^\s*>/.test(line)) return line;
+        held.push(line);
+        return `\u0000${held.length - 1}\u0000`;
+    });
+    return { words: lines.join('\n'), held };
 }
 
 /** Whether the words say a file was put in this chat now. Read only when no file went with the reply. */
 export function claimsFilesSent(reply: string): boolean {
     if (!reply.trim()) return false;
-    return claimingSentences(sentenceParts(reply)).length > 0;
+    return claimingSentences(sentenceParts(holdQuotedLines(reply).words)).length > 0;
+}
+
+const EMPHASIS = ['**', '__', '~~', '*', '_'];
+function escapeMark(mark: string): string {
+    return mark.replace(/[*_~]/g, '\\$&');
 }
 
 /**
  * The words without the sentences that claim a file is in this chat: said when no file went with the reply, so the person is never told "the PDF is attached" and then
- * "no file went" in the same answer. The rest of the words stay as they were.
+ * "no file went" in the same answer. The rest of the words stay as they were, a code block and a quoted line untouched, and an emphasis mark ("**") that the cut sentence
+ * opened or closed goes with it, so no stray one is left behind.
  */
 export function withoutFileClaims(reply: string): string {
-    const parts = sentenceParts(reply);
+    const { words, held } = holdQuotedLines(reply);
+    const parts = sentenceParts(words);
     const claims = new Set(claimingSentences(parts));
     if (claims.size === 0) return reply;
-    const kept: string[] = [];
+    let kept = '';
+    // A mark that opened in a sentence that was cut, to be dropped from the start of the next one that stays (its closing mark)
+    let dropOpener: string | undefined;
     for (let index = 0; index * 2 < parts.length; index++) {
-        if (claims.has(index)) continue;
-        kept.push(parts[index * 2] + (parts[index * 2 + 1] ?? ''));
+        let piece = parts[index * 2] ?? '';
+        const stops = parts[index * 2 + 1] ?? '';
+        if (dropOpener && !claims.has(index)) {
+            const lead = new RegExp(`^${escapeMark(dropOpener)}`);
+            if (lead.test(piece)) piece = piece.replace(lead, '');
+        }
+        if (!claims.has(index)) {
+            dropOpener = undefined;
+            kept += piece + stops;
+            continue;
+        }
+        // The sentence is cut. A closing mark at its start belongs to the sentence before it (right after that one's stop, not a list bullet): it stays there
+        const previousStops = parts[index * 2 - 1] ?? '\n';
+        const closer = EMPHASIS.find((mark) => piece.startsWith(mark) && /^(?:\s|$)/.test(piece.slice(mark.length)));
+        if (closer && index > 0 && !previousStops.includes('\n')) kept += closer;
+        // A mark it opened without closing ("**The PDF is attached.**") is closed in the next sentence: that one loses its mark too
+        dropOpener = EMPHASIS.find((mark) => new RegExp(`(?:^|\\s)${escapeMark(mark)}(?=\\S)`).test(piece) && piece.split(mark).length % 2 === 0);
     }
     return kept
-        .join('')
+        .replace(HELD_LINE, (_, at) => held[Number(at)] ?? '')
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
