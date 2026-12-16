@@ -101,13 +101,23 @@ export function plainWords(text: string): string {
 
 const PLAIN_PHRASES = TRY_AGAIN_PHRASES.map((phrase) => plainWords(phrase));
 
-/** Whether the person's words ask to try a job again or carry on with it. */
+/** Keep the boundary before stripping punctuation. A quoted, hypothetical or negated instruction is not a command. */
+export function finalCommand(text: string): string {
+    if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]|[?؟]\s*$/u.test(text)) return '';
+    const words = plainWords(text);
+    if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|لاتعيد|لاتحاول|لاتكمل) /.test(words)) return '';
+    const clause = text.trim().replace(/[.!،,]+$/, '').replace(/[,،]\s*(?:please|لو سمحت)$/i, '')
+        .split(/[.!?؟،,;؛\n]+/).at(-1) ?? '';
+    return plainWords(clause).trim().replace(/^(?:(?:yes|please|ok|okay|can you|could you|would you|go ahead and|لو سمحت|ممكن|اي|نعم|يلا) )+/, '');
+}
+
+export const retryDescription = /^(?:retry|resume|continue) (?:status|button|message|failed|means|did not|was|is|has)(?: |$)/;
+
+/** A request can follow an explanation or a question. Never scan for arbitrary substrings. */
 export function asksToTryAgain(text: string | undefined | null): boolean {
     if (!text) return false;
-    // Match an actual request, not a substring of a question, a refusal or a quoted command.
-    if (/^\s*["'“‘«`>]/u.test(text)) return false;
-    const said = plainWords(text).trim().replace(/^(?:(?:yes|please|ok|okay|can you|could you|would you|go ahead and|لو سمحت|ممكن|اي|نعم) )+/, '');
-    if (/(?:^| )(?:not|don t|dont|never|without|لا|بدون)(?: |$)/.test(said)) return false;
+    const said = finalCommand(text);
+    if (retryDescription.test(said)) return false;
     return PLAIN_PHRASES.some((phrase) => (' ' + said + ' ').startsWith(phrase)) || /^try (?:the )?.+ again(?: please)?$/.test(said);
 }
 

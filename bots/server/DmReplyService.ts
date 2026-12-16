@@ -14,6 +14,7 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -926,7 +927,14 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
-            keep,
+            keep: (...args: Parameters<typeof keep>) => {
+                // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
+                const wasKept = kept;
+                keep(...args);
+                if (!wasKept && kept && args[0] && !hooks.note && !newJob && turnMemory?.computerConfirmations === confirmations) {
+                    rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
+                }
+            },
             keepWarning,
             mediaSent,
             ...(replyText.trim() ? {} : silent),

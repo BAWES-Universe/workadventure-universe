@@ -1,7 +1,7 @@
-import { asksToTryAgain, plainWords } from './ComputerTryAgain';
-import { COMPUTER_JOBS_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { asksToTryAgain, finalCommand, plainWords, retryDescription } from './ComputerTryAgain';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
-import type { BotPlayerMemory } from '../memory/ConversationMemory';
+import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 
 export const READ_ONLY_NOTE =
     'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
@@ -12,7 +12,7 @@ const statusPhrases = [
     / (?:where are we|where are you|where did it stop|where did you stop|how far|how much longer|how long|are we there yet) /,
     / (?:what happened|what went wrong|what stopped|what failed|what did you|what are you doing|what s happening|what s going on) /,
     / (?:any news|any updates?|any progress|update me|what s going on|whats going on|still running|still working|still going|still waiting|status update) /,
-    / (?:وين وصلنا|وين وصلت|وين وصل|شنو صار|شلون الوضع|شنو الوضع|شصار|وش صار|ايش صار|ما الذي حدث|ما حالة|حالة المهمة) /,
+    / (?:وين وصلنا|وين وصلت|وين وصل|شنو صار|شنو لقيت|شلون الوضع|شنو الوضع|شصار|وش صار|ايش صار|ما الذي حدث|ما حالة|حالة المهمة) /,
     / (?:هل انتهيت|هل خلص|خلصت|ليش وقف|ليش فشل|كم باقي|في جديد|في تحديث|بعدك شغال|وين الشغل|ما اخر المستجدات) /,
 ];
 const observation = /^(?:how (?:is|s|are|did|was)|where (?:is|s)|what (?:is|s|was|does)|did|have|has|is|are|was|when|why|which|هل|متي|ليش|لماذا|كيف|وين) /;
@@ -20,32 +20,90 @@ const shortStatus = /^(?:(?:give|show|tell|send) me (?:an? |the )?)?(?:(?:curren
 const negated = / (?:don t|dont|do not|never|without|didn t ask you to|stop trying to|لا|بدون|ما ابي) (?:please |just )?(?:try|retry|re try|run|start|continue|resume|restart|cancel|pause|stop|do|تعيد|تكمل|تحاول|تبدا|تشغل|المحاولة) /;
 const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تمام)(?: please| لو سمحت)?$/;
 
+const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
+
+function interrupt(command: string): string | undefined {
+    if (/^(?:pause|hold|وقفها? م[ؤو]قتا|علقها|علق)(?: |$)/.test(command) || /^stop (?:it )?for now$/.test(command)) return PAUSE_JOB_TOOL;
+    if (/^(?:stop|وقف|وقفه|وقفها|اوقف|اوقفه|اوقفها)(?: |$)/.test(command)) return STOP_COMPUTER_TOOL;
+    if (/^(?:cancel|الغ|الغها|الغي|الغه|الغيها)(?: |$)/.test(command)) return CANCEL_JOB_TOOL;
+    return;
+}
+
+function asksForWork(command: string): boolean {
+    if (/^(?:get me|fetch|find me) (?:an? |the )?(?:status|progress|update|eta)(?: |$)/.test(command)) return false;
+    return /^(?:get me|fetch|find me|collect|look up|open|start a new job|جيب لي|جيبلي|هات|اجمع|افتح|ابحث عن) .+/.test(command);
+}
+
+// Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
+const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; answeredBy?: string }>();
+
+export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined): void {
+    if (!room || line?.sender !== 'bot' || line.fromReview) return;
+    const text = line.message.trim();
+    if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
+    const offer = text.split(/(?:[.!]\s+|\n+)/).at(-1)?.trim() ?? '';
+    const task = /^(?:(?:do you )?want me to|shall i|should i|would you like me to) (?:start|run) a new (?:computer )?job to (.+)\?$/i.exec(offer)?.[1]
+        ?? /^(?:تبيني|هل تريد ان|هل تريدني ان) (?:أ|ا)بدأ مهمة جديدة (.+)[؟?]$/.exec(offer)?.[1];
+    if (task && !asksToTryAgain(task) && !/ (?:retry|try again|again|or|او|عيدها|مرة ثانية) /.test(plainWords(task))) {
+        deliveredOffers.set(line, { room, task });
+    }
+}
+
+function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined {
+    const previous = memory?.conversationHistory?.at(-2);
+    if (!previous || memory?.conversationHistory.at(-1)?.sender !== 'person' || memory.computerControls?.asks.size) return;
+    const offer = deliveredOffers.get(previous);
+    if (!offer || offer.room !== memory.dmRoomId) return;
+    // Identical consecutive replies can share one history line. Only a replay of the same DM may reuse its offer.
+    if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
+    offer.answeredBy = memory.dmEventId;
+    return offer.task;
+}
+
+function browserDestination(words: string): boolean {
+    if (!/ (?:show|display|open|put|load|see|render|update|افتح|اعرض|ورني|حط) /.test(words)) return false;
+    return / (?:in|into|on|to|inside) (?:(?:the|my|your|this|that) )?browser /.test(words)
+        || / (?:show|open|update|display) (?:me )?(?:the|my|your) browser (?:tab )?$/.test(words)
+        || / (?:in|into|on|to|inside) (?!(?:(?:a|an|the) )?(?:new|another|separate|different|fresh|blank) )(?!a tab )[^ ]+(?: (?!in |on |into |to |inside )[^ ]+)* tab /.test(words)
+        || / (?:in|on) (?:this|that|the|my|your) tab | (?:in|on) (?:a |the )?tab (?:named|called) .+ /.test(words)
+        || / (?:في|علي|داخل) (?:المتصفح|متصفحي|متصفحك|التبويب|تبويب (?!جديد )\S+) /.test(words);
+}
+
 export function statusOnly(message: string): boolean {
     const words = plainWords(message);
     const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |tell me |check |give me |show me |the |an? |لو سمحت )+/, '');
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
+    const command = finalCommand(message);
+    if (interrupt(command) || asksToTryAgain(message)) return false;
+    if (asksForWork(command) && /[?؟]/.test(message)) return false;
+    if (retryDescription.test(ask)) return true;
+    if (!command && / (?:retry|try again|عيدها|تعيدها|تحاول|وقفه|توقفه|cancel|pause|stop) /.test(words)) return true;
     if (statusPhrases.some(pattern => pattern.test(words)) || shortStatus.test(ask)) return true;
     if (observation.test(ask) && / (?:retry|try again|start|finish|stop|cancel|done|ready|take|taking|wait|fail|failed|went|found|job|computer|render|queue|progress|status|result|results|work|worked|working|going|running|doing|left|يوصل|تخلص|انتهت) /.test(words)) return true;
     return /^(?:why |did it |is it |are you |have you |has it |how s it |how is it |what s the latest|when will it )/.test(ask);
 }
 
 /** Take the person's own words before tool rounds, never appended file contents or model arguments. */
-export function computerRequest(memory: BotPlayerMemory | undefined, fallback = '') {
+export function computerRequest(memory: BotPlayerMemory | undefined, fallback = '', computerOn = true) {
     const message = memory?.conversationHistory?.filter((line) => line.sender === 'person').at(-1)?.message ?? fallback;
     const words = plainWords(message).trim();
     const fresh = !!memory?.newJobAsked;
-    const browser = / (?:browser|tab|watch|screen|متصفح|المتصفح|التبويب|الشاشة) /.test(' ' + words + ' ');
     const rejected = / (?:stop making|why are you making|don t make|dont make|do not make|no more|instead of) (?:an? |any )?artifacts? /.test(' ' + words + ' ');
     const requestedArtifact = /^(?:please )?(?:make|create|build|edit|change|update) (?:an? |the |my )?artifact\b/.test(words);
-    const destination = browser && / (?:show|display|open|put|load|see|render|update|in|on|افتح|اعرض|ورني|في) /.test(' ' + words + ' ');
+    const yes = !fresh && assent.test(words);
+    const readOnly = !fresh && !requestedArtifact && (rejected || statusOnly(message));
+    const control = !fresh && !readOnly ? interrupt(finalCommand(message)) : undefined;
+    const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
+        computerOn, control, offer,
         reply: memory?.computerConfirmations,
-        readOnly: !fresh && !requestedArtifact && statusOnly(message),
+        readOnly,
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
-        destination: rejected || (destination && !requestedArtifact),
+        rejected,
+        destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
         retry: !fresh && asksToTryAgain(message),
-        assent: !fresh && assent.test(words),
+        assent: yes,
         selection: words.match(/^(?:number |option |رقم )?([0-9٠-٩]+)$/)?.[1]?.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - '٠'.charCodeAt(0))),
     };
 }
@@ -56,9 +114,11 @@ export type ComputerRequest = ReturnType<typeof computerRequest>;
 export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
     // A negative reply can still answer a waiting question. It never starts work.
     if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
-    if (name === COMPUTER_TOOL && request.assent && !offeredRetry) return true;
-    if (name === 'make_artifact' || name === 'change_artifact') return request.destination || request.readOnly || request.decline;
-    return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL;
+    if (request.offer && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== COMPUTER_TOOL;
+    if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
+    if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
+    if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly) || request.decline;
+    return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 
 /** A model's choice of tool is never itself evidence of a request to retry. This also covers the ended-job lookup fallback. */
@@ -66,16 +126,22 @@ export function blockedComputerCall(
     request: ComputerRequest, name: string, args: Record<string, unknown>, memory: BotPlayerMemory | undefined
 ): string | undefined {
     if (name === 'make_artifact' || name === 'change_artifact') {
-        if (request.decline) return 'They declined. Do not create or modify an artifact.';
-        if (request.readOnly) return READ_ONLY_NOTE;
+        if (request.decline || request.rejected) return 'They declined. Do not create or modify an artifact.';
+        if (request.computerOn && request.readOnly) return READ_ONLY_NOTE;
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
     }
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.readOnly) return READ_ONLY_NOTE;
+    if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';
+    if (request.control && name !== request.control) return 'Only the requested control is allowed.';
     if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';
     if (name !== COMPUTER_TOOL) return;
+    if (request.offer) {
+        if (args.try_again === true || memory?.computerRetry || acceptedOffer(memory) !== request.offer) return 'This answer cannot authorize that job.';
+        return;
+    }
     if (args.try_again === true) {
         if (request.retry) return;
         if (request.assent && memory?.computerRetry && args.pick == null) return;

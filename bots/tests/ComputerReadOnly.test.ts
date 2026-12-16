@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { computerRequest, unavailableForRequest } from '../ai/ComputerRequest';
+import { blockedComputerCall, computerRequest, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 
@@ -25,15 +25,18 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
-async function script(message: string, previousAt = toldAt - 1, how = 'error') {
-    const memory = { userUuid: user, conversationHistory: [
+async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm') {
+    const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
+    rememberComputerOffer(line, room);
+    const memory = { userUuid: user, dmRoomId: 'dm', conversationHistory: [
         { sender: 'person', message: 'Open the preview', timestamp: previousAt },
+        ...(offered ? [line] : []),
         { sender: 'person', message, timestamp: toldAt + 2 },
     ] };
     const admin = {
         isConfigured: () => true,
         computerState: vi.fn().mockResolvedValue({
-            on: true, read: true, retry: { id: old, title: 'Preview', how, toldAt },
+            on, read: true, retry: { id: old, title: 'Preview', how, toldAt },
             jobs: { live: [job, queued], ended: [{ id: old, title: 'Preview', status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] },
         }),
         startComputerJob: vi.fn().mockResolvedValue({ ok: true, job: { id: 'new', status: 'running' }, continued: true }),
@@ -161,5 +164,105 @@ describe('the instruction stays with the turn', () => {
         const [read] = await run({ name: COMPUTER_JOBS_TOOL, arguments: {} });
         expect(read.result.note).toContain('Preparing');
         expect(read.result.note).not.toContain('Nothing is working');
+    });
+});
+
+describe('compound requests in the owner’s own words (#2249)', () => {
+    it.each([
+        ['What are you doing? Stop it', 'stop_computer'],
+        ['Why is it so slow? cancel it', 'cancel_computer_job'],
+        ['شنو صار؟ وقفه', 'stop_computer'],
+        ['ليش تأخر؟ الغها', 'cancel_computer_job'],
+        ['Where are we? Pause it', 'pause_computer_job'],
+        ['وين وصلنا؟ وقفه مؤقتا', 'pause_computer_job'],
+    ])('%s reaches the existing control and no start', async (message, name) => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(unavailableForRequest(request, name)).toBe(false);
+        const { run, admin } = await script(message);
+        await run(calls[1]);
+        await run(calls[0]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        await run(calls.find(c => c.name === name)!);
+        expect(admin.controlComputerJobs).toHaveBeenCalledWith(brick, user, expect.objectContaining({ action: 'list' }));
+        expect(admin.controlComputerJobs.mock.calls.some(([, , ask]) => ask.action === 'stop')).toBe(false);
+    });
+
+    it.each(['Where are we?', 'شنو صار؟', 'Where are we? “stop it”', 'Where are we? Get me an update', 'Retry status?', 'What happened? Don’t cancel it', 'شنو صار؟ لا توقفه'])(
+        'keeps the controls available on %s without acting on a suggestion from the model', async message => {
+            const request = computerRequest(undefined, message);
+            for (const name of ['stop_computer', 'cancel_computer_job', 'pause_computer_job']) {
+                expect(unavailableForRequest(request, name)).toBe(false);
+                expect(blockedComputerCall(request, name, {}, undefined)).toBeTruthy();
+            }
+        }
+    );
+
+    it.each(['Why did it fail? Try again', 'ليش فشل؟ عيدها', 'I signed in now, try again', 'Why did it fail? Try again, please',
+        'ok I fixed the password. retry', 'يلا عيدها', 'دخلت الحين، حاول مرة ثانية'])('%s continues only the recorded attempt', async message => {
+        const { run, admin } = await script(message, toldAt + 1);
+        await run(calls[1]);
+        await run(calls[0]);
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(admin.startComputerJob.mock.calls[0][2].continuesJobId).toBe(old);
+    });
+
+    it.each(['Why did it fail? “try again”', 'ليش فشل؟ «عيدها»', 'Why did it fail? do not retry', 'ليش فشل؟ لا تعيدها',
+        'Why did it say "error, try again"?', 'Why did it fail? retry?', 'Did you try again?', 'Retry failed', 'I signed in now, “try again”', 'What did you find? "get me the links too"'])(
+        'no start from %s', async message => {
+            const { run, admin } = await script(message);
+            await run(calls[0]);
+            await run(calls[1]);
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each(['What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s requests new work', async message => {
+        const { run, admin } = await script(message);
+        await run(calls[0]);
+        await run({ name: 'use_computer', arguments: { job: 'Get the links' } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
+    });
+
+    it.each([
+        ['yes', 'Want me to start a new job to get the Lagoon links?', 'get the Lagoon links'],
+        ['ok', 'I found the listings. Shall I start a new computer job to get the links?', 'get the links'],
+        ['sure', 'Do you want me to start a new job to fetch the listings?', 'fetch the listings'],
+        ['نعم', 'تبيني أبدأ مهمة جديدة لجمع الروابط؟', 'لجمع الروابط'],
+    ])('binds %s to the delivered task, ignoring a different model brief', async (message, offered, task) => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, offered);
+        await run(calls[0]);
+        await run({ name: 'use_computer', arguments: { job: 'Something else', details: 'unrelated' } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(admin.startComputerJob.mock.calls[0][2]).toMatchObject({ title: task, brief: task });
+        expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
+    });
+
+    it.each([
+        ['Want me to start a new job to fetch links?', 'elsewhere'],
+        ['Want me to start a new job to try again?', 'dm'],
+        ['Should I start a new job to get links or send a message?', 'dm'],
+        ['Do you like the links?', 'dm'],
+        ['“Want me to start a new job to get the links?”', 'dm'],
+    ])('a yes cannot authorize %s in %s', async (offered, room) => {
+        const { run, admin } = await script('yes', toldAt - 1, 'error', true, offered, room);
+        await run(calls[0]);
+        await run(calls[1]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Put my watch list in a nice page', 'Show me my screen time as a chart', 'Open the results in a new tab',
+        'اعرض وقت الشاشة في رسم', 'افتح النتائج في تبويب جديد', 'Show me how to use a browser'])('keeps normal artifacts available for %s', message => {
+        for (const name of ['make_artifact', 'change_artifact']) {
+            const request = computerRequest(undefined, message);
+            expect(unavailableForRequest(request, name)).toBe(false);
+            expect(blockedComputerCall(request, name, {}, undefined)).toBeUndefined();
+        }
+    });
+
+    it.each(['Show me the result in the Lagoon tab', 'ورني النتيجة في المتصفح'])('computer off leaves artifacts alone for %s', async message => {
+        const { run } = await script(message, toldAt, 'error', false);
+        expect((await run({ name: 'make_artifact', arguments: {} }))[0].result.outcome).not.toBe('not_sent');
     });
 });

@@ -17,6 +17,7 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
+import { computerRequest, unavailableForRequest } from '../ai/ComputerRequest';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { AdminApiService } from '../server/AdminApiService';
 import { BotAPI } from '../server/BotAPI';
@@ -397,6 +398,24 @@ describe('A reply that made a Brick, or suggests one', () => {
         expect((await service.reply(BRICK, person, 'try the visa form again', [], { roomId: ROOM }))!.newJob).toEqual({ title: 'Visa form' });
         // Taken for that turn only: the next answer carries none
         expect(await service.reply(BRICK, person, 'thanks', [], { roomId: ROOM })).not.toHaveProperty('newJob');
+    });
+
+    it.each(['$delivered', undefined])('only the next answer to a delivered computer offer can start it (%s)', async eventId => {
+        const { service, generate, memory } = makeReplies(brickConfig);
+        generate.mockImplementationOnce(async function* () {
+            yield { content: 'I found the listings. Want me to start a new job to get their links?', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        const reply = await service.reply(BRICK, person, 'What did you find?', [], { roomId: ROOM });
+        reply!.keep!(eventId);
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first' });
+        const request = () => computerRequest(memory.getMemory(BRICK, service.playerIdFor(ALICE)));
+        expect(request().offer).toBe(eventId ? 'get their links' : undefined);
+        expect(unavailableForRequest(request(), 'use_computer')).toBe(!eventId);
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$different' });
+        expect(request().offer).toBeUndefined();
+        await service.reply(BRICK, person, 'ok', [], { roomId: ROOM });
+        expect(request().offer).toBeUndefined();
     });
 
     it('tells the model which job a tap on "Start a new job" means, in a line that is from the system, and carries nothing on in that turn', async () => {
