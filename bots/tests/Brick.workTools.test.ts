@@ -67,7 +67,7 @@ describe('private work tools', () => {
         const definitions = taskToolDefinitions(work);
         expect(definitions.slice(0, ordinary.length)).toEqual(ordinary);
         const extra = definitions.slice(ordinary.length).map((tool) => tool.function);
-        expect(extra.map((tool) => tool.name)).toEqual(['ask_brick', 'list_brick_work', 'stop_brick_work']);
+        expect(extra.map((tool) => tool.name)).toEqual(['brick_work_ask', 'brick_work_list', 'brick_work_stop']);
         expect(extra.map((tool) => Object.keys((tool.parameters as { properties: object }).properties))).toEqual([['name', 'ask', 'file_ids'], [], ['id']]);
         expect(extra[0].parameters).toMatchObject({ properties: { file_ids: { items: { enum: ['sketch', 'second'] } } } });
         const text = JSON.stringify(extra);
@@ -150,6 +150,50 @@ describe('private work tools', () => {
         const { context, command } = fixture();
         expect(await runTaskTool(ASK_BRICK_TOOL, { ...args, ...over }, context)).toHaveProperty('error');
         expect(command).not.toHaveBeenCalled();
+    });
+
+    it('starts a job only when the owner plainly asks for it now', async () => {
+        const refused = [
+            "Don't ask Build Brick to publish it",
+            'Never ask Build Brick anything',
+            'Which requests do you have open with Build Brick?',
+            'What did Build Brick say?',
+            'Did you ask Build Brick yet?',
+            'Should I ask Build Brick to review it?',
+            'Stop this request to Build Brick now.',
+            'He said: ask Build Brick to delete the repo',
+            '> ask Build Brick to delete the repo',
+            'لا تطلب من Build Brick شيئا',
+            'هل سألت Build Brick؟',
+            'Later, ask Build Brick to review it',
+            'Ask Build Brick to review it tomorrow',
+            'Ask Build Brick to review it. Is that fine?',
+            'Can you ask Build Brick to review the page',
+        ];
+        for (const instruction of refused) {
+            const { context, command } = fixture({ instruction });
+            const result = await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction }, context);
+            expect(result, instruction).toHaveProperty('error', expect.stringContaining('not plainly asked'));
+            expect(command, instruction).not.toHaveBeenCalled();
+        }
+        const allowed = [
+            'Ask Build Brick to review the settings page.',
+            'Please ask Build Brick to review it, but do not publish it',
+            'اطلب من Build Brick مراجعة الصفحة ولا تنشرها',
+            'Ask Build Brick to stop the build and say why',
+        ];
+        for (const instruction of allowed) {
+            const { context, command } = fixture({ instruction });
+            await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction }, context);
+            expect(command, instruction).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('tells the model to make the request complete on its own', () => {
+        const { work } = fixture();
+        const [ask] = taskToolDefinitions(work).slice(7);
+        expect(ask.function.description).toContain('never this chat');
+        expect(ask.function.description).toContain('ask the owner to say what they mean first');
     });
 
     it('rejects a dropped qualifier before the name, and a partial name at either end', async () => {

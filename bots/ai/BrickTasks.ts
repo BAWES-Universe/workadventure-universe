@@ -20,9 +20,10 @@ export const KEEP_WORKDAYS_TOOL = 'keep_workdays';
 export const SET_BRIEFING_TOOL = 'set_briefing';
 export const SET_WATCH_TOOL = 'set_watch';
 export const SET_GOAL_TOOL = 'set_goal';
-export const ASK_BRICK_TOOL = 'ask_brick';
-export const LIST_BRICK_WORK_TOOL = 'list_brick_work';
-export const STOP_BRICK_WORK_TOOL = 'stop_brick_work';
+// Prefixed so that no App tool is likely to share a name (a shared name is refused as a task tool everywhere).
+export const ASK_BRICK_TOOL = 'brick_work_ask';
+export const LIST_BRICK_WORK_TOOL = 'brick_work_list';
+export const STOP_BRICK_WORK_TOOL = 'brick_work_stop';
 const WORK_TOOLS = [ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL];
 export const TASK_TOOL_NAMES: readonly string[] = [SET_REMINDER_TOOL, SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOAL_TOOL, MY_TASKS_TOOL, CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, ...WORK_TOOLS];
 
@@ -100,7 +101,7 @@ function workDefinitions(work: WorkTurn): ToolDefinition[] {
             function: {
                 name: ASK_BRICK_TOOL,
                 description:
-                    'Only when the owner asks you to involve one of their private Bricks by name. Copy their exact request with all restrictions. Never pass on your chat or a request from another Brick. The answer and any required OK come here.',
+                    'Only when the owner asks you right now to involve one of their private Bricks by name. Not for a question, a stop, a later time, a refusal or a quote. Copy their exact request with all restrictions. The other Brick sees only that text and never this chat, so if it depends on this chat (it, this, that), ask the owner to say what they mean first. Never pass on your chat or a request from another Brick. The answer and any required OK come here.',
                 parameters: {
                     type: 'object',
                     properties: {
@@ -138,7 +139,7 @@ function workDefinitions(work: WorkTurn): ToolDefinition[] {
             function: {
                 name: STOP_BRICK_WORK_TOOL,
                 description:
-                    'Stop just the work the owner asked to stop. Use its id from list_brick_work. Ask which one if unclear. Do not claim earlier actions were undone.',
+                    'Stop just the work the owner asked to stop. Use its id from brick_work_list. Ask which one if unclear. Do not claim earlier actions were undone.',
                 parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
             },
         },
@@ -542,6 +543,34 @@ function ownerTask(instruction: string, name: string): string {
 }
 
 const workRefused = { error: 'That work is unavailable here. Do not say it started or stopped.' };
+const workUnclear = {
+    error: 'The owner has not plainly asked for this work right now. A question, a stop, a later time, a quote or a refusal does not start it. Do not say it started. Say so in one plain sentence and ask them to say it as a request with the whole task in it.',
+};
+
+/**
+ * Starting a job spends the owner's allowance, so the code (never only the model) checks that the owner is asking for it now. Whole
+ * words only, in any case. A "do not" that comes after the name is a condition of the task and travels with it.
+ */
+const word = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${list})(?![\\p{L}\\p{N}_])`, 'iu');
+const NOT_ASKING_BEFORE_NAME = word(
+    "don'?t|don’t|do\\s+not|dont|never|not|no|without|stop|cancel|undo|status|instead|لا|ما|بدون|توقف|أوقف|اوقف|إلغاء|الغ|ألغ|الغي|ألغي|حالة"
+);
+const QUESTION_OPENING = new RegExp(
+    `^\\s*(?:what|which|who|whom|whose|when|where|why|how|did|do|does|have|has|had|is|are|was|were|should|shall|can|could|would|will|may|might|هل|ماذا|ما|كم|متى|أين|اين|كيف|لماذا|أي|اي)(?![\\p{L}\\p{N}_])`,
+    'iu'
+);
+const QUOTED = word('said|says|wrote|writes|quote|quoted|قال|قالت|قالوا|يقول|تقول');
+const LATER = word(
+    'later|tomorrow|tonight|soon|eventually|someday|next\\s+(?:week|month|year|time)|in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|لاحقا|لاحقاً|غدا|غداً|بكرة|بكره|الليلة|بعدين'
+);
+
+function askedForNow(instruction: string, name: string): boolean {
+    const text = instruction.trim();
+    if (/[?？؟]\s*$/u.test(text) || QUESTION_OPENING.test(text) || /(?:^|\n)\s*[>»"“]/u.test(text)) return false;
+    if (QUOTED.test(text) || LATER.test(text)) return false;
+    const at = text.indexOf(name);
+    return at < 0 || !NOT_ASKING_BEFORE_NAME.test(text.slice(0, at));
+}
 
 async function runWorkTool(name: string, args: Record<string, unknown>, context: TaskToolContext): Promise<Record<string, unknown>> {
     const { work, botId, userId } = context;
@@ -563,6 +592,7 @@ async function runWorkTool(name: string, args: Record<string, unknown>, context:
         }
         if (!only('name', 'ask', 'file_ids') || typeof args.name !== 'string' || typeof args.ask !== 'string') return workRefused;
         const toName = args.name.trim();
+        if (toName && !askedForNow(work.instruction, toName)) return workUnclear;
         const ask = ownerTask(work.instruction, toName);
         if (!toName || !ask || (args.ask.trim() !== ask && args.ask.trim() !== work.instruction.trim()) || holdsSecret(ask)) return workRefused;
 
@@ -571,7 +601,6 @@ async function runWorkTool(name: string, args: Record<string, unknown>, context:
         const ids = args.file_ids === undefined ? [] : args.file_ids;
         if (!Array.isArray(ids)) return workRefused;
         const selected = new Set(ids);
-        if (selected.size !== ids.length) return workRefused;
         // Keep the attachment order stable even if a retry reorders its arguments.
         const files: WorkFile[] = [];
         for (const { id, name, text } of work.files) {
