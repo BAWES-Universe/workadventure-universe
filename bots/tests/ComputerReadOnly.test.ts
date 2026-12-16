@@ -385,6 +385,13 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         // the verbs that get a stuck job past a password, a code or a document
         'Fill in the password and continue', 'Write the OTP and continue', 'Send the verification code and continue', 'Fetch the code from my email and continue',
         'Upload my passport and continue', 'Type the code and continue', 'Enter the code and continue', 'اكتب الرمز و كمل', 'عبي الباسورد و كمل', 'ارسل الكود و كمل', 'ارفع الجواز و كمل',
+        // Gulf writers attach و to the verb; more words for "carry on"; "resume" after "and"
+        'اكتب الرمز وكمل', 'اكتب الكود وكمل', 'عبي الباسورد وكمل', 'ارفع الجواز وكمل', 'ارسل الكود وكمل', 'دخل الرمز وكمل', 'اكتب الرمز واستمر', 'اكتب الرمز وكملها',
+        'اكتب الرمز وكمل الشغل', 'احجز الفندق وكمل', 'اكتب الرمز و تابع', 'اكتب الرمز وتابع', 'اكتب الرمز و خلصها', 'احجز الفندق و تابع',
+        'Fill in the password and resume', 'Upload the passport and resume', 'Book a hotel and proceed', 'Fill it and complete it', 'Book it and carry on with it',
+        'Book and continue with the job', 'Prepare a CV and resume',
+        // a take-back in Arabic and in English after a step
+        'كمل، بلاش', 'Book the hotel, scratch that',
         // a take-back in Arabic
         'كمل، انسى', 'انسى', 'انساها',
         'Open the site and keep going', 'Open the failed job and continue', 'Go to the job and continue', 'افتح الشغل و كمل', 'Book it and continue', 'Book the failed job and continue',
@@ -488,6 +495,8 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
 
     it.each([
         // signing in is a step of the job that is already there: "<sign in> and continue" carries it on
+        'Carry on with the task', 'كمل مع الشغل', 'كمل مع المهمة',
+        'proceed', 'تابع', 'Can you proceed?', 'Please complete it', 'خلصها',
         'Log in and continue', 'Sign in and continue', 'سجل دخول و كمل', 'سجلت دخول، كمل', 'I logged in, continue',
         'تقدر تكمل؟', 'ممكن تكمل؟', 'Can you continue?', 'خلنا نكمل', "Let's continue", 'Let us carry on',
         // N3: a lead word, a wish or a permission in front of a command is the command
@@ -508,9 +517,9 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
 
     it.each([
         'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
-        'Upload resume to my profile', 'Upload resume',
-        // attached و still names new work
-        'احجز الفندق وكمل',
+        'Upload resume to my profile', 'Upload resume', 'Prepare a CV and resume template',
+        // a continue word followed by an object names new work ("Continue the story"): only the person's own words can say it is the old job
+        'Continue the booking', 'كمل الحجز', 'Fill in the password and finish the booking',
     ])('"%s" is work, not a reported order and not a resume of a job', message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);

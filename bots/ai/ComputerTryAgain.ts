@@ -75,6 +75,7 @@ const TRY_AGAIN_PHRASES: readonly string[] = [
  */
 const BARE_PHRASES: readonly string[] = [
     'carry on', 'continue', 'keep going', 'resume', 'finish it', 'finish the job', 'pick it up', 'كمل', 'كملها', 'اكمل', 'اكملها', 'استمر',
+    'proceed', 'complete it', 'تابع', 'تابعها', 'خلصها',
     'let s carry on', 'let s continue', 'let s keep going', 'let s resume', 'let us carry on', 'let us continue', 'let us keep going', 'let us resume',
     'خلنا نكمل', 'خل نكمل', 'يلا نكمل', 'نكمل',
     'keep it running', 'keep it going', 'keep running',
@@ -82,7 +83,7 @@ const BARE_PHRASES: readonly string[] = [
     'try it', 'try that', 'try this', 'جربها', 'حاولها',
 ];
 const BARE_FILLER = [
-    'it', 'that', 'this', 'the job', 'the task', 'the work', 'with it', 'with that', 'with the job', 'from there', 'from where you left off', 'from where it stopped',
+    'it', 'that', 'this', 'the job', 'the task', 'the work', 'with it', 'with that', 'with the job', 'with the task', 'مع الشغل', 'مع المهمة', 'from there', 'from where you left off', 'from where it stopped',
     'where you left off', 'where it stopped', 'now', 'please', 'again', 'الحين', 'الان', 'معها', 'معاه', 'الشغل', 'المهمة', 'من وين وقفت', 'لو سمحت', 'من فضلك',
 ];
 const escape = (text: string) => plainWords(text).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -124,14 +125,17 @@ export function mentionsRetry(words: string): boolean {
 
 // A question, a time that is not now, a quote of someone else or an alternative is never an order. The same word ("continue", "resume", "كمل")
 // that carries a job on when it stands alone only talks about it here, and must not start a fresh paid job either.
-const arabicResume = /(?: [بيتنا]{0,2}(?:كمل|اكمل)|استمر)\p{Script=Arabic}* /u;
-const resumeWords = / (?:carry on|continue|keep going|go on|resume|finish it|finish the job|pick it up) /;
-// Words that END on a resume word (“Should it continue?”, “تمام كمل”, “Keep it running”, “You can resume”) only talk about carrying a job on, whatever stands in front of them:
-// such a command that is not a retry (`retryCommand`) is never consent to a fresh paid job. “Can you continue the story?” goes on to name new work and does not end there.
+// ONE list of the words that mean “carry on with the job”, read the same way everywhere below: a word, an Arabic stem with the letters Gulf writers attach to it (و “and”, ف, then ب ي ت ن ا),
+// and the fillers that may follow it. A new spelling goes here, once.
+const CONTINUE_EN = 'carry on|continue|keep going|go on|proceed|complete it|finish it|finish the job|pick it up|keep it (?:running|going)|keep running';
+const arabicContinue = '[وف]?[بيتنا]{0,2}(?:كمل|اكمل|استمر|تابع|خلص)\\p{Script=Arabic}*';
+const arabicResume = new RegExp(` ${arabicContinue} `, 'u');
+const resumeWords = new RegExp(` (?:${CONTINUE_EN}|resume) `);
+// Words that END on a resume word (“Should it continue?”, “تمام كمل”, “Keep it running”, “You can resume”, “Fill in the password and resume”, “اكتب الرمز وكمل”) only talk about carrying a job on, whatever
+// stands in front of them: such a command that is not a retry (`retryCommand`) is never consent to a fresh paid job. “Can you continue the story?” goes on to name new work and does not end there.
 // “resume” counts only after a word that makes it a verb: “Upload resume” is a document.
-const fillerWords = ['it', 'that', 'this', 'the job', 'the task', 'the work', 'now', 'please', 'again', 'الحين', 'الان', 'معها', 'لو سمحت', 'من فضلك'].join('|');
 const endsOnResume = new RegExp(
-    `(?: (?:carry on|continue|keep going|go on|finish it|finish the job|pick it up|keep it (?:running|going)|keep running)| (?:to|please|just|you|can|will|should|could|must|us|then) resume| [بيتنا]{0,2}(?:كمل|اكمل)\\p{Script=Arabic}*| استمر\\p{Script=Arabic}*)(?: (?:${fillerWords}))* $`,
+    `(?: (?:${CONTINUE_EN})| (?:to|please|just|you|can|will|should|could|must|us|then|and) resume| ${arabicContinue})(?: (?:${BARE_FILLER.map(escape).join('|')}))* $`,
     'u'
 );
 const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
@@ -152,7 +156,7 @@ const reportedCommand = new RegExp(
 /** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
 export function mentionsResume(words: string, command: string): boolean {
     // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
-    const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv|and) resume /g, ' ');
+    const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv) resume /g, ' ');
     if (questionStart.test(words) && startWords.test(text)) return true;
     // Whatever stands in front of the resume word: “Book a hotel and continue” too. A verb that names new work is also the verb people use to get a stuck job past a password, a code or a document
     // (“Fill in the password and continue”), so no list of verbs can tell them apart: the job is never left to start fresh, and the person says which one they mean
