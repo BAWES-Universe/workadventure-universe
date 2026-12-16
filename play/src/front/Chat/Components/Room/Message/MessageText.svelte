@@ -149,7 +149,7 @@
         .message-bubble p:last-of-type {
             margin: 0;
         }
-        /* The white a link had as its own style attribute: a message's HTML is cleaned of style attributes. */
+        /* Links are white. */
         .message-bubble a,
         .message-bubble a:visited,
         .message-bubble a:hover {

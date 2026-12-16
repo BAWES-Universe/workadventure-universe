@@ -39,11 +39,11 @@ describe("MessageText draws only words and what Markdown makes", () => {
         return target.querySelector(".message-body") as HTMLElement;
     };
 
-    it("never puts a style block of a message on the page, whoever sent it", async () => {
-        const body = await draw("Look at this page\n\n<style>body{background:#000}</style>\n\n<h1>CARE GRID</h1>");
+    it("draws a message's elements and nothing else", async () => {
+        const body = await draw("Hello\n\n<style>x{color:red}</style>\n\n<h1>Title</h1>");
         expect(body.querySelector("style")).toBeNull();
-        expect(body.innerHTML).not.toContain("background:#000");
-        expect(body.querySelector("h1")?.textContent).toBe("CARE GRID");
+        expect(body.innerHTML).not.toContain("x{color:red}");
+        expect(body.querySelector("h1")?.textContent).toBe("Title");
         // The only style elements in the message's bubble are the component's own, written when it was built
         expect(target.querySelectorAll(".message-body style")).toHaveLength(0);
     });

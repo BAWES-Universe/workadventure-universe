@@ -11,24 +11,24 @@ function page(html: string): HTMLElement {
     return root;
 }
 
-describe("a chat message may only be words and the elements Markdown makes", () => {
+describe("a chat message may only hold the elements Markdown makes", () => {
     it.each([
-        ["a style block", "<style>body{background:#000}</style>"],
-        ["a style block among words", "hello <style>.fixed{display:none}</style> there"],
-        ["a style block in capitals", "<STYLE>body{background:#000}</STYLE>"],
-        ["a style block with attributes", '<style media="all" type="text/css">body{background:#000}</style>'],
-        ["a style block that is never closed", "<style>body{background:#000}"],
-        ["a style block cut across two tags", "<sty<style>le>body{background:#000}</sty</style>le>"],
-        ["a style block in a table", "<table><style>body{background:#000}</style><tr><td>x</td></tr></table>"],
-        ["a style block in a list", "<ul><li><style>body{background:#000}</style>x</li></ul>"],
-        ["a style block in a quote", "<blockquote><style>body{background:#000}</style></blockquote>"],
-        ["a style block inside a drawing", '<svg><style>body{background:#000}</style><circle r="5"/></svg>'],
-        ["a style block inside a formula", "<math><mi><style>body{background:#000}</style></mi></math>"],
-        ["a style block inside a template", "<template><style>body{background:#000}</style></template>"],
-        ["a style block inside a noscript", "<noscript><style>body{background:#000}</style></noscript>"],
-        ["a style block after a comment", "<!-- x --><style>body{background:#000}</style>"],
-        ["a style block after a code block", "```\nx\n```\n\n<style>body{background:#000}</style>"],
-        ["a style block between Markdown lines", "# Title\n\n<style>body{background:#000}</style>\n\n- one"],
+        ["a style element", "<style>x{color:red}</style>"],
+        ["a style element among words", "hello <style>.fixed{display:none}</style> there"],
+        ["a style element in capitals", "<STYLE>x{color:red}</STYLE>"],
+        ["a style element with attributes", '<style media="all" type="text/css">x{color:red}</style>'],
+        ["a style element that is never closed", "<style>x{color:red}"],
+        ["a style element cut across two tags", "<sty<style>le>x{color:red}</sty</style>le>"],
+        ["a style element in a table", "<table><style>x{color:red}</style><tr><td>x</td></tr></table>"],
+        ["a style element in a list", "<ul><li><style>x{color:red}</style>x</li></ul>"],
+        ["a style element in a quote", "<blockquote><style>x{color:red}</style></blockquote>"],
+        ["a style element inside a drawing", '<svg><style>x{color:red}</style><circle r="5"/></svg>'],
+        ["a style element inside a formula", "<math><mi><style>x{color:red}</style></mi></math>"],
+        ["a style element inside a template", "<template><style>x{color:red}</style></template>"],
+        ["a style element inside a noscript", "<noscript><style>x{color:red}</style></noscript>"],
+        ["a style element after a comment", "<!-- x --><style>x{color:red}</style>"],
+        ["a style element after a code block", "```\nx\n```\n\n<style>x{color:red}</style>"],
+        ["a style element between Markdown lines", "# Title\n\n<style>x{color:red}</style>\n\n- one"],
         ["a linked style sheet", '<link rel="stylesheet" href="https://example.com/a.css">'],
         ["a linked style sheet in capitals", '<LINK REL=stylesheet HREF="https://example.com/a.css">'],
         ["a meta tag", '<meta http-equiv="refresh" content="0;url=https://example.com">'],
@@ -36,22 +36,19 @@ describe("a chat message may only be words and the elements Markdown makes", () 
     ])("drops %s", (_name, body) => {
         const html = shown(body);
         expect(html.toLowerCase()).not.toMatch(/<style|<link|<meta|<base|<svg|<math|<template|<noscript/);
-        expect(html).not.toContain("background:#000");
+        expect(html).not.toContain("x{color:red}");
         expect(html).not.toContain("example.com/a.css");
         expect(page(html).querySelector("style, link, meta, base, svg, math, template, noscript")).toBeNull();
     });
 
     it.each([
-        ["a style attribute", '<p style="position:fixed;inset:0;background:#000">x</p>'],
-        ["a style attribute on a div", '<div style="position:fixed;inset:0">x</div>'],
-        ["a style attribute on a span", '<span style="font-size:99px">x</span>'],
-        ["a style attribute on a link", '<a href="https://example.com" style="position:fixed;inset:0">x</a>'],
-        [
-            "a style attribute on a picture",
-            'x<img src="https://example.com/a.png" style="position:fixed;inset:0;width:100vw">',
-        ],
-        ["a style attribute in capitals", '<p STYLE="position:fixed">x</p>'],
-        ["a style attribute without quotes", "<p style=position:fixed>x</p>"],
+        ["a style attribute", '<p style="color:red;x{color:red}">x</p>'],
+        ["a style attribute on a div", '<div style="color:red">x</div>'],
+        ["a style attribute on a span", '<span style="color:red">x</span>'],
+        ["a style attribute on a link", '<a href="https://example.com" style="color:red">x</a>'],
+        ["a style attribute on a picture", 'x<img src="https://example.com/a.png" style="color:red">'],
+        ["a style attribute in capitals", '<p STYLE="color:red">x</p>'],
+        ["a style attribute without quotes", "<p style=color:red>x</p>"],
         ["an id", '<p id="app">x</p>'],
         ["a name", '<a name="app">x</a>'],
     ])("drops %s from the element and keeps its words", (_name, body) => {
@@ -88,11 +85,9 @@ describe("a chat message may only be words and the elements Markdown makes", () 
         expect(root.querySelector("[action], [formaction]")).toBeNull();
     });
 
-    it("drops classes that are the game's own, so a message cannot lay itself over the screen", () => {
+    it("drops classes that are not a code block's own", () => {
         const root = page(
-            shown(
-                '<p class="fixed inset-0 z-50 bg-black">x</p><span class="fixed inset-0">y</span><a class="fixed" href="https://example.com">z</a>'
-            )
+            shown('<p class="one two">x</p><span class="one">y</span><a class="one" href="https://example.com">z</a>')
         );
         expect(root.querySelector("[class]")).toBeNull();
         expect(root.textContent).toBe("xyz");
@@ -101,7 +96,7 @@ describe("a chat message may only be words and the elements Markdown makes", () 
     it("keeps the classes a code block needs, and only the highlighter's own", () => {
         const root = page(
             shown(
-                '<pre class="fixed"><code class="hljs language-js fixed inset-0"><span class="hljs-keyword">const</span> <span class="hljs-title function_">f</span> <span class="fixed">x</span></code></pre>'
+                '<pre class="one"><code class="hljs language-js one two"><span class="hljs-keyword">const</span> <span class="hljs-title function_">f</span> <span class="one">x</span></code></pre>'
             )
         );
         expect(root.querySelector("pre")?.hasAttribute("class")).toBe(false);

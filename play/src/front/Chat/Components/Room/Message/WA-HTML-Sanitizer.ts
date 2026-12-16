@@ -10,8 +10,7 @@ DOMPurify.addHook("afterSanitizeAttributes", function (node) {
 
 /**
  * What a chat message may contain: what its Markdown makes (paragraphs, emphasis, lists, quotes, headings, links, pictures, tables, code
- * and the spans a code block's colours need) and nothing else. A message is only ever words and these elements: it never brings its own styling,
- * a form, a frame or a drawing.
+ * and the spans a code block's colours need) and nothing else.
  */
 const CHAT_TAGS = [
     "p",
@@ -53,7 +52,7 @@ const CHAT_TAGS = [
     "td",
 ];
 
-/** Never allowed, whatever else changes: elements that style the page, load another one, take input or draw. */
+/** Never allowed, whatever else changes. */
 const CHAT_FORBIDDEN_TAGS = [
     "style",
     "link",
@@ -100,11 +99,7 @@ const CHAT_ATTRIBUTES = [
     "start",
 ];
 
-/**
- * The classes a message may keep, and only on the elements that need them: a code block's own (`hljs`, `language-js`) and the colours the
- * highlighter puts on its words (`hljs-keyword`, `hljs-title function_`). Any other class would be one of the game's own (a layout class
- * can cover the whole screen), so it is dropped.
- */
+/** The classes a message may keep, and only on the elements that need them: a code block's own (`hljs`, `language-js`) and the highlighter's word colours (`hljs-keyword`, `hljs-title function_`). */
 const CODE_CLASS = /^(?:hljs(?:-[a-z0-9_]+)?|language-[a-z0-9_+#.-]+|[a-z]+_{1,2})$/i;
 const CODE_ELEMENTS = new Set(["CODE", "PRE", "SPAN"]);
 
