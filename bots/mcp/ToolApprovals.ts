@@ -857,7 +857,7 @@ export class ToolApprovals {
             const batch = isBatchTool(action.toolName);
             const whole = (batch || entry.appAction) && toolErrorMayHaveRun(result) ? 'uncertain' : outcomeOf(result);
             const slugs = entry.appAction ? [entry.appAction.slug] : batch ? batchParts(action.arguments)?.map((part) => part.slug) : undefined;
-            const operations = slugs && batchOutcomes(result, slugs, whole);
+            const operations = slugs && batchOutcomes(result, slugs, whole, slugs.length > 1 ? 'uncertain' : whole);
             // The card has one claim. A partial result must never make the whole group done or retryable.
             const outcome = operations?.includes('uncertain') ? 'uncertain' : whole;
             if (operations) picked.operations = operations;
