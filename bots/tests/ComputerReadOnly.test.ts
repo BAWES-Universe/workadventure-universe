@@ -89,7 +89,12 @@ describe('the instruction stays with the turn', () => {
         await run(calls[0]);
         await run(calls[1]);
         expect(admin.startComputerJob).not.toHaveBeenCalled();
-        expect(unavailableForRequest(computerRequest(undefined, message), 'tell_computer_job')).toBe(false);
+        const request = computerRequest(undefined, message);
+        expect(unavailableForRequest(request, 'tell_computer_job')).toBe(false);
+        for (const name of ['make_artifact', 'change_artifact']) {
+            expect(unavailableForRequest(request, name)).toBe(true);
+            expect((await run({ name, arguments: {} }))[0].result.outcome).toBe('not_sent');
+        }
     });
 
     it.each(['yes', 'نعم', 'try again', 'كمل'])('binds %s to the offered attempt only', async message => {

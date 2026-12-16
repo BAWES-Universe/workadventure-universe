@@ -57,7 +57,7 @@ export function unavailableForRequest(request: ComputerRequest, name: string, of
     // A negative reply can still answer a waiting question. It never starts work.
     if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
     if (name === COMPUTER_TOOL && request.assent && !offeredRetry) return true;
-    if (name === 'make_artifact' || name === 'change_artifact') return request.destination || request.readOnly;
+    if (name === 'make_artifact' || name === 'change_artifact') return request.destination || request.readOnly || request.decline;
     return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL;
 }
 
@@ -66,6 +66,7 @@ export function blockedComputerCall(
     request: ComputerRequest, name: string, args: Record<string, unknown>, memory: BotPlayerMemory | undefined
 ): string | undefined {
     if (name === 'make_artifact' || name === 'change_artifact') {
+        if (request.decline) return 'They declined. Do not create or modify an artifact.';
         if (request.readOnly) return READ_ONLY_NOTE;
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
