@@ -75,13 +75,21 @@ describe('the instruction stays with the turn', () => {
         'Don’t retry, just tell me why', 'What does "retry" mean?', '"retry"', 'Why?',
         'Did it work?', 'Are we there yet?', 'How’s the render?', 'How is my render going?',
         'Show me progress on my render', "Where's my render?", 'Don’t do anything',
-        'Any update on the render?', 'What did you do?', 'Are you still working?',
+        'Update me', 'Any update on the render?', 'What did you do?', 'Are you still working?',
     ])('%s never sends a job or control, regardless of model choice', async message => {
         const { admin, run } = await script(message);
         const results = await Promise.all(calls.map(run));
         expect(results.every(([row]) => row.result.outcome === 'not_sent')).toBe(true);
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+    });
+
+    it.each(['No, thanks', 'لا شكرا'])('a decline cannot start work but can answer a waiting job (%s)', async message => {
+        const { admin, run } = await script(message);
+        await run(calls[0]);
+        await run(calls[1]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(unavailableForRequest(computerRequest(undefined, message), 'tell_computer_job')).toBe(false);
     });
 
     it.each(['yes', 'نعم', 'try again', 'كمل'])('binds %s to the offered attempt only', async message => {
@@ -117,6 +125,9 @@ describe('the instruction stays with the turn', () => {
         const status = computerRequest(undefined, 'وين وصلنا؟');
         expect(unavailableForRequest(status, 'use_computer')).toBe(true);
         expect(unavailableForRequest(status, 'computer_jobs')).toBe(false);
+        expect(unavailableForRequest(status, 'make_artifact')).toBe(true);
+        expect(unavailableForRequest(computerRequest(undefined, 'yes'), 'use_computer')).toBe(true);
+        expect(unavailableForRequest(computerRequest(undefined, 'yes'), 'use_computer', true)).toBe(false);
         expect(unavailableForRequest(computerRequest(undefined, 'Make an artifact for my browser'), 'make_artifact')).toBe(false);
     });
 

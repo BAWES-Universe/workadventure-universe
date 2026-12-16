@@ -1,5 +1,5 @@
 import { asksToTryAgain, plainWords } from './ComputerTryAgain';
-import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
+import { COMPUTER_JOBS_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory } from '../memory/ConversationMemory';
 
@@ -11,7 +11,7 @@ export const READ_ONLY_NOTE =
 const statusPhrases = [
     / (?:where are we|where are you|where did it stop|where did you stop|how far|how much longer|how long|are we there yet) /,
     / (?:what happened|what went wrong|what stopped|what failed|what did you|what are you doing|what s happening|what s going on) /,
-    / (?:any news|any updates?|any progress|still running|still working|still going|still waiting|status update) /,
+    / (?:any news|any updates?|any progress|update me|what s going on|whats going on|still running|still working|still going|still waiting|status update) /,
     / (?:وين وصلنا|وين وصلت|وين وصل|شنو صار|شلون الوضع|شنو الوضع|شصار|وش صار|ايش صار|ما الذي حدث|ما حالة|حالة المهمة) /,
     / (?:هل انتهيت|هل خلص|خلصت|ليش وقف|ليش فشل|كم باقي|في جديد|في تحديث|بعدك شغال|وين الشغل|ما اخر المستجدات) /,
 ];
@@ -41,7 +41,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const destination = browser && / (?:show|display|open|put|load|see|render|update|in|on|افتح|اعرض|ورني|في) /.test(' ' + words + ' ');
     return {
         reply: memory?.computerConfirmations,
-        readOnly: !fresh && statusOnly(message),
+        readOnly: !fresh && !requestedArtifact && statusOnly(message),
+        decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
         destination: rejected || (destination && !requestedArtifact),
         retry: !fresh && asksToTryAgain(message),
         assent: !fresh && assent.test(words),
@@ -52,8 +53,11 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
 export type ComputerRequest = ReturnType<typeof computerRequest>;
 
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */
-export function unavailableForRequest(request: ComputerRequest, name: string): boolean {
-    if (name === 'make_artifact' || name === 'change_artifact') return request.destination;
+export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
+    // A negative reply can still answer a waiting question. It never starts work.
+    if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
+    if (name === COMPUTER_TOOL && request.assent && !offeredRetry) return true;
+    if (name === 'make_artifact' || name === 'change_artifact') return request.destination || request.readOnly;
     return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL;
 }
 
@@ -62,12 +66,14 @@ export function blockedComputerCall(
     request: ComputerRequest, name: string, args: Record<string, unknown>, memory: BotPlayerMemory | undefined
 ): string | undefined {
     if (name === 'make_artifact' || name === 'change_artifact') {
+        if (request.readOnly) return READ_ONLY_NOTE;
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
     }
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.readOnly) return READ_ONLY_NOTE;
+    if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';
     if (name !== COMPUTER_TOOL) return;
     if (args.try_again === true) {
         if (request.retry) return;

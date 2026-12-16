@@ -2124,8 +2124,8 @@ export class AIService {
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
-            const canAnnounce = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name);
-            if (brickChat && (computerTurn.readOnly || computerTurn.destination)) {
+            const canAnnounce = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
+            if (brickChat && (computerTurn.readOnly || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canAnnounce(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
                 }
