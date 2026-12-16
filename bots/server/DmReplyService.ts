@@ -172,6 +172,9 @@ export interface DmReply {
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
      */
     keyFailure?: KeyFailure;
+    /** Set only when fixed job lines were put under the words: the words alone, and those lines. The chat may change the words, never the lines (each one is confirmed by the event that carries it). */
+    ownWords?: string;
+    jobLines?: string[];
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string, said?: string) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
@@ -907,6 +910,8 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
+        // The reply's own words, apart from the fixed lines under them: a chat that changes the words (game #2247) reads and changes only these, never a job's line
+        const ownWords = replyText;
         replyText = withJobLines(replyText, lines);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
@@ -938,6 +943,7 @@ export class DmReplyService extends BaseBehavior {
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
+            ...(lines.length > 0 ? { ownWords, jobLines: lines } : {}),
             media,
             keep,
             keepWarning,

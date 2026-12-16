@@ -183,11 +183,12 @@ export function withoutFileClaims(reply: string): string {
         // A mark it opened without closing ("**The PDF is attached.**") is closed in the next sentence: that one loses its mark too
         dropOpener = EMPHASIS.find((mark) => new RegExp(`(?:^|\\s)${escapeMark(mark)}(?=\\S)`).test(piece) && piece.split(mark).length % 2 === 0);
     }
+    // Tidied while the held lines are still markers, and put back last: a code block is returned exactly as it was written (blank lines and trailing spaces included)
     return kept
-        .replace(HELD_LINE, (_, at) => held[Number(at)] ?? '')
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
-        .trim();
+        .trim()
+        .replace(HELD_LINE, (_, at) => held[Number(at)] ?? '');
 }
 
 /** How many names a line spells out before it says "and N more". */
@@ -230,16 +231,16 @@ function listed(names: string[]): string {
 export function filesNotice(input: { names: string[]; arrived: Set<number> | number[]; claimedWithNone: boolean }): string | null {
     const { names, claimedWithNone } = input;
     const arrived = new Set(input.arrived);
-    if (names.length === 0) return claimedWithNone ? 'No file went with that message. Ask me and I will send it.' : null;
+    if (names.length === 0) return claimedWithNone ? 'No file went with that message. Ask me and I will try to send it.' : null;
     const missing = names.filter((_, index) => !arrived.has(index));
     if (missing.length === 0) return null;
     const total = names.length;
     if (arrived.size === 0) {
         return total === 1
-            ? `That file did not reach this chat: ${listed(missing)}. Ask me and I will send it again.`
-            : `None of the ${total} files reached this chat: ${listed(missing)}. Ask me and I will send them again.`;
+            ? `That file did not reach this chat: ${listed(missing)}. Ask me and I will try to send it again.`
+            : `None of the ${total} files reached this chat: ${listed(missing)}. Ask me and I will try to send them again.`;
     }
-    return `${arrived.size} of ${total} files reached this chat. Missing: ${listed(missing)}. Ask me and I will send ${
+    return `${arrived.size} of ${total} files reached this chat. Missing: ${listed(missing)}. Ask me and I will try to send ${
         missing.length === 1 ? 'just that one' : 'just those'
     } again.`;
 }

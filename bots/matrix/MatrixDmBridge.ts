@@ -28,6 +28,7 @@ import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
+import { withJobLines } from '../ai/JobStatusLine';
 import { claimsFilesSent, filesNotice, plainFileName, withoutFileClaims } from '../ai/FileDelivery';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
@@ -2847,6 +2848,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
             if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
                 reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                reply.ownWords = undefined;
+                reply.jobLines = undefined;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -2860,10 +2863,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Words that say a file is in this chat when none went with the reply (and no card): the claim is cut before anything is sent and the fixed line takes its place in the same
             // message, so the person never reads "it is attached" and then "no file went". The history keeps this same corrected text (game #2247, GPT on a4884084)
             let correctedWords: string | undefined;
-            if (reply.text && !reply.media?.length && !reply.artifacts?.length && claimsFilesSent(reply.text)) {
+            // Only the reply's own words are read and changed: the fixed lines of its jobs stay as they are, because the event that carries them is what confirms them to Orbit
+            const ownWords = reply.ownWords ?? reply.text;
+            if (reply.text && !reply.media?.length && !reply.artifacts?.length && claimsFilesSent(ownWords)) {
                 const noFile = filesNotice({ names: [], arrived: new Set(), claimedWithNone: true }) ?? '';
-                const rest = withoutFileClaims(reply.text);
-                reply.text = rest ? `${rest}\n\n${noFile}` : noFile;
+                const rest = withoutFileClaims(ownWords);
+                reply.text = withJobLines(rest ? `${rest}\n\n${noFile}` : noFile, reply.jobLines ?? []);
                 correctedWords = reply.text;
             }
             // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
@@ -3077,12 +3082,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
             // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
             // next turn sends only the missing files. Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
-            const filesLine = stopped || !alone() ? null : filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone: false });
+            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names
+            const filesLine = stopped || !alone() || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? null : filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone: false });
             if (filesLine) {
-                const lineEvent = await out.sendText(botUserId, event.room_id, filesLine).catch((error) => {
-                    console.warn(`[MatrixDmBridge] Could not tell the person which files did not arrive from bot ${botId}:`, error?.message ?? error);
-                    return undefined;
-                });
+                // Two tries that are one message to Matrix (the same transaction id): a first try that arrived but whose answer was lost is not sent twice. A notice that still fails is only logged:
+                // the words and the files went, and the person can ask for what is missing
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.text', body: filesLine };
+                const lineEvent = await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        console.warn(`[MatrixDmBridge] Could not tell the person which files did not arrive from bot ${botId}:`, error?.message ?? error);
+                        return undefined;
+                    });
                 if (lineEvent) reply.keepNotice?.(filesLine, lineEvent);
             }
             answered = true;

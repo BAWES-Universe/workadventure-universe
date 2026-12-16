@@ -232,6 +232,13 @@ describe('what ends a sentence, and what closes a code block (Opus on cd5a8b5f)'
     });
 });
 
+describe('a code block comes back exactly as it was written (CodeRabbit on 8d406f78)', () => {
+    it('keeps blank lines and trailing spaces inside the block when a claim is cut', () => {
+        const block = '```python\ntext = """a\n\n\n\nb   \n"""\n```';
+        expect(withoutFileClaims(`The PDF is attached below.\n${block}\nDone.`)).toBe(`${block}\nDone.`);
+    });
+});
+
 describe('plainFileName: a name from somebody else is plain text before the Brick reads it', () => {
     it('keeps an ordinary name', () => {
         expect(plainFileName('Invoice (March) - 2.pdf', 'https://x.test/a')).toBe('Invoice (March) - 2.pdf');
@@ -270,18 +277,18 @@ describe('filesNotice: the fixed line about files that did not arrive', () => {
 
     it('says how many arrived and which did not, with each name in quotes', () => {
         expect(filesNotice({ names, arrived: [0, 2], claimedWithNone: false })).toBe(
-            '2 of 3 files reached this chat. Missing: "b.pdf". Ask me and I will send just that one again.'
+            '2 of 3 files reached this chat. Missing: "b.pdf". Ask me and I will try to send just that one again.'
         );
         expect(filesNotice({ names, arrived: [1], claimedWithNone: false })).toBe(
-            '1 of 3 files reached this chat. Missing: "a.pdf", "c.pdf". Ask me and I will send just those again.'
+            '1 of 3 files reached this chat. Missing: "a.pdf", "c.pdf". Ask me and I will try to send just those again.'
         );
     });
 
     it('says none arrived, for one file and for several', () => {
         expect(filesNotice({ names, arrived: [], claimedWithNone: false })).toBe(
-            'None of the 3 files reached this chat: "a.pdf", "b.pdf", "c.pdf". Ask me and I will send them again.'
+            'None of the 3 files reached this chat: "a.pdf", "b.pdf", "c.pdf". Ask me and I will try to send them again.'
         );
-        expect(filesNotice({ names: ['a.pdf'], arrived: [], claimedWithNone: false })).toBe('That file did not reach this chat: "a.pdf". Ask me and I will send it again.');
+        expect(filesNotice({ names: ['a.pdf'], arrived: [], claimedWithNone: false })).toBe('That file did not reach this chat: "a.pdf". Ask me and I will try to send it again.');
     });
 
     it('spells out only the first names of a long list', () => {
@@ -290,7 +297,7 @@ describe('filesNotice: the fixed line about files that did not arrive', () => {
     });
 
     it('says no file went when the words claimed one and none was queued', () => {
-        expect(filesNotice({ names: [], arrived: [], claimedWithNone: true })).toBe('No file went with that message. Ask me and I will send it.');
+        expect(filesNotice({ names: [], arrived: [], claimedWithNone: true })).toBe('No file went with that message. Ask me and I will try to send it.');
         expect(filesNotice({ names: [], arrived: [], claimedWithNone: false })).toBeNull();
     });
 });

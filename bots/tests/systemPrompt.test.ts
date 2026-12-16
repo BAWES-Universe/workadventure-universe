@@ -94,6 +94,7 @@ describe('buildSystemPrompt layout', () => {
         // game #2247: a file is claimed only when one really went, and a missing one is sent alone
         expect(a).toContain('Say a file is attached or in the chat only when your own tool made it this turn or send_again put it there');
         expect(a).toContain('send only the missing ones, once');
+        expect(a).toContain('never send a different file, and offer to make it again');
         expect(a).not.toContain('**LOCATION & SPACE QUESTIONS');
         expect(a).not.toContain('You have send_image, send_file');
         expect(a.indexOf('**DIRECT MESSAGE')).toBeLessThan(a.indexOf('FINAL REMINDER - YOUR PERSONALITY'));
