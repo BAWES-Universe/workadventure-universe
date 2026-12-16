@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
+import { mentionsResume, mentionsRetry, plainWords } from '../ai/ComputerTryAgain';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -366,6 +367,14 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         'go on', 'Go on please', 'He said stop it', 'My boss said stop it now', 'قال وقفها',
         // the first status check of asksForWork: a second request for progress stays a read
         'Where are we? Get me any news', 'وين وصلنا؟ جيب لي في جديد',
+        // N1: a short or polite question about carrying on or redoing, with no opener, still gives no consent
+        'كمل؟', 'تكمل؟', 'بتكمل؟', 'راح تكمل؟', 'نكمل؟', 'هل بتعيدها؟', 'ليش ما شغلتها؟', 'وقفت؟', 'Should it continue?',
+        // N1: a request to begin the work afresh, or a command too vague to name a job
+        'Start over', 'start from scratch', 'do it all over', 'شغلها من جديد', 'ابدأ من جديد', 'حاول', 'جربها', 'try', 'Try it please',
+        // L-a: someone else's order, however it is introduced
+        'قالي وقفها', 'He wrote "start a new job to book a hotel"', 'Hey, this is from my manager: he said stop it', 'She texted me to book a hotel',
+        // the try-again list inside a sentence, an alternative, and the shorter Gulf forms
+        'Tell me where you left off', 'Show me where it stopped', 'Resume or abandon the job', 'Carry on or give up', 'جرب تاني بعدين', 'حاول تاني باجر',
     ])('reads the record without a start, retry or control for "%s"', async message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(true);
@@ -441,5 +450,71 @@ describe('an explanation only follows a retry (#2249)', () => {
     it('and still sits in front of one', () => {
         expect(computerRequest(undefined, 'I signed in now. Try again').retry).toBe(true);
         expect(computerRequest(undefined, 'Try again. I signed in now.').retry).toBe(true);
+    });
+});
+
+describe('words that look like a retry but are new work (#2249 N2)', () => {
+    it.each([
+        'احجز رحلة عيد الاضحى', 'ابحث عن عروض عيد الفطر', 'اعد لي تقرير عن الاسعار', 'اعد لي قائمة بالفنادق', 'Can you continue the story?',
+        'Build a website from scratch', 'Start a new project from scratch',
+    ])('"%s" may start a fresh job', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(request.retry).toBe(false);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(false);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
+    });
+
+    it.each(['تقدر تكمل؟', 'ممكن تكمل؟', 'Can you continue?', 'خلنا نكمل', "Let's continue", 'Let us carry on'])('"%s" carries the failed attempt on and never starts a fresh job', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.retry).toBe(true);
+        expect(blockedComputerCall(request, 'use_computer', { job: 'x' }, undefined)).toBe('No new job was requested. Do not turn a retry or an answer into a fresh start.');
+        const { run, admin } = await script(message);
+        await run(calls[1]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        await run(calls[0]);
+        expect(admin.startComputerJob).toHaveBeenCalledWith(brick, user, expect.objectContaining({ continuesJobId: old }));
+    });
+
+    it.each(["Let's continue the story", 'خلنا نكمل القصة'])('"%s" is new words, never a retry', message => {
+        expect(computerRequest(undefined, message).retry).toBe(false);
+    });
+});
+
+describe('a late stop and the places that still hold an owner’s words (#2249 L-b)', () => {
+    it.each(['Continue. Actually stop', 'Search flights. Wait, stop it', 'Search flights. Sorry, cancel it', 'كمل. اصلا وقفها'])('"%s" routes the owner\'s own stop', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(request.control).toBeDefined();
+    });
+});
+
+describe('the pieces that decide what a mention means', () => {
+    const talk = (message: string) => plainWords(message);
+
+    it.each(['Tell me where you left off', 'Show me where it stopped', 'Where you left off?'])('the try-again list is found inside "%s"', message => {
+        expect(mentionsRetry(talk(message))).toBe(true);
+    });
+
+    it.each(['Resume or abandon the job', 'Carry on or give up', 'كمل او وقف'])('"or" makes "%s" a talk about the job', message => {
+        expect(mentionsResume(talk(message), '')).toBe(true);
+        expect(mentionsResume(talk(message.replace(/ (?:or|او) /, ' then ')), '')).toBe(false);
+    });
+
+    it.each(['He said "carry on"', 'My boss says keep going', 'قال كمل'])('someone else\'s "carry on" in "%s" is talk', message => {
+        expect(mentionsResume(talk(message), '')).toBe(true);
+    });
+
+    it.each(['جرب تاني بعدين', 'حاول تاني باجر', 'جرب تاني'])('the short Gulf "try again" in "%s" is a mention of repeating', message => {
+        expect(mentionsRetry(talk(message))).toBe(true);
+    });
+
+    it('a question counts only where it ends on the resume word', () => {
+        expect(mentionsResume(talk('Should we go on?'), '', true)).toBe(true);
+        expect(mentionsResume(talk('Can you continue the story?'), '', true)).toBe(false);
+        expect(mentionsResume(talk('Tell me, will you resume it now?'), '', true)).toBe(true);
+        expect(mentionsResume(talk('Is the story good? Continue the story'), '', true)).toBe(false);
+        expect(mentionsResume(talk('تكمل؟'), '', false)).toBe(false);
+        expect(mentionsResume(talk('تكمل؟'), '', true)).toBe(true);
     });
 });

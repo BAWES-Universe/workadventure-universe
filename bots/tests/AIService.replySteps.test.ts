@@ -177,6 +177,31 @@ describe('AIService – a reply keeps its own steps', () => {
         expect(JSON.stringify(seen[2])).toContain('not_sent');
     });
 
+    it.each([
+        ['Where are we?', true],
+        ['Make the artifact again', false],
+    ])('tells the model "%s" is a question about existing work: %s', async (message, told) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({
+            on: true, read: true, retry: { id: 'failed-id', title: 'Preview', how: 'error', toldAt: now - 1 },
+            jobs: { live: [], ended: [{ title: 'Preview', status: 'failed', files: [], why: 'Site unavailable', endedAt: now - 1 }] },
+        });
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        answersWith(says('Done.'));
+        await reply(service, message);
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0]).includes('This is a question about existing work')).toBe(told);
+    });
+
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {
         const { admin, memory } = buildMocks();
         answersWith(calls('call_a', 'Let me look.', 'Find my spot first.'), calls('call_b', '', 'Check again.'), says('I am by the door.'));

@@ -1,4 +1,4 @@
-import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, retryCommand, retryDescription, saysGoOn } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
@@ -80,12 +80,14 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (interrupt(command) || retryCommand(command)) return false;
     // Check the fallback before ordinary work. “Search again” must not silently start from scratch.
     // A mention of trying again, continuing or resuming, in any wording the shared list knows, is never consent to a fresh paid start.
-    if (mentionsRetry(words) || mentionsResume(words, command) || saysGoOn(command) || retryDescription.test(ask)) return true;
-    // Someone else's order, quoted in the person's words, is no order from them.
-    if (reportsSomeoneElse(command)) return true;
+    if (mentionsRetry(words) || mentionsResume(words, command, /[?؟]/.test(message)) || saysGoOn(command) || restartsFromScratch(command) || retryDescription.test(ask)) return true;
+    // Someone else's order, quoted or reported in the person's words, is no order from them.
+    if (reportsSomeoneElse(command, words)) return true;
     if (asksForWork(command) && /[?؟]/.test(message)) return false;
     // Gulf Arabic inflects the verb itself (وقفت, كملتها, فشلوا). A later explicit command wins above.
     if (/ (?:ليش|هل|وين|لماذا) /.test(words) && / (?:[يتنا]?(?:وقف|كمل|فشل|خلص)|اكتمل)\p{Script=Arabic}* /u.test(words)) return true;
+    // …and a bare question with such a verb (“وقفت؟”, “كملتوا؟”) asks about the job the same way, with no opener.
+    if (/[?؟]/.test(message) && !command && ask.split(' ').length <= 3 && / (?:[يتنا]?(?:وقف|كمل|فشل|خلص)|اكتمل)\p{Script=Arabic}* /u.test(words)) return true;
     if (/ (?:stopped|stop|pause|cancel|تحاول|[ات]?وقف(?:ه|ها)?|تلغي|ايقاف|التوقف|فشل) /.test(words) &&
         (!command || /[?؟]/.test(message))) return true;
     if (statusPhrases.some(pattern => pattern.test(words)) || shortStatus.test(ask)) return true;
