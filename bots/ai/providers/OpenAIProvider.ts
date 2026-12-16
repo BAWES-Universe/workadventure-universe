@@ -6,6 +6,7 @@
  * Supports custom endpoints (e.g., Azure OpenAI, proxies)
  */
 
+import { chatOnlyModel, withoutUnsupportedTools } from './toolSupport';
 import type { AIProvider } from '../AIProvider';
 import type { AIProviderConfig, AIStreamChunk, AIResponse, AIUsageDetail } from '../types';
 import { decryptApiKey } from '../encryption';
@@ -284,6 +285,8 @@ export class OpenAIProvider implements AIProvider {
      * still has, so the same refusal is never asked about twice.
      */
     private retryBody(status: number, errorText: string, sent: Record<string, any>, config: AIProviderConfig, endpoint: string): Record<string, any> | undefined {
+        const plain = withoutUnsupportedTools(config, endpoint, sent, status, errorText);
+        if (plain) return plain;
         let errorData: any = null;
         try {
             errorData = JSON.parse(errorText);
@@ -401,7 +404,7 @@ export class OpenAIProvider implements AIProvider {
             }
         }
 
-        if (tools && tools.length > 0) {
+        if (tools && tools.length > 0 && !chatOnlyModel(config, this.getEndpoint(config))) {
             body.tools = tools;
             body.tool_choice = 'auto';
         }
@@ -564,7 +567,7 @@ export class OpenAIProvider implements AIProvider {
                             }
 
                             // Handle tool calls
-                            if (delta?.tool_calls) {
+                            if (delta?.tool_calls && !chatOnlyModel(config, endpoint)) {
                                 if (process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[OpenAIProvider] Raw tool_calls delta:`, JSON.stringify(delta.tool_calls));
                                 }

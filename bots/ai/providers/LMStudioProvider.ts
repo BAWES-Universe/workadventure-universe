@@ -5,6 +5,7 @@
  * Endpoint: {endpoint}/v1/chat/completions
  */
 
+import { chatOnlyModel, withoutUnsupportedTools } from './toolSupport';
 import type { AIProvider } from '../AIProvider';
 import type { AIProviderConfig, AIStreamChunk, AIResponse } from '../types';
 import { linkExternalAbort } from './abortUtils';
@@ -80,6 +81,8 @@ export class LMStudioProvider implements AIProvider {
 
     /** The body to ask again with after a refusal, or undefined when asking again would not help. */
     private retryBody(status: number, errorText: string, sent: Record<string, any>, endpoint: string, config: AIProviderConfig): Record<string, any> | undefined {
+        const plain = withoutUnsupportedTools(config, endpoint, sent, status, errorText);
+        if (plain) return plain;
         if (sent.stream_options && refusesStreamOptions(status, errorText)) {
             LMStudioProvider.refusedStreamOptions.add(LMStudioProvider.streamOptionsKey(endpoint, sent));
             const retry = { ...sent };
@@ -202,7 +205,7 @@ export class LMStudioProvider implements AIProvider {
                 },
                 temperature: config.temperature,
                 max_tokens: config.maxTokens,
-                ...(tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+                ...(tools && tools.length > 0 && !chatOnlyModel(config, endpoint) ? { tools, tool_choice: 'auto' } : {}),
             }, config, controller.signal);
 
             clearTimeout(timeoutId); // Connection established — clear connection timeout
@@ -280,7 +283,7 @@ export class LMStudioProvider implements AIProvider {
                             }
 
                             // Handle tool calls
-                            if (delta?.tool_calls) {
+                            if (delta?.tool_calls && !chatOnlyModel(config, endpoint)) {
                                 const toolCalls = delta.tool_calls.map((tc: any) => {
                                     const toolCall = {
                                         id: tc.id,
@@ -380,7 +383,7 @@ export class LMStudioProvider implements AIProvider {
                     },
                     temperature: config.temperature,
                     max_tokens: config.maxTokens,
-                    ...(tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : {}),
+                    ...(tools && tools.length > 0 && !chatOnlyModel(config, endpoint) ? { tools, tool_choice: 'auto' } : {}),
                 }, config, controller.signal);
 
                 clearTimeout(timeoutId);
