@@ -1,8 +1,9 @@
-import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 
+export const CARRY_ON_NOTE = 'They wrote about carrying on and named no retry. Nothing was started. Answer from the record only.';
 export const READ_ONLY_NOTE =
     'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
 
@@ -110,11 +111,13 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     // Repeating an artifact request may still use the artifact tools. It cannot authorize a paid computer start.
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
+    // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
+    const carriesOn = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ');
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
         computerOn, control, offer, requestedArtifact,
         reply: memory?.computerConfirmations,
-        readOnly,
+        readOnly, carriesOn,
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
         rejected,
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
@@ -134,7 +137,7 @@ export function unavailableForRequest(request: ComputerRequest, name: string, of
     if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
     if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
     if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly && !request.requestedArtifact) || request.decline;
-    return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
+    return (request.readOnly || request.carriesOn) && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 
 /** A model's choice of tool is never itself evidence of a request to retry. This also covers the ended-job lookup fallback. */
@@ -150,6 +153,7 @@ export function blockedComputerCall(
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.readOnly) return READ_ONLY_NOTE;
+    if (request.carriesOn) return CARRY_ON_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';
     if (request.control && name !== request.control) return 'Only the requested control is allowed.';
     if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';

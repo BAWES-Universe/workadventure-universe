@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
+import { blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse } from '../ai/ComputerTryAgain';
@@ -422,8 +422,21 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
 describe('a word that carries a job on only does so when it stands alone (#2249 L1, L2)', () => {
     it.each([
         'Can you continue the story?', 'Continue the story', 'Please carry on with the report', 'Keep going with the flights research',
-        'Resume the meeting notes', 'كمل القصة', 'استمر في كتابة التقرير', 'Pick it up from the airport',
-    ])('"%s" is new words, never a retry', async message => {
+        'كمل القصة', 'استمر في كتابة التقرير',
+    ])('"%s" talks of carrying on: no retry, no fresh start, the chat still answers', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.retry).toBe(false);
+        expect(request.readOnly).toBe(false);
+        expect(request.carriesOn).toBe(true);
+        expect(blockedComputerCall(request, 'use_computer', { job: 'x', try_again: true }, undefined)).toBe(CARRY_ON_NOTE);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBe(CARRY_ON_NOTE);
+        expect(blockedComputerCall(request, 'make_artifact', {}, undefined)).toBeUndefined();
+        const { run, admin } = await script(message);
+        for (const call of calls) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Resume the meeting notes', 'Pick it up from the airport'])('"%s" is new words, never a retry', async message => {
         const request = computerRequest(undefined, message);
         expect(request.retry).toBe(false);
         expect(blockedComputerCall(request, 'use_computer', { job: 'x', try_again: true }, undefined)).toBe('No retry was requested. Answer from the record only.');
@@ -483,7 +496,7 @@ describe('an explanation only follows a retry (#2249)', () => {
 
 describe('words that look like a retry but are new work (#2249 N2)', () => {
     it.each([
-        'احجز رحلة عيد الاضحى', 'ابحث عن عروض عيد الفطر', 'اعد لي تقرير عن الاسعار', 'اعد لي قائمة بالفنادق', 'Can you continue the story?',
+        'احجز رحلة عيد الاضحى', 'ابحث عن عروض عيد الفطر', 'اعد لي تقرير عن الاسعار', 'اعد لي قائمة بالفنادق',
         'Build a website from scratch', 'Start a new project from scratch',
     ])('"%s" may start a fresh job', async message => {
         const request = computerRequest(undefined, message);
@@ -518,8 +531,6 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
     it.each([
         'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
         'Upload resume to my profile', 'Upload resume', 'Prepare a CV and resume template',
-        // a continue word followed by an object names new work ("Continue the story"): only the person's own words can say it is the old job
-        'Continue the booking', 'كمل الحجز', 'Fill in the password and finish the booking',
     ])('"%s" is work, not a reported order and not a resume of a job', message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);
@@ -529,6 +540,49 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
 
     it.each(["Let's continue the story", 'خلنا نكمل القصة'])('"%s" is new words, never a retry', message => {
         expect(computerRequest(undefined, message).retry).toBe(false);
+    });
+});
+
+describe('a carry-on word anywhere starts no fresh paid job (#2249 M1, fifth read)', () => {
+    it.each([
+        // the object after the word
+        'Continue the booking', 'كمل الحجز', 'خلص الحجز', 'كمل الطلب', 'Fill in the password and finish the booking',
+        'Fill in the password and continue the booking', 'عبي الباسورد وكمل الحجز', 'اكتب الرمز وكمل الدفع', 'Enter the code and complete the payment',
+                // thanks or an address after the word
+        'اكتب الرمز وكمل الله يعافيك', 'اكتب الرمز وكمل شكرا', 'اكتب الرمز وكمل يا بوت', 'Enter the code and proceed with the booking', 'Enter the code and continue thanks', 'Enter the code and continue bro',
+    ])('"%s" refuses a fresh computer start and a retry, and is not read-only', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.carriesOn).toBe(true);
+        expect(request.readOnly).toBe(false);
+        expect(request.retry).toBe(false);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(true);
+        expect(unavailableForRequest(request, COMPUTER_JOBS_TOOL)).toBe(false);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBe(CARRY_ON_NOTE);
+        expect(blockedComputerCall(request, 'make_artifact', {}, undefined)).toBeUndefined();
+        const { run, admin } = await script(message);
+        for (const call of calls) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        'Write my resume', 'Upload resume to my profile', 'Prepare a CV and resume template', 'Pick it up from the airport', 'Go to the airport website',
+        'Carry on luggage rules for Emirates', 'احجز فندق وخلص', 'Search flights to Dubai',
+    ])('"%s" stays work', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.carriesOn).toBeFalsy();
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
+    });
+
+    it.each(['Enter the code and finish it', 'Enter the code and continue please', 'اكتب الرمز فكمل'])('"%s" is already read-only, so it starts nothing either', message => {
+        const request = computerRequest(undefined, message);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(true);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeDefined();
+    });
+
+    it('a real retry still goes through (not carry-on)', () => {
+        const request = computerRequest(undefined, 'Try again');
+        expect(request.retry).toBe(true);
+        expect(request.carriesOn).toBeFalsy();
     });
 });
 

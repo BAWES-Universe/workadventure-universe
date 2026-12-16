@@ -128,7 +128,7 @@ export function mentionsRetry(words: string): boolean {
 // ONE list of the words that mean “carry on with the job”, read the same way everywhere below: a word, an Arabic stem with the letters Gulf writers attach to it (و “and”, ف, then ب ي ت ن ا),
 // and the fillers that may follow it. A new spelling goes here, once.
 const CONTINUE_EN = 'carry on|continue|keep going|go on|proceed|complete it|finish it|finish the job|pick it up|keep it (?:running|going)|keep running';
-const arabicContinue = '[وف]?[بيتنا]{0,2}(?:كمل|اكمل|استمر|تابع|خلص)\\p{Script=Arabic}*';
+const arabicContinue = '[وف]?[بيتنا]{0,2}(?:كمل|اكمل|استمر|تابع|خلصها|خلصه)\\p{Script=Arabic}*';
 const arabicResume = new RegExp(` ${arabicContinue} `, 'u');
 const resumeWords = new RegExp(` (?:${CONTINUE_EN}|resume) `);
 // Words that END on a resume word (“Should it continue?”, “تمام كمل”, “Keep it running”, “You can resume”, “Fill in the password and resume”, “اكتب الرمز وكمل”) only talk about carrying a job on, whatever
@@ -138,6 +138,20 @@ const endsOnResume = new RegExp(
     `(?: (?:${CONTINUE_EN})| (?:to|please|just|you|can|will|should|could|must|us|then|and) resume| ${arabicContinue})(?: (?:${BARE_FILLER.map(escape).join('|')}))* $`,
     'u'
 );
+// A carry-on word ANYWHERE in the person's words, with something after it (“Fill in the password and finish the booking”, “كمل الحجز”, “وكمل شكرا”): the person may be carrying the job that
+// is stuck on, and a fresh start would pay for the same work twice. It starts nothing (see `carriesOn` in ComputerRequest), but it is no talk about the job either, so the turn is not read-only
+// and “Continue the story” still gets an ordinary reply. “go on”, “pick it up” and a carry-on bag are left out: they are everyday words.
+/** “خلص الحجز”: the finish word with an object (the bare word, “احجز فندق وخلص”, stays work). */
+const arabicFinishObject = / [وف]?(?:خلص) ال\p{Script=Arabic}+ /u;
+const anywhereEn = new RegExp(
+    ` (?:carry on(?! (?:luggage|bags?|baggage|suitcases?|allowance|only|sizes?|items?|fees?|rules?|cabin) )|continue|keep going|proceed|complete it|finish it|finish the job|(?:finish|complete) (?:the|this|that|my|your|our) (?:booking|payment|order|purchase|checkout|task|job|process|form|registration|reservation|transaction|sign.?up|application|survey|login)|keep it (?:running|going)|keep running|(?:to|please|just|you|can|will|should|could|must|us|then) resume) `
+);
+/** Whether any carry-on word stands anywhere in the person's words (`words` plain; a “resume” that is a document is not one). */
+export function talksOfCarryingOn(words: string): boolean {
+    const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv) resume /g, ' ');
+    return anywhereEn.test(text) || arabicResume.test(text) || arabicFinishObject.test(text);
+}
+
 const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
 const questionStart = /^ (?:should (?:i|we|it)|shall (?:i|we)|do (?:you|we|i)|does it|will it|would (?:you like|it)|could it|is it going to|are you going to|want me|can i|may i|هل|ليش|لماذا|وين|ايش|شنو|راح) /;
 const startWords = / (?:start|begin|launch|run|open|kick off) (?:an? |another |the )?(?:new |fresh |another )?(?:computer )?(?:job|task) /;
