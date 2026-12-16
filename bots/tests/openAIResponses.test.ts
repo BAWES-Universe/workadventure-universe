@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProviderConfig, AIStreamChunk } from '../ai/types';
 import { priceMetadata, UsageLedger } from '../ai/pricing/ledger';
-import { stepOf, type ReplySteps } from '../ai/replySteps';
+import { StepRoom, stepOf, type ReplySteps } from '../ai/replySteps';
 import { failReasonOf } from '../ai/keyRefusal';
 import { keyRefusedContent, BOT_STATUS_KEY } from '../matrix/BotStatusNotes';
 import { LMStudioProvider } from '../ai/providers/LMStudioProvider';
@@ -169,6 +169,25 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(body(2).input.slice(2)).toEqual([reasoning, { ...call, arguments: '{}' }, { type: 'function_call_output', call_id: 'c', output: 'North' }]);
     });
 
+    it('counts encrypted replay against room for tool results and keeps the reasoning intact', async () => {
+        const key = config('replay-room');
+        const reasoning = { type: 'reasoning', id: 'rs', summary: [], encrypted_content: 'sealed'.repeat(200) };
+        const call = { type: 'function_call', call_id: 'c', name: 'lookup', arguments: '{}' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([reasoning, call])))
+            .mockResolvedValueOnce(stream(completed([message('Hi')])));
+        const answer = await run(key);
+        const result = { id: 'c', name: 'lookup', text: 'north'.repeat(200) };
+        const room = new StepRoom(result.text.length + call.name.length + call.arguments.length);
+        room.add(stepOf(1, '', answer.calls, [result], answer.last.reasoning));
+        const kept = room.steps[0];
+        expect(kept.results[0].content.length).toBeLessThan(result.text.length);
+        expect(kept.reasoning).toBe(answer.last.reasoning);
+        expect(room.size()).toBeGreaterThan(result.text.length + call.name.length + call.arguments.length);
+        await run(key, { steps: { steps: room.steps } });
+        expect(body(2).input.slice(2)).toEqual([reasoning, call,
+            { type: 'function_call_output', call_id: 'c', output: kept.results[0].content }]);
+    });
+
     it('keeps the original hosted chat request and isolates the learned route from other models, keys, hosts and plain messages', async () => {
         const key = config('isolated');
         send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([message('Hi')]))).mockImplementation(chat);
@@ -207,6 +226,21 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(body(4).max_output_tokens).toBe(555);
     });
 
+    it('never applies a Chat temperature retry to a Responses error or remembers it for Chat', async () => {
+        const key = config('responses-temperature');
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(refuse(400, 'temperature is unsupported'))
+            .mockResolvedValueOnce(chat());
+        const result = await run(key);
+        expect(urls()).toEqual([root + '/chat/completions', root + '/responses']);
+        expect(body(0).temperature).toBe(key.temperature);
+        expect(body(1)).not.toHaveProperty('temperature');
+        expect(result.last.metadata).toMatchObject({ error: true, errorStatus: 400 });
+        // A separate, unrelated Chat request must still send the configured temperature.
+        await run(key, { plain: true });
+        expect(urls()[2]).toBe(root + '/chat/completions');
+        expect(body(2).temperature).toBe(key.temperature);
+    });
+
     it('never treats an unrelated refusal or a failed redirect as a reason to retry without tools', async () => {
         const key = config('refusal');
         send.mockResolvedValueOnce(refuse(400, 'Invalid function tools: check schema or /v1/responses'))
@@ -234,9 +268,9 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         const reason = failReasonOf(meta.errorStatus, meta.refusal);
         expect(reason).toBe('model_no_tools');
         const card = keyRefusedContent({ kind: 'reply', reason: reason!, model: 'old-pick', provider: 'Sample' });
-        const words = "this model can't use tools, please switch to another model";
+        const words = "This model can't use tools. Pick another model.";
         expect(card[BOT_STATUS_KEY]).toMatchObject({ state: 'trouble', text: words });
-        expect(card.body).toContain(words);
+        expect(card.body).toBe(`Couldn't answer. ${words}`);
         expect(JSON.stringify(card)).not.toContain(message);
     });
 
@@ -262,6 +296,22 @@ describe('stateless Responses for Brick tools (#1568)', () => {
             completed()
         ));
         expect((await run(config('final-args'))).calls).toEqual([{ id: 'call', name: 'lookup', arguments: '{}' }]);
+    });
+
+    it('replaces nonempty initial arguments with the complete done value after split deltas', async () => {
+        const item = { type: 'function_call', id: 'fc', call_id: 'call', name: 'lookup', status: 'in_progress', arguments: '{"area":' };
+        const part = { type: 'response.function_call_arguments.delta', item_id: 'fc', output_index: 0 };
+        const args = '{"area":"park"}';
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
+            { type: 'response.output_item.added', item, output_index: 0 },
+            { ...part, delta: '"pa' }, { ...part, delta: 'rk"}' },
+            { type: 'response.function_call_arguments.done', item_id: 'fc', output_index: 0, arguments: args },
+            // No later output snapshot can hide accidental concatenation.
+            completed()
+        ));
+        const result = await run(config('prefilled-args'));
+        expect(result.calls).toEqual([{ id: 'call', name: 'lookup', arguments: args }]);
+        expect(result.last.metadata).toMatchObject({ error: false, finishReason: 'tool_calls' });
     });
 
     it.each(['invalid', 'unoffered', 'duplicate'])('does not hand a bad batch to the executor (%s)', async kind => {

@@ -123,7 +123,7 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
         case 'model_not_found':
             return `${provider === UNKNOWN_PROVIDER ? 'Your AI provider' : provider} doesn't have this model for your key. Pick another.`;
         case 'model_no_tools':
-            return "this model can't use tools, please switch to another model";
+            return "This model can't use tools. Pick another model.";
         case 'model_refused':
             return "This model can't run a Brick yet. Pick another, or use Universe AI.";
         case 'busy':

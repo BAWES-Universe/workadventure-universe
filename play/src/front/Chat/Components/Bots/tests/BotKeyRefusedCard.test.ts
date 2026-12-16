@@ -75,7 +75,7 @@ describe("the key-refused card (8 Dec mock)", () => {
         );
         expect(read).toBeDefined();
         await show(read as BotKeyRefused);
-        expect(text()).toContain("this model can't use tools, please switch to another model");
+        expect(text()).toContain("This model can't use tools. Pick another model.");
         expect(byId("botKeyRefusedPick")).not.toBeNull();
         expect(openBrickMind).not.toHaveBeenCalled();
     });

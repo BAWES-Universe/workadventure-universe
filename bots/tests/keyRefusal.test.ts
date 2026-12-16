@@ -32,6 +32,11 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
     });
 
     it.each([
+        'Parallel tool calls are not supported.',
+        'This model does not support tools. Remove reasoning_effort.',
+        'This model does not support tools. Use /v1/responses.',
+        'This model does not support tools. Check the schema.',
+        'This model does not support tools. Remove tool_choice.',
         'Invalid schema for function tools',
         'This model does not support tools with reasoning_effort.',
         'Tool calls are not supported in streaming mode.',
@@ -94,6 +99,7 @@ describe('the words', () => {
         expect(reasonLine('out_of_credit', 'OpenAI')).toBe('Your OpenAI account is out of credit.');
         expect(reasonLine('model_not_found', 'OpenAI')).toBe("OpenAI doesn't have this model for your key. Pick another.");
         expect(reasonLine('model_refused', 'OpenAI')).toBe("This model can't run a Brick yet. Pick another, or use Universe AI.");
+        expect(reasonLine('model_no_tools', 'OpenAI')).toBe("This model can't use tools. Pick another model.");
         expect(reasonLine('busy', 'OpenAI')).toBe('OpenAI is busy. Try again in a minute.');
         expect(reasonLine('cut_off', 'OpenAI')).toBe('The reply was cut off. Send it again, or ask for a shorter answer.');
     });
@@ -233,6 +239,16 @@ describe('keyRefusedContent', () => {
         // Also a status note, so the chat knows the Brick had trouble
         expect(content[BOT_STATUS_KEY]).toMatchObject({ state: 'trouble' });
         expect(content.body).not.toContain('Send it again in a minute');
+    });
+
+    it('puts the switch-model instruction in the Matrix notice for clients without a card', () => {
+        const content = keyRefusedContent({ ...card, kind: 'notice', reason: 'model_no_tools' });
+        expect(content.msgtype).toBe('m.notice');
+        expect(content.body).toBe(
+            "Your OpenAI key's model refused 3 replies. This model can't use tools. Pick another model."
+        );
+        expect(content[KEY_REFUSED_KEY]).toMatchObject({ kind: 'notice', reason: 'model_no_tools', wayOut: true });
+        expect(content[BOT_STATUS_KEY]).toBeUndefined();
     });
 
     it('the notice says it once and is not a status note', () => {
