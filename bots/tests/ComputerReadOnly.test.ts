@@ -376,6 +376,8 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         'Are you going to continue with the booking?', 'راح تكمل الحجز الجديد اليوم؟',
         // N3: whatever stands in front of a resume word that ends the text, it talks about the job and never starts a fresh one
         'Just do continue', 'We should continue', 'Why not just keep going',
+        // a retracted step stays retracted, and only the part after "never mind" counts
+        'Stop it. Never mind', 'Cancel it, never mind', 'Should I book a hotel and continue?',
         // L-a: someone else's order, however it is introduced
         'قالي وقفها', 'He wrote "start a new job to book a hotel"', 'Hey, this is from my manager: he said stop it', 'She texted me to book a hotel',
         // the try-again list inside a sentence, an alternative, and the shorter Gulf forms
@@ -491,6 +493,11 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
     it.each([
         'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
         'Upload resume to my profile', 'Upload resume',
+        // the work in front of "and continue" is named, so it is work
+        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Open the site and keep going', 'Upload my resume and continue',
+        'Book a hotel and then resume', 'احجز الفندق و كمل', 'سجل دخول و كمل', 'ابحث عن رحلات و استمر', 'احجز الفندق وكمل',
+        // a relative clause with its own subject is no report of an order
+        'The hotel that she said, book it', 'The flight that Ali wrote, search it',
     ])('"%s" is work, not a reported order and not a resume of a job', message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);
@@ -525,6 +532,14 @@ describe('the pieces that decide what a mention means', () => {
 
     it.each(['He said "carry on"', 'My boss says keep going', 'قال كمل'])('someone else\'s "carry on" in "%s" is talk', message => {
         expect(mentionsResume(talk(message), '')).toBe(true);
+    });
+
+    it('the work in front of a resume word is told from a bare resume', () => {
+        expect(mentionsResume(talk('Book a hotel and continue'), '')).toBe(false);
+        expect(mentionsResume(talk('Fill in the form and continue'), '')).toBe(false);
+        expect(mentionsResume(talk('احجز الفندق و كمل'), '')).toBe(false);
+        expect(mentionsResume(talk('Stop it and continue'), '')).toBe(true);
+        expect(mentionsResume(talk('Sounds good and continue'), '')).toBe(true);
     });
 
     it('an order is reported only by someone who is not the person and is not just described', () => {

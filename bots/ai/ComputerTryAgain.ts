@@ -145,16 +145,25 @@ const reportedSpeech = new RegExp(
     `^ (?!(?:i|we|انا|نحن) )(?!(?:find|book|search|get|open|احجز|ابحث|افتح|جيب|دور) )(?:${notRelative}{0,3}?(?:${speechMarkers})) `, 'u'
 );
 const reportedCommand = new RegExp(
-    `(?<!(?: i| we| انا| نحن| that| which| who| اللي| الذي| التي)) (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
+    `(?<!(?: i| we| انا| نحن| that| which| who| اللي| الذي| التي)|(?: that| which| who| اللي| الذي| التي) \\S+) (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
     'u'
 );
+
+// The clause in front of “and/then continue” asks for work when it opens with one of these verbs (the same ones a status question may be followed by: lib/ComputerRequest `asksForWork`)
+const WORK_VERBS = 'get me|fetch|find|collect|look up|open|start a new job|search|research|compare|book|download|check prices|create|build|write|prepare|send|fill|fill in|upload|log in|login|sign in|go to|order|buy|reserve|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل|سجل|عبي|ارفع|اطلب';
+const workFirst = new RegExp(`^(?: (?:please|just|now|also|can you|could you|then|ok|okay))* (?:${WORK_VERBS})(?: \\S+)* (?:and then|and|then|و|ثم|وبعدين)(?: [\\p{L}\\p{N}]+)* $`, 'u');
+function asksWorkFirst(text: string): boolean {
+    const lead = text.replace(endsOnResume, ' ');
+    return lead !== text && workFirst.test(lead.replace(/ $/, ' '));
+}
 
 /** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
 export function mentionsResume(words: string, command: string): boolean {
     // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
     const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv|and) resume /g, ' ');
     if (questionStart.test(words) && startWords.test(text)) return true;
-    if (endsOnResume.test(text)) return true;
+    // …unless what stands in front of the resume word is itself a request for work (“Book a hotel and continue”, “احجز الفندق و كمل”): that names the new work, and the person is left to say which
+    if (endsOnResume.test(text) && !asksWorkFirst(text)) return true;
     const about = resumeWords.test(text) || arabicResume.test(text);
     if (!about) return false;
     return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text);
@@ -204,8 +213,8 @@ export function finalCommand(text: string): string {
     if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]/u.test(text)) return '';
     // "Stop it if not" refers to the preceding completion question. Do not relax negation for other actions.
     const input = text.replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
-        // “never mind” takes back what came before it; it is no negation of what follows
-        .replace(/\bnever mind\b[,.!]?\s*/gi, '')
+        // “never mind” takes back everything before it (“Stop it. Never mind” stops nothing); it is no negation of what follows
+        .replace(/^[\s\S]*\bnever mind\b[,.!]?\s*/i, '')
         .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');
     if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /.test(plainWords(input))) return '';
     const clauses = input.match(/[^.!?؟،,;؛\n]+[?؟]*/g)?.filter(part => part.trim()) ?? [];
