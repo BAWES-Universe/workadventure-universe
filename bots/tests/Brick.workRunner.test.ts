@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { BrickWorkRunner, type WorkTask } from '../server/BrickWorkRunner';
+import { RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
+import { MODEL_RUNS_AT_ONCE } from '../server/BrickRunner';
 import { WorkClient, type WorkCommand, type WorkNotice, type WorkReply, type WorkRun } from '../server/BrickWorkClient';
 
 const route = { source: 'own-key' as const, provider: 'build-key', account: 'fig', model: 'glaze' };
@@ -66,7 +68,16 @@ function world(round: Round = reply) {
         ok: true as const,
         eventId: '$result',
     }));
-    const task = vi.fn(round);
+    const thrown: unknown[] = [];
+    // The runner swallows round errors (the job simply fails), so a failed expect inside a round is re-thrown by `go` (other thrown errors are the point of some tests).
+    const task = vi.fn(async (input: WorkTask) => {
+        try {
+            return await round(input);
+        } catch (error) {
+            if (error instanceof Error && error.name === 'AssertionError') thrown.push(error);
+            throw error;
+        }
+    });
     const fault = vi.fn();
     const brick = vi.fn(async (id: string) =>
         id === 'build' ? { name: 'Build', instructions: 'Review one page.', providerId: 'build-key', deleted: false } : null
@@ -84,6 +95,7 @@ function world(round: Round = reply) {
     const go = async () => {
         await runner.tick();
         await runner.idle();
+        if (thrown.length) throw thrown[0];
     };
     return { runner, go, command, commands, all, state, say, task, call, open, fault, brick };
 }
@@ -119,8 +131,8 @@ it('runs the selected peer, scopes an authorized read and records only the actua
 });
 
 it.each([
-    ['ask_brick', {}, 'second_hop'],
-    ['stop_brick_work', {}, 'scope'],
+    ['brick_work_ask', {}, 'second_hop'],
+    ['brick_work_stop', {}, 'scope'],
     ['run_command', {}, 'scope'],
     ['read_work_file', { id: 'unshared' }, 'scope'],
     ['read_work_file', { id: 'brief', other: 'bad' }, 'scope'],
@@ -359,4 +371,109 @@ it('uses the already authorized alternate when the platform resolved it', async 
     await runner.idle();
     expect(commands.filter((c) => c.op === 'finish')).toEqual([expect.objectContaining({ route: alternate })]);
     expect(JSON.stringify(commands)).not.toContain('private');
+});
+
+it('wakes nothing for a Brick that was deleted', async () => {
+    const w = world();
+    w.brick.mockResolvedValueOnce({ name: 'Build', instructions: 'Review.', providerId: 'build-key', deleted: true });
+    await w.go();
+    expect(w.task).not.toHaveBeenCalled();
+    expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'access' })]);
+});
+
+it('hides a secret in a file it reads, in the answer it saves and in the message it delivers', async () => {
+    const secret = 'password: synthetic481x';
+    const w = world(async (input) => {
+        expect(await input.runTool('read_work_file', { id: 'brief' })).not.toContain('synthetic481x');
+        await input.runTool(input.final, { answer: 'Done. ' + secret });
+        return { ended: 'final' as const };
+    });
+    w.state.run = { ...peer, files: [{ id: 'brief', name: 'brief.txt', text: 'Notes ' + secret }] };
+    await w.go();
+    const [finished] = w.all('finish');
+    expect(finished).toMatchObject({ op: 'finish' });
+    expect(JSON.stringify(finished)).not.toContain('synthetic481x');
+    const delivery = world();
+    delivery.state.run = null;
+    delivery.state.notice = { ...sent, answer: 'Result ' + secret };
+    await delivery.go();
+    expect(delivery.say.mock.calls[0][2]).not.toContain('synthetic481x');
+    expect(delivery.say.mock.calls[0][2]).toContain('Result');
+});
+
+it('refuses an answer when Orbit no longer allows it at the moment it is given', async () => {
+    let given = '';
+    const w = world(async (input) => {
+        w.state.live = false;
+        given = await input.runTool(input.final, { answer: 'Too late' });
+        return { ended: 'final' as const };
+    });
+    await w.go();
+    expect(given).toContain('error');
+    expect(w.all('finish')).toEqual([]);
+});
+
+it('ends a job whose App call neither asked for an OK nor failed', async () => {
+    const w = world(async (input) => {
+        expect(await input.runTool('open_pr', {})).toBe('{"ok":true}');
+        return reply(input);
+    });
+    w.call.mockImplementationOnce(async () => '{"ok":true}');
+    await w.go();
+    expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'scope' })]);
+});
+
+it('cuts a very long answer to what a chat can carry and says so', async () => {
+    const w = world(async (input) => {
+        await input.runTool(input.final, { answer: 'x'.repeat(RUN_ANSWER_MAX * 3) });
+        return { ended: 'final' as const };
+    });
+    await w.go();
+    const [finished] = w.all('finish');
+    const { answer } = finished as { answer: string };
+    expect(answer.length).toBeLessThan(RUN_ANSWER_MAX + 400);
+    expect(answer).toMatch(/Only the first/);
+});
+
+it('never runs more jobs at once than the other Brick runs do, and starts the next as one ends', async () => {
+    const gates = Array.from({ length: MODEL_RUNS_AT_ONCE + 2 }, () => pending<void>());
+    let began = 0;
+    const w = world(async (input) => {
+        const mine = gates[began++];
+        await mine.promise;
+        return reply(input);
+    });
+    for (let i = 0; i < MODEL_RUNS_AT_ONCE + 2; i++) {
+        w.state.run = { ...peer, id: 'job-' + i, claim: 'claim-' + i };
+        await w.runner.tick();
+    }
+    await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE));
+    expect(w.task).toHaveBeenCalledTimes(MODEL_RUNS_AT_ONCE);
+    gates[0].resolve();
+    await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE + 1));
+    for (const gate of gates) gate.resolve();
+    await w.runner.idle();
+    expect(w.task).toHaveBeenCalledTimes(MODEL_RUNS_AT_ONCE + 2);
+    w.runner.stop();
+});
+
+it('does not start a job that Stop reached while it waited for a place', async () => {
+    const gate = pending<void>();
+    let began = 0;
+    const w = world(async (input) => {
+        began++;
+        await gate.promise;
+        return reply(input);
+    });
+    for (let i = 0; i <= MODEL_RUNS_AT_ONCE; i++) {
+        w.state.run = { ...peer, id: 'job-' + i, claim: 'claim-' + i };
+        await w.runner.tick();
+    }
+    await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE));
+    w.state.live = false;
+    w.state.run = null;
+    await w.runner.tick();
+    gate.resolve();
+    await w.runner.idle();
+    expect(began).toBe(MODEL_RUNS_AT_ONCE);
 });

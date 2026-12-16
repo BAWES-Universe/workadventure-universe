@@ -5,6 +5,7 @@ import type { TaskBrick } from './BrickTaskModel';
 import { TASK_MAX_STEPS, type ToolDefinition } from './BrickTaskRun';
 import { hideSecrets } from './hideSecretsInChat';
 import { cutWithNote } from './BrickAppAnswer';
+import { MODEL_RUNS_AT_ONCE } from './BrickRunner';
 
 type Task = Parameters<AIService['runBrickTask']>[0];
 /** The route is supplied by the service after resolution, before the first
@@ -65,7 +66,26 @@ export class BrickWorkRunner {
     private stopped = false;
     private timer?: NodeJS.Timeout;
     private readonly active = new Map<string, { run: WorkRun; controller: AbortController; work: Promise<void> }>();
+    /** Jobs on a model at once in this process, the same infrastructure limit as the other Brick runs. A job
+     * waiting for a place is still checked every tick, so Stop or a lost lease ends it before it ever starts. */
+    private running = 0;
+    private readonly waiting: ((granted: boolean) => void)[] = [];
     constructor(private readonly deps: WorkDeps) {}
+
+    /** A job that Stop reached while it waited is ended by its own first check once it has a place, so nothing runs. */
+    private async place(): Promise<boolean> {
+        if (this.running < MODEL_RUNS_AT_ONCE) {
+            this.running += 1;
+            return true;
+        }
+        return new Promise<boolean>((granted) => this.waiting.push(granted));
+    }
+
+    private free() {
+        const next = this.waiting.shift();
+        if (next) next(true);
+        else this.running -= 1;
+    }
 
     start(interval: number) {
         this.stopped = false;
@@ -77,6 +97,7 @@ export class BrickWorkRunner {
         this.stopped = true;
         clearInterval(this.timer);
         for (const job of this.active.values()) job.controller.abort();
+        for (const next of this.waiting.splice(0)) next(false);
     }
 
     async idle() {
@@ -102,7 +123,15 @@ export class BrickWorkRunner {
             const { run, notice } = result;
             if (run && !this.active.has(run.claim)) {
                 const controller = new AbortController();
-                const work = this.execute(run, controller.signal)
+                const work = this.place()
+                    .then(async (placed) => {
+                        if (!placed) return;
+                        try {
+                            await this.execute(run, controller.signal);
+                        } finally {
+                            this.free();
+                        }
+                    })
                     .catch(() => this.deps.fault('unavailable'))
                     .finally(() => {
                         this.active.delete(run.claim);
@@ -182,11 +211,12 @@ export class BrickWorkRunner {
         const runTool = async (name: string, args: Record<string, unknown>) => {
             const refused = '{"error":"Not permitted"}';
             if (!live() || apps?.waiting() || !route) return refused;
-            if (name === 'ask_brick') {
+            if (name === 'brick_work_ask') {
                 await end('second_hop');
             } else if (name === finish && typeof args.answer === 'string' && args.answer.trim() && Object.keys(args).length === 1) {
                 if (!(await check('answer'))) return refused;
-                answer = hideSecrets(args.answer.trim());
+                // A secret is hidden first, so a cut can never leave half of one; then the answer fits what a chat can carry.
+                answer = cutWithNote(hideSecrets(args.answer.trim()));
                 return '{"ok":true}';
             } else if (name === read && Object.keys(args).length === 1) {
                 const file = run.files.find((f) => f.id === args.id);
@@ -195,7 +225,7 @@ export class BrickWorkRunner {
                     return cutWithNote(JSON.stringify({ text: hideSecrets(file.text) }));
                 }
                 await end('scope');
-            } else if (!['list_brick_work', 'stop_brick_work', finish, read].includes(name) && apps?.has(name)) {
+            } else if (!['brick_work_list', 'brick_work_stop', finish, read].includes(name) && apps?.has(name)) {
                 if (!(await check('app'))) return refused;
                 const reply = await apps.call(name, args);
                 if (!apps.waiting()) await end('scope');

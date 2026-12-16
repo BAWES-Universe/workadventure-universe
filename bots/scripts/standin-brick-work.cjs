@@ -210,13 +210,13 @@ net.Socket.prototype.connect = function (...args) {
           client,
         };
         const context = { botId: fromId, userId, work, admin };
-        assert.equal(taskToolDefinitions(work).filter((t) => t.function.name === 'ask_brick').length, 1);
-        const start = () => runTaskTool('ask_brick', { name: 'Build Brick', ask, file_ids: ['file-a'] }, context);
+        assert.equal(taskToolDefinitions(work).filter((t) => t.function.name === 'brick_work_ask').length, 1);
+        const start = () => runTaskTool('brick_work_ask', { name: 'Build Brick', ask, file_ids: ['file-a'] }, context);
         const [one, two] = await Promise.all([start(), start()]);
         assert.equal(one.status, 'queued', JSON.stringify(one));
         assert.deepEqual(one, two);
         const id = one.id;
-        const listed = await runTaskTool('list_brick_work', {}, context);
+        const listed = await runTaskTool('brick_work_list', {}, context);
         assert.equal(listed.cards.length, 1);
         assert.equal(listed.cards[0].id, id);
         const row = () => prisma.brickWorkCard.findUniqueOrThrow({ where: { id } });
@@ -235,7 +235,7 @@ net.Socket.prototype.connect = function (...args) {
         assert.equal(record.ask, ask);
         assert.equal(await readWorkRecord(randomUUID(), id), null);
         assert.equal(await prisma.brickWorkCard.count(), 1);
-        assert.equal((await runTaskTool('list_brick_work', {}, context)).cards.length, 0);
+        assert.equal((await runTaskTool('brick_work_list', {}, context)).cards.length, 0);
         if (destinations.length === 0) await runner.tick();
         assert.equal(destinations.length, 1);
         assert.equal((await row()).deliveredAt, null);

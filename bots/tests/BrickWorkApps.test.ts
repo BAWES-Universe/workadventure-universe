@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WorkApps } from '../server/BrickWorkApps';
+import { WorkApps, needsCard } from '../server/BrickWorkApps';
 import type { WorkRun } from '../server/BrickWorkClient';
 import type { TaskAppsDeps } from '../server/BrickTaskApps';
 import { ToolApprovals } from '../mcp/ToolApprovals';
@@ -20,13 +20,18 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup() {
     let saved: SavedAction;
-    const state = { active: true, visible: true, expectedRoom: run.roomId, allowed: true, permission, stoppedDuringCheck: false, stopDuringRoom: false };
-    const read = async () => state.active ? saved : null;
+    const state = { active: true, visible: true, theirs: true, expectedRoom: run.roomId, allowed: true, permission, stoppedDuringCheck: false, stopDuringRoom: false, stopAfterClaim: false, savedWork: undefined as undefined | Record<string, string>, rebind: false, ownersCard: false, access: false };
+    const read = async (botId?: string) => {
+        if (!state.active) return null;
+        if (state.stopAfterClaim && saved.status === 'running') return { ...saved, status: 'closed' as const };
+        if (state.rebind && botId) return { ...saved, botId, work: { ...saved.work!, toId: botId } };
+        return saved;
+    };
     const createOrJoin = vi.fn(async (botId: string, input: NewAction) => {
         const { work: _work, ...rest } = input;
         saved = {
             ...rest, id: tap.ask, botId, status: 'waiting', closedReason: null, revision: 1, reviewExpiresAt: new Date().toISOString(),
-            work: { toId: run.toId, roomId: run.roomId, matrixUserId: run.matrixUserId },
+            work: { toId: run.toId, roomId: run.roomId, matrixUserId: run.matrixUserId, ...state.savedWork },
         };
         return { action: saved, created: true };
     });
@@ -42,9 +47,13 @@ function setup() {
     });
     const finish = vi.fn(async () => ({ ...saved, status: 'done' }));
     const findGrant = vi.fn(async () => ({ grantId: 'must-never-use' }));
-    const orbit = { createOrJoin, read, decide, claim, finish, findGrant, cardSettings: async () => ({ cardWaitMinutes: 5 }) };
+    const cancel = vi.fn(async () => undefined);
+    const orbit = { createOrJoin, read, decide, claim, finish, findGrant, cancel, cardSettings: async () => ({ cardWaitMinutes: 5 }) };
     const send = vi.fn(async () => '$approval');
-    const execute = vi.fn(async () => [{ type: 'text', text: 'Draft created' }]);
+    const execute = vi.fn(async (..._args: unknown[]): Promise<unknown> => state.access
+        ? { done: { githubAccess: { repo: 'owner/repo', account: 'owner', case: 'not_let_in' } } }
+        : [{ type: 'text', text: 'Draft created' }]);
+    const gitHubCard = vi.fn(async () => undefined);
     const followUp = vi.fn(async () => undefined);
     const find = vi.fn(async () => entry);
     const gate = { decide: vi.fn(async ({ botId }: { botId: string }): Promise<GateDecision> => {
@@ -57,16 +66,17 @@ function setup() {
         cards: { send, say: async () => undefined }, directRoomIs: async () => {
             if (state.stopDuringRoom && saved?.status === 'running') state.active = false;
             return state.visible;
-        }, roomStillTheirs: () => state.visible,
+        }, roomStillTheirs: () => state.visible && state.theirs, gitHubCard,
     });
     const original = approvals();
     const room = vi.fn<TaskAppsDeps['room']>(async () => ({ ok: true, roomId: state.expectedRoom }));
     const direct = vi.fn();
     const discover = vi.fn<TaskAppsDeps['discover']>(async () => ({
-        tools: ['create_draft', 'ask_brick'].map(name => ({ type: 'function', function: { name, description: name, parameters: {} } })),
-        servers: new Map([['create_draft', entry], ['ask_brick', entry]]),
+        tools: ['create_draft', 'brick_work_ask'].map(name => ({ type: 'function', function: { name, description: name, parameters: {} } })),
+        servers: new Map([['create_draft', entry], ['brick_work_ask', entry]]),
     }));
-    const app = new WorkApps({ gate, discover, room, call: direct, approvals: original });
+    const asOwner = { propose: (input: Parameters<ToolApprovals['propose']>[0]) => original.propose(state.ownersCard ? { ...input, ownersCard: true } : input) };
+    const app = new WorkApps({ gate, discover, room, call: direct, approvals: asOwner as never });
     const open = (work = run) => app.open(work, async () => state.allowed);
     async function propose() {
         const session = await open();
@@ -75,7 +85,7 @@ function setup() {
         expect(session!.waiting()).toBe(true);
         return session!;
     }
-    return { state, orbit, open, propose, original, approvals, room, direct, discover, send, find, execute, followUp, gate };
+    return { state, orbit, open, propose, original, approvals, room, direct, discover, send, find, execute, followUp, gate, gitHubCard, app };
 }
 
 describe('work card App approval', () => {
@@ -162,5 +172,109 @@ describe('work card App approval', () => {
         expect(s.orbit.claim).toHaveBeenCalled();
         expect(s.execute).not.toHaveBeenCalled();
         expect(s.orbit.finish).toHaveBeenCalledWith('start', 'proposal', { attemptId: 'attempt', outcome: 'notSent' });
+    });
+
+    // The guards below each failed no test before: the work card's own checks, one by one.
+
+    it('shows no card when Orbit saved the action for another Brick, room or chat than the job names', async () => {
+        for (const change of [{ toId: 'someone-else' }, { roomId: '!elsewhere:example.test' }, { matrixUserId: '@other:example.test' }]) {
+            const s = setup();
+            s.state.savedWork = change;
+            const session = await s.open();
+            await session!.call('create_draft', {});
+            expect(s.send).not.toHaveBeenCalled();
+            expect(s.orbit.cancel).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('refuses a tap from a chat user other than the one Orbit saved, even when everything else matches', async () => {
+        const s = setup();
+        await s.propose();
+        await s.original.handleTap('start', run.roomId, { ...person, matrixUserId: '@other:example.test' }, tap);
+        await settle();
+        expect(s.orbit.decide).not.toHaveBeenCalled();
+        expect(s.execute).not.toHaveBeenCalled();
+    });
+
+    it('refuses a tap that arrives for the helper Brick instead of the starting Brick', async () => {
+        const s = setup();
+        await s.propose();
+        s.state.rebind = true;
+        await s.approvals().handleTap('helper', run.roomId, person, tap);
+        await settle();
+        expect(s.orbit.decide).not.toHaveBeenCalled();
+        expect(s.execute).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['Stop closed the action', (s: ReturnType<typeof setup>) => { s.state.stopAfterClaim = true; }],
+        ['someone else joined the room', (s: ReturnType<typeof setup>) => { s.state.theirs = false; }],
+        ['the App turned out not to be reviewed', (s: ReturnType<typeof setup>) => { s.state.permission = { ...permission, notReviewed: true }; }],
+    ])('does not run the App when %s between the owner tap and the call', async (_cause, change) => {
+        const s = setup();
+        await s.propose();
+        change(s);
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.execute).not.toHaveBeenCalled();
+    });
+
+    it('shows no GitHub access card for a job of another Brick, and none after the chat stopped being only theirs', async () => {
+        const s = setup();
+        s.state.ownersCard = true;
+        s.state.access = true;
+        await s.propose();
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.execute).toHaveBeenCalledOnce();
+        expect(s.gitHubCard).not.toHaveBeenCalled();
+    });
+
+    it('does not edit the card after the chat stopped being only theirs while the App ran', async () => {
+        const s = setup();
+        await s.propose();
+        s.execute.mockImplementationOnce(async () => {
+            s.state.theirs = false;
+            return [{ type: 'text', text: 'Draft created' }];
+        });
+        await s.original.handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.execute).toHaveBeenCalledOnce();
+        expect(s.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps two jobs asking for the same thing apart, one card each', async () => {
+        const s = setup();
+        const second = { ...run, claim: 'another-claim' };
+        const [a, b] = [await s.open(), await s.open(second)];
+        await Promise.all([a!.call('create_draft', { title: 'Same' }), b!.call('create_draft', { title: 'Same' })]);
+        expect(s.orbit.createOrJoin).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses the helper Brick for every tool lookup and permission check, also after a restart', async () => {
+        const s = setup();
+        await s.propose();
+        await s.approvals().handleTap('start', run.roomId, person, tap);
+        await settle();
+        expect(s.find.mock.calls.length).toBeGreaterThan(1);
+        expect(s.find.mock.calls.every((call) => (call as unknown[])[0] === 'helper')).toBe(true);
+        expect(s.gate.decide.mock.calls.every((call) => (call as unknown[])[0] && (call[0] as { botId: string }).botId === 'helper')).toBe(true);
+    });
+
+    it('asks the owner only about a step that already needs the owner, never about an unreviewed App', () => {
+        expect(needsCard({ ...permission, notReviewed: false })).toBe(true);
+        expect(needsCard({ ...permission, notReviewed: true })).toBe(false);
+        expect(needsCard({ kind: 'run', heading: 'makesNew', policyRevision: 5, fingerprint: 'f' } as GateDecision)).toBe(true);
+        expect(needsCard({ kind: 'run', heading: 'changesThings', policyRevision: 5, fingerprint: 'f' } as GateDecision)).toBe(false);
+        expect(needsCard({ kind: 'refuse', why: 'off', line: 'Off' })).toBe(false);
+    });
+
+    it('offers no card for an App that turned out never to be reviewed', async () => {
+        const s = setup();
+        const session = await s.open();
+        s.state.permission = { ...permission, notReviewed: true };
+        await session!.call('create_draft', {});
+        expect(s.orbit.createOrJoin).not.toHaveBeenCalled();
+        expect(session!.waiting()).toBe(false);
     });
 });

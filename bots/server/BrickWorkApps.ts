@@ -6,7 +6,7 @@ import type { WorkRun } from './BrickWorkClient';
 // Text passed by another Brick is not an owner grant. Offer only steps which
 // already require the owner's OK for this exact call. This job has no trusted
 // pre-authorized App arguments. Files are checked separately by the runner.
-const needsCard = (v: GateDecision): boolean =>
+export const needsCard = (v: GateDecision): boolean =>
     (v.kind === 'ask' && !v.notReviewed) || (v.kind === 'run' && !!v.heading && TASK_ALWAYS_ASK.includes(v.heading));
 
 export class WorkApps {
@@ -20,7 +20,7 @@ export class WorkApps {
                 const found = await this.deps.discover(botId);
                 // The job's own controls cannot be shadowed by App tools.
                 const tools = found.tools.filter(({ function: fn }) =>
-                    !['ask_brick', 'list_brick_work', 'stop_brick_work', 'read_work_file', 'answer_work'].includes(fn.name));
+                    !['brick_work_ask', 'brick_work_list', 'brick_work_stop', 'read_work_file', 'answer_work'].includes(fn.name));
                 return { tools, servers: found.servers };
             },
             gate: {

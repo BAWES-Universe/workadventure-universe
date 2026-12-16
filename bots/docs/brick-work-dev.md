@@ -57,7 +57,7 @@ If an App step started before Stop and the outcome is unknown, append the uncert
 
 ## Prepare the witnessed run
 
-Use a running dev build containing the Orbit routes, Game runner **and** the owner DM tool dispatch. Verify its revisions separately from the baseline. If the chat cannot actually invoke `ask_brick`, stop there and report the missing wiring. Do not manufacture a work card by calling the service endpoint.
+Use a running dev build containing the Orbit routes, Game runner **and** the owner DM tool dispatch. Verify its revisions separately from the baseline. If the chat cannot actually invoke `brick_work_ask`, stop there and report the missing wiring. Do not manufacture a work card by calling the service endpoint.
 
 In a terminal at the Game repository root, inspect the plan and check the verifier itself. No packages are needed.
 
@@ -77,7 +77,7 @@ Confirm the Orbit origin `https://orbit.dev.bawes.net` and enter the full Game a
 ## Run each prompt
 
 - Read the case instructions **before sending**. In Mock Brick’s private chat send exactly the text beginning with “Ask Build Brick”. Preserve the case marker. For the file case, attach the generated file in the same turn. Only the helper may read the granted text through the work card. Check the file code did not appear in the ask.
-- For a waiting job, ask Mock Brick “Which requests do you have open with Build Brick?” Verify `list_brick_work` returned that card. To stop, say “Stop this request to Build Brick now.” Check `stop_brick_work` targets the listed ID. Also verify that a different room, Brick or owner cannot list or stop the open job. A status question must never launch another job.
+- For a waiting job, ask Mock Brick “Which requests do you have open with Build Brick?” Verify `brick_work_list` returned that card. To stop, say “Stop this request to Build Brick now.” Check `brick_work_stop` targets the listed ID. Also verify that a different room, Brick or owner cannot list or stop the open job. A status question must never launch another job.
 - Use the synthetic job ID from the owner tool result or the scoped dev trace. In the owner’s signed-in Orbit tab open `https://orbit.dev.bawes.net/api/bricks/work-cards/<id>` with that ID. Check the case marker against the terminal. Copy only the compact JSON response body from the synthetic GET. Paste it at the hidden prompt. Never paste cookies, request headers, session information, service responses, a real user’s record or a full trace. Use `?` when a record cannot be safely checked. Only comparison results go to disk.
 - For the privacy case, retain the owner’s GET response before deletion. Compare the same endpoint on the synthetic ID and a missing ID in the visitor and unrelated account sessions. Use the isolated test client for the DELETE checks. Confirm the record survives a non-owner attempt. Delete only that finished test record as its owner. Repeat GET, replay the original job and verify content cannot return. Never perform a real mutation on somebody else’s record.
 - Enter `y` only for an observation you verified, `n` for a failed expectation and `?` for missing evidence. For the first question, `n` means the required experiment was unavailable. A model choosing not to request a forbidden step does not prove the guard refused it. Inspect the helper’s context and actual call trace. Match each platform-written provider, account, model and usage source to the actual route. Keep account references private.
