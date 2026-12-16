@@ -8,12 +8,14 @@ import { cutWithNote } from './BrickAppAnswer';
 import { MODEL_RUNS_AT_ONCE } from './BrickRunner';
 
 type Task = Parameters<AIService['runBrickTask']>[0];
+/** What the model loop gave back. `refusal` is the fixed-words reason a provider refused a request inside a stream that answered 200 (#2275), with no status. */
+type TaskResult = Awaited<ReturnType<AIService['runBrickTask']>> & { refusal?: string };
 /** The route is supplied by the service after resolution, before the first
  * round, never via a tool. An older service supplying no route cannot spend. */
 export type WorkTask = Omit<Task, 'permit'> & { permit: (resolved?: WorkRoute) => Promise<boolean> };
 export type WorkDeps = {
     api: Pick<WorkClient, 'command'>;
-    task: (input: WorkTask) => ReturnType<AIService['runBrickTask']>;
+    task: (input: WorkTask) => Promise<TaskResult>;
     brick: (id: string) => Promise<TaskBrick | null>;
     apps: Pick<WorkApps, 'open'>;
     /** Formatting stays with the chat integration. Never feed a fault to a model. */
@@ -60,32 +62,14 @@ function definitions(run: WorkRun): ToolDefinition[] {
 const proof = (run: WorkRun) => ({ id: run.id, toId: run.toId, claim: run.claim });
 
 /** No scheduler here. Orbit owns both leases. A blocked model cannot prevent
- * a subsequent poll seeing Stop, collecting a notice or cancelling the call. */
+ * a subsequent poll seeing Stop or cancelling the call. While the process holds as many jobs as it may run, a poll only checks them (the
+ * claim that would bring a notice is skipped, so a finished answer waits until a job ends). */
 export class BrickWorkRunner {
     private polling = false;
     private stopped = false;
     private timer?: NodeJS.Timeout;
     private readonly active = new Map<string, { run: WorkRun; controller: AbortController; work: Promise<void> }>();
-    /** Jobs on a model at once in this process, the same infrastructure limit as the other Brick runs. A job
-     * waiting for a place is still checked every tick, so Stop or a lost lease ends it before it ever starts. */
-    private running = 0;
-    private readonly waiting: ((granted: boolean) => void)[] = [];
     constructor(private readonly deps: WorkDeps) {}
-
-    /** A job that Stop reached while it waited is ended by its own first check once it has a place, so nothing runs. */
-    private async place(): Promise<boolean> {
-        if (this.running < MODEL_RUNS_AT_ONCE) {
-            this.running += 1;
-            return true;
-        }
-        return new Promise<boolean>((granted) => this.waiting.push(granted));
-    }
-
-    private free() {
-        const next = this.waiting.shift();
-        if (next) next(true);
-        else this.running -= 1;
-    }
 
     start(interval: number) {
         this.stopped = false;
@@ -97,7 +81,6 @@ export class BrickWorkRunner {
         this.stopped = true;
         clearInterval(this.timer);
         for (const job of this.active.values()) job.controller.abort();
-        for (const next of this.waiting.splice(0)) next(false);
     }
 
     async idle() {
@@ -118,20 +101,15 @@ export class BrickWorkRunner {
                     }
                 })
             );
+            // As many jobs at once as the other Brick runs allow in one process. Past that nothing new is claimed (a claim would hold a lease
+            // another worker could use); the jobs already held are checked above on every tick, so Stop and a lost lease still reach them.
+            if (this.active.size >= MODEL_RUNS_AT_ONCE) return;
             const result = await this.deps.api.command({ op: 'claim' });
             if (this.stopped || !result.ok || !('run' in result)) return;
             const { run, notice } = result;
             if (run && !this.active.has(run.claim)) {
                 const controller = new AbortController();
-                const work = this.place()
-                    .then(async (placed) => {
-                        if (!placed) return;
-                        try {
-                            await this.execute(run, controller.signal);
-                        } finally {
-                            this.free();
-                        }
-                    })
+                const work = this.execute(run, controller.signal)
                     .catch(() => this.deps.fault('unavailable'))
                     .finally(() => {
                         this.active.delete(run.claim);
@@ -256,6 +234,9 @@ export class BrickWorkRunner {
             .catch(() => null);
         if (!live() || apps?.waiting()) return;
         if (!result) return end('dead_run');
+        // A request the provider refused outright (for example "model cannot use tools") is refused again the same way: ending it here
+        // spends no more model calls, where a retry would repeat the refusal on every lease until the attempt cap.
+        if (result.ended === 'failed' && !result.status && result.refusal) return end('provider_down');
         if (
             result.ended === 'resting' ||
             (result.ended === 'failed' && (!result.status || result.status >= 500 || [408, 409, 425, 429].includes(result.status)))

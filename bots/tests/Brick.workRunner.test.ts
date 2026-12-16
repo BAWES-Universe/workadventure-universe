@@ -435,45 +435,75 @@ it('cuts a very long answer to what a chat can carry and says so', async () => {
     expect(answer).toMatch(/Only the first/);
 });
 
-it('never runs more jobs at once than the other Brick runs do, and starts the next as one ends', async () => {
-    const gates = Array.from({ length: MODEL_RUNS_AT_ONCE + 2 }, () => pending<void>());
+it('claims nothing new while it holds as many jobs as the other Brick runs do, and claims again as one ends', async () => {
+    const gates = Array.from({ length: MODEL_RUNS_AT_ONCE + 1 }, () => pending<void>());
     let began = 0;
     const w = world(async (input) => {
         const mine = gates[began++];
         await mine.promise;
         return reply(input);
     });
-    for (let i = 0; i < MODEL_RUNS_AT_ONCE + 2; i++) {
+    for (let i = 0; i < MODEL_RUNS_AT_ONCE; i++) {
         w.state.run = { ...peer, id: 'job-' + i, claim: 'claim-' + i };
         await w.runner.tick();
     }
     await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE));
-    expect(w.task).toHaveBeenCalledTimes(MODEL_RUNS_AT_ONCE);
+    expect(w.all('claim')).toHaveLength(MODEL_RUNS_AT_ONCE);
+    // Full: a poll still checks the jobs it holds, but claims nothing
+    w.state.run = { ...peer, id: 'job-extra', claim: 'claim-extra' };
+    await w.runner.tick();
+    await w.runner.tick();
+    expect(w.all('claim')).toHaveLength(MODEL_RUNS_AT_ONCE);
+    expect(w.all('check').length).toBeGreaterThan(MODEL_RUNS_AT_ONCE);
+    expect(began).toBe(MODEL_RUNS_AT_ONCE);
     gates[0].resolve();
-    await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE + 1));
+    await vi.waitFor(async () => {
+        await w.runner.tick();
+        expect(began).toBe(MODEL_RUNS_AT_ONCE + 1);
+    });
+    expect(w.all('claim').length).toBeGreaterThan(MODEL_RUNS_AT_ONCE);
     for (const gate of gates) gate.resolve();
     await w.runner.idle();
-    expect(w.task).toHaveBeenCalledTimes(MODEL_RUNS_AT_ONCE + 2);
     w.runner.stop();
 });
 
-it('does not start a job that Stop reached while it waited for a place', async () => {
+it('still reaches a held job with Stop while it is full', async () => {
     const gate = pending<void>();
     let began = 0;
+    const signals: AbortSignal[] = [];
     const w = world(async (input) => {
         began++;
+        signals.push(input.signal as AbortSignal);
         await gate.promise;
         return reply(input);
     });
-    for (let i = 0; i <= MODEL_RUNS_AT_ONCE; i++) {
+    for (let i = 0; i < MODEL_RUNS_AT_ONCE; i++) {
         w.state.run = { ...peer, id: 'job-' + i, claim: 'claim-' + i };
         await w.runner.tick();
     }
     await vi.waitFor(() => expect(began).toBe(MODEL_RUNS_AT_ONCE));
     w.state.live = false;
-    w.state.run = null;
     await w.runner.tick();
+    expect(signals.map((signal) => signal.aborted)).toEqual(Array(MODEL_RUNS_AT_ONCE).fill(true));
     gate.resolve();
     await w.runner.idle();
-    expect(began).toBe(MODEL_RUNS_AT_ONCE);
+    expect(w.all('finish')).toEqual([]);
+});
+
+it('ends a job the provider refused outright instead of retrying it on every lease', async () => {
+    for (const refusal of ['model cannot use tools', 'a request field is refused; fields: temperature']) {
+        const w = world(async () => ({ ended: 'failed' as const, refusal }));
+        await w.go();
+        expect(w.all('retry'), refusal).toEqual([]);
+        expect(w.all('end'), refusal).toEqual([expect.objectContaining({ reason: 'provider_down' })]);
+    }
+    // Only a failure is ended for a refusal: a resting Brick is still tried again
+    const resting = world(async () => ({ ended: 'resting' as const, refusal: 'model cannot use tools' }));
+    await resting.go();
+    expect(resting.all('retry')).toHaveLength(1);
+    // A failure with a status that can pass is still tried again
+    const flaky = world(async () => ({ ended: 'failed' as const, status: 503, refusal: 'kind not recognised' }));
+    await flaky.go();
+    expect(flaky.all('retry')).toHaveLength(1);
+    expect(flaky.all('end')).toEqual([]);
 });
