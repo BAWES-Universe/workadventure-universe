@@ -80,29 +80,37 @@
         if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
     });
 
-    /** Moves the window to the page's top level, so nothing in the chat (a slide, a transform) holds it in. */
-    function portal(node: HTMLElement) {
-        document.body.appendChild(node);
-        return { destroy: () => node.remove() };
+    // One window for both layouts. When the width changes it is moved, not rebuilt, so a Stop still on its way (and the jobs it named)
+    // belongs to the same Watch and can still close it (#2252). Beside the chat it sits at the page's top level, so nothing in the chat
+    // (a slide, a transform) holds it in; otherwise it stays where it was drawn, over the chat.
+    let anchor: HTMLElement | undefined;
+    let shell: HTMLElement | undefined;
+    $: seat(shell, anchor, !!beside);
+    function seat(window: HTMLElement | undefined, home: HTMLElement | undefined, aside: boolean) {
+        if (!window || !home) return;
+        if (aside) {
+            if (window.parentElement !== document.body) document.body.appendChild(window);
+        } else if (window.previousElementSibling !== home) {
+            home.after(window);
+        }
     }
 </script>
 
 {#if $brickScreenStore}
     {#key $brickScreenStore.id}
-        {#if beside}
-            <div
-                class="bsh beside"
-                style="inset-inline-start: {beside.start}px; inset-inline-end: {GAP_PX}px; top: {TOP_PX}px; bottom: {GAP_PX}px;"
-                data-testid="brickScreenHost"
-                use:portal
-            >
-                <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} />
-            </div>
-        {:else}
-            <div class="bsh over" data-testid="brickScreenHost">
-                <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} />
-            </div>
-        {/if}
+        <span bind:this={anchor} hidden />
+        <div
+            bind:this={shell}
+            class="bsh"
+            class:beside={!!beside}
+            class:over={!beside}
+            style={beside
+                ? `inset-inline-start: ${beside.start}px; inset-inline-end: ${GAP_PX}px; top: ${TOP_PX}px; bottom: ${GAP_PX}px;`
+                : undefined}
+            data-testid="brickScreenHost"
+        >
+            <BrickScreen brick={$brickScreenStore} onClose={closeBrickScreen} />
+        </div>
     {/key}
 {/if}
 

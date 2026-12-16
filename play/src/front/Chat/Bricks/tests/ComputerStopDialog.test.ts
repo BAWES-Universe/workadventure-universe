@@ -557,6 +557,118 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(document.activeElement).toBe(chat);
         });
 
+        it("from a control inside Watch itself, not only when nothing held it", async () => {
+            game.getBrickComputer.mockResolvedValue(working);
+            await loadBrickComputer(BRICK);
+            piece = new BrickScreenHost({ target });
+            await settle();
+            opener.focus();
+            openBrickScreen(brick);
+            await settle();
+            const inside = document.querySelector<HTMLElement>('[data-testid="brickScreenHost"] button');
+            expect(inside).not.toBeNull();
+            inside?.focus();
+            expect(document.activeElement).toBe(inside);
+            closeBrickScreen();
+            await settle();
+            expect(document.querySelector('[data-testid="brickScreenHost"]')).toBeNull();
+            expect(document.activeElement).toBe(opener);
+        });
+
+        describe("when the window is resized across the beside-the-chat width under a slow Stop", () => {
+            const width = (px: number) => {
+                Object.defineProperty(document.documentElement, "clientWidth", { value: px, configurable: true });
+                window.dispatchEvent(new Event("resize"));
+            };
+            const frame = () =>
+                new Promise<void>((resolve) => {
+                    setTimeout(resolve, 40);
+                });
+            beforeEach(() => {
+                vi.spyOn(chat, "getBoundingClientRect").mockReturnValue({
+                    width: 360,
+                    left: 0,
+                    right: 360,
+                    top: 0,
+                    bottom: 600,
+                    height: 600,
+                    x: 0,
+                    y: 0,
+                    toJSON: () => ({}),
+                } as DOMRect);
+            });
+            afterEach(() => {
+                Reflect.deleteProperty(document.documentElement, "clientWidth");
+            });
+
+            async function startSlowStop() {
+                game.getBrickComputer.mockResolvedValue(working);
+                await loadBrickComputer(BRICK);
+                width(600);
+                piece = new BrickScreenHost({ target });
+                await settle();
+                opener.focus();
+                openBrickScreen(brick);
+                await settle();
+                const slow = held();
+                game.brickComputerAction.mockReturnValue(slow.promise);
+                document.querySelector<HTMLElement>('[data-testid="brickScreenStop"]')?.click();
+                await settle();
+                return slow;
+            }
+
+            it("keeps the same Watch, so the answer still closes it, with one request and the keyboard back in the chat", async () => {
+                const slow = await startSlowStop();
+                const before = document.querySelector('[data-testid="brickScreenHost"]');
+                expect(before?.classList.contains("over")).toBe(true);
+                width(1400);
+                await frame();
+                await settle();
+                const beside = document.querySelector('[data-testid="brickScreenHost"]');
+                expect(beside?.classList.contains("beside")).toBe(true);
+                expect(beside).toBe(before);
+                expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(1);
+                expect(words(beside?.querySelector('[data-testid="brickScreenStop"]') as HTMLElement)).toBe(
+                    "Stopping…"
+                );
+                slow.answer(resting);
+                await settle();
+                expect(stopRequests()).toHaveLength(1);
+                expect(get(brickScreenStore)).toBeUndefined();
+                expect(document.querySelector('[data-testid="brickScreenHost"]')).toBeNull();
+                expect(document.activeElement).toBe(opener);
+            });
+
+            it("closes on a read that finds the jobs gone after the layout changed back", async () => {
+                const slow = await startSlowStop();
+                width(1400);
+                await frame();
+                width(600);
+                await frame();
+                await settle();
+                expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(1);
+                game.getBrickComputer.mockResolvedValue(resting);
+                await loadBrickComputer(BRICK);
+                await settle();
+                expect(get(brickScreenStore)).toBeUndefined();
+                expect(stopRequests()).toHaveLength(1);
+                slow.answer(resting);
+                await settle();
+            });
+
+            it("still ignores the old result when the person closed Watch and opened it again", async () => {
+                const slow = await startSlowStop();
+                closeBrickScreen();
+                await settle();
+                openBrickScreen(brick);
+                await settle();
+                slow.answer(resting);
+                await settle();
+                expect(get(brickScreenStore)?.id).toBe(BRICK);
+                expect(document.querySelector('[data-testid="brickScreenHost"]')).not.toBeNull();
+            });
+        });
+
         it("takes nothing from a person who has already put the keyboard somewhere else", async () => {
             piece = new BrickScreenHost({ target });
             await settle();
