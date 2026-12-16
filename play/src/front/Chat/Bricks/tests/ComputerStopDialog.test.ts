@@ -58,6 +58,7 @@ import BrickScreenHost from "../Computer/BrickScreenHost.svelte";
 import { brickScreenStore, closeBrickScreen, openBrickScreen } from "../Computer/BrickScreenStore";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
 import { stopJobs } from "../Computer/EndComputerJobs";
+import ChatAroundBrickScreenHost from "./ChatAroundBrickScreenHost.fixture.svelte";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
 const brick = { id: BRICK, name: "Taxi Brick" };
@@ -654,6 +655,49 @@ describe("Stop inside the Watch dialog (#2252)", () => {
                 expect(stopRequests()).toHaveLength(1);
                 slow.answer(resting);
                 await settle();
+            });
+
+            it("leaves no window behind when the chat closes around Watch while it sits beside the chat", async () => {
+                game.getBrickComputer.mockResolvedValue(working);
+                await loadBrickComputer(BRICK);
+                width(1400);
+                const around = new ChatAroundBrickScreenHost({ target, props: { open: true } });
+                piece = around;
+                await settle();
+                openBrickScreen(brick);
+                await frame();
+                await settle();
+                expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(1);
+                expect(document.querySelector('[data-testid="brickScreenHost"]')?.parentElement).toBe(document.body);
+                around.$set({ open: false });
+                await settle();
+                expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(0);
+                // Opening the chat again shows one window, not two
+                around.$set({ open: true });
+                await settle();
+                await frame();
+                await settle();
+                expect(document.querySelectorAll('[data-testid="brickScreenHost"]')).toHaveLength(1);
+            });
+
+            it("keeps the keyboard on the control that had it when the window moves beside the chat", async () => {
+                game.getBrickComputer.mockResolvedValue(working);
+                await loadBrickComputer(BRICK);
+                width(600);
+                piece = new BrickScreenHost({ target });
+                await settle();
+                openBrickScreen(brick);
+                await settle();
+                const stop = document.querySelector<HTMLElement>('[data-testid="brickScreenStop"]');
+                stop?.focus();
+                expect(document.activeElement).toBe(stop);
+                width(1400);
+                await frame();
+                await settle();
+                expect(document.querySelector('[data-testid="brickScreenHost"]')?.classList.contains("beside")).toBe(
+                    true
+                );
+                expect(document.activeElement).toBe(stop);
             });
 
             it("still ignores the old result when the person closed Watch and opened it again", async () => {

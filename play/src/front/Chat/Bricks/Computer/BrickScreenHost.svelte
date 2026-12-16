@@ -82,25 +82,37 @@
 
     // One window for both layouts. When the width changes it is moved, not rebuilt, so a Stop still on its way (and the jobs it named)
     // belongs to the same Watch and can still close it (#2252). Beside the chat it sits at the page's top level, so nothing in the chat
-    // (a slide, a transform) holds it in; otherwise it stays where it was drawn, over the chat.
-    let anchor: HTMLElement | undefined;
-    let shell: HTMLElement | undefined;
-    $: seat(shell, anchor, !!beside);
-    function seat(window: HTMLElement | undefined, home: HTMLElement | undefined, aside: boolean) {
-        if (!window || !home) return;
-        if (aside) {
-            if (window.parentElement !== document.body) document.body.appendChild(window);
-        } else if (window.previousElementSibling !== home) {
-            home.after(window);
+    // (a slide, a transform) holds it in; otherwise it stays where it was drawn, over the chat. It is taken off the page again when the
+    // host goes, which can be the chat closing around it, where nothing else would remove a window that was moved out.
+    function seat(box: HTMLElement, aside: boolean) {
+        const home = document.createComment("brick-screen");
+        box.before(home);
+        function put(toBody: boolean) {
+            const active = document.activeElement;
+            const held = active instanceof HTMLElement && box.contains(active) ? active : undefined;
+            if (toBody) {
+                if (box.parentElement !== document.body) document.body.appendChild(box);
+            } else if (box.previousSibling !== home && home.parentNode) {
+                home.after(box);
+            }
+            // Moving a box drops the keyboard to the page: give it back to what had it
+            if (held && held.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });
         }
+        put(aside);
+        return {
+            update: put,
+            destroy() {
+                box.remove();
+                home.remove();
+            },
+        };
     }
 </script>
 
 {#if $brickScreenStore}
     {#key $brickScreenStore.id}
-        <span bind:this={anchor} hidden />
         <div
-            bind:this={shell}
+            use:seat={!!beside}
             class="bsh"
             class:beside={!!beside}
             class:over={!beside}
