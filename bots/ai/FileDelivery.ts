@@ -67,19 +67,20 @@ const PRON_THERE =
 const FILE_WORD = new RegExp(`\\b${FILE_NOUN}\\b`);
 
 /**
- * Whether the words say a file was put in this chat now. Read one sentence at a time and only when no file went with the reply. A sentence that says it
- * did not, offers to, asks, or is about a file from earlier in the chat does not count.
+ * The sentences of the words that claim a file was put in this chat now, by their place in the list of sentences. Read one sentence at a time and only the ones that
+ * are statements: a sentence that says it did not, offers to, is about a file from earlier in the chat, or ASKS ("Can you check whether the PDFs are attached?") is no claim.
  */
-export function claimsFilesSent(reply: string): boolean {
-    const text = reply.toLowerCase();
-    if (!text.trim()) return false;
-    const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
-    return sentences.some((sentence, index) => {
+function claimingSentences(parts: string[]): number[] {
+    // `parts` alternates a sentence and the stops that ended it ([text, stops, text, stops, ..., text]); a question mark among the stops makes it a question
+    const sentences = parts.filter((_, index) => index % 2 === 0).map((sentence) => sentence.toLowerCase());
+    const asked = parts.filter((_, index) => index % 2 === 1).map((stops) => stops.includes('?'));
+    const claims: number[] = [];
+    sentences.forEach((sentence, index) => {
         // Another place, an earlier file, and "in this chat" are read over the whole sentence: a place named after a comma still says where it went
-        if (!sentence.trim() || EARLIER.test(sentence) || ELSEWHERE.test(sentence)) return false;
+        if (!sentence.trim() || asked[index] || EARLIER.test(sentence) || ELSEWHERE.test(sentence)) return;
         // A claim and its "not", "can't" or "if you want" must stand in the same clause: "I have not attached the files" is no claim, and a courtesy
         // clause after a real one ("I attached the files here, let me know if they open") never cancels it
-        return sentence
+        const claim = sentence
             .split(/[,;:\u2014\u2013]|\s-\s|\bbut\b/)
             .some(
                 (clause) =>
@@ -90,13 +91,47 @@ export function claimsFilesSent(reply: string): boolean {
                         ATTACHED_HERE.test(clause) ||
                         HERE_ARE_FILES.test(`${clause}!`) ||
                         (index > 0 &&
+                            !asked[index - 1] &&
                             PRON_THERE.test(clause) &&
                             FILE_WORD.test(sentences[index - 1]) &&
                             !NOT_DONE.test(sentences[index - 1]) &&
                             !EARLIER.test(sentences[index - 1]) &&
                             !namesAnotherPlace(sentences[index - 1])))
             );
+        if (claim) claims.push(index);
     });
+    return claims;
+}
+
+/** The words cut into sentences, each followed by the stops that ended it: decimals ("3.5") do not end one. */
+function sentenceParts(reply: string): string[] {
+    return reply.split(/((?:(?<!\d)\.|\.(?!\d)|[!?\n])+)/);
+}
+
+/** Whether the words say a file was put in this chat now. Read only when no file went with the reply. */
+export function claimsFilesSent(reply: string): boolean {
+    if (!reply.trim()) return false;
+    return claimingSentences(sentenceParts(reply)).length > 0;
+}
+
+/**
+ * The words without the sentences that claim a file is in this chat: said when no file went with the reply, so the person is never told "the PDF is attached" and then
+ * "no file went" in the same answer. The rest of the words stay as they were.
+ */
+export function withoutFileClaims(reply: string): string {
+    const parts = sentenceParts(reply);
+    const claims = new Set(claimingSentences(parts));
+    if (claims.size === 0) return reply;
+    const kept: string[] = [];
+    for (let index = 0; index * 2 < parts.length; index++) {
+        if (claims.has(index)) continue;
+        kept.push(parts[index * 2] + (parts[index * 2 + 1] ?? ''));
+    }
+    return kept
+        .join('')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
 }
 
 /** How many names a line spells out before it says "and N more". */

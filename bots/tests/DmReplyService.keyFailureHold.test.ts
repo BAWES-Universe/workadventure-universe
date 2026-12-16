@@ -82,3 +82,22 @@ describe('the fixed line about files that did not arrive (game #2247)', () => {
         expect(line?.fromReview).toBeUndefined();
     });
 });
+
+describe('the words the history keeps when the chat changed them (game #2247)', () => {
+    it('keeps the corrected words when they are given, and the reply words otherwise', async () => {
+        const dm = await service(undefined);
+        const reply = await (dm as any).replyNow(BOT, person, 'send me the PDF', [], { roomId: '!room' });
+        reply.keep('$evt', 'No file went with that message. Ask me and I will send it.');
+        const memory = (dm as any).conversationMemory.getMemory(BOT, dm.playerIdFor(person.matrixUserId));
+        const bot = memory.conversationHistory.filter((m: { sender: string }) => m.sender === 'bot');
+        expect(bot.map((m: { message: string }) => m.message)).toEqual(['No file went with that message. Ask me and I will send it.']);
+
+        const other = await service(undefined);
+        const again = await (other as any).replyNow(BOT, person, 'hello', [], { roomId: '!room' });
+        again.keep('$evt2');
+        const kept = (other as any).conversationMemory
+            .getMemory(BOT, other.playerIdFor(person.matrixUserId))
+            .conversationHistory.filter((m: { sender: string }) => m.sender === 'bot');
+        expect(kept.map((m: { message: string }) => m.message)).toEqual(['Here is the start of it.']);
+    });
+});

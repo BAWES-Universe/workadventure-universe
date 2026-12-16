@@ -520,11 +520,12 @@ describe('MatrixDmBridge', () => {
             }) as never);
             await bridge.onEvent(invite());
             const keepNotice = vi.fn();
-            deps.reply.mockResolvedValueOnce({ text: words, media, keepNotice, ...extra });
+            const keep = vi.fn();
+            deps.reply.mockResolvedValueOnce({ text: words, media, keepNotice, keep, ...extra });
             await bridge.onEvent(message('send me the three PDFs'));
             const said = (client.sendText as any).mock.calls.map((call: any[]) => call[2]);
             const files = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.file');
-            return { said, files, keepNotice };
+            return { said, files, keepNotice, keep };
         }
 
         it('sends all three, says nothing more, and counts them in one gallery', async () => {
@@ -570,11 +571,24 @@ describe('MatrixDmBridge', () => {
             expect(said).toEqual([WORDS, 'None of the 3 files reached this chat: "alpha.pdf", "bravo.pdf", "charlie.pdf". Ask me and I will send them again.']);
         });
 
-        it('says so when the words claim files and no file went with the reply (a missing attachment)', async () => {
-            const { said, files, keepNotice } = await reply([]);
+        it('replaces a claim of files that did not go with the fixed line, before anything is sent, and the history keeps the same words (a missing attachment)', async () => {
+            const { said, files, keepNotice, keep } = await reply([]);
             expect(files).toEqual([]);
-            expect(said).toEqual([WORDS, 'No file went with that message. Ask me and I will send it.']);
-            expect(keepNotice).toHaveBeenCalledWith('No file went with that message. Ask me and I will send it.', '$evt');
+            // One message: the person never reads "they are in this chat" and then "no file went"
+            expect(said).toEqual(['No file went with that message. Ask me and I will send it.']);
+            expect(keepNotice).not.toHaveBeenCalled();
+            expect(keep).toHaveBeenCalledWith('$evt', 'No file went with that message. Ask me and I will send it.');
+        });
+
+        it('keeps the other words of the reply and cuts only the claim', async () => {
+            const { said, keep } = await reply([], {}, 'The total is 3.5 hours. I have attached the invoice here. Tell me if the rate is wrong.');
+            expect(said).toEqual(['The total is 3.5 hours. Tell me if the rate is wrong.\n\n' + 'No file went with that message. Ask me and I will send it.']);
+            expect(keep).toHaveBeenCalledWith('$evt', said[0]);
+        });
+
+        it('hands the history no corrected words when nothing was cut', async () => {
+            const { keep } = await reply(THREE.map(pdf));
+            expect(keep).toHaveBeenCalledWith('$evt');
         });
 
         it('adds nothing to words that claim no file, that say it failed, or that name a card', async () => {
@@ -606,22 +620,61 @@ describe('MatrixDmBridge', () => {
 
         it('says so for a plain "I\'ve sent the PDF here" with no file', async () => {
             const { said } = await reply([], {}, "I've sent the PDF here.");
-            expect(said).toEqual(["I've sent the PDF here.", 'No file went with that message. Ask me and I will send it.']);
+            expect(said).toEqual(['No file went with that message. Ask me and I will send it.']);
         });
 
         it('gives the line for "The three PDFs are here in the chat now." with no file, and none for an earlier delivery (GPT re-read)', async () => {
             const claim = 'The three PDFs are here in the chat now.';
             const { said } = await reply([], {}, claim);
-            expect(said).toEqual([claim, 'No file went with that message. Ask me and I will send it.']);
+            expect(said).toEqual(['No file went with that message. Ask me and I will send it.']);
             (client.sendText as any).mockClear();
             const two = "I retrieved three PDFs. They're here in this chat now.";
-            expect((await reply([], {}, two)).said).toEqual([two, 'No file went with that message. Ask me and I will send it.']);
+            expect((await reply([], {}, two)).said).toEqual(['I retrieved three PDFs.\n\n' + 'No file went with that message. Ask me and I will send it.']);
             (client.sendText as any).mockClear();
             const link = 'The documents are here: https://example.com/report.pdf';
             expect((await reply([], {}, link)).said).toEqual([link]);
             (client.sendText as any).mockClear();
             const earlier = 'The three PDFs are already here in the chat.';
             expect((await reply([], {}, earlier)).said).toEqual([earlier]);
+        });
+
+        it('does not read a question about the files as a claim (GPT on a4884084)', async () => {
+            const words = 'Can you check whether the PDFs are attached?';
+            const { said, keepNotice, keep } = await reply([], {}, words);
+            expect(said).toEqual([words]);
+            expect(keepNotice).not.toHaveBeenCalled();
+            expect(keep).toHaveBeenCalledWith('$evt');
+        });
+
+        it('a file whose upload came back with no address is a failed file: "2 of 3" and the missing PDF is named (GPT on a4884084)', async () => {
+            let uploads = 0;
+            (client.uploadMedia as any).mockImplementation(async () => (++uploads === 2 ? undefined : 'mxc://matrix.test/abc'));
+            try {
+                const { said, files, keepNotice } = await reply(THREE.map(pdf));
+                // Only the files that have something to open were sent
+                expect(files.map((content: any) => content.filename)).toEqual(['alpha.pdf', 'charlie.pdf']);
+                expect(files.every((content: any) => /^mxc:\/\//.test(content.url))).toBe(true);
+                const line = '2 of 3 files reached this chat. Missing: "bravo.pdf". Ask me and I will send just that one again.';
+                expect(said).toEqual([WORDS, line]);
+                expect(keepNotice).toHaveBeenCalledWith(line, '$evt');
+            } finally {
+                (client.uploadMedia as any).mockImplementation(async () => 'mxc://matrix.test/abc');
+            }
+        });
+
+        it('a refused upload is a failed file too', async () => {
+            let uploads = 0;
+            (client.uploadMedia as any).mockImplementation(async () => {
+                if (++uploads === 2) throw new Error('upload refused');
+                return 'mxc://matrix.test/abc';
+            });
+            try {
+                const { said, files } = await reply(THREE.map(pdf));
+                expect(files.map((content: any) => content.filename)).toEqual(['alpha.pdf', 'charlie.pdf']);
+                expect(said).toEqual([WORDS, '2 of 3 files reached this chat. Missing: "bravo.pdf". Ask me and I will send just that one again.']);
+            } finally {
+                (client.uploadMedia as any).mockImplementation(async () => 'mxc://matrix.test/abc');
+            }
         });
 
         it('quotes a name that is an instruction, so it is kept as a name and not as the Brick\'s words', async () => {

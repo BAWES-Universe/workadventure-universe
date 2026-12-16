@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimsFilesSent, filesNotice, plainFileName } from '../ai/FileDelivery';
+import { claimsFilesSent, filesNotice, plainFileName, withoutFileClaims } from '../ai/FileDelivery';
 
 describe('claimsFilesSent: the words say a file was put in this chat now', () => {
     it.each([
@@ -124,6 +124,50 @@ describe('claimsFilesSent: the words say a file was put in this chat now', () =>
         '',
     ])('does not count "%s"', (words) => {
         expect(claimsFilesSent(words)).toBe(false);
+    });
+});
+
+describe('a question is not a claim (GPT on a4884084)', () => {
+    it.each([
+        'Can you check whether the PDFs are attached?',
+        'Are the PDFs attached?',
+        'Did the three files arrive here in this chat?',
+        'Could you confirm the PDFs are in this chat?',
+    ])('does not count "%s"', (words) => {
+        expect(claimsFilesSent(words)).toBe(false);
+    });
+
+    it.each(['The PDFs are attached. Can you open them?', 'I attached the three PDFs here. Did they open?', 'Done! The files are in this chat now. Anything else?'])(
+        'still counts a real claim next to a question: "%s"',
+        (words) => {
+            expect(claimsFilesSent(words)).toBe(true);
+        }
+    );
+
+    it('does not read a pronoun claim off a question before it', () => {
+        expect(claimsFilesSent('Did you get the PDFs? They are here.')).toBe(false);
+    });
+});
+
+describe('withoutFileClaims: the claim goes, the rest of the words stay', () => {
+    it('cuts the claiming sentence and keeps the others as they were', () => {
+        expect(withoutFileClaims('The total is 3.5 hours. I have attached the invoice here. Tell me if the rate is wrong.')).toBe(
+            'The total is 3.5 hours. Tell me if the rate is wrong.'
+        );
+    });
+
+    it('cuts a pronoun claim with the sentence that names the file', () => {
+        expect(withoutFileClaims('Here you go.\nI made the PDF. It is attached below.')).toBe('Here you go.\nI made the PDF.');
+    });
+
+    it('leaves the words alone when nothing in them claims a file', () => {
+        expect(withoutFileClaims('I can attach it if you want. Can you check whether the PDFs are attached?')).toBe(
+            'I can attach it if you want. Can you check whether the PDFs are attached?'
+        );
+    });
+
+    it('leaves nothing when the whole reply was the claim', () => {
+        expect(withoutFileClaims('The PDF is attached below!')).toBe('');
     });
 });
 
