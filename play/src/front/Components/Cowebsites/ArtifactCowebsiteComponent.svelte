@@ -16,6 +16,7 @@
         type ArtifactVersionInfo,
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
+    import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
@@ -93,6 +94,8 @@
     /** `private`: its owner keeps it to themselves ("Just you"), said to someone in the chat it was made in. */
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
+    let render: ReturnType<typeof observeArtifactRender>;
+    let documentElement: HTMLDivElement | undefined;
     let versions: ArtifactVersionInfo[] | undefined;
     let versionsFailed = false;
     /** Another version was asked for and could not be opened; the one that was showing stays. */
@@ -484,7 +487,7 @@
     // Clearing a failure (a tap on Try again) reads the text again
     $: if (phase === "ready" && opened && needsText) ensureText(opened.version.number, textAttempt);
 
-    function syncVersion(wanted: number | undefined, _attempt: number) {
+    function syncVersion(wanted: number | undefined, tries: number) {
         if (shownNumber !== undefined && (wanted === undefined || wanted === shownNumber)) {
             // Back to the version on show: an opening of another one that is still on its way is no longer wanted
             if (opened) {
@@ -495,7 +498,7 @@
             }
             return;
         }
-        void load(wanted);
+        void load(wanted, tries > 0 && shownNumber === undefined);
     }
 
     function ensureText(number: number, _attempt: number) {
@@ -503,7 +506,7 @@
         void loadText(number);
     }
 
-    async function load(version: number | undefined): Promise<boolean> {
+    async function load(version: number | undefined, retrying = false): Promise<boolean> {
         const mine = ++request;
         // A look that a visitor's page made earlier (is the page still out?) may answer after this opening was asked for, with an
         // older state of the page: from the moment this one starts it is no longer wanted, so its answer cannot take the page away
@@ -522,10 +525,27 @@
         restoreFailed = false;
         if (confirm === "restore") confirm = undefined;
         phase = "opening";
+        render = undefined;
+        const intent =
+            visible && document.visibilityState === "visible" && !previewing && !retrying ? "window" : "lookup";
         try {
-            const answer = await fetchArtifact(id, actualCowebsite.chat, version);
+            const answer = await fetchArtifact(id, actualCowebsite.chat, version, intent);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
+            if (intent === "window" && visible) {
+                render = observeArtifactRender(
+                    id,
+                    answer,
+                    () =>
+                        visible &&
+                        !destroyed &&
+                        phase === "ready" &&
+                        !addressOver &&
+                        !codeOn &&
+                        !previewing &&
+                        opened?.renderToken === answer.renderToken
+                );
+            }
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
             // also when the same version is on show again (1, then 2, then 1)
@@ -585,13 +605,20 @@
     }
 
     async function loadText(number: number) {
+        const observation = render;
         try {
             const answer = await fetchArtifactCode(id, number, actualCowebsite.chat);
             if (destroyed || opened?.version.number !== number) return;
             text = { number, content: answer.content };
         } catch (error) {
+            if (observation === render) render = undefined;
             console.warn("Could not read an artifact's text", error);
             if (!destroyed) textFailed = true;
+            return;
+        }
+        if (observation && kind === "markdown") {
+            await tick();
+            if (observation === render) observation.document(documentElement);
         }
     }
 
@@ -768,11 +795,12 @@
 
     // The frame has loaded: what a checkout ended with while the buyer was in Code view (it has no frame then) is told to it now.
     // From an address that has stopped it shows nothing, so it waits for the frame of the new one.
-    function onFrameLoad() {
+    function onFrameLoad(event: Event) {
         // From an address that has stopped it shows nothing: it is not a page that can hear anything
         frameLoaded = !addressStopped();
         if (frameLoaded) payments.frameReady();
         redrawIfStopped();
+        if (frameLoaded) render?.loaded(event);
     }
 
     // The list drops down from the button. On a phone the window sits behind the chat, so the list ends above the chat,
@@ -1610,7 +1638,12 @@
                     {/if}
                 </div>
             {:else if kind === "markdown"}
-                <div class="document code-colors" data-testid="artifactDocument" use:coloredCodeBlocks={documentHtml}>
+                <div
+                    class="document code-colors"
+                    data-testid="artifactDocument"
+                    bind:this={documentElement}
+                    use:coloredCodeBlocks={documentHtml}
+                >
                     {#if text}
                         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
                         {@html documentHtml}
@@ -1635,7 +1668,11 @@
                     src={opened.version.url}
                     alt={title}
                     referrerpolicy="no-referrer"
-                    on:error={redrawIfStopped}
+                    on:load={(event) => render?.loaded(event)}
+                    on:error={() => {
+                        render = undefined;
+                        redrawIfStopped();
+                    }}
                 />
             {:else}
                 <!-- The locked box: its scripts run, but the page has no origin of its own, no network except common
