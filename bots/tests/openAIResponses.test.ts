@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProviderConfig, AIStreamChunk } from '../ai/types';
 import { priceMetadata, UsageLedger } from '../ai/pricing/ledger';
 import { stepOf, type ReplySteps } from '../ai/replySteps';
+import { failReasonOf } from '../ai/keyRefusal';
+import { keyRefusedContent, BOT_STATUS_KEY } from '../matrix/BotStatusNotes';
+import { LMStudioProvider } from '../ai/providers/LMStudioProvider';
 import { OpenAIProvider } from '../ai/providers/OpenAIProvider';
 
+vi.mock('../ai/ownComputerFetch', () => ({ ownComputerFetch: (...args: unknown[]) => send(...args) }));
 vi.mock('../ai/encryption', () => ({ decryptApiKey: () => 'fixture' }));
 const send = vi.fn();
 beforeEach(() => {
@@ -21,7 +25,7 @@ const config = (model: string): AIProviderConfig => ({
 const body = (i: number) => JSON.parse(send.mock.calls[i][1].body);
 const urls = () => send.mock.calls.map(([url]) => url);
 const refuse = (status: number, message: string, extra = {}) => new Response(JSON.stringify({ error: { message, ...extra } }), { status });
-const redirect = () => refuse(400, "Function tools with reasoning_effort are not supported for sample in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.");
+const redirect = (status = 400) => refuse(status, "Function tools with reasoning_effort are not supported for sample in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.");
 const usage = { input_tokens: 18, output_tokens: 11, total_tokens: 29, input_tokens_details: { cached_tokens: 7 }, output_tokens_details: { reasoning_tokens: 4 } };
 const expected = { promptTokens: 18, completionTokens: 11, cachedPromptTokens: 7, reasoningTokens: 4 };
 const completed = (output: unknown[] = []) => ({ type: 'response.completed', response: { status: 'completed', output, usage } });
@@ -63,7 +67,7 @@ describe('stateless Responses for Brick tools (#1568)', () => {
             { type: 'response.function_call_arguments.delta', output_index: 2, item_id: 'fc_1', delta: '{"area":' },
             { type: 'response.function_call_arguments.delta', output_index: 2, item_id: 'fc_1', delta: '"park"}' },
             { type: 'response.function_call_arguments.done', output_index: 2, item_id: 'fc_1', arguments: a.arguments },
-            done(2, a), done(3, second), done(4, b), completed(output)
+            done(2, a), done(3, second), done(4, b), completed([{ ...reasoning, encrypted_content: undefined }, note, a, second, b])
         )).mockResolvedValueOnce(stream(delta('أهلاً'), delta('!'), completed([message('أهلاً!')])));
         const result = await run(key, { images: ['https://sample.example/park.jpg'] });
         expect(urls()).toEqual([root + '/chat/completions', root + '/responses']);
@@ -96,7 +100,7 @@ describe('stateless Responses for Brick tools (#1568)', () => {
     });
 
     it('prices two calls exactly as Chat would and never counts cached or reasoning tokens twice', async () => {
-        const key = config('sample-price');
+        const key = config('gpt-5-mini');
         const same = new Response('data: ' + JSON.stringify({ choices: [], usage: {
             prompt_tokens: 18, completion_tokens: 11, prompt_tokens_details: { cached_tokens: 7 }, completion_tokens_details: { reasoning_tokens: 4 },
         } }) + '\n\ndata: [DONE]\n\n');
@@ -107,16 +111,56 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         const ledger = new UsageLedger();
         for (const result of [chat, responses]) ledger.add(priceMetadata(key, result.last.metadata, at));
         expect(priceMetadata(key, responses.last.metadata, at)).toEqual(priceMetadata(key, chat.last.metadata, at));
+        expect(ledger.summary()?.basis).toBe('priced');
+        expect(ledger.summary()?.micros).toBeGreaterThan(0);
         expect(ledger.summary()?.usage).toEqual({ inputTokens: 22, cachedTokens: 14, cacheWriteTokens: 0, outputTokens: 14, reasoningTokens: 8 });
+    });
+
+    it.each([
+        { name: 'absent', detail: {}, count: undefined },
+        { name: 'explicit zero', detail: { output_tokens_details: { reasoning_tokens: 0 }, reasoning_tokens: 9 }, count: 0 },
+        { name: 'compatible flat count', detail: { reasoning_tokens: 6 }, count: 6 },
+        { name: 'negative', detail: { output_tokens_details: { reasoning_tokens: -1 } }, count: undefined },
+        { name: 'over total', detail: { output_tokens_details: { reasoning_tokens: 12 } }, count: 11 },
+    ])('keeps reasoning within output on both paths ($name)', async ({ name, detail, count }) => {
+        const key = config('usage-' + name);
+        const response = { status: 'completed', output: [message('Hi')], usage: { input_tokens: 18, output_tokens: 11, ...detail } };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream({ type: 'response.completed', response }))
+            .mockResolvedValueOnce(new Response(JSON.stringify(response)));
+        const live = await run(key);
+        const once = await new OpenAIProvider().generate('Guide', 'Where?', key, tools);
+        for (const meta of [live.last.metadata, once.usage]) {
+            expect(meta).toMatchObject({ promptTokens: 18, completionTokens: 11 });
+            expect(meta?.reasoningTokens).toBe(count);
+            if (count === undefined) expect(meta).not.toHaveProperty('reasoningTokens');
+            expect(meta).not.toHaveProperty('cachedPromptTokens');
+        }
+        expect(live.last.metadata?.tokensUsed).toBe(29);
+        expect(once.tokensUsed).toBe(29);
+    });
+
+    it('counts a truncated response that spent the entire output on reasoning exactly once', async () => {
+        const key = config('reasoning-only');
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream({
+            type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' },
+                usage: { ...usage, output_tokens_details: { reasoning_tokens: 11 } } },
+        }));
+        const result = await run(key);
+        expect(result.text).toBe('');
+        expect(result.chunks).toHaveLength(1);
+        expect(result.last.metadata).toMatchObject({ ...expected, reasoningTokens: 11, tokensUsed: 29, truncated: true });
+        expect(priceMetadata(key, result.last.metadata, new Date()).usage).toMatchObject({ reasoningTokens: 11, outputTokens: 0 });
     });
 
     it('keeps tool history on Responses for a final round with no new tools and uses the current shortened arguments', async () => {
         const key = config('shortened');
         const call = { type: 'function_call', call_id: 'c', name: 'lookup', arguments: '{"area":"park"}' };
         const reasoning = { type: 'reasoning', id: 'rs', summary: [], encrypted_content: 'sealed' };
-        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, reasoning), done(1, call), completed()))
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(1, call), done(0, reasoning), completed()))
             .mockResolvedValueOnce(stream(completed([message('Hi')])));
         const answer = await run(key);
+        // Keep only one copy of the arguments. The step can shorten them before the next call.
+        expect(answer.last.reasoning).not.toContain('park');
         const step = stepOf(1, '', answer.calls, [{ id: 'c', name: 'lookup', text: 'North' }], answer.last.reasoning);
         step.calls[0].arguments = '{}';
         await run(key, { plain: true, steps: { steps: [step] } });
@@ -172,6 +216,43 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(urls()).toEqual([root + '/chat/completions', root + '/chat/completions', root + '/responses']);
     });
 
+    it.each([
+        { provider: new OpenAIProvider(), type: 'openai', status: 404, message: 'No endpoints found that support tool use.' },
+        { provider: new OpenAIProvider(), type: 'openai', status: 400, message: 'This model does not support function calling.' },
+        { provider: new LMStudioProvider(), type: 'lmstudio', status: 400, message: 'registry.example/private-model does not support tools' },
+        { provider: new LMStudioProvider(), type: 'lmstudio', status: 422, message: 'Tool use is not supported by this model.' },
+    ])('asks the owner to switch on $type $status and never retries without tools', async ({ provider, type, status, message }) => {
+        send.mockResolvedValueOnce(refuse(status, message));
+        const key = { ...config('old-pick'), type, endpoint: 'https://sample.example' } as AIProviderConfig;
+        const chunks: AIStreamChunk[] = [];
+        for await (const chunk of provider.generateStream('Guide', 'Where?', key, tools)) chunks.push(chunk);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(body(0).tools).toEqual(tools);
+        expect(chunks).toHaveLength(1);
+        expect(chunks[0]).toMatchObject({ done: true, content: '', metadata: { error: true, errorStatus: status } });
+        const meta = chunks[0].metadata!;
+        const reason = failReasonOf(meta.errorStatus, meta.refusal);
+        expect(reason).toBe('model_no_tools');
+        const card = keyRefusedContent({ kind: 'reply', reason: reason!, model: 'old-pick', provider: 'Sample' });
+        const words = "this model can't use tools, please switch to another model";
+        expect(card[BOT_STATUS_KEY]).toMatchObject({ state: 'trouble', text: words });
+        expect(card.body).toContain(words);
+        expect(JSON.stringify(card)).not.toContain(message);
+    });
+
+    it('recognizes an explicit refusal within the Responses stream without a plain retry', async () => {
+        const error = { code: 'invalid_request_error', message: 'This model does not support tools.' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream({ type: 'response.failed', response: { error } }));
+        const result = await run(config('stream-refusal'));
+        const meta = result.last.metadata!;
+        expect(meta.error).toBe(true);
+        expect(failReasonOf(meta.errorStatus, meta.refusal)).toBe('model_no_tools');
+        expect(urls()).toEqual([root + '/chat/completions', root + '/responses']);
+        expect(body(0).tools).toEqual(tools);
+        expect(body(1).tools[0].name).toEqual('lookup');
+        expect(result.text).toBe('');
+    });
+
     it('uses the final arguments event only once if the stream omits the output snapshot', async () => {
         const item = { type: 'function_call', id: 'fc', call_id: 'call', name: 'lookup', status: 'in_progress', arguments: '' };
         send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
@@ -190,6 +271,78 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         const result = await run(config(kind));
         expect(result.calls).toEqual([]);
         expect(result.last.metadata).toMatchObject({ error: true, ...expected });
+    });
+
+    it.each(['{"area":', '[{}]', 'null', '"string"', '1', 'false', '', undefined])('rejects non-object or broken arguments (%s)', async args => {
+        const key = config('malformed-' + args);
+        const item = { type: 'function_call', id: 'fc', call_id: 'a', name: 'lookup', arguments: args };
+        const response = completed([message('Do not run'), item]);
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(response))
+            .mockResolvedValueOnce(new Response(JSON.stringify(response.response)));
+        const result = await run(key);
+        expect(result.calls).toEqual([]);
+        expect(result.last.reasoning).toBeUndefined();
+        expect(result.last.metadata).toMatchObject({ error: true, finishReason: 'error', ...expected });
+        const once = await new OpenAIProvider().generate('Guide', 'Where?', key, tools);
+        expect(once).toMatchObject({ error: true, content: '', usage: expected });
+    });
+
+    it.each(['arguments', 'item', 'terminal', 'wrong-id', 'unfinished'])('fails the whole batch on a bad final snapshot (%s)', async kind => {
+        const a = { type: 'function_call', id: 'fc1', call_id: 'a', name: 'lookup', arguments: '{}' };
+        const b = { ...a, id: 'fc2', call_id: 'b' };
+        const broken = { ...b, arguments: '{"area":' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
+            done(0, a),
+            { type: 'response.output_item.added', output_index: 1, item: { ...b, arguments: '', status: 'in_progress' } },
+            { type: 'response.function_call_arguments.done', output_index: 1, item_id: kind === 'wrong-id' ? 'fc1' : 'fc2',
+                arguments: kind === 'arguments' ? broken.arguments : b.arguments },
+            done(1, kind === 'item' ? broken : b),
+            completed([a, kind === 'terminal' ? broken : kind === 'unfinished' ? { ...b, status: 'in_progress' } : b])
+        ));
+        const result = await run(config('bad-' + kind));
+        expect(result.calls).toEqual([]);
+        expect(result.last.reasoning).toBeUndefined();
+        expect(result.last.metadata).toMatchObject({ error: true, finishReason: 'error', ...expected });
+    });
+
+    it('accepts a completed-only call with its call id and no earlier item or argument events', async () => {
+        const call = { type: 'function_call', id: 'fc', call_id: 'c', name: 'lookup', arguments: '{"area":"north"}' };
+        send.mockResolvedValueOnce(redirect(422)).mockResolvedValueOnce(stream(completed([call])));
+        const result = await run(config('only-terminal'));
+        expect(urls()).toEqual([root + '/chat/completions', root + '/responses']);
+        expect(result.calls).toEqual([{ id: 'c', name: 'lookup', arguments: call.arguments }]);
+        expect(result.last.metadata?.finishReason).toBe('tool_calls');
+    });
+
+    it.each(['typed', 'plain', 'outage', 'repeat'])('does not follow an ineligible redirect (%s)', async kind => {
+        const key = { ...config('guard-' + kind), ownKey: { addressTyped: kind === 'typed' } };
+        send.mockResolvedValueOnce(redirect(kind === 'outage' ? 503 : 400)).mockResolvedValueOnce(redirect());
+        const result = await run(key, { plain: kind === 'plain' });
+        expect(result.last.metadata?.error).toBe(true);
+        expect(urls()).toEqual(kind === 'repeat' ? [root + '/chat/completions', root + '/responses'] : [root + '/chat/completions']);
+        if (kind === 'repeat') expect(body(1).tools[0].name).toBe('lookup');
+    });
+
+    it.each(['blank', 'unfinished'])('rejects an incomplete call alongside a good one (%s)', async kind => {
+        const a = { type: 'function_call', id: 'fc1', call_id: 'a', name: 'lookup', arguments: '{}' };
+        const item = { ...a, id: 'fc2', call_id: kind === 'blank' ? '   ' : 'b' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, a),
+            { type: kind === 'blank' ? 'response.output_item.done' : 'response.output_item.added', output_index: 1, item },
+            completed()
+        ));
+        const result = await run(config('partial-' + kind));
+        expect(result.last.metadata).toMatchObject({ ...expected, error: true, finishReason: 'error' });
+        expect(result.calls).toEqual([]);
+    });
+
+    it('preserves an explicit strict schema and nested reasoning effort on the new path', async () => {
+        const key = { ...config('explicit'), settings: { reasoning: { effort: 'high' } } };
+        const tool = { ...tools[0], function: { ...tools[0].function, strict: true } };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(new Response(JSON.stringify(completed([message('Hi')]).response)));
+        const result = await new OpenAIProvider().generate('Guide', 'Where?', key, [tool]);
+        expect(result.content).toBe('Hi');
+        expect(body(1).tools).toEqual([{ type: 'function', ...tool.function }]);
+        expect(body(1).reasoning).toEqual({ effort: 'high' });
     });
 
     it('reports cancellation without treating it as a provider failure', async () => {

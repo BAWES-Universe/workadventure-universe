@@ -11,9 +11,10 @@ import {
     UNKNOWN_PROVIDER,
     type KeyFailReason,
 } from '../ai/keyRefusal';
+import { refusalReason } from '../ai/replyProblem';
 import { keyRefusedContent, KEY_REFUSED_KEY, BOT_STATUS_KEY } from '../matrix/BotStatusNotes';
 
-describe('failReasonOf: the status of a failed reply on a person\'s own key, as one of six reasons (key-refused message)', () => {
+describe('failReasonOf: the status of a failed reply on a person\'s own key, as a fixed reason (key-refused message)', () => {
     it.each([
         [401, 'key_turned_down'],
         [403, 'key_turned_down'],
@@ -28,6 +29,26 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
         [503, 'busy'],
     ])('%s is %s', (status, reason) => {
         expect(failReasonOf(status)).toBe(reason);
+    });
+
+    it.each([
+        'Invalid schema for function tools',
+        'This model does not support tools with reasoning_effort.',
+        'Tool calls are not supported in streaming mode.',
+        'The parameter parallel_tool_calls is not supported.',
+        'Function tools with reasoning_effort are not supported in /v1/chat/completions. Use /v1/responses.',
+    ])('keeps other tool errors distinct from a model without tools (%s)', message => {
+        expect(failReasonOf(400, refusalReason(message))).toBe('model_refused');
+    });
+
+    it('keeps other statuses and the owner actions for an explicit refusal', () => {
+        const refusal = refusalReason('Tools are not supported by this model.');
+        expect(failReasonOf(400, refusal)).toBe('model_no_tools');
+        expect(failReasonOf(401, refusal)).toBe('key_turned_down');
+        expect(failReasonOf(429, refusal)).toBe('busy');
+        expect(failReasonOf(503, refusal)).toBe('busy');
+        expect(isRefusal('model_no_tools')).toBe(true);
+        expect(hasWayOut('model_no_tools')).toBe(true);
     });
 
     it('no status at all means nothing came back from the provider: busy', () => {
@@ -60,7 +81,7 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
 });
 
 describe('the way out', () => {
-    it('is offered for the first four reasons only', () => {
+    it('is offered for the reasons the owner can fix', () => {
         expect(['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused'].every((r) => hasWayOut(r as KeyFailReason))).toBe(true);
         expect(hasWayOut('busy')).toBe(false);
         expect(hasWayOut('cut_off')).toBe(false);

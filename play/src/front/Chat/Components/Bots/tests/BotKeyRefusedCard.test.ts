@@ -64,6 +64,22 @@ describe("the key-refused card (8 Dec mock)", () => {
         expect(text()).not.toContain("once");
     });
 
+    it.each(["reply", "notice"])("asks the owner to switch models when tools are unsupported (%s)", async (kind) => {
+        const read = readBotKeyRefused(
+            "@bot_b-1:matrix.example",
+            {
+                msgtype: "m.notice",
+                "universe.key_refused": { kind, reason: "model_no_tools", wayOut: true },
+            },
+            "Nora"
+        );
+        expect(read).toBeDefined();
+        await show(read as BotKeyRefused);
+        expect(text()).toContain("this model can't use tools, please switch to another model");
+        expect(byId("botKeyRefusedPick")).not.toBeNull();
+        expect(openBrickMind).not.toHaveBeenCalled();
+    });
+
     it("turns into the deleted-message line, with no reason and no buttons, when the notice is deleted", async () => {
         const deleted = writable(false);
         await show(card(), undefined, deleted);

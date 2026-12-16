@@ -52,6 +52,16 @@ const KNOWN_CODES = new Set([
 /** What a `param` path may start with, so it names one of the request fields we send ("tools[3].function.name" starts with tools). */
 const PARAM_PATH = /^([a-z_]+)((?:\[\d{1,3}\])?(?:\.(?:function|name|type|parameters|content|role|arguments|description|items|properties|required|id|text|image_url|url|detail)(?:\[\d{1,3}\])?){0,4})$/;
 
+// A mention of tool calls can also mean a bad schema or a particular combination of settings.
+// Only an explicit lack of model support should tell the owner to change models.
+export const NO_TOOLS_REFUSAL = 'model cannot use tools';
+function lacksToolSupport(message: string): boolean {
+    if (/reasoning_effort|\/v1\/responses|\bschema\b|\bparallel\b|\btool_choice\b/i.test(message)) return false;
+    return /\bno endpoints found that support tool use\b/i.test(message) ||
+        /\b(?:does not|doesn't|cannot|can't) support (?:function tools|tools|tool use|tool calls?|tool calling|function calling)(?=[.!,:;]|\s*$)/i.test(message) ||
+        /\b(?:tools?|tool use|tool calls?|tool calling|function calling) (?:is |are )?(?:not supported|unsupported)(?: (?:by|for|on) (?:this|the selected) model)?(?=[.!,:;]|\s*$)/i.test(message);
+}
+
 /** What a refusal was about, in fixed words only, from the first match each (the provider's own words are never copied). */
 const REFUSAL_KINDS: Array<[RegExp, string]> = [
     [/responses api|\/v1\/responses/i, 'needs the Responses API'],
@@ -90,19 +100,21 @@ export function refusalReason(errorText: string | undefined): string | undefined
     // The provider's JSON: its own `error` object. Only its message and type are read for kinds and fields; `param` and `code` only from it, and
     // only when they are one of ours (below). Cut off at 200 characters it does not parse, and the whole text is read the same way.
     let text = body;
+    let messageText: string | undefined;
     let structured: { param?: unknown; code?: unknown } = {};
     try {
         const data = JSON.parse(body);
         const error = data && typeof data === 'object' ? ((data as { error?: unknown }).error ?? data) : undefined;
         if (error && typeof error === 'object') {
             const { message, type, param, code } = error as Record<string, unknown>;
+            if (typeof message === 'string') messageText = message;
             text = [message, type].filter((one): one is string => typeof one === 'string').join(' ');
             structured = { param, code };
         } else if (typeof error === 'string') text = error;
     } catch {
         structured = { param: /"param"\s*:\s*"([^"]{1,60})"/.exec(body)?.[1], code: /"code"\s*:\s*"([^"]{1,40})"/.exec(body)?.[1] };
     }
-    const kinds = REFUSAL_KINDS.filter(([pattern]) => pattern.test(text)).map(([, kind]) => kind);
+    const kinds = lacksToolSupport(messageText ?? text) ? [NO_TOOLS_REFUSAL] : REFUSAL_KINDS.filter(([pattern]) => pattern.test(text)).map(([, kind]) => kind);
     const fields = REQUEST_FIELDS.filter((field) => new RegExp(`(?<![A-Za-z0-9_])${field}(?![A-Za-z0-9_])`).test(text));
     const param = typeof structured.param === 'string' ? structured.param : undefined;
     const paramRoot = param ? PARAM_PATH.exec(param)?.[1] : undefined;

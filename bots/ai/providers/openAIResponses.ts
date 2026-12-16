@@ -73,12 +73,18 @@ function textOf(output: Wire[]): string {
 
 // The same totals and subsets for both stream and one-shot requests. No usage on text or tool deltas.
 function chatUsage(usage: Wire = {}) {
+    const input = usage.input_tokens ?? 0;
+    const output = usage.output_tokens ?? 0;
+    // Reasoning is part of output, even if it consumed the entire reply. Keep a reported zero distinct
+    // from an absent count. Prefer the Responses detail to a compatible server's flat figure.
+    const reasoning = usage.output_tokens_details?.reasoning_tokens ?? usage.reasoning_tokens;
     return {
-        prompt_tokens: usage.input_tokens ?? 0,
-        completion_tokens: usage.output_tokens ?? 0,
-        total_tokens: (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0),
+        prompt_tokens: input,
+        completion_tokens: output,
+        total_tokens: input + output,
         prompt_tokens_details: usage.input_tokens_details,
-        completion_tokens_details: usage.output_tokens_details,
+        completion_tokens_details: Number.isSafeInteger(reasoning) && reasoning >= 0
+            ? { reasoning_tokens: Math.min(reasoning, output) } : undefined,
         cost: usage.cost,
     };
 }
@@ -93,12 +99,13 @@ function finishReason(response: Wire, output: Wire[]): string {
     return output.some(item => item.type === 'function_call') ? 'tool_calls' : 'stop';
 }
 
-export function asChatResponse(response: Wire) {
+export function asChatResponse(response: Wire, tools: Wire[] | undefined) {
     const output = response.output ?? [];
-    const reason = finishReason(response, output);
+    let reason = finishReason(response, output);
+    if (reason === 'tool_calls' && !callsOf(output, tools)) reason = 'error';
     return {
         model: response.model,
-        choices: [{ message: { content: textOf(output) }, finish_reason: reason }],
+        choices: [{ message: { content: reason === 'error' ? '' : textOf(output) }, finish_reason: reason }],
         usage: chatUsage(response.usage ?? {}),
     };
 }
@@ -110,7 +117,7 @@ function callsOf(output: Wire[], tools: Wire[] | undefined): ToolCall[] | undefi
     const ids = new Set<string>();
     for (const item of output) {
         if (item.type !== 'function_call') continue;
-        if ((item.status && item.status !== 'completed') || typeof item.call_id !== 'string' || !item.call_id ||
+        if ((item.status !== undefined && item.status !== 'completed') || typeof item.call_id !== 'string' || !item.call_id.trim() ||
             ids.has(item.call_id) || !tools?.some(tool => tool.function.name === item.name) || typeof item.arguments !== 'string') return;
         try {
             const args = JSON.parse(item.arguments);
@@ -169,6 +176,24 @@ export async function* responsesStream(
     const items = new Map<number, Wire>();
     const started = new Map<number, Wire>();
     const streamed = new Set<number>();
+    // A complete call can arrive in three places. An earlier valid item must never hide broken final
+    // arguments (or vice versa). Wait for the terminal event even on conflict so usage is still recorded.
+    let conflict = false;
+    function record(index: number, item: Wire): void {
+        const prior = items.get(index);
+        // Some terminal summaries omit the encrypted value already supplied by output_item.done.
+        if (prior?.type === 'reasoning' && prior.encrypted_content && item.type === 'reasoning' && !item.encrypted_content) return;
+        const call = prior ?? started.get(index);
+        if (call && (call.type === 'function_call' || item.type === 'function_call')) {
+            if (call.type !== item.type || call.call_id !== item.call_id || call.name !== item.name ||
+                (call.id && item.id && call.id !== item.id) ||
+                (prior && (prior.arguments !== item.arguments || (prior.status !== undefined && prior.status !== 'completed')))) {
+                conflict = true;
+            }
+        }
+        items.set(index, item);
+        started.delete(index);
+    }
     for await (const event of events(reader, onBytes)) {
         const index = event.output_index ?? 0;
         switch (event.type) {
@@ -185,13 +210,13 @@ export async function* responsesStream(
             case 'response.function_call_arguments.done': {
                 // The done event carries the complete arguments. Never concatenate deltas a second time.
                 const call = started.get(index);
-                if (call && call.id === event.item_id) items.set(index, { ...call, arguments: event.arguments, status: 'completed' });
+                if (!call || call.id !== event.item_id) conflict = true;
+                else record(index, { ...call, arguments: event.arguments, status: 'completed' });
                 break;
             }
             case 'response.output_item.done':
                 // In particular, the encrypted value on output_item.added can still be partial.
-                items.set(index, event.item);
-                started.delete(index);
+                record(index, event.item);
                 break;
             case 'error':
             case 'response.failed':
@@ -200,14 +225,13 @@ export async function* responsesStream(
                 const response = event.response ?? {};
                 const status = event.type === 'response.completed' ? response.status ?? 'completed'
                     : event.type === 'response.incomplete' ? 'incomplete' : 'failed';
-                for (const [i, item] of (response.output ?? []).entries()) {
-                    if (!items.has(i) || started.has(i)) items.set(i, item);
-                }
+                for (const [i, item] of (response.output ?? []).entries()) record(i, item);
+                if (response.output?.length && items.size !== response.output.length) conflict = true;
                 const ordered = [...items].sort(([a], [b]) => a - b);
                 const output = ordered.map(([, item]) => item);
                 let reason = finishReason({ ...response, status }, output);
                 const calls = reason === 'tool_calls' ? callsOf(output, tools) : [];
-                if (!calls || (status === 'completed' && [...started.keys()].some(i => !items.has(i)))) reason = 'error';
+                if (!calls || (status === 'completed' && (conflict || started.size))) reason = 'error';
                 if (reason !== 'error') {
                     for (const [i, item] of ordered) {
                         const text = !streamed.has(i) && textOf([item]);

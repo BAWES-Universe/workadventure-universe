@@ -8,7 +8,9 @@
  * text a person or a server typed. Routing is not touched here: nothing moves to Universe AI because of a refusal, the owner presses a button.
  */
 
-export const KEY_FAIL_REASONS = ['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused', 'busy', 'cut_off'] as const;
+import { NO_TOOLS_REFUSAL } from './replyProblem';
+
+export const KEY_FAIL_REASONS = ['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused', 'model_no_tools', 'busy', 'cut_off'] as const;
 export type KeyFailReason = (typeof KEY_FAIL_REASONS)[number];
 
 /** Replies in a row the model must refuse before the owner is told (once). The same number Orbit uses for "Refusing requests". */
@@ -33,9 +35,13 @@ const onlyTooLong = (refusal: string | undefined): boolean => !!refusal && refus
  * out of a long input, so it must not count toward "the model refused" nor offer a model change. `refusal` is the fixed-words reason from refusalReason.
  */
 export function failReasonOf(status: number | undefined, refusal?: string): KeyFailReason | undefined {
-    if (status === undefined) return 'busy';
+    // A Responses stream can carry a provider refusal inside HTTP 200 with no separate error status.
+    const noTools = refusal?.split(';')[0] === NO_TOOLS_REFUSAL;
+    if (status === undefined) return noTools ? 'model_no_tools' : 'busy';
     if (status === 401 || status === 403) return 'key_turned_down';
     if (status === 402) return 'out_of_credit';
+    // Some routers use 404 for a missing tool-capable endpoint. Leave the HTTP status used for key health alone.
+    if ((status === 400 || status === 404 || status === 422) && noTools) return 'model_no_tools';
     if (status === 404) return 'model_not_found';
     if (status === 408 || status === 429 || status >= 500) return 'busy';
     if (status === 413) return undefined;
@@ -44,10 +50,10 @@ export function failReasonOf(status: number | undefined, refusal?: string): KeyF
 }
 
 /** Whether a reason is the model refusing the request itself (the only one the owner is told about, once, after a run). */
-export const isRefusal = (reason: KeyFailReason): boolean => reason === 'model_refused';
+export const isRefusal = (reason: KeyFailReason): boolean => reason === 'model_refused' || reason === 'model_no_tools';
 
 /** Reasons the owner can fix with a button (a model or Universe AI); the other two are plain notes with no button. */
-export const hasWayOut = (reason: KeyFailReason): boolean => reason === 'key_turned_down' || reason === 'out_of_credit' || reason === 'model_not_found' || reason === 'model_refused';
+export const hasWayOut = (reason: KeyFailReason): boolean => reason === 'key_turned_down' || reason === 'out_of_credit' || reason === 'model_not_found' || isRefusal(reason);
 
 /** The name people know a key's provider by, from the key's own kind. Anything not listed is "Your AI provider": never text from the key itself. */
 const LABELS: Record<string, string> = {
@@ -116,6 +122,8 @@ export function reasonLine(reason: KeyFailReason, provider: string): string {
             return `Your ${provider === UNKNOWN_PROVIDER ? 'AI provider' : provider} account is out of credit.`;
         case 'model_not_found':
             return `${provider === UNKNOWN_PROVIDER ? 'Your AI provider' : provider} doesn't have this model for your key. Pick another.`;
+        case 'model_no_tools':
+            return "this model can't use tools, please switch to another model";
         case 'model_refused':
             return "This model can't run a Brick yet. Pick another, or use Universe AI.";
         case 'busy':

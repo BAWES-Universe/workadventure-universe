@@ -684,7 +684,7 @@ export class OpenAIProvider implements AIProvider {
                 const finalResponse = posted.response;
 
                 const raw = await finalResponse.json() as Record<string, any>;
-                const data = (posted.responses ? asChatResponse(raw) : raw) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: any; model?: string };
+                const data = (posted.responses ? asChatResponse(raw, requestBody.tools) : raw) as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: any; model?: string };
                 const content = data.choices?.[0]?.message?.content || '';
                 const tokensUsed = data.usage?.total_tokens || 0;
                 const promptTokens = data.usage?.prompt_tokens || 0;
