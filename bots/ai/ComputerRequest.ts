@@ -1,4 +1,4 @@
-import { asksToTryAgain, finalCommand, mentionsRetry, plainWords, retryCommand, retryDescription } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, retryCommand, retryDescription, saysGoOn } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
@@ -79,7 +79,10 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
     if (interrupt(command) || retryCommand(command)) return false;
     // Check the fallback before ordinary work. “Search again” must not silently start from scratch.
-    if (mentionsRetry(words) || retryDescription.test(ask)) return true;
+    // A mention of trying again, continuing or resuming, in any wording the shared list knows, is never consent to a fresh paid start.
+    if (mentionsRetry(words) || mentionsResume(words, command) || saysGoOn(command) || retryDescription.test(ask)) return true;
+    // Someone else's order, quoted in the person's words, is no order from them.
+    if (reportsSomeoneElse(command)) return true;
     if (asksForWork(command) && /[?؟]/.test(message)) return false;
     // Gulf Arabic inflects the verb itself (وقفت, كملتها, فشلوا). A later explicit command wins above.
     if (/ (?:ليش|هل|وين|لماذا) /.test(words) && / (?:[يتنا]?(?:وقف|كمل|فشل|خلص)|اكتمل)\p{Script=Arabic}* /u.test(words)) return true;

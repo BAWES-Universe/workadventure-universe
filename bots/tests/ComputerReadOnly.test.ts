@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blockedComputerCall, computerRequest, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
+import { blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 
@@ -192,6 +192,9 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         ['ليش تأخر؟ الغها', 'cancel_computer_job'],
         ['Where are we? Pause it', 'pause_computer_job'],
         ['وين وصلنا؟ وقفه مؤقتا', 'pause_computer_job'],
+        ['Stop it. Please', 'stop_computer'],
+        ['Cancel it! Please', 'cancel_computer_job'],
+        ['وقفها. لو سمحت', 'stop_computer'],
     ])('%s reaches the existing control and no start', async (message, name) => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);
@@ -224,7 +227,9 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         'تقدر تعيدها؟', 'ممكن تحاول مرة ثانية؟', 'هل يمكنك إعادة المحاولة؟', 'لو سمحت عيدها، صلحت المشكلة الحين',
         'Could you retry? I signed in now.', 'Please retry, I fixed the password, I am signed in now.',
         'Why did it fail? Try again', 'ليش فشل؟ عيدها', 'I signed in now, try again', 'Why did it fail? Try again, please',
-        'ok I fixed the password. retry', 'يلا عيدها', 'دخلت الحين، حاول مرة ثانية'])('%s continues only the recorded attempt', async message => {
+        'ok I fixed the password. retry', 'يلا عيدها', 'دخلت الحين، حاول مرة ثانية',
+        'Try again. Please', 'عيدها. لو سمحت',
+        'Continue', 'Carry on please', 'Keep going', 'Resume it', 'Finish the job', 'Pick it up from where you left off', 'كمل', 'كملها لو سمحت'])('%s continues only the recorded attempt', async message => {
         const request = computerRequest(undefined, message);
         expect(request.retry).toBe(true);
         expect(unavailableForRequest(request, 'use_computer')).toBe(false);
@@ -351,6 +356,16 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         'شنو يعني مرة ثانية؟', 'صار مرة اخرى', 'صار مره ثانيه', 'متى المحاولة القادمة؟',
         'ليش وقفت؟', 'ليش ما كملت؟', 'ليش وقّفت؟', 'هل وقفتوا؟', 'هل كملتها؟', 'وين فشلت؟',
         'ليش ما خلصت', 'هل خلصتوا', 'وين وقفنا', 'ليش ما اكتملت المهمة؟', 'هل فشلت المحاولة؟',
+        // M1: a question, a later time, an alternative or someone else's words never authorize a fresh paid start
+        'Carry on later', 'Continue tomorrow', 'Should we resume?', 'Do you want to carry on?', 'Should I start a new job?',
+        'Resume it next week', 'Try once more later', 'Have another go later?', 'Give it another go tomorrow', 'Should I continue?',
+        'Continue or stop?', 'He said carry on', 'Do you want me to start a new job?', 'Keep going tonight',
+        'ليش ما عدتها؟', 'هل اعيدها؟', 'كمل بكرة', 'جرب ثاني او لا', 'هل تكمل؟', 'هل احاول مرة ثانية؟',
+        'حاول مرة ثانية بعدين', 'استمر لاحقا', 'قال جرب مرة ثانية', 'قال كمل', 'تبيني اكمل او اوقف؟',
+        // L1: "go on" is only conversation. L2: someone else's order is not the owner's
+        'go on', 'Go on please', 'He said stop it', 'My boss said stop it now', 'قال وقفها',
+        // the first status check of asksForWork: a second request for progress stays a read
+        'Where are we? Get me any news', 'وين وصلنا؟ جيب لي في جديد',
     ])('reads the record without a start, retry or control for "%s"', async message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(true);
@@ -364,5 +379,67 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         expect(admin.controlComputerJobs).not.toHaveBeenCalled();
         expect((await run({ name: COMPUTER_JOBS_TOOL, arguments: {} }))[0].result.jobs).toMatchObject([{ id: 'current' }, { id: 'next' }]);
+    });
+});
+
+describe('a word that carries a job on only does so when it stands alone (#2249 L1, L2)', () => {
+    it.each([
+        'Can you continue the story?', 'Continue the story', 'Please carry on with the report', 'Keep going with the flights research',
+        'Resume the meeting notes', 'كمل القصة', 'استمر في كتابة التقرير', 'Pick it up from the airport',
+    ])('"%s" is new words, never a retry', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.retry).toBe(false);
+        expect(blockedComputerCall(request, 'use_computer', { job: 'x', try_again: true }, undefined)).toBe('No retry was requested. Answer from the record only.');
+        const { run, admin } = await script(message);
+        await run(calls[0]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('"go on" carries nothing on and starts nothing', async () => {
+        for (const message of ['go on', 'Go on please']) {
+            const request = computerRequest(undefined, message);
+            expect(request.retry).toBe(false);
+            expect(request.readOnly).toBe(true);
+            const { run, admin } = await script(message);
+            for (const call of calls) await run(call);
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+        }
+    });
+
+    it('a resume is a document, not a job', () => {
+        for (const message of ['Write my resume tomorrow', 'Update the resume later', 'Should I send my resume?']) {
+            const request = computerRequest(undefined, message);
+            expect(request.readOnly).toBe(false);
+            expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
+        }
+    });
+
+    it.each(['He said stop it', 'She told me to stop it', 'قال وقفها'])('%s does not reach any control', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.control).toBeUndefined();
+        for (const name of ['stop_computer', 'cancel_computer_job', 'pause_computer_job', 'use_computer']) {
+            expect(blockedComputerCall(request, name, {}, undefined)).toBe(READ_ONLY);
+        }
+        const { run, admin } = await script(message);
+        for (const call of calls) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+    });
+
+    it.each(['I said stop it', 'Why are you still running? I said stop'])('"%s" is the owner speaking and still stops', message => {
+        expect(computerRequest(undefined, message).control).toBe('stop_computer');
+    });
+});
+
+describe('an explanation only follows a retry (#2249)', () => {
+    it.each(['Stop it. I signed in now.', 'Cancel it. It is fixed now', 'Search flights to Dubai. I signed in now'])('%s is not a control or a retry', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.control).toBeUndefined();
+        expect(request.retry).toBe(false);
+    });
+
+    it('and still sits in front of one', () => {
+        expect(computerRequest(undefined, 'I signed in now. Try again').retry).toBe(true);
+        expect(computerRequest(undefined, 'Try again. I signed in now.').retry).toBe(true);
     });
 });

@@ -44,17 +44,9 @@ const TRY_AGAIN_PHRASES: readonly string[] = [
     'do it again',
     'again please',
     'please again',
-    'carry on',
-    'continue',
-    'keep going',
-    'go on',
-    'pick it up',
     'pick up where',
     'where you left off',
     'where it stopped',
-    'finish it',
-    'finish the job',
-    'resume',
     // Arabic (standard and Gulf)
     'حاول مرة ثانية',
     'حاول مرة اخرى',
@@ -73,14 +65,23 @@ const TRY_AGAIN_PHRASES: readonly string[] = [
     'مره ثانيه',
     'مرة اخرى',
     'مره اخرى',
-    'كمل',
-    'كملها',
-    'اكمل',
-    'اكملها',
-    'استمر',
     'كمل من وين وقفت',
     'كمل الشغل',
 ];
+
+/**
+ * Words that carry a job on ONLY when they stand alone ("continue", "carry on it", "كمل"). With an object they name new work ("continue the story", "كمل القصة"), so they never ask for a
+ * retry. They also appear in questions and in "later" talk, where they are no request at all (`mentionsResume`). "go on" is not a retry either: it only says "keep talking".
+ */
+const BARE_PHRASES: readonly string[] = [
+    'carry on', 'continue', 'keep going', 'resume', 'finish it', 'finish the job', 'pick it up', 'كمل', 'كملها', 'اكمل', 'اكملها', 'استمر',
+];
+const BARE_FILLER = [
+    'it', 'that', 'this', 'the job', 'the task', 'the work', 'with it', 'with that', 'with the job', 'from there', 'from where you left off', 'from where it stopped',
+    'where you left off', 'where it stopped', 'now', 'please', 'again', 'الحين', 'الان', 'معها', 'معاه', 'الشغل', 'المهمة', 'من وين وقفت', 'لو سمحت', 'من فضلك',
+];
+const escape = (text: string) => plainWords(text).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const bareRequest = new RegExp(`^(?:${BARE_PHRASES.map(escape).join('|')})(?: (?:${BARE_FILLER.map(escape).join('|')}))*$`, 'u');
 
 /** Lowered, Arabic marks and letter forms made one (أ إ آ to ا, ة kept, ى to ي), punctuation to spaces, single spaces. */
 export function plainWords(text: string): string {
@@ -104,14 +105,44 @@ const repeatRequests = new Set([
     'المحاولة مرة ثانية', 'المحاولة مرة اخرى',
 ].map(phrase => plainWords(phrase).trim()));
 
+const PLAIN_PHRASES = TRY_AGAIN_PHRASES.map((phrase) => plainWords(phrase));
+
 /** Words about repeating work are weaker evidence than a command. Never default them to a new paid task.
  * Match whole phrases so a new request like “go to the site” or “take a screen shot” is unaffected. */
 export function mentionsRetry(words: string): boolean {
     return / (?:retry|re try|again|once more|one more (?:time|try|go|shot)|another (?:try|shot|go|attempt)|re ?do|re ?start|re ?run|do it over) /.test(words)
-        || / (?:[وت]?عيدها|اعدها|المحاول[ةه]|مر[هة] (?:ثاني[هة]|اخري)) /.test(words);
+        || / (?:[وتيا]?عيدها|[وتيا]?عيدوها|اعدها|عدتها|[وتيا]?عيد|اعد|المحاول[ةه]|مر[هة] (?:ثاني[هة]|اخري)|(?:جرب|حاول) (?:ثاني|تاني)) /.test(words)
+        || PLAIN_PHRASES.some((phrase) => words.includes(phrase));
 }
 
-const PLAIN_PHRASES = TRY_AGAIN_PHRASES.map((phrase) => plainWords(phrase));
+// A question, a time that is not now, a quote of someone else or an alternative is never an order. The same word ("continue", "resume", "كمل")
+// that carries a job on when it stands alone only talks about it here, and must not start a fresh paid job either.
+const arabicResume = /(?: [يتنا]?(?:كمل|اكمل)|استمر)\p{Script=Arabic}* /u;
+const resumeWords = / (?:carry on|continue|keep going|go on|resume|finish it|finish the job|pick it up) /;
+const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
+const questionStart = /^ (?:should (?:i|we)|shall (?:i|we)|do (?:you|we|i)|does it|will it|would you like|want me|can i|may i|هل|ليش|لماذا|وين|ايش|شنو) /;
+const startWords = / (?:start|begin|launch|run|open|kick off) (?:an? |another |the )?(?:new |fresh |another )?(?:computer )?(?:job|task) /;
+const reportedSpeech = /^ (?:(?:\S+ ){0,3}?(?:said|says|told me|told us|tells me|asked me|قال|قالت|قالوا|يقول|تقول|طلب مني)) /;
+
+/** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
+export function mentionsResume(words: string, command: string): boolean {
+    // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
+    const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv|and) resume /g, ' ');
+    if (questionStart.test(words) && startWords.test(text)) return true;
+    const about = resumeWords.test(text) || arabicResume.test(text);
+    if (!about) return false;
+    return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text);
+}
+
+/** “go on” alone is only conversation: it carries nothing on, and it must not start anything either. */
+export function saysGoOn(command: string): boolean {
+    return /^go on(?: please| now)?$/.test(command);
+}
+
+/** Someone else's order, quoted. It is neither a command nor consent, whatever it asks for. */
+export function reportsSomeoneElse(command: string): boolean {
+    return reportedSpeech.test(' ' + command + ' ');
+}
 
 export const retryDescription = /^(?:retry|resume|continue) (?:status|button|message|failed|means|did not|was|is|has)(?: |$)/;
 
@@ -129,7 +160,8 @@ export function retryCommand(said: string): boolean {
     if (retryDescription.test(said)) return false;
     const request = said.replace(courtesy, '').replace(/مره (ثاني[هة]|اخري)$/, 'مرة $1').replace(/مرة ثانيه$/, 'مرة ثانية');
     if (repeatRequests.has(request)) return true;
-    return PLAIN_PHRASES.some((phrase) => (' ' + said + ' ').startsWith(phrase)) || /^try (?:the )?.+ again(?: please)?$/.test(said);
+    // “continue”, “resume” and “كمل” carry a job on only when nothing follows them. “Continue the story” is new work, not a retry.
+    return PLAIN_PHRASES.some((phrase) => (' ' + said + ' ').startsWith(phrase)) || bareRequest.test(said) || /^try (?:the )?.+ again(?: please)?$/.test(said);
 }
 
 /** Keep clause boundaries and question marks until we know whether the person is asking for an action. */
