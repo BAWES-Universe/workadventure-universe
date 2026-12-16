@@ -490,19 +490,32 @@ it('still reaches a held job with Stop while it is full', async () => {
     expect(w.all('finish')).toEqual([]);
 });
 
-it('ends a job the provider refused outright instead of retrying it on every lease', async () => {
-    for (const refusal of ['model cannot use tools', 'a request field is refused; fields: temperature']) {
+it('ends a job whose model cannot use tools instead of retrying it on every lease', async () => {
+    for (const refusal of ['model cannot use tools', 'model cannot use tools; fields: tools']) {
         const w = world(async () => ({ ended: 'failed' as const, refusal }));
         await w.go();
         expect(w.all('retry'), refusal).toEqual([]);
         expect(w.all('end'), refusal).toEqual([expect.objectContaining({ reason: 'provider_down' })]);
     }
-    // Only a failure is ended for a refusal: a resting Brick is still tried again
+});
+
+it('tries again after any other failure without a status, whatever refusal text it carries', async () => {
+    // A timeout, a dropped connection or a broken stream carries "kind not recognised"; a busy provider says so without a status
+    for (const refusal of ['kind not recognised', 'kind not recognised; fields: stream', 'busy or rate limited', 'too long for the model', 'tools not supported', 'key rejected', 'model not found for this key']) {
+        const w = world(async () => ({ ended: 'failed' as const, refusal }));
+        await w.go();
+        expect(w.all('retry'), refusal).toHaveLength(1);
+        expect(w.all('end'), refusal).toEqual([]);
+    }
+    const none = world(async () => ({ ended: 'failed' as const }));
+    await none.go();
+    expect(none.all('retry')).toHaveLength(1);
+    // Only a failure is ended for it: a resting Brick is still tried again
     const resting = world(async () => ({ ended: 'resting' as const, refusal: 'model cannot use tools' }));
     await resting.go();
     expect(resting.all('retry')).toHaveLength(1);
-    // A failure with a status that can pass is still tried again
-    const flaky = world(async () => ({ ended: 'failed' as const, status: 503, refusal: 'kind not recognised' }));
+    // A status that can pass is tried again even with the words
+    const flaky = world(async () => ({ ended: 'failed' as const, status: 503, refusal: 'model cannot use tools' }));
     await flaky.go();
     expect(flaky.all('retry')).toHaveLength(1);
     expect(flaky.all('end')).toEqual([]);

@@ -29,6 +29,8 @@ export type WorkDeps = {
     ) => Promise<{ ok: true; eventId: string } | { ok: false; reason: string }>;
     fault: (reason: EndReason | 'unavailable' | 'delivery' | 'missing_route') => void;
 };
+/** The fixed words #2275's refusalReason gives a model that cannot use tools (NO_TOOLS_REFUSAL in ai/replyProblem). */
+const NO_TOOLS_REFUSAL = 'model cannot use tools';
 const finish = 'answer_work';
 const read = 'read_work_file';
 function definitions(run: WorkRun): ToolDefinition[] {
@@ -234,9 +236,11 @@ export class BrickWorkRunner {
             .catch(() => null);
         if (!live() || apps?.waiting()) return;
         if (!result) return end('dead_run');
-        // A request the provider refused outright (for example "model cannot use tools") is refused again the same way: ending it here
-        // spends no more model calls, where a retry would repeat the refusal on every lease until the attempt cap.
-        if (result.ended === 'failed' && !result.status && result.refusal) return end('provider_down');
+        // A model that cannot use tools says so again on every try: ending it here spends no more model calls, where a retry would repeat the
+        // refusal on every lease until the attempt cap. Only this one definitive refusal ends a job, the same rule as the Brick task runner:
+        // every error without a status (a timeout, a dropped connection, a broken stream, "busy or rate limited") also carries a refusal text,
+        // and those are tried again.
+        if (result.ended === 'failed' && !result.status && result.refusal?.split(';')[0] === NO_TOOLS_REFUSAL) return end('provider_down');
         if (
             result.ended === 'resting' ||
             (result.ended === 'failed' && (!result.status || result.status >= 500 || [408, 409, 425, 429].includes(result.status)))
