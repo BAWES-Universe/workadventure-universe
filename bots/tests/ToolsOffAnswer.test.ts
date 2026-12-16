@@ -24,15 +24,26 @@ describe("heldToolsOff", () => {
         expect(heldToolsOff('make_file: {"name":"a.md"}', NAMES)?.tool).toBe("make_file");
     });
 
-    it("holds a whole page, and a large style or script block", () => {
+    it("holds another App's tool only when it is written as a JSON call, and a JSON call that names a tool it has", () => {
+        const names = [...NAMES, "search", "fetch"];
+        expect(heldToolsOff('search: {"query":"cats"}', names)).toMatchObject({ reason: "written tool call", tool: "search" });
+        expect(heldToolsOff('fetch({"url":"https://example.com"})', names)).toMatchObject({ reason: "written tool call", tool: "fetch" });
+        expect(heldToolsOff('{"name":"search","arguments":{"query":"cats"}}', names)).toMatchObject({ reason: "written tool call" });
+        expect(heldToolsOff('{"name":"Alice","arguments":{"query":"cats"}}', names)).toBeUndefined();
+        expect(heldToolsOff("fetch({ method: 'GET' })", names)).toBeUndefined();
+    });
+
+    it("holds a whole page, and a large style or script block inside a page's markup", () => {
         const big = "a{color:red}".repeat(60);
         for (const text of [
             "<!DOCTYPE html><html><body>hi</body></html>",
             "Here you go:\n<html lang=en>\n<head></head>",
             "<body><h1>x</h1></body>",
+            "```html\n<!DOCTYPE html>\n<html>\n```",
             `<style>${big}</style><div>x</div>`,
-            `<script>${"let a = 1;".repeat(60)}</script>`,
-            `<style>${big}`,
+            `<div><style>${big}</style><h1>x</h1></div>`,
+            `<script>${"let a = 1;".repeat(60)}</script><canvas id=c></canvas>`,
+            `<style>${big}<div>x</div>`,
         ]) {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "whole page" });
         }
@@ -51,9 +62,41 @@ describe("heldToolsOff", () => {
             "The tool make_artifact makes pages, but that is all I will say about it.",
             '{"city":"Kuwait","temp":31}',
             "name: Khalid\nrole: owner",
+            // Prose and code examples that only mention what a page or a call looks like
+            "The <body> element holds the visible content.",
+            "Wrap everything in <html> and you are set.",
+            "Models sometimes emit <tool_call> tags.",
+            "Use <invoke> in your XML config.",
+            `A longer CSS example:\n\n<style>\n${"a { color: red; }\n".repeat(30)}</style>`,
+            `A longer script example:\n\n<script>\n${"let a = 1;\n".repeat(40)}</script>`,
+            "In JS you can write:\nfetch({ method: 'GET' })",
+            "Steps:\n- search: {query} finds pages\n- list: [1, 2, 3]\nread: { size } too",
+            '{"name":"Alice","args":{"a":1}}',
+            '```json\n{"name":"Alice","input":"x","arguments":{"a":1}}\n```',
         ]) {
             expect(heldToolsOff(text, NAMES), text).toBeUndefined();
         }
+    });
+});
+
+describe("heldToolsOff stays fast on a 1 MB answer", () => {
+    // A tag opened and never closed made the page check take 42 s at 1 MB, on the one thread the whole bots server runs on
+    const MB = 1024 * 1024;
+    it.each([
+        ["an opened script tag repeated", "<script ".repeat(MB / 8)],
+        ["an opened script tag repeated after page markup", "<div>x</div>" + "<script ".repeat(MB / 8)],
+        ["an opened style tag repeated", "<style x".repeat(MB / 8)],
+        ["an opened style tag repeated after page markup", "<h1>x</h1>" + "<style x".repeat(MB / 8)],
+        ["a style tag opened after markup", "<div><style ".repeat(MB / 12)],
+        ["a tool name repeated at line starts", "make_artifact\n".repeat(MB / 14)],
+        ["a JSON key repeated", '{"name": "'.repeat(MB / 10)],
+        ["lines of spaces", ("   \n").repeat(MB / 4)],
+        ["a call tag opened and never closed", "<tool_call ".repeat(MB / 11)],
+        ["words", "word ".repeat(MB / 5)],
+    ])("%s", (_name, text) => {
+        const started = performance.now();
+        heldToolsOff(text, NAMES);
+        expect(performance.now() - started).toBeLessThan(1500);
     });
 });
 

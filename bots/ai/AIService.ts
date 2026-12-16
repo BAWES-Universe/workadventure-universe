@@ -1524,7 +1524,9 @@ export class AIService {
     private *saidInsteadOfHeld(botId: string, held: HeldToolsOff, turn: TurnFacts | undefined, before = ''): Generator<AIStreamChunk, string> {
         const file = held.tool === MAKE_FILE_TOOL;
         const named = held.tool !== undefined && writesArtifact(held.tool) ? held.tool : undefined;
-        const aim: 'file' | 'artifact' | undefined = file ? 'file' : named || turn?.artifactTools ? 'artifact' : undefined;
+        // An artifact was the aim only when its call was written out, or a whole page was held while the bot could make artifacts: a written call
+        // to any other tool, or a page nobody could have meant as an artifact, gets the call's plain fallback
+        const aim: 'file' | 'artifact' | undefined = file ? 'file' : named || (held.reason === 'whole page' && turn?.artifactTools) ? 'artifact' : undefined;
         console.warn(`[AIService] Bot ${botId} held an answer written without tools (${held.reason}, ${aim ? `${aim} was the aim` : 'no artifact or file was the aim'}); the person reads the fixed line, never its words`);
         if (!aim) return '';
         const id = `held-${crypto.randomUUID()}`;
@@ -2642,7 +2644,10 @@ export class AIService {
                                 }
                             }
                             // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it
-                            if (retryAnswer.held && !abortSignal?.aborted) {
+                            // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
+                            // once, and tries again): not said here as well
+                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent);
+                            if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
                                 const instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
                                 accumulatedContent += instead;
                                 firstCallContent += instead;

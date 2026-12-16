@@ -7,6 +7,8 @@
  * answers. The answer is held until it is whole and checked: a written tool call or a whole page is never said; what the person reads
  * instead is decided by the caller (the fixed words of the artifact and file cut-off, never new wording).
  */
+import { ARTIFACT_TOOL_NAMES } from './ArtifactTools';
+import { MAKE_FILE_TOOL } from './MakeFileTool';
 import type { AIStreamChunk } from './types';
 
 /** The last line of every call that has no tools. It names no tool: a tool named here is a tool the model tries to type. */
@@ -33,40 +35,62 @@ export interface ToolsOffOutcome {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A tool call written as text in the shapes models fall back to: a tag, or a JSON object that names a call and its arguments. */
-const CALL_TAG = /<\s*(?:tool_call|tool_calls|function_call|function_calls|invoke|use_mcp_tool)\b|[｜|]\s*DSML\s*[｜|]/i;
-const CALL_JSON_KEYS = /"(?:tool_calls|tool_call|tool_use|function_call|tool_name|toolName)"\s*:|"(?:arguments|parameters|input|args)"\s*:\s*[{"[]/i;
-const NAME_KEY = /"(?:name|tool|function)"\s*:\s*"/i;
+/** The tools whose names are only ours: a line that starts with one and opens an object or a list is a written call. */
+const OWN_TOOLS = new Set<string>([...ARTIFACT_TOOL_NAMES, MAKE_FILE_TOOL]);
+
+/**
+ * A tool call written as text in the shapes models fall back to: a tag that starts a line, or a JSON object that names a call and its arguments.
+ * Only at the start of a line: a sentence that mentions a tag ("models sometimes emit <tool_call> tags") is an ordinary answer.
+ */
+const CALL_TAG = /(?:^|\n)[ \t>*`-]*<\s*(?:tool_call|tool_calls|function_call|function_calls|invoke|use_mcp_tool)\b|[｜|]\s*DSML\s*[｜|]/i;
+/** Keys only a written call has. */
+const CALL_JSON_KEYS = /"(?:tool_calls|tool_call|tool_use|function_call|tool_name|toolName)"\s*:/i;
+/** A call that names a tool (`"name": "x"`) and its arguments. */
+const NAME_VALUE = /"(?:name|tool|function)"\s*:\s*"([^"]+)"/gi;
+const ARGUMENTS_KEY = /"(?:arguments|parameters|input|args)"\s*:/i;
 
 /** Past this many characters an opened style or script block is a page's worth, not a snippet. */
 const LARGE_BLOCK = 300;
-const PAGE_START = /<!doctype\s+html|<html[\s>]|<body[\s>]/i;
-const BLOCK_START = /<(style|script)\b[^>]*>/gi;
+/** A page starts a line: the words "the <body> element" or "wrap it in <html>" in a sentence do not. */
+const PAGE_START = /(?:^|\n)[ \t]*(?:<!doctype\s+html|<html[\s>]|<body[\s>])/i;
+/** `[^<>]` so an opened tag that never closes cannot make every attempt run to the end of the text (a 1 MB answer took 42 s). */
+const BLOCK_START = /<(style|script)\b[^<>]*>/gi;
+/** What a page has around its style or script and a CSS or script example does not: markup that lays out content. */
+const PAGE_MARKUP = /<(?:div|section|main|header|nav|footer|article|aside|h[1-6]|p|button|form|table|ul|ol|canvas|img)\b/i;
 
 /** The start of a reply without the fence a model may put round a call. */
 function unfenced(text: string): string {
     return text.trimStart().replace(/^```[a-z]*\s*\n?/i, '');
 }
 
-/** A tool's name written as the start of a line and followed by its arguments: `make_artifact: {...}`, `make_artifact({...})`. */
+/**
+ * A tool's name written as the start of a line and followed by its arguments: `make_artifact: {...}`, `make_artifact({...})`. Our own tools
+ * are named only by us, so an opening brace or bracket is enough. Another App's tool name can be an ordinary word (`fetch`, `search`, `list`):
+ * only a JSON object with a quoted key counts (`search: {"query": ...}`), never `fetch({ method: ...` or `list: [1, 2, 3]`.
+ */
 function namedCall(text: string, toolNames: readonly string[]): string | undefined {
     for (const name of toolNames) {
         if (!name) continue;
-        if (new RegExp(`(?:^|\\n)[ \\t>*\\-\`]*${escapeRegExp(name)}[ \\t\`*]*[:(][ \\t\\n]*[{\\[]`).test(text)) return name;
+        const opens = OWN_TOOLS.has(name) ? '[{\\[]' : '\\{\\s*"';
+        if (new RegExp(`(?:^|\\n)[ \\t>*\\-\`]*${escapeRegExp(name)}[ \\t\`*]*[:(][ \\t\\n]*${opens}`).test(text)) return name;
     }
     return undefined;
 }
 
-/** A JSON object (or a list of them) at the start of the reply that names a call. */
-function jsonCall(text: string): boolean {
+/** A JSON object (or a list of them) at the start of the reply that is a call: its own keys, or a known tool's name with arguments. */
+function jsonCall(text: string, toolNames: readonly string[]): boolean {
     const start = unfenced(text);
     if (!/^[[{]/.test(start)) return false;
-    return CALL_JSON_KEYS.test(start) || (NAME_KEY.test(start) && /"(?:arguments|parameters|input|args)"/i.test(start));
+    if (CALL_JSON_KEYS.test(start)) return true;
+    if (!ARGUMENTS_KEY.test(start)) return false;
+    for (const match of start.matchAll(NAME_VALUE)) if (toolNames.includes(match[1])) return true;
+    return false;
 }
 
-/** A whole page: a document start, or a style or script block that runs on past a snippet. */
+/** A whole page: a document start at the start of a line, or a style or script block that runs on past a snippet in a page's markup. */
 function wholePage(text: string): boolean {
     if (PAGE_START.test(text)) return true;
+    if (!PAGE_MARKUP.test(text)) return false;
     for (const match of text.matchAll(BLOCK_START)) {
         const after = text.slice((match.index ?? 0) + match[0].length);
         const close = after.search(new RegExp(`</${match[1]}\\s*>`, 'i'));
@@ -83,7 +107,7 @@ export function heldToolsOff(text: string, toolNames: readonly string[]): HeldTo
     if (!text.trim()) return undefined;
     const named = namedCall(text, toolNames);
     if (named) return { reason: 'written tool call', tool: named };
-    if (CALL_TAG.test(text) || jsonCall(text)) {
+    if (CALL_TAG.test(text) || jsonCall(text, toolNames)) {
         const tool = toolNames.find((name) => name && text.includes(name));
         return { reason: 'written tool call', ...(tool ? { tool } : {}) };
     }

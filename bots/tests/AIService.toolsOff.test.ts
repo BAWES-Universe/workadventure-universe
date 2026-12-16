@@ -109,6 +109,7 @@ async function drain(generator: AsyncGenerator<any>): Promise<any[]> {
 }
 
 const TYPED_CALL = 'make_artifact: {"title":"Pet care grid","media":["m1"]}';
+const WRITTEN_MUSIC = 'generate_music: {"prompt":"a song about pets"}';
 const PAGE = '<!DOCTYPE html><html><head><style>body{background:#fff}</style></head><body><h1>CARE GRID</h1><p>Vet clinic, pet store, grooming</p></body></html>';
 
 describe("AIService – a call with no tools never shows a tool call or a page as words (16 Dec)", () => {
@@ -196,15 +197,13 @@ describe("AIService – a call with no tools never shows a tool call or a page a
         expect(retry).toContain("https://music.test/song.mp3");
     });
 
-    it("holds a typed call at the step limit too, and says its plain sentence when no artifact was the aim", async () => {
+    it("holds a typed artifact call at the step limit too, and says the fixed line", async () => {
         const { admin, memory } = buildMocks({ ...LIMITS, steps: 1 });
-        const nothingMade = { ...LIMITS, steps: 1 };
         mockGenerateStream
             .mockImplementationOnce(callsMusic)
             .mockImplementationOnce(callsMusic)
             .mockImplementationOnce(says(`${TYPED_CALL}\n\n${PAGE}`));
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
-        expect(nothingMade.steps).toBe(1);
         expect(said(chunks)).not.toContain("DOCTYPE");
         expect(said(chunks)).not.toContain("make_artifact");
         expect(said(chunks)).toContain("No new version was saved.");
@@ -212,6 +211,78 @@ describe("AIService – a call with no tools never shows a tool call or a page a
         expect(synthesis).toContain("Tools are off for this answer");
         expect(mockGenerateStream.mock.calls[2][4]).toEqual([]);
     });
+
+    it("says the plain sentence of the step limit when a written call to another App's tool is held (no artifact was the aim)", async () => {
+        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
+        const { admin, memory } = buildMocks({ ...LIMITS, steps: 1 });
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(callsMusic).mockImplementationOnce(says(WRITTEN_MUSIC));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(said(chunks)).toBe("I've gathered information. One moment while I put it together.");
+        expect(chunks.some((chunk) => chunk.toolSteps?.some((step: any) => step.id.startsWith("held-")))).toBe(false);
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
+
+    it("says the plain fallback, not the artifact line, when a written call to another App's tool is held while artifacts are on", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(says(WRITTEN_MUSIC));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(said(chunks)).toBe("Let me check on that for you.");
+        expect(said(chunks)).not.toContain("No new version was saved.");
+        expect(chunks.some((chunk) => chunk.toolSteps?.some((step: any) => step.id.startsWith("held-")))).toBe(false);
+    });
+
+    it("says the fixed line for a whole page held while the Brick could make artifacts, though no call was written", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(says(PAGE));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(said(chunks)).toBe("No new version was saved.");
+    });
+
+    it("never carries on a held answer, even when the provider said it was cut off", async () => {
+        const { admin, memory } = buildMocks();
+        const cutOffPage = async function* () {
+            yield { content: `${TYPED_CALL}\n\n${PAGE}`, done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(cutOffPage);
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        // No fourth call to carry on the page
+        expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        expect(said(chunks)).toBe("No new version was saved.");
+    });
+
+    it("never carries on a held answer of the first call's retry either", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "Working on it.", done: false };
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        const cutOffPage = async function* () {
+            yield { content: `${TYPED_CALL}\n\n${PAGE}`, done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(cutOffPage);
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+        expect(said(chunks)).toBe("Working on it.\n\nNo new version was saved.");
+    });
+
+    it("says the fixed line once when the words before the first call's retry already claimed a save (the saved-artifact check answers)", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "I've built the dashboard, open the card.", done: false };
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(says(`${TYPED_CALL}\n\n${PAGE}`)).mockImplementationOnce(says("I couldn't make it."));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        const text = said(chunks);
+        expect(text.split("No new version was saved.")).toHaveLength(2);
+        expect(text).not.toContain("DOCTYPE");
+        expect(text).toContain("I couldn't make it.");
+    });
+
     it("holds the first call's tools-off retry too (a call with no name), and its closing names no tool", async () => {
         const { admin, memory } = buildMocks();
         async function* noName() {
