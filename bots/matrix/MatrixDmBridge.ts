@@ -1966,21 +1966,38 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * The card that says why a Brick on its owner's own AI key could not answer, with the two buttons the owner presses (Pick another model, Use
      * Universe AI for this Brick): nothing moves by itself. After the third refusal in a row the owner is also told once, right under it. Only the
      * owner is sent this; anyone else in the chat gets the plain "Couldn't answer". Returns whether the card reached the chat.
+     *
+     * Matrix has no way to address an event to one person: a room-wide send is read by everyone who is in the room (and, with the room's history setting, by
+     * who joins later). The members were asked right before the card goes, but a join can still land between that answer and the homeserver accepting
+     * the card. So they are asked once more as soon as the card is in, and if the room is not the two any more the card is redacted (taken out for everyone,
+     * as far as the homeserver allows) and `plainNote` says the plain "Couldn't answer" in its place, as for anyone but the owner. That narrows the time the owner's provider,
+     * model and reason could be read by a third person to the join-to-redaction gap; it cannot close it, because Matrix offers no send that checks its audience.
      */
-    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string): Promise<boolean> {
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string, plainNote: () => Promise<boolean>): Promise<boolean> {
         const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
         // A send counts only when the homeserver gave back an event id: a send held back (the Brick is being purged, or a room is being cleared) gives none
-        const send = (content: Record<string, unknown>, what: string): Promise<boolean> =>
+        const send = (content: Record<string, unknown>, what: string): Promise<string | null> =>
             this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
-                (eventId) => !!eventId,
+                (eventId) => eventId || null,
                 (error) => {
                     console.warn(`[MatrixDmBridge] Could not send the key-refused ${what} in ${roomId}:`, error?.message ?? error);
-                    return false;
+                    return null;
                 }
             );
         // The hold on the notice is renewed as this goes on, and asked again right before the notice: a send whose hold lapsed and was taken by another does not go
         if (failure.noticeNow) failure.noticeHeld?.();
-        const sent = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
+        const cardId = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
+        const sent = !!cardId;
+        // Asked again now that the card is in: someone who joined while it was on its way could read it. Only a room that is looked at and found NOT to be the two
+        // takes it back; one that cannot be looked at just now keeps it, as the members were confirmed right before it went
+        if (cardId && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === false) {
+            await this.client.redactEvent(this.botUserId(botId), roomId, cardId, `key-refused-${cardId}`, 'Someone joined the chat').catch((error) => {
+                console.warn(`[MatrixDmBridge] Could not take back the key-refused card in ${roomId}:`, error?.message ?? error);
+            });
+            // The notice (when it was due) stays owed: it goes to the next refusal, if the room is theirs alone by then
+            if (failure.noticeNow) failure.noticeFailed?.();
+            return plainNote();
+        }
         if (!failure.noticeNow) return sent;
         // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
         // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
@@ -2450,7 +2467,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
             if (!forOwner) failure?.noticeFailed?.();
-            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            const plainNote = () => this.sendNote(botId, event.room_id, 'trouble', language, config);
+            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender, plainNote) : await plainNote();
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };

@@ -3367,6 +3367,12 @@ describe('MatrixDmBridge', () => {
     describe('a Brick on its owner\'s own key that could not answer (key-refused message)', () => {
         const refusedCards = () =>
             client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((content: any) => content?.['universe.key_refused']);
+        // The plain "Couldn't answer" notes only: the card carries the same status mark, so it is left out
+        const plainNotes = () =>
+            client.sendMessage.mock.calls
+                .map((call: any[]) => call[2])
+                .filter((content: any) => content?.[BOT_STATUS_KEY]?.state && !content['universe.key_refused'])
+                .map((content: any) => content[BOT_STATUS_KEY].state);
         const failure = (over: Record<string, unknown> = {}) => ({
             reason: 'model_refused',
             provider: 'OpenAI',
@@ -3456,6 +3462,69 @@ describe('MatrixDmBridge', () => {
             expect(noticeSent).not.toHaveBeenCalled();
             // It lets the notice go, so the next refusal is asked to send it again
             expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('takes the card back and sends the plain note when a third person joins while the card is on its way (CodeRabbit, release #2240)', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            // Two members when the card is checked; a third joins as the card goes in
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent.mock.calls[0].slice(1, 3)).toEqual([ROOM, '$card']);
+            expect(plainNotes()).toEqual(['trouble']);
+        });
+
+        it('does the same when the third refusal\'s notice was due: no notice, the card is taken back, and the notice stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) });
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(plainNotes()).toEqual(['trouble']);
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('still sends the plain note when the card could not be taken back', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            client.redactEvent.mockRejectedValueOnce(new Error('Synapse is busy'));
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(plainNotes()).toEqual(['trouble']);
+        });
+
+        it('keeps the card when the room is still the two after it went in, and when the members cannot be looked at just then', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(1);
+            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(plainNotes()).toEqual([]);
+            // A look that fails after the card is in takes nothing back: the members were confirmed right before it went
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockRejectedValueOnce(new Error('synapse busy'));
+                return '$card2';
+            });
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(refusedCards()).toHaveLength(2);
+            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(plainNotes()).toEqual([]);
         });
 
         it('does not start the notice when the hold on it is no longer this send\'s (it lapsed and another took it), and renews the hold as it goes', async () => {
