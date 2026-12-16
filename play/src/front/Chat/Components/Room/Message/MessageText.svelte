@@ -21,7 +21,7 @@
         const renderer = new marked.Renderer();
         renderer.link = (href: string, title: string, text: string) => {
             const titleAttr = title ? `title="${title}"` : "";
-            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr} style="color: white;">${text}</a>`;
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer" ${titleAttr}>${text}</a>`;
         };
 
         // Apply the custom renderer and enable line breaks
@@ -148,6 +148,12 @@
         }
         .message-bubble p:last-of-type {
             margin: 0;
+        }
+        /* The white a link had as its own style attribute: a message's HTML is cleaned of style attributes. */
+        .message-bubble a,
+        .message-bubble a:visited,
+        .message-bubble a:hover {
+            color: white;
         }
         .message-bubble a {
             text-decoration: underline;
