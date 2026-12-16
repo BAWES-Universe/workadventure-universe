@@ -72,12 +72,12 @@
             : step;
 
     // The job the card showed no longer holds the computer: its Activity says if it is done. Read once; a new job in the meantime wins
-    let reading: string | undefined;
+    const reading = new Set<string>();
     // eslint-disable-next-line svelte/infinite-reactive-loop -- the read ends the "ending" model it started from: it settles on done or none
-    $: if (model.kind === "ending" && reading !== model.job.id) void readEnd(model.job);
+    $: if (model.kind === "ending" && !reading.has(model.job.id)) void readEnd(model.job);
     /* eslint-disable svelte/infinite-reactive-loop -- one read at a time (`reading`), and only for the job still ending when it comes back */
     async function readEnd(ended: Extract<CardModel, { kind: "ending" }>["job"]) {
-        reading = ended.id;
+        reading.add(ended.id);
         const asked = brick.id;
         let end = jobEnd(undefined);
         try {
@@ -85,7 +85,7 @@
         } catch (error) {
             console.warn("Could not read how a computer job ended", error);
         }
-        reading = undefined;
+        reading.delete(ended.id);
         if (asked !== brick.id || model.kind !== "ending" || model.job.id !== ended.id) return;
         model = end.kind === "done" ? { kind: "done", job: ended, at: end.at ?? new Date().toISOString() } : NO_CARD;
     }
@@ -241,7 +241,8 @@
                         </span>
                     {/if}
                 </div>
-                <div class="cpc-pic" data-testid="brickComputerCardPicture">
+                <!-- ph-no-capture: the picture (the live screen and the still copied from it) is private, so session replay never records it -->
+                <div class="cpc-pic ph-no-capture" data-testid="brickComputerCardPicture">
                     {#if hasPicture(frame)}
                         <div
                             class="cpc-view"

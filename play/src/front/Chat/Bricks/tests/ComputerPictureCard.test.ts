@@ -647,6 +647,105 @@ describe("the picture card in a Brick's chat", () => {
         expect(byId("brickComputerCardDone")).not.toBeNull();
     });
 
+    it("keeps the picture out of session replay: the box holding the live view and the still is blocked from capture", async () => {
+        await show(computerRow());
+        const box = byId("brickComputerCardPicture");
+        expect(box?.classList.contains("ph-no-capture")).toBe(true);
+        // the live view is inside that box
+        expect(box?.querySelector('[data-testid="brickScreenView"]')).not.toBeNull();
+        // and the Done line holds no picture at all
+        game.getBrickComputerJobActivity.mockResolvedValue({ job: { id: "j1", status: "done" }, steps: [] });
+        await change(computerRow({ machine: "resting", job: null }));
+        expect(byId("brickComputerCardPicture")).toBeNull();
+        expect(target.querySelector("img, canvas")).toBeNull();
+    });
+
+    it("ignores a late read of a job that ended when another job has since taken the computer without a picture", async () => {
+        await show(computerRow());
+        let late!: (value: unknown) => void;
+        game.getBrickComputerJobActivity.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    late = resolve;
+                })
+        );
+        await change(computerRow({ machine: "resting", job: null }));
+        // job B holds the computer but the computer is resting: no frame, so nothing is drawn
+        await change(computerRow({ machine: "resting", job: jobRow({ id: "j2", title: "Pay the bill" }) }));
+        late({ job: { id: "j1", status: "done" }, steps: [] });
+        await settle();
+        expect(byId("brickComputerCardDone")).toBeNull();
+        expect(target.querySelector("li")).toBeNull();
+    });
+
+    it("reads a job's end once even when an older read comes back after a newer job started and ended", async () => {
+        await show(computerRow());
+        let first!: (value: unknown) => void;
+        game.getBrickComputerJobActivity.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    first = resolve;
+                })
+        );
+        await change(computerRow({ machine: "resting", job: null }));
+        await change(computerRow({ job: jobRow({ id: "j2", title: "Pay the bill" }) }));
+        game.getBrickComputerJobActivity.mockImplementationOnce(
+            () =>
+                new Promise(() => {
+                    // job B's read stays open
+                })
+        );
+        await change(computerRow({ machine: "resting", job: null }));
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledTimes(2);
+        // job A's read comes back late: job B is still being read, and is not read a second time
+        first({ job: { id: "j1", status: "done" }, steps: [] });
+        await settle();
+        await change(computerRow({ machine: "resting", job: null }));
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledTimes(2);
+        expect(game.getBrickComputerJobActivity).toHaveBeenNthCalledWith(2, BRICK, "j2");
+    });
+
+    it("lets one Stop through even if the button is pressed again while its request is open", async () => {
+        await show(computerRow());
+        game.brickComputerAction.mockImplementationOnce(
+            () =>
+                new Promise(() => {
+                    // never answered
+                })
+        );
+        const stop = byId("brickComputerCardStop") as HTMLButtonElement;
+        stop.click();
+        await settle();
+        // the button is off; even a tap that got through (a screen reader, a script) sends nothing more
+        stop.disabled = false;
+        stop.click();
+        await settle();
+        expect(game.brickComputerAction).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets go of the screen while the tab is hidden and asks again when it is seen", async () => {
+        await show(computerRow());
+        await see(true);
+        const session = screens.sessions[0];
+        expect(session.want).toHaveBeenLastCalledWith("watch");
+        let hidden = true;
+        Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            get: () => (hidden ? "hidden" : "visible"),
+        });
+        try {
+            document.dispatchEvent(new Event("visibilitychange"));
+            await settle();
+            expect(session.want).toHaveBeenLastCalledWith("");
+            hidden = false;
+            document.dispatchEvent(new Event("visibilitychange"));
+            await settle();
+            expect(session.want).toHaveBeenLastCalledWith("watch");
+        } finally {
+            delete (document as unknown as Record<string, unknown>).visibilityState;
+        }
+    });
+
     it("drops what it showed when the chat is another Brick's", async () => {
         await show(computerRow());
         expect(byId("brickComputerCard")).not.toBeNull();
@@ -730,6 +829,8 @@ describe("the picture card in a Brick's chat", () => {
             screens.sessions[0].live(true);
             await wait(1100);
             expect(byId("brickComputerCardStill")).not.toBeNull();
+            // the still sits inside the box session replay is told not to record
+            expect(byId("brickComputerCardStill")?.closest(".ph-no-capture")).toBe(byId("brickComputerCardPicture"));
             expect(store).not.toHaveBeenCalled();
             expect(game.brickComputerAction).not.toHaveBeenCalled();
             expect(JSON.stringify(game.warn.mock.calls)).not.toContain("STILL");
@@ -755,8 +856,14 @@ describe("the picture card in a Brick's chat", () => {
         expect(byId("brickComputerCardStop")?.textContent).toBe("إيقاف");
         expect(byId("brickComputerCardWatch")?.textContent).toBe("شاهد");
         expect(byId("brickComputerCardBadge")?.textContent).toContain("مباشر");
-        await change(computerRow({ job: jobRow({ status: "waiting" }) }));
+        await change(computerRow({ job: jobRow({ status: "waiting", waitingFor: "signin" }) }));
         expect(byId("brickComputerCardWatch")?.textContent).toBe("تولَّ التحكم");
+        // the main line is Arabic too, as the approved Arabic frame draws it
+        expect(byId("brickComputerCardLine")?.textContent).toBe("ينتظرك · تسجيل الدخول");
+        await change(computerRow({ machine: "waking" }));
+        expect(byId("brickComputerCardLine")?.textContent).toBe("جارٍ التشغيل");
+        await change(computerRow());
+        expect(byId("brickComputerCardLine")?.textContent).toBe("Book the table · Opening the site · الخطوة 2 من 5");
         game.getBrickComputerJobActivity.mockResolvedValue({ job: { id: "j1", status: "done" }, steps: [] });
         await change(computerRow({ machine: "resting", job: null }));
         expect(byId("brickComputerCardDone")?.textContent).toContain("حاسوب Recipe Brick · انتهى");
