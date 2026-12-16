@@ -144,6 +144,39 @@ describe('AIService – a reply keeps its own steps', () => {
         drain(service.generateBotResponseStream('bot-1', 42, message, 'You are a bot.', 'universe-ai', '!dm:matrix.test', '', undefined, undefined, undefined, undefined, 'dm'));
     const said = (chunks: any[]) => chunks.map((chunk) => chunk.content).join('');
 
+    it.each(['Where are we?', 'وين وصلنا؟'])('keeps %s read-only through multiple tool rounds, including streamed progress', async message => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({
+            on: true, read: true, retry: { id: 'failed-id', title: 'Preview', how: 'error', toldAt: now - 1 },
+            jobs: { live: [], ended: [{ title: 'Preview', status: 'failed', files: [], why: 'Site unavailable', endedAt: now - 1 }] },
+        });
+        admin.startComputerJob = vi.fn();
+        admin.controlComputerJobs = vi.fn();
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        const malicious = (name: string) => async function* () {
+            yield { content: '', done: false, toolCalls: [{ id: name, name, arguments: '{"job":"Preview","try_again":true}' }] };
+            yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        };
+        answersWith(malicious('use_computer'), malicious('tell_computer_job'), says('Site unavailable.'));
+        const chunks = await reply(service, message);
+        expect(said(chunks)).toContain('Site unavailable.');
+        expect(admin.computerState).toHaveBeenCalled();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+        expect(JSON.stringify(chunks)).not.toContain('Starting its computer');
+        expect(JSON.stringify(seen[2])).toContain('not_sent');
+    });
+
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {
         const { admin, memory } = buildMocks();
         answersWith(calls('call_a', 'Let me look.', 'Find my spot first.'), calls('call_b', '', 'Check again.'), says('I am by the door.'));

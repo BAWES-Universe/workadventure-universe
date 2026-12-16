@@ -59,7 +59,7 @@ describe('the note a Brick gets about its computer jobs', () => {
             {
                 live: [
                     { title: 'Visa form', status: 'running', queuedFor: null, waitingFor: null, control: 'brick', stepDone: 2, stepTotal: 6, stepLabel: 'Opening (the) form', startedAt: min(-3) },
-                    { title: 'Bank sign-in', status: 'waiting', queuedFor: null, waitingFor: 'signin', control: 'person', stepDone: 1, stepTotal: null, stepLabel: null, startedAt: min(-61) },
+                    { title: 'Bank sign-in', status: 'waiting', queuedFor: null, waitingFor: 'signin', control: 'person', screenHeldByPerson: true, stepDone: 1, stepTotal: null, stepLabel: null, startedAt: min(-61) },
                     { title: 'Taxi booking', status: 'queued', queuedFor: 'turn', waitingFor: null, control: 'brick', stepDone: 0, stepTotal: null, stepLabel: null, startedAt: null },
                     { title: 'Shop website', status: 'queued', queuedFor: 'paused', waitingFor: null, control: 'brick', stepDone: 3, stepTotal: null, stepLabel: null, startedAt: null },
                     { title: 'Price list', status: 'queued', queuedFor: 'allowance', waitingFor: null, control: 'brick', stepDone: 0, stepTotal: null, stepLabel: null, startedAt: null },
@@ -369,5 +369,31 @@ describe('endedNotLive keeps each job in one state', () => {
         expect(endedNotLive([done('Visa form', 1)], [live('  Visa   form ', 10)])).toEqual([]);
         const long = 'x'.repeat(150);
         expect(endedNotLive([done(long, 1)], [live(long.slice(0, 120), 10)])).toEqual([]);
+    });
+});
+
+describe('attempt and takeover evidence (#2249, #2251)', () => {
+    it('distinguishes same-title attempts and strips identifiers from prose', () => {
+        const jobs = computerJobsNowOf({
+            live: [{ id: 'later-id', title: 'Preview', status: 'running', continuesJobId: 'earlier-id' }],
+            ended: [{ id: 'earlier-id', title: 'Preview', status: 'failed', why: 'Site unavailable' }],
+        })!;
+        expect(endedNotLive(jobs.ended, jobs.live)).toEqual(jobs.ended);
+        expect(endedNotLive(jobs.ended, [{ title: 'Updated title', id: 'earlier-id' }])).toEqual([]);
+        const note = computerJobsNote(jobs);
+        expect(note).toContain('Earlier attempt, continued above');
+        expect(note).toContain('Site unavailable');
+        expect(note).not.toMatch(/earlier-id|later-id/);
+    });
+
+    it.each([true, false, undefined])('only claims takeover with explicit evidence (%s)', async screenHeldByPerson => {
+        const job = { id: 'test-job', title: 'Sign in', status: 'waiting', waitingFor: 'signin', control: 'person', screenHeldByPerson };
+        const note = computerJobsNote(computerJobsNowOf({ live: [job], ended: [] })!);
+        const answer = controlAnswerOf({ ok: true, view: { on: true, job, queued: [] } });
+        const result = await runComputerControlTool(COMPUTER_JOBS_TOOL, {}, {
+            admin: { controlComputerJobs: async () => answer }, botId: BRICK, userId: 'uuid-alice', state: newControlState(),
+        });
+        expect(note.includes('They have the screen now')).toBe(screenHeldByPerson === true);
+        expect(JSON.stringify(result.jobs).includes('they have its screen')).toBe(screenHeldByPerson === true);
     });
 });

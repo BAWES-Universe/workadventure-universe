@@ -21,7 +21,7 @@ import { v5 as uuidv5 } from 'uuid';
 import type { ComputerControlAnswer, ComputerControlAsk, ComputerControlJob, ComputerControlView, AdminApiService } from '../server/AdminApiService';
 import type { ConfirmationQueue } from './ComputerTools';
 import { CONTROL_REFUSALS, CONTROL_WORDS, lineOf, othersOf, quotedTitles, whichDated } from './ComputerControlWords';
-import { endedJobWords, endedNotLive, type EndedJobNow } from './ComputerJobsNow';
+import { computerJobsNote, endedJobWords, endedNotLive, type ComputerJobsNow, type EndedJobNow } from './ComputerJobsNow';
 
 export const COMPUTER_JOBS_TOOL = 'computer_jobs';
 export const PAUSE_JOB_TOOL = 'pause_computer_job';
@@ -396,6 +396,7 @@ export interface ComputerControlContext {
      * The jobs of this person on this Brick that ended lately, newest first, read fresh from Orbit (the Brick chat audit, 26 Nov): `computer_jobs` lists them beside the live ones, so a job that
      * finished is never read as "no job". Null when Orbit could not say; without it the list is only the live jobs, as before.
      */
+    jobsNow?: () => Promise<ComputerJobsNow | null>;
     endedLately?: () => Promise<EndedJobNow[] | null>;
 }
 
@@ -477,8 +478,8 @@ const COMMON = new Set(['the', 'job', 'jobs', 'one', 'that', 'this', 'for', 'and
 
 /** How a job stands, in plain words for the model to put in its own (never a price, a count of time or a machine). */
 function standingOf(job: ComputerControlJob, view: ComputerControlView): string {
-    if (job.status === 'running') return job.control === 'person' ? 'they have its screen' : 'working';
-    if (job.status === 'waiting') return job.control === 'person' ? 'they have its screen' : `waiting for them${job.waitingFor ? ` (${WAITING_WORDS[job.waitingFor] ?? 'their step'})` : ''}`;
+    if (job.status === 'running') return job.control === 'person' && job.screenHeldByPerson === true ? 'they have its screen' : 'working';
+    if (job.status === 'waiting') return job.control === 'person' && job.screenHeldByPerson === true ? 'they have its screen' : `waiting for them${job.waitingFor ? ` (${WAITING_WORDS[job.waitingFor] ?? 'their step'})` : ''}`;
     if (isPaused(job)) return job.pausedWhy === 'allowance' ? "paused: this month's computer time is used up" : job.pausedWhy === 'rule' ? 'paused: it reached the spending limit they set' : 'paused by them';
     const first = view.queued.find((other) => !isPaused(other));
     if (job.queuedFor === 'allowance') return "waiting: this month's computer time is used up";
@@ -714,7 +715,11 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             return once(context, `note|${job.id}|${message}`, async () => {
                 const answer = await acting({ action: 'note', jobId: job.id, text: message }, message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
-                return { result: { done: true }, lines: [toldLine(job, answer.delivery)] };
+                // A note can be accepted during a hand-back transition. Only confirmed control
+                // warrants asking the person to give the screen back.
+                const current = answer.view ? jobsOf(answer.view).find((row) => row.id === job.id) : job;
+                const delivery = answer.delivery === 'after_hand_back' && current?.screenHeldByPerson !== true ? 'unknown' : answer.delivery;
+                return { result: { done: true }, lines: [toldLine(current ?? job, delivery)] };
             });
         }
         default:
@@ -740,7 +745,7 @@ function resumedLine(job: ComputerControlJob, after: ComputerControlView | null)
  * did not say.
  */
 function toldLine(job: ComputerControlJob, delivery: string | undefined): string {
-    const how = delivery ?? (job.control === 'person' ? 'after_hand_back' : job.status === 'waiting' && job.waitingFor === 'answer' ? 'answer' : job.status === 'running' || job.status === 'waiting' ? 'now' : 'when_it_starts');
+    const how = delivery ?? (job.control === 'person' ? (job.screenHeldByPerson ? 'after_hand_back' : 'unknown') : job.status === 'waiting' && job.waitingFor === 'answer' ? 'answer' : job.status === 'running' || job.status === 'waiting' ? 'now' : 'when_it_starts');
     switch (how) {
         case 'answer':
             return lineOf(CONTROL_WORDS.toldAnswer, job.title);
@@ -988,7 +993,20 @@ async function stopAll(view: ComputerControlView, jobs: ComputerControlJob[], co
 async function seeJobs(words: string, args: Record<string, unknown>, context: ComputerControlContext, view: ComputerControlView, jobs: ComputerControlJob[], door: (ask: Omit<ComputerControlAsk, 'isGuest'>) => Promise<ComputerControlAnswer>, shown?: ControlState['shown']): Promise<Record<string, unknown>> {
     // The jobs that ended lately are listed too: a job that ran and finished is not "no job" (the Brick chat audit, 26 Nov). Never in the way of the live list
     // Read apart from `jobs`: a job that may have ended in between is kept out of the ended list, so no job is told as both going and ended (CodeRabbit on 4ad0f165)
-    const read = context.endedLately ? await context.endedLately().catch(() => null) : null;
+    const snapshot = await context.jobsNow?.().catch(() => null);
+    // The read after the controls list can already see a different attempt. Never claim idle from the older
+    // list, attach its activity to the new attempt or guess a replacement from the title.
+    const changed = snapshot?.live.some((one) => {
+        const prior = jobs.find((job) => job.id === one.id);
+        return !prior || prior.status !== one.status || prior.control !== one.control ||
+            prior.screenHeldByPerson !== one.screenHeldByPerson || prior.waitingFor !== one.waitingFor ||
+            prior.queuedFor !== one.queuedFor || prior.stepLabel !== one.stepLabel ||
+            (prior.stepDone ?? 0) !== one.stepDone || prior.stepTotal !== one.stepTotal;
+    });
+    if (snapshot && snapshot.live.every((job) => job.id) && (changed || snapshot.live.length !== jobs.length)) {
+        return { note: computerJobsNote(snapshot) };
+    }
+    const read = snapshot?.ended ?? (context.endedLately ? await context.endedLately().catch(() => null) : null);
     const ended = read ? endedNotLive(read, jobs) : null;
     const now = Date.now();
     const endedLately = ended?.length ? ended.map((job) => endedJobWords(job, now)) : null;
