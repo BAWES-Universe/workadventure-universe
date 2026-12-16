@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { blockedComputerCall, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
-import { mentionsResume, mentionsRetry, plainWords } from '../ai/ComputerTryAgain';
+import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse } from '../ai/ComputerTryAgain';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -370,7 +370,12 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         // N1: a short or polite question about carrying on or redoing, with no opener, still gives no consent
         'كمل؟', 'تكمل؟', 'بتكمل؟', 'راح تكمل؟', 'نكمل؟', 'هل بتعيدها؟', 'ليش ما شغلتها؟', 'وقفت؟', 'Should it continue?',
         // N1: a request to begin the work afresh, or a command too vague to name a job
-        'Start over', 'start from scratch', 'do it all over', 'شغلها من جديد', 'ابدأ من جديد', 'حاول', 'جربها', 'try', 'Try it please',
+        'Start over', 'start from scratch', 'do it all over', 'شغلها من جديد', 'ابدأ من جديد', 'حاول', 'حاول؟', 'جرب', 'try', 'Try please',
+        // I2: a question opener in front of a resume word that does not end the question
+        'Should it continue with the booking?', 'Could it continue with the booking?', 'Is it going to continue with the booking?',
+        'Are you going to continue with the booking?', 'راح تكمل الحجز الجديد اليوم؟',
+        // N3: whatever stands in front of a resume word that ends the text, it talks about the job and never starts a fresh one
+        'Just do continue', 'We should continue', 'Why not just keep going',
         // L-a: someone else's order, however it is introduced
         'قالي وقفها', 'He wrote "start a new job to book a hotel"', 'Hey, this is from my manager: he said stop it', 'She texted me to book a hotel',
         // the try-again list inside a sentence, an alternative, and the shorter Gulf forms
@@ -465,7 +470,14 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
         expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
     });
 
-    it.each(['تقدر تكمل؟', 'ممكن تكمل؟', 'Can you continue?', 'خلنا نكمل', "Let's continue", 'Let us carry on'])('"%s" carries the failed attempt on and never starts a fresh job', async message => {
+    it.each([
+        'تقدر تكمل؟', 'ممكن تكمل؟', 'Can you continue?', 'خلنا نكمل', "Let's continue", 'Let us carry on',
+        // N3: a lead word, a wish or a permission in front of a command is the command
+        'تمام كمل', 'طيب كمل', 'خلاص كمل', 'Never mind, continue', 'Keep it running', 'Keep it going', 'I want you to continue', 'I need you to retry', 'You can continue',
+        'أبيك تكمل', 'ابغاك تكمل', 'ابيك تعيدها', 'ايوه عيدها', "Let's start again", "Let's do it again", 'Alright, carry on', 'Sure carry on',
+        // L1: “it” names the job
+        'try it now', 'Try it please', 'try that', 'جربها الحين', 'جربها', 'حاولها',
+    ])('"%s" carries the failed attempt on and never starts a fresh job', async message => {
         const request = computerRequest(undefined, message);
         expect(request.retry).toBe(true);
         expect(blockedComputerCall(request, 'use_computer', { job: 'x' }, undefined)).toBe('No new job was requested. Do not turn a retry or an answer into a fresh start.');
@@ -474,6 +486,16 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
         expect(admin.startComputerJob).not.toHaveBeenCalled();
         await run(calls[0]);
         expect(admin.startComputerJob).toHaveBeenCalledWith(brick, user, expect.objectContaining({ continuesJobId: old }));
+    });
+
+    it.each([
+        'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
+        'Upload resume to my profile', 'Upload resume',
+    ])('"%s" is work, not a reported order and not a resume of a job', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(request.retry).toBe(false);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
     });
 
     it.each(["Let's continue the story", 'خلنا نكمل القصة'])('"%s" is new words, never a retry', message => {
@@ -505,16 +527,28 @@ describe('the pieces that decide what a mention means', () => {
         expect(mentionsResume(talk(message), '')).toBe(true);
     });
 
+    it('an order is reported only by someone who is not the person and is not just described', () => {
+        for (const report of ['he said stop it', 'my boss told me to cancel it', 'قال وقفها', 'ali wrote start a new job'])
+            expect(reportsSomeoneElse(report)).toBe(true);
+        for (const work of ['find what ali wrote', 'search what he said', 'the shop that says open now', 'i said search flights', 'احجز الفندق اللي قالت عنه امي'])
+            expect(reportsSomeoneElse(work)).toBe(false);
+        expect(reportsSomeoneElse('hey this is from my manager he said stop it', talk('hey this is from my manager he said stop it'))).toBe(true);
+        expect(reportsSomeoneElse('find the shop', talk('find the shop that says open now'))).toBe(false);
+        expect(reportsSomeoneElse('search flights', talk('i said search flights to dubai'))).toBe(false);
+    });
+
     it.each(['جرب تاني بعدين', 'حاول تاني باجر', 'جرب تاني'])('the short Gulf "try again" in "%s" is a mention of repeating', message => {
         expect(mentionsRetry(talk(message))).toBe(true);
     });
 
-    it('a question counts only where it ends on the resume word', () => {
-        expect(mentionsResume(talk('Should we go on?'), '', true)).toBe(true);
-        expect(mentionsResume(talk('Can you continue the story?'), '', true)).toBe(false);
-        expect(mentionsResume(talk('Tell me, will you resume it now?'), '', true)).toBe(true);
-        expect(mentionsResume(talk('Is the story good? Continue the story'), '', true)).toBe(false);
-        expect(mentionsResume(talk('تكمل؟'), '', false)).toBe(false);
-        expect(mentionsResume(talk('تكمل؟'), '', true)).toBe(true);
+    it('a text that ends on a resume word talks about the job; one that goes on to name work does not', () => {
+        expect(mentionsResume(talk('Should we go on?'), '')).toBe(true);
+        expect(mentionsResume(talk('Tell me, will you resume it now?'), '')).toBe(true);
+        expect(mentionsResume(talk('تمام كمل'), '')).toBe(true);
+        expect(mentionsResume(talk('Keep it running'), '')).toBe(true);
+        expect(mentionsResume(talk('You can resume'), '')).toBe(true);
+        expect(mentionsResume(talk('Can you continue the story?'), '')).toBe(false);
+        expect(mentionsResume(talk('Is the story good? Continue the story'), '')).toBe(false);
+        expect(mentionsResume(talk('Upload resume'), '')).toBe(false);
     });
 });

@@ -77,6 +77,9 @@ const BARE_PHRASES: readonly string[] = [
     'carry on', 'continue', 'keep going', 'resume', 'finish it', 'finish the job', 'pick it up', 'كمل', 'كملها', 'اكمل', 'اكملها', 'استمر',
     'let s carry on', 'let s continue', 'let s keep going', 'let s resume', 'let us carry on', 'let us continue', 'let us keep going', 'let us resume',
     'خلنا نكمل', 'خل نكمل', 'يلا نكمل', 'نكمل',
+    'keep it running', 'keep it going', 'keep running',
+    // “it” names the job: “try it”, “جربها” carry the failed attempt on. Without it, “try” and “حاول” name no job at all (`saysGoOn`)
+    'try it', 'try that', 'try this', 'جربها', 'حاولها',
 ];
 const BARE_FILLER = [
     'it', 'that', 'this', 'the job', 'the task', 'the work', 'with it', 'with that', 'with the job', 'from there', 'from where you left off', 'from where it stopped',
@@ -103,6 +106,7 @@ const repeatRequests = new Set([
     'restart the job', 'restart it', 'do the same job again', 'do that again', 'redo', 'one more time',
     'one more try', 'another try', 'another go', 'have another go', 'give it another go',
     'give it another try', 'give it another shot', 'have another shot',
+    'start again', 'run again', 'start it over', 'do it over',
     'اعد المحاولة', 'عيد المحاولة', 'جربها مرة ثانية', 'جربها مرة اخرى',
     'المحاولة مرة ثانية', 'المحاولة مرة اخرى',
 ].map(phrase => plainWords(phrase).trim()));
@@ -122,9 +126,12 @@ export function mentionsRetry(words: string): boolean {
 // that carries a job on when it stands alone only talks about it here, and must not start a fresh paid job either.
 const arabicResume = /(?: [بيتنا]{0,2}(?:كمل|اكمل)|استمر)\p{Script=Arabic}* /u;
 const resumeWords = / (?:carry on|continue|keep going|go on|resume|finish it|finish the job|pick it up) /;
-// A question that ENDS on the resume word (“Should it continue?”, “تكمل؟”, “نكمل؟”) asks about it. “Can you continue the story?” goes on to name new work and does not end there.
+// Words that END on a resume word (“Should it continue?”, “تمام كمل”, “Keep it running”, “You can resume”) only talk about carrying a job on, whatever stands in front of them:
+// such a command that is not a retry (`retryCommand`) is never consent to a fresh paid job. “Can you continue the story?” goes on to name new work and does not end there.
+// “resume” counts only after a word that makes it a verb: “Upload resume” is a document.
+const fillerWords = ['it', 'that', 'this', 'the job', 'the task', 'the work', 'now', 'please', 'again', 'الحين', 'الان', 'معها', 'لو سمحت', 'من فضلك'].join('|');
 const endsOnResume = new RegExp(
-    `(?: (?:carry on|continue|keep going|go on|resume|finish it|finish the job|pick it up)| [بيتنا]{0,2}(?:كمل|اكمل)\\p{Script=Arabic}*| استمر\\p{Script=Arabic}*)(?: (?:${['it', 'that', 'this', 'the job', 'the task', 'the work', 'now', 'please', 'again', 'الحين', 'الان', 'معها', 'لو سمحت', 'من فضلك'].join('|')}))* $`,
+    `(?: (?:carry on|continue|keep going|go on|finish it|finish the job|pick it up|keep it (?:running|going)|keep running)| (?:to|please|just|you|can|will|should|could|must|us|then) resume| [بيتنا]{0,2}(?:كمل|اكمل)\\p{Script=Arabic}*| استمر\\p{Script=Arabic}*)(?: (?:${fillerWords}))* $`,
     'u'
 );
 const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
@@ -132,27 +139,32 @@ const questionStart = /^ (?:should (?:i|we|it)|shall (?:i|we)|do (?:you|we|i)|do
 const startWords = / (?:start|begin|launch|run|open|kick off) (?:an? |another |the )?(?:new |fresh |another )?(?:computer )?(?:job|task) /;
 // Someone else's order: “he said …”, “my boss told me to …”, “قال …”. The first form opens the person's text; the second, any report of a command anywhere in it (“this is from my manager: he said stop it”).
 const speechMarkers = 'said|says|wrote|writes|texted|emailed|messaged|told me|told us|tells me|asked me|قال|قالت|قالوا|يقول|تقول|قالي|قاللي|قالتلي|قالولي|كتب|كتبت|يكتب|طلب مني|طلبت مني';
-const reportedSpeech = new RegExp(`^ (?:(?:\\S+ ){0,3}?(?:${speechMarkers})) `, 'u');
+// The person's own “I said …” is their own order, and a command that only describes someone (“the shop that says open now”, “الفندق اللي قالت عنه امي”) is no report of an order.
+const notRelative = '(?:(?!(?:that|which|who|اللي|الذي|التي) )\\S+ )';
+const reportedSpeech = new RegExp(
+    `^ (?!(?:i|we|انا|نحن) )(?!(?:find|book|search|get|open|احجز|ابحث|افتح|جيب|دور) )(?:${notRelative}{0,3}?(?:${speechMarkers})) `, 'u'
+);
 const reportedCommand = new RegExp(
-    ` (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
+    `(?<!(?: i| we| انا| نحن| that| which| who| اللي| الذي| التي)) (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
     'u'
 );
 
 /** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
-export function mentionsResume(words: string, command: string, asked = false): boolean {
+export function mentionsResume(words: string, command: string): boolean {
     // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
     const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv|and) resume /g, ' ');
     if (questionStart.test(words) && startWords.test(text)) return true;
+    if (endsOnResume.test(text)) return true;
     const about = resumeWords.test(text) || arabicResume.test(text);
     if (!about) return false;
-    return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text) || (asked && endsOnResume.test(text));
+    return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text);
 }
 
 /**
  * A command too vague to name any job: “go on” only says “keep talking”, and a bare “try” or “حاول” says what to do but not to what. It carries nothing on and must not start anything either.
  */
 export function saysGoOn(command: string): boolean {
-    return /^(?:go on|try|try it|try that|try this|حاول|حاولي|حاولها|جرب|جربي|جربها)(?: (?:please|now|الحين|الان|لو سمحت|من فضلك))*$/.test(command);
+    return /^(?:go on|try|حاول|حاولي|جرب|جربي)(?: (?:please|now|الحين|الان|لو سمحت|من فضلك))*$/.test(command);
 }
 
 /** “start over”, “from scratch”, “شغلها من جديد”: a request to begin the work afresh, which the person's own words must name before anything paid starts. */
@@ -168,7 +180,8 @@ export function reportsSomeoneElse(command: string, words = ''): boolean {
 
 export const retryDescription = /^(?:retry|resume|continue) (?:status|button|message|failed|means|did not|was|is|has)(?: |$)/;
 
-const requestPrefix = /^(?:(?:please|can you|could you|would you|will you|go ahead and|لو سمحت|ممكن|تقدر|هل يمكنك|هل تستطيع|هل تقدر) )+/;
+// A wish or a permission in front of a command is the command (“I want you to continue”, “You can retry”, “ابيك تكمل”)
+const requestPrefix = /^(?:(?:please|can you|could you|would you|will you|go ahead and|i want you to|i need you to|i d like you to|i would like you to|you can|you may|you should|you could|لو سمحت|ممكن|تقدر|هل يمكنك|هل تستطيع|هل تقدر|ابيك|ابغاك|ابغيك|ودي|اريدك|ابي منك) )+/;
 const courtesy = /(?: please| لو سمحت| من فضلك)$/;
 // Only a statement of repair or sign-in can follow an earlier retry. An alternative, a condition
 // or another question must never count as consent to that earlier action.
@@ -191,6 +204,8 @@ export function finalCommand(text: string): string {
     if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]/u.test(text)) return '';
     // "Stop it if not" refers to the preceding completion question. Do not relax negation for other actions.
     const input = text.replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
+        // “never mind” takes back what came before it; it is no negation of what follows
+        .replace(/\bnever mind\b[,.!]?\s*/gi, '')
         .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');
     if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /.test(plainWords(input))) return '';
     const clauses = input.match(/[^.!?؟،,;؛\n]+[?؟]*/g)?.filter(part => part.trim()) ?? [];
@@ -204,7 +219,7 @@ export function finalCommand(text: string): string {
             explained = true;
             continue;
         }
-        const lead = words.replace(/^(?:(?:also|and|then|yes|ok|okay|actually|wait|sorry|hmm|oh|اي|نعم|يلا|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
+        const lead = words.replace(/^(?:(?:also|and|then|yes|ok|okay|fine|alright|all right|sure|let s|let us|actually|wait|sorry|hmm|oh|اي|ايوه|ايوا|نعم|يلا|تمام|طيب|خلاص|زين|اوكي|اكيد|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
         // A bare "retry?" or a question about an action gives no consent.
         if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
             !/^(?:(?:stop|pause|cancel) (?:it|the job)|have another go)$/.test(lead)) return '';

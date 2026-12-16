@@ -80,7 +80,7 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (interrupt(command) || retryCommand(command)) return false;
     // Check the fallback before ordinary work. “Search again” must not silently start from scratch.
     // A mention of trying again, continuing or resuming, in any wording the shared list knows, is never consent to a fresh paid start.
-    if (mentionsRetry(words) || mentionsResume(words, command, /[?؟]/.test(message)) || saysGoOn(command) || restartsFromScratch(command) || retryDescription.test(ask)) return true;
+    if (mentionsRetry(words) || mentionsResume(words, command) || saysGoOn(command) || (/[?؟]/.test(message) && saysGoOn(ask)) || restartsFromScratch(command) || retryDescription.test(ask)) return true;
     // Someone else's order, quoted or reported in the person's words, is no order from them.
     if (reportsSomeoneElse(command, words)) return true;
     if (asksForWork(command) && /[?؟]/.test(message)) return false;
