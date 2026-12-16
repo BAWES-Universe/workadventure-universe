@@ -31,6 +31,8 @@ import { fitAppAnswer, isMailTool, RUN_ANSWER_MAX } from './BrickAppAnswer';
  */
 export const APP_RESULT_MAX = RUN_ANSWER_MAX;
 
+type AppRun = Pick<DueRun, 'runId' | 'itemId' | 'brickId' | 'userId' | 'matrixUserId'>;
+
 export interface TaskAppsDeps {
     /** The tools the Brick's Apps give, and where each one lives. Throws when they cannot be listed. */
     discover(brickId: string): Promise<{ tools: ToolDefinition[]; servers: Map<string, ToolServerEntry> }>;
@@ -81,7 +83,7 @@ export class TaskApps {
     constructor(private readonly deps: TaskAppsDeps) {}
 
     /** The Apps this run may use: every tool the gate does not refuse for the owner, and none an unreviewed App gives. Null when there are none. */
-    async open(run: DueRun): Promise<TaskAppsSession | null> {
+    async open(run: AppRun): Promise<TaskAppsSession | null> {
         let found: Awaited<ReturnType<TaskAppsDeps['discover']>>;
         try {
             found = await this.deps.discover(run.brickId);
@@ -136,7 +138,7 @@ export class TaskApps {
      * The gate's verdict on a tool, and the App the step goes through. A link tool that several ready-made Apps share (their search,
      * schemas, connections) goes through the first of them that lets it be used, as in chat; a batch goes through the App it was routed to.
      */
-    private async decideFor(run: DueRun, name: string, entry: ToolServerEntry, args?: Record<string, unknown>): Promise<{ app: ToolServerEntry; verdict: GateDecision }> {
+    private async decideFor(run: AppRun, name: string, entry: ToolServerEntry, args?: Record<string, unknown>): Promise<{ app: ToolServerEntry; verdict: GateDecision }> {
         // The person's own App comes first under its name (own Apps first); an Off there never takes the tool from the ready-made Apps beside it
         const apps = entry.otherApps?.length && !isBatchTool(name) ? [entry, ...entry.otherApps] : [entry];
         let first: { app: ToolServerEntry; verdict: GateDecision } | undefined;
@@ -149,7 +151,7 @@ export class TaskApps {
         return first!;
     }
 
-    private gateCall(run: DueRun, toolName: string, entry: ToolServerEntry, args?: Record<string, unknown>): GateCall {
+    private gateCall(run: AppRun, toolName: string, entry: ToolServerEntry, args?: Record<string, unknown>): GateCall {
         return {
             botId: run.brickId,
             toolName,
@@ -173,7 +175,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }): Promise<string> {
+    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -232,7 +234,7 @@ export class TaskApps {
      * joined, oldest App first, with what is Off in any App taken out. An App that must ask first shows its card before anything is asked,
      * and the check ends with it.
      */
-    private async joinedLookup(run: DueRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: { waiting: boolean }): Promise<string> {
+    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: { waiting: boolean }): Promise<string> {
         const apps = [first, ...(first.otherApps ?? [])];
         const readPolicy = this.deps.gate.appPolicy?.bind(this.deps.gate);
         const policies = readPolicy ? await Promise.all(apps.map((app) => readPolicy(run.brickId, app.serverId))) : apps.map(() => null);
@@ -283,7 +285,7 @@ export class TaskApps {
      * clearly owns, or actions of several Apps in one step, are refused (the model asks again, one App per step). Inputs that are not a
      * batch go on as they are, for the gate to refuse.
      */
-    private async batchApp(run: DueRun, first: ToolServerEntry, args: Record<string, unknown>): Promise<{ app: ToolServerEntry; args: Record<string, unknown> } | { line: string }> {
+    private async batchApp(run: AppRun, first: ToolServerEntry, args: Record<string, unknown>): Promise<{ app: ToolServerEntry; args: Record<string, unknown> } | { line: string }> {
         const parts = batchParts(args);
         if (!parts) return { app: first, args };
         const apps = [first, ...(first.otherApps ?? [])];
@@ -317,7 +319,7 @@ export class TaskApps {
     }
 
     /** The card for this step, in the person's own chat: it waits there, and the run only ends. */
-    private async askFor(run: DueRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: { waiting: boolean }): Promise<string> {
+    private async askFor(run: AppRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: { waiting: boolean }): Promise<string> {
         if (!run.matrixUserId) return refused('This needs the person\'s OK on a card, and they have no chat with you to show it in.');
         const room = await this.deps.room(run.brickId, run.matrixUserId);
         if ('reason' in room) {
