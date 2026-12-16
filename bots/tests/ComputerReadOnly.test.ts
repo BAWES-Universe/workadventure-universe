@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
+import { blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
@@ -26,7 +26,7 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
-async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm') {
+async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false) {
     const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
     rememberComputerOffer(line, room);
     const memory = { userUuid: user, dmRoomId: 'dm', conversationHistory: [
@@ -36,10 +36,12 @@ async function script(message: string, previousAt = toldAt - 1, how = 'error', o
     ] };
     const admin = {
         isConfigured: () => true,
-        computerState: vi.fn().mockResolvedValue({
-            on, read: true, retry: { id: old, title: 'Preview', how, toldAt },
-            jobs: { live: [job, queued], ended: [{ id: old, title: 'Preview', status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] },
-        }),
+        computerState: vi.fn().mockResolvedValue(nothingThere
+            ? { on, read: true, retry: null, jobs: { live: [], ended: [] } }
+            : {
+                on, read: true, retry: { id: old, title: 'Preview', how, toldAt },
+                jobs: { live: [job, queued], ended: [{ id: old, title: 'Preview', status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] },
+            }),
         startComputerJob: vi.fn().mockResolvedValue({ ok: true, job: { id: 'new', status: 'running' }, continued: true }),
         controlComputerJobs: vi.fn().mockResolvedValue({ ok: true, view: { job, queued: [queued], on: true } }),
     };
@@ -689,6 +691,51 @@ describe('a carry-on message is no talk about the job: a waiting job still gets 
             const request = computerRequest(undefined, message);
             expect(unavailableForRequest(request, 'use_computer')).toBe(true);
         }
+    });
+});
+
+describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
+    const ordinary = [
+        'Resume templates please', 'Resume writing assistant', 'Book a hotel and continue to checkout', 'Fill in the form and continue', 'Search flights then continue',
+        'Plan a trip, then continue to the hotel list', 'احجز اي فندق وخلص', 'Do the rest of my homework',
+    ];
+
+    it.each(ordinary)('"%s" starts ordinary work when there is no job at all', async message => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', true);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).not.toBe('not_sent');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['Resume templates please', 'Resume the booking', 'Do the rest of my homework', 'Fill in the form and continue'])(
+        '"%s" with a failed or working job starts nothing fresh and says why', async message => {
+            const { run, admin } = await script(message);
+            const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+            expect(row.result.outcome).toBe('not_sent');
+            expect(row.result.note).toBe(CARRY_ON_NOTE);
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+        });
+
+    it('a job that is only working, or only failed, is enough; an unreadable state and a missing read keep the words in charge', () => {
+        const ask = () => computerRequest(undefined, 'Resume the booking');
+        const settle = (state: Parameters<typeof settleCarryOn>[1]) => { const r = ask(); settleCarryOn(r, state); return r.carriesOn; };
+        expect(settle({ on: true, read: true, retry: null, jobs: { live: [], ended: [] } })).toBe(false);
+        expect(settle({ on: true, read: true, retry: { id: 'x' }, jobs: { live: [], ended: [] } })).toBe(true);
+        expect(settle({ on: true, read: true, retry: null, jobs: { live: [{}], ended: [] } })).toBe(true);
+        expect(settle({ on: false, read: true, retry: null, jobs: { live: [], ended: [] } })).toBe(false);
+        expect(settle({ on: false, read: true, retry: { id: 'x' }, jobs: { live: [{}], ended: [] } })).toBe(false);
+        expect(settle({ on: true, read: false })).toBe(true);
+        expect(settle({ on: true, read: true, retry: null, jobs: null })).toBe(true);
+        expect(settle(undefined)).toBe(true);
+    });
+
+    it.each(['Is the booking finished?', 'Is the booking complete?', 'Did it finish the booking?', 'خلص الحجز؟'])('"%s" is a status question', message => {
+        expect(computerRequest(undefined, message).readOnly).toBe(true);
+    });
+
+    it('الكود 4821 وسو الباقي carries on and starts nothing fresh', () => {
+        expect(computerRequest(undefined, 'الكود 4821 وسو الباقي').carriesOn).toBe(true);
+        expect(computerRequest(undefined, 'الكود 4821 فسوي الباقي').carriesOn).toBe(true);
     });
 });
 

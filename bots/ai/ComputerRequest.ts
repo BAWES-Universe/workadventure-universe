@@ -95,7 +95,7 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (/ (?:stopped|stop|pause|cancel|تحاول|[ات]?وقف(?:ه|ها)?|تلغي|ايقاف|التوقف|فشل) /.test(words) &&
         (!command || /[?؟]/.test(message))) return true;
     if (statusPhrases.some(pattern => pattern.test(words)) || shortStatus.test(ask)) return true;
-    if (observation.test(ask) && / (?:retry|try again|start|finish|stop|cancel|done|ready|take|taking|wait|fail|failed|went|found|job|computer|render|queue|progress|status|result|results|work|worked|working|going|running|doing|left|يوصل|تخلص|انتهت) /.test(words)) return true;
+    if (observation.test(ask) && / (?:retry|try again|start|finish|finished|complete|completed|stop|cancel|done|ready|take|taking|wait|fail|failed|went|found|job|computer|render|queue|progress|status|result|results|work|worked|working|going|running|doing|left|يوصل|تخلص|انتهت) /.test(words)) return true;
     return /^(?:why |did it |is it |are you |have you |has it |how s it |how is it |what s the latest|when will it )/.test(ask);
 }
 
@@ -112,12 +112,14 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
     // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
-    const carriesOn = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ');
+    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ');
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
         computerOn, control, offer, requestedArtifact,
         reply: memory?.computerConfirmations,
-        readOnly, carriesOn,
+        readOnly,
+        // The words only: whether there is something to carry on is settled once the person's jobs are read (`settleCarryOn`); until then it is assumed, the safe side
+        carryWords, carriesOn: carryWords,
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
         rejected,
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
@@ -128,6 +130,18 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
 }
 
 export type ComputerRequest = ReturnType<typeof computerRequest>;
+
+/**
+ * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry, or one working, waiting or in line. With none, “Resume templates please”
+ * or “Book a hotel and continue to checkout” is ordinary new work. When the jobs could not be read, the words alone decide (the safe side: one rephrase, no second payment).
+ */
+export function settleCarryOn(
+    request: ComputerRequest,
+    state: { on: boolean; read?: boolean; retry?: unknown; jobs?: { live: readonly unknown[]; ended?: readonly unknown[] } | null } | undefined
+): void {
+    const known = state?.read === true && state.jobs != null;
+    request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0)));
+}
 
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */
 export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {

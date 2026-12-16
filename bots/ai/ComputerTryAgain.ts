@@ -142,7 +142,7 @@ const endsOnResume = new RegExp(
 // is stuck on, and a fresh start would pay for the same work twice. It starts nothing (see `carriesOn` in ComputerRequest), but it is no talk about the job either, so the turn is not read-only
 // and “Continue the story” still gets an ordinary reply. “go on”, “pick it up” and a carry-on bag are left out: they are everyday words.
 /** “خلص الحجز”, “تمم الحجز”, “انهي الحجز”, “خلصي الحجز”: a finish word with an object. The attached form “وخلص” (“اكتب الرمز وخلص”) is the same word; a bare, detached “خلص” stays work. */
-const arabicFinishObject = / [وف]?(?:خلص|خلصي|تمم|انهي|انه) ال\p{Script=Arabic}+ | [وف]خلص(?:ها|ه)? | (?:سو|سوي|اعمل) الباقي /u;
+const arabicFinishObject = / [وف]?(?:خلص|خلصي|تمم|انهي|انه) ال\p{Script=Arabic}+ | [وف]خلص(?:ها|ه)? | [وف]?(?:سو|سوي|اعمل) الباقي /u;
 // The things a stuck job is: finishing one of them is carrying the job on (“finish booking”, “wrap up the payment”, “get the booking done”).
 const JOB_NOUN = '(?:booking|payment|order|purchase|checkout|task|job|process|form|registration|reservation|transaction|sign.?up|application|survey|login|search|subscription search)';
 const THE = '(?:(?:the|this|that|my|your|our) )?';
