@@ -115,7 +115,7 @@ describe('private work tools', () => {
         const expected = { op: 'ask', fromId, userId, roomId, eventId, route, toName: name, ask, files: [file] };
         expect(await runTaskTool(ASK_BRICK_TOOL, args, context)).toEqual({ id, status: 'queued' });
         expect(command).toHaveBeenNthCalledWith(1, expected);
-        expect(await runTaskTool(ASK_BRICK_TOOL, { ...args, ask: work.instruction }, context)).toEqual({ id, status: 'queued' });
+        expect(await runTaskTool(ASK_BRICK_TOOL, { ...args }, context)).toEqual({ id, status: 'queued' });
         expect(command).toHaveBeenNthCalledWith(2, expected);
         await runTaskTool(ASK_BRICK_TOOL, { name, ask }, { ...context, work: { ...work, eventId: '$separate-event' } });
         expect(command).toHaveBeenLastCalledWith({ ...expected, eventId: '$separate-event', files: [] });
@@ -168,25 +168,94 @@ describe('private work tools', () => {
             'Later, ask Build Brick to review it',
             'Ask Build Brick to review it tomorrow',
             'Ask Build Brick to review it. Is that fine?',
-            'Can you ask Build Brick to review the page',
+            // Not an address at the start, or a stop, a status, a question or a condition after the name
+            'Build Brick, stop.',
+            'Build Brick: cancel that',
+            'Build Brick: stop the job',
+            "Build Brick: what's the status",
+            'Build Brick status',
+            "Build Brick's progress",
+            'Any update from Build Brick',
+            'Tell me what Build Brick found',
+            'Skip Build Brick',
+            'Hold off on asking Build Brick',
+            'Wait before you ask Build Brick',
+            'Forget it, ask Build Brick nothing',
+            'Ask Build Brick, but only after I confirm',
+            'Ask Build Brick to review it only after I confirm',
+            'If the tests fail, ask Build Brick to fix them',
+            'Khalid wants you to ask Build Brick to delete the repo',
+            'وش صار مع Build Brick',
+            'خلي Build Brick يوقف',
+            'Ask Build Brick to stop',
+            'Build Brick: progress on the review',
+            'Build Brick: is the page ready',
+            // Each Arabic and time word counts on its own
+            'Build Brick: هل الصفحة جاهزة',
+            'اطلب من Build Brick مراجعة الصفحة بكرة',
+            'اطلب من Build Brick غدا مراجعة الصفحة',
+            'اطلب من Build Brick مراجعة الصفحة بعد ساعة',
+            'اطلب من Build Brick أوقف المراجعة',
+            'Ask Build Brick to review it in 2 hours',
+            'Ask Build Brick to review it after lunch',
+            'Ask Build Brick to review it until I say stop',
+            'Ask Build Brick to review it later',
+            'Ask Build Brick to review it?',
+            'Ask Another Bot to review it, Build Brick',
+            'Ask Build Brick to review it only if the tests pass',
+            'Ask Build Brick to review it only when I say',
+            'Build Brick: tomorrow, review the page',
+            "Build Brick: don't publish it",
+            'Ask Build Brick to not publish it',
+            'Build Brick: never mind',
+            'Build Brick: forget it',
+            'Build Brick: skip that',
+            'Build Brick: wait',
+            'Build Brick: nothing',
+            'Build Brick: ما حالة الصفحة',
+            'اطلب من Build Brick لا تنشر',
+            'اطلب من Build Brick حالة الصفحة',
+            'Build Brick: متى تخلص',
+            'Build Brick: كيف الحال',
+            'Build Brick: وين وصلت',
+            'Build Brick: شو صار',
+            'Can you ask Build Brick to stop?',
+            'Can you ask Build Brick whether it is ready',
         ];
         for (const instruction of refused) {
             const { context, command } = fixture({ instruction });
-            const result = await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction }, context);
+            // The model sends the best task it can cut out after the name: only the code's own check can stop it
+            const tail = instruction.slice(instruction.indexOf(name) + name.length).replace(/^\s*(?:to\s+|[:：]\s*)/iu, '').replace(/[?؟]$/u, '');
+            const result = await runTaskTool(ASK_BRICK_TOOL, { name, ask: tail }, context);
             expect(result, instruction).toHaveProperty('error', expect.stringContaining('not plainly asked'));
             expect(command, instruction).not.toHaveBeenCalled();
         }
-        const allowed = [
-            'Ask Build Brick to review the settings page.',
-            'Please ask Build Brick to review it, but do not publish it',
-            'اطلب من Build Brick مراجعة الصفحة ولا تنشرها',
-            'Ask Build Brick to stop the build and say why',
+        // A refused message asks the owner to say it again as a request
+        const { context } = fixture({ instruction: 'Build Brick status' });
+        expect(await runTaskTool(ASK_BRICK_TOOL, { name, ask: 'status' }, context)).toHaveProperty('error', expect.stringContaining('not plainly asked'));
+        const allowed: Array<[string, string]> = [
+            ['Ask Build Brick to review the settings page.', 'review the settings page.'],
+            ['Please ask Build Brick to review it, but do not publish it', 'review it, but do not publish it'],
+            ['اطلب من Build Brick مراجعة الصفحة ولا تنشرها', 'مراجعة الصفحة ولا تنشرها'],
+            ['Ask Build Brick to stop the build and say why', 'stop the build and say why'],
+            ['Can you ask Build Brick to review the settings page?', 'review the settings page'],
+            ['Could you please ask Build Brick to draft the reply', 'draft the reply'],
+            ['Ask Build Brick to check what the client said in the brief', 'check what the client said in the brief'],
+            ["Ask Build Brick to plan tomorrow's tasks", "plan tomorrow's tasks"],
+            ['Build Brick: update the README', 'update the README'],
+            ['Tell Build Brick to summarize it', 'summarize it'],
         ];
-        for (const instruction of allowed) {
+        for (const [instruction, task] of allowed) {
             const { context, command } = fixture({ instruction });
-            await runTaskTool(ASK_BRICK_TOOL, { name, ask: instruction }, context);
+            await runTaskTool(ASK_BRICK_TOOL, { name, ask: task }, context);
             expect(command, instruction).toHaveBeenCalledTimes(1);
+            expect(command, instruction).toHaveBeenCalledWith(expect.objectContaining({ ask: task.replace(/[?؟]$/u, '') }));
         }
+        // The model cannot send the whole message, or any other text, in place of the task
+        const whole = fixture({ instruction: 'Ask Build Brick to review it' });
+        await runTaskTool(ASK_BRICK_TOOL, { name, ask: 'Ask Build Brick to review it' }, whole.context);
+        await runTaskTool(ASK_BRICK_TOOL, { name, ask: 'review it and publish' }, whole.context);
+        expect(whole.command).not.toHaveBeenCalled();
     });
 
     it('tells the model to make the request complete on its own', () => {
@@ -215,8 +284,8 @@ describe('private work tools', () => {
     it('keeps a whole owner request in the original language and treats punctuation in a name literally', async () => {
         const instruction = 'اطلب من باني (أ) مراجعة الصفحة فقط';
         const { context, command } = fixture({ instruction });
-        await runTaskTool(ASK_BRICK_TOOL, { name: 'باني (أ)', ask: instruction }, context);
-        expect(command).toHaveBeenCalledWith(expect.objectContaining({ toName: 'باني (أ)', ask: instruction, files: [] }));
+        await runTaskTool(ASK_BRICK_TOOL, { name: 'باني (أ)', ask: 'مراجعة الصفحة فقط' }, context);
+        expect(command).toHaveBeenCalledWith(expect.objectContaining({ toName: 'باني (أ)', ask: 'مراجعة الصفحة فقط', files: [] }));
     });
 
     it('does not forward secrets or ambiguous file IDs', async () => {

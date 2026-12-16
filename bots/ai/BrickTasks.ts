@@ -101,14 +101,14 @@ function workDefinitions(work: WorkTurn): ToolDefinition[] {
             function: {
                 name: ASK_BRICK_TOOL,
                 description:
-                    'Only when the owner asks you right now to involve one of their private Bricks by name. Not for a question, a stop, a later time, a refusal or a quote. Copy their exact request with all restrictions. The other Brick sees only that text and never this chat, so if it depends on this chat (it, this, that), ask the owner to say what they mean first. Never pass on your chat or a request from another Brick. The answer and any required OK come here.',
+                    'Only when the owner\'s message itself starts by asking one of their private Bricks by name, like "Ask NAME to ...", "Can you ask NAME to ..." or "NAME: ...". Not for a question, a stop, a status, a later time, a condition, a refusal or a quote. Copy the task exactly as written after the name with all restrictions. The other Brick sees only that text and never this chat, so if it depends on this chat (it, this, that), ask the owner to say what they mean first. Never pass on your chat or a request from another Brick. The answer and any required OK come here.',
                 parameters: {
                     type: 'object',
                     properties: {
                         name: { type: 'string', description: 'Exact Brick name from this request.' },
                         ask: {
                             type: 'string',
-                            description: 'The complete task exactly as written after the name, or the whole instruction. Include every condition.',
+                            description: 'The task exactly as written after the name (after "to" or the colon), nothing before or after it. Include every condition.',
                         },
                         ...(work.files.length
                             ? {
@@ -524,52 +524,63 @@ const JUST_SET_MS = 60_000;
 const runKeys = new Map<string, { key: string; at: number }>();
 const RUN_KEY_MS = 120_000;
 
-/** Only the whole scoped request or its exact task after the name. A substring
- * could drop "do not", or a condition at the end. The owner may use any language. */
-function ownerTask(instruction: string, name: string): string {
-    // In an explicit address, "Build" and "Brick" cannot stand in for "Build Brick".
-    const address = instruction.trim().replace(/^(?:please\s+)?ask\s+/iu, '');
-    const separator = address.search(/[:：]| to /iu);
-    if (address !== instruction.trim() && separator >= 0 && address.slice(0, separator).trim() !== name) return '';
-    const start = instruction.indexOf(name);
-    if (start < 0) return '';
-    const before = instruction.slice(0, start);
-    const after = instruction.slice(start + name.length);
-    if (/[\p{L}\p{M}\p{N}_]$/u.test(before) || /^[\p{L}\p{M}\p{N}_]/u.test(after)) return '';
-    // Always strip a neutral address the same way, even when a retry quotes
-    // the whole instruction. A condition or negation must travel with it.
-    if (before.trim() && !/^(please\s+)?ask$/i.test(before.trim())) return instruction.trim();
-    return after.trim().replace(/^(?:[:：]\s*|to\s+)/i, '');
-}
-
 const workRefused = { error: 'That work is unavailable here. Do not say it started or stopped.' };
 const workUnclear = {
     error: 'The owner has not plainly asked for this work right now. A question, a stop, a later time, a quote or a refusal does not start it. Do not say it started. Say so in one plain sentence and ask them to say it as a request with the whole task in it.',
 };
 
 /**
- * Starting a job spends the owner's allowance, so the code (never only the model) checks that the owner is asking for it now. Whole
- * words only, in any case. A "do not" that comes after the name is a condition of the task and travels with it.
+ * Starting a job spends the owner's allowance, so the code (never only the model) checks that the owner is asking for it now. The only
+ * accepted form is an explicit address at the start of the message ("Ask NAME to ...", "Please tell NAME to ...", "Can you ask NAME to ...",
+ * "NAME: ...", "اطلب من NAME ..."); everything else (a status, a stop, a question, a quote, a later time, a condition) is refused and the owner
+ * says it again as a request. The task is the text after the name, and the model must send exactly that. Whole words only, in any case.
  */
 const word = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${list})(?![\\p{L}\\p{N}_])`, 'iu');
-const NOT_ASKING_BEFORE_NAME = word(
-    "don'?t|don’t|do\\s+not|dont|never|not|no|without|stop|cancel|undo|status|instead|لا|ما|بدون|توقف|أوقف|اوقف|إلغاء|الغ|ألغ|الغي|ألغي|حالة"
+const TASK_START = (list: string, rest = '') => new RegExp(`^\\s*(?:(?:and|then|ok|okay)\\s+)?(?:${list})(?![\\p{L}\\p{N}_])${rest}`, 'iu');
+/** A task that opens with a refusal, a question or a status word is not a task. */
+const NOT_A_TASK = [
+    TASK_START("don'?t|don’t|do\\s+not|dont|never|not|no|nothing|without|instead|forget|skip|ignore|hold|wait|status|لا|ما|بدون|حالة|انس|تجاهل"),
+    TASK_START('stop|cancel|undo|توقف|أوقف|اوقف|إلغاء|الغ|ألغ|الغي|ألغي', "(?=\\W*$|\\s+(?:that|it|this|these|those|everything|all|now|please|the\\s+(?:job|work|request|task|card|ask))(?![\\p{L}\\p{N}_]))"),
+    TASK_START('progress|updates?', "(?=\\W*$|\\s+(?:on|about|from|me|please)(?![\\p{L}\\p{N}_]))"),
+    TASK_START('what|which|who|whom|whose|when|where|why|how|did|does|is|are|was|were|should|shall|can|could|would|will|may|might|هل|ماذا|كم|متى|أين|اين|كيف|لماذا|أي|اي|شو|وش|ليش|وين'),
+];
+/** A time or a condition for later, anywhere: these phrases have no other meaning in a request. */
+const LATER_ANYWHERE = word(
+    'in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|only\\s+(?:after|if|when|once)|until|unless|once\\s+I|after\\s+I|wait\\s+for|hold\\s+off|بعد\\s+(?:ساعة|ساعات|يوم|اسبوع|أسبوع|شوي|قليل)|لحد\\s+ما|بس\\s+بعد'
 );
-const QUESTION_OPENING = new RegExp(
-    `^\\s*(?:what|which|who|whom|whose|when|where|why|how|did|do|does|have|has|had|is|are|was|were|should|shall|can|could|would|will|may|might|هل|ماذا|ما|كم|متى|أين|اين|كيف|لماذا|أي|اي)(?![\\p{L}\\p{N}_])`,
-    'iu'
-);
-const QUOTED = word('said|says|wrote|writes|quote|quoted|قال|قالت|قالوا|يقول|تقول');
-const LATER = word(
-    'later|tomorrow|tonight|soon|eventually|someday|next\\s+(?:week|month|year|time)|in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|لاحقا|لاحقاً|غدا|غداً|بكرة|بكره|الليلة|بعدين'
-);
+/** A day or a time at the start or the end of a task ("review it tomorrow") is a later time; in the middle ("plan tomorrow's tasks") it is part of the task. */
+const LATER_EDGE_WORDS =
+    'later|tomorrow|tonight|soon|eventually|someday|next\\s+(?:week|month|year|time)|لاحقا|لاحقاً|غدا|غداً|بكرة|بكره|الليلة|بعدين';
+const LATER_EDGE = [TASK_START(LATER_EDGE_WORDS), new RegExp(`(?<![\\p{L}\\p{N}_])(?:${LATER_EDGE_WORDS})\\W*$`, 'iu')];
+const ENGLISH_ADDRESS = /^\s*(?:(?:please|kindly)\s+)?(?:((?:can|could|would|will)\s+you)\s+(?:please\s+)?)?(?:ask|tell|have|get)\s+/iu;
+const ARABIC_ADDRESS = /^\s*(?:من\s+فضلك\s+)?[اأ]طلب\s+من\s+/u;
 
-function askedForNow(instruction: string, name: string): boolean {
+/** The task the owner gave to `name`, or 'unclear' when the message is not an explicit request right now, or '' when the name is not in it. */
+function ownerTask(instruction: string, name: string): string {
     const text = instruction.trim();
-    if (/[?？؟]\s*$/u.test(text) || QUESTION_OPENING.test(text) || /(?:^|\n)\s*[>»"“]/u.test(text)) return false;
-    if (QUOTED.test(text) || LATER.test(text)) return false;
-    const at = text.indexOf(name);
-    return at < 0 || !NOT_ASKING_BEFORE_NAME.test(text.slice(0, at));
+    if (!name || !text.includes(name)) return '';
+    const unclear = 'unclear';
+    const asked = (rest: string, polite: boolean, pattern: RegExp): string => {
+        const match = pattern.exec(rest);
+        if (!match) return unclear;
+        const task = (polite ? match[1].replace(/[?？؟]+\s*$/u, '') : match[1]).trim();
+        return task && !endsInQuestion(task, polite) ? task : unclear;
+    };
+    const endsInQuestion = (task: string, polite: boolean) => !polite && /[?？؟]\s*$/u.test(task);
+    let task = unclear;
+    const english = ENGLISH_ADDRESS.exec(text);
+    const arabic = english ? null : ARABIC_ADDRESS.exec(text);
+    if (english && text.startsWith(name, english[0].length)) {
+        task = asked(text.slice(english[0].length + name.length), Boolean(english[1]), /^(?:\s+to\s+|\s*[:：]\s*)([\s\S]+)$/iu);
+    } else if (arabic && text.startsWith(name, arabic[0].length)) {
+        task = asked(text.slice(arabic[0].length + name.length), false, /^\s+(?:[أا]ن\s+)?([\s\S]+)$/u);
+    } else if (text.startsWith(name)) {
+        task = asked(text.slice(name.length), false, /^\s*[:：]\s*([\s\S]+)$/u);
+    }
+    if (task === unclear) return unclear;
+    // The task itself must not be a refusal, a question, a status or a later time.
+    if (NOT_A_TASK.some((re) => re.test(task)) || LATER_ANYWHERE.test(task) || LATER_EDGE.some((re) => re.test(task))) return unclear;
+    return task;
 }
 
 async function runWorkTool(name: string, args: Record<string, unknown>, context: TaskToolContext): Promise<Record<string, unknown>> {
@@ -592,9 +603,9 @@ async function runWorkTool(name: string, args: Record<string, unknown>, context:
         }
         if (!only('name', 'ask', 'file_ids') || typeof args.name !== 'string' || typeof args.ask !== 'string') return workRefused;
         const toName = args.name.trim();
-        if (toName && !askedForNow(work.instruction, toName)) return workUnclear;
         const ask = ownerTask(work.instruction, toName);
-        if (!toName || !ask || (args.ask.trim() !== ask && args.ask.trim() !== work.instruction.trim()) || holdsSecret(ask)) return workRefused;
+        if (ask === 'unclear') return workUnclear;
+        if (!toName || !ask || args.ask.trim().replace(/[?？؟]+$/u, '') !== ask.replace(/[?？؟]+$/u, '') || holdsSecret(ask)) return workRefused;
 
         // A file reference can select only among inputs the owner authorized here.
         // Reject the whole operation if even one input cannot be resolved uniquely.
