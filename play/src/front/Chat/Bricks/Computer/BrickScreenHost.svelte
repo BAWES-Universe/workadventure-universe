@@ -61,7 +61,10 @@
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     /** How long to wait for a question that was open over the screen to finish leaving: 40 looks, 50 ms apart. */
     const SHEET_LOOKS = 40;
+    /** Set when the host itself goes (the chat closed around it): a keyboard that was waiting to be given back is not moved after that. */
+    let destroyed = false;
     function giveFocusBack(back: HTMLElement | undefined, looks = 0) {
+        if (destroyed) return;
         const active = document.activeElement;
         if (active && active !== document.body) {
             // The keyboard sits in a question that was open over the screen (Stop all, pending) while it fades out. When it is gone it hands the keyboard to the
@@ -88,6 +91,7 @@
         window.addEventListener("resize", schedule);
     });
     onDestroy(() => {
+        destroyed = true;
         window.removeEventListener("resize", schedule);
         if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
         if (focusTimer !== undefined) clearTimeout(focusTimer);

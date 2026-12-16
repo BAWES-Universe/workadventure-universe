@@ -748,6 +748,24 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(document.activeElement).toBe(opener);
         });
 
+        it("moves nothing when the host itself goes right after Watch closed (Opus read, I1)", async () => {
+            piece = new BrickScreenHost({ target });
+            await settle();
+            opener.focus();
+            openBrickScreen(brick);
+            await settle();
+            const inside = document.querySelector<HTMLElement>('[data-testid="brickScreenHost"] button');
+            inside?.focus();
+            closeBrickScreen();
+            // The host has seen Watch close (the keyboard is to be given back on the next tick) when the chat closes around it
+            await Promise.resolve();
+            piece.$destroy();
+            piece = undefined;
+            await settle();
+            expect(document.activeElement).not.toBe(opener);
+            expect(document.activeElement).not.toBe(chat);
+        });
+
         it("from a control inside Watch itself, not only when nothing held it", async () => {
             game.getBrickComputer.mockResolvedValue(working);
             await loadBrickComputer(BRICK);
