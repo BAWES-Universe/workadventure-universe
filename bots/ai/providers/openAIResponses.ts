@@ -179,17 +179,23 @@ export async function* responsesStream(
     // A complete call can arrive in three places. An earlier valid item must never hide broken final
     // arguments (or vice versa). Wait for the terminal event even on conflict so usage is still recorded.
     let conflict = false;
+    // The same call has the same type, call id, name and (when both say it) item id wherever it appears.
+    const sameCall = (a: Wire, b: Wire): boolean =>
+        a.type === b.type && a.call_id === b.call_id && a.name === b.name && !(a.id && b.id && a.id !== b.id);
+    const isCall = (item: Wire | undefined): item is Wire => item?.type === 'function_call';
     function record(index: number, item: Wire): void {
         const prior = items.get(index);
         // Some terminal summaries omit the encrypted value already supplied by output_item.done.
         if (prior?.type === 'reasoning' && prior.encrypted_content && item.type === 'reasoning' && !item.encrypted_content) return;
-        const call = prior ?? started.get(index);
-        if (call && (call.type === 'function_call' || item.type === 'function_call')) {
-            if (call.type !== item.type || call.call_id !== item.call_id || call.name !== item.name ||
-                (call.id && item.id && call.id !== item.id) ||
-                (prior && (prior.arguments !== item.arguments || (prior.status !== undefined && prior.status !== 'completed')))) {
-                conflict = true;
-            }
+        const pending = started.get(index);
+        // What is stored (a finished item and one only announced) and what arrives must all name one call. Check both before either is replaced or dropped:
+        // done(A), added(B), completed(A) must not end with B silently deleted.
+        if ((isCall(prior) || isCall(pending)) && prior && pending && !sameCall(prior, pending)) conflict = true;
+        for (const call of [prior, pending]) {
+            if (call && (isCall(call) || isCall(item)) && !sameCall(call, item)) conflict = true;
+        }
+        if (prior && (isCall(prior) || isCall(item)) && (prior.arguments !== item.arguments || (prior.status !== undefined && prior.status !== 'completed'))) {
+            conflict = true;
         }
         items.set(index, item);
         started.delete(index);
@@ -205,7 +211,11 @@ export async function* responsesStream(
                 }
                 break;
             case 'response.output_item.added':
-                if (event.item.type === 'function_call') started.set(index, event.item);
+                if (isCall(event.item)) {
+                    // A second announcement of another call at the same place is a conflict. Keep what is stored: nothing is replaced.
+                    if ([items.get(index), started.get(index)].some(earlier => earlier && !sameCall(earlier, event.item))) conflict = true;
+                    else started.set(index, event.item);
+                }
                 break;
             case 'response.function_call_arguments.done': {
                 // The done event carries the complete arguments. Never concatenate deltas a second time.

@@ -56,7 +56,7 @@ const PARAM_PATH = /^([a-z_]+)((?:\[\d{1,3}\])?(?:\.(?:function|name|type|parame
 // Only an explicit lack of model support should tell the owner to change models.
 export const NO_TOOLS_REFUSAL = 'model cannot use tools';
 function lacksToolSupport(message: string): boolean {
-    if (/reasoning_effort|\/v1\/responses|\bschema\b|\bparallel\b|\btool_choice\b/i.test(message)) return false;
+    if (/reasoning_effort|\/v1\/responses|\bresponses api\b|\bschema\b|\bparallel\b|\btool_choice\b/i.test(message)) return false;
     return /\bno endpoints found that support tool use\b/i.test(message) ||
         /\b(?:does not|doesn't|cannot|can't) support (?:function tools|tools|tool use|tool calls?|tool calling|function calling)(?=[.!,:;]|\s*$)/i.test(message) ||
         /\b(?:tools?|tool use|tool calls?|tool calling|function calling) (?:is |are )?(?:not supported|unsupported)(?: (?:by|for|on) (?:this|the selected) model)?(?=[.!,:;]|\s*$)/i.test(message);

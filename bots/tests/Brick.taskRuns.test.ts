@@ -562,6 +562,28 @@ describe('the model of a check', () => {
         return { runner, ai, readPage };
     }
 
+    it('a model that said it cannot use tools inside a successful stream is turned down for good, like the same refusal as a 400', async () => {
+        for (const refusal of ['model cannot use tools', 'model cannot use tools; fields: tools']) {
+            const { runner } = modelWith(async () => ({ ended: 'failed', error: 'The model did not answer', refusal }));
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+        }
+        const { runner: chat } = modelWith(async () => ({ ended: 'failed', error: 'no', status: 400, refusal: 'model cannot use tools' }));
+        expect(await chat.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+    });
+
+    it('any other failure inside a stream, with no status, stays a retry and never counts against the task', async () => {
+        for (const ended of [
+            { ended: 'failed', error: 'The model did not answer' },
+            { ended: 'failed', error: 'x', refusal: 'busy or rate limited' },
+            { ended: 'failed', error: 'x', refusal: 'tools not supported' },
+            { ended: 'failed', error: 'x', refusal: 'needs the Responses API' },
+            { ended: 'failed', error: 'x', refusal: 'a request field is refused; fields: tools' },
+        ]) {
+            const { runner } = modelWith(async () => ended);
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'unsure' });
+        }
+    });
+
     it('gives the model its own context and the runâ€™s id, runs its tools, and reads how it ended', async () => {
         const { runner, ai, readPage } = modelWith(async (opts) => {
             expect(await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' })).toContain('KWD 86');
@@ -782,6 +804,15 @@ describe('each model call of a run is on the books, one row each, under the runâ
         const twice = service([[{ content: 'Nothing new.', done: false }, done(50)], [{ content: 'Still nothing.', done: false }, done(50)], [{ content: 'x', done: false }, done(50)]]);
         expect(await twice.ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'no_tool' });
         expect(twice.asked).toHaveLength(2);
+    });
+
+    it('says which refusal the provider reported when a stream failed without a status', async () => {
+        const { ai } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', refusal: 'model cannot use tools', tokensUsed: 0 } }]]);
+        const ended = await ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' });
+        expect(ended).toMatchObject({ ended: 'failed', refusal: 'model cannot use tools' });
+        expect(ended).not.toHaveProperty('status');
+        const { ai: plain } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', tokensUsed: 0 } }]]);
+        expect(await plain.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).not.toHaveProperty('refusal');
     });
 
     it('says which status the provider answered with when a call failed', async () => {

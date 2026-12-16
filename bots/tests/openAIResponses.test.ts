@@ -413,6 +413,41 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(JSON.stringify(answer)).not.toContain('private text');
     });
 
+    it('keeps the attempt timeout armed while an error body is read, so a body that never ends is cut off', async () => {
+        send.mockImplementationOnce((_url: string, init: RequestInit) => new Response(new ReadableStream({
+            start(controller) {
+                init.signal!.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+            },
+        }), { status: 500 }));
+        const answer = await run({ ...config('stalled-error-body'), settings: { timeout: 40 } }, { plain: true });
+        expect(answer.last.metadata).toMatchObject({ error: true });
+        expect(send).toHaveBeenCalledTimes(1);
+    }, 3000);
+
+    it('rejects a call identity that changes between the stored entries before either is replaced', async () => {
+        const a = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'lookup', arguments: '{}', status: 'completed' };
+        const b = { ...a, id: 'fc_b', call_id: 'call_b' };
+        const added = (item: unknown) => ({ type: 'response.output_item.added', output_index: 0, item });
+        // done(A), added(B), completed(A): B must not vanish silently when completed(A) replaces A
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, a), added(b), completed([a])));
+        const first = await run(config('conflict-done-added'));
+        expect(first.calls).toEqual([]);
+        expect(first.last.metadata).toMatchObject({ error: true, finishReason: 'error', ...expected });
+        // added(A), added(B) at one place: the second announcement replaces nothing
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(added({ ...a, status: 'in_progress', arguments: '' }), added(b), done(0, a), completed([a])));
+        const second = await run(config('conflict-added-added'));
+        expect(second.calls).toEqual([]);
+        expect(second.last.metadata).toMatchObject({ error: true, finishReason: 'error' });
+    });
+
+    it('lets a batch with one consistent identity through, announced again or not', async () => {
+        const a = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'lookup', arguments: '{}', status: 'completed' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
+            done(0, a), { type: 'response.output_item.added', output_index: 0, item: a }, completed([a])
+        ));
+        expect((await run(config('again-announced'))).calls).toEqual([{ id: 'call_a', name: 'lookup', arguments: '{}' }]);
+    });
+
     it.each(['response.failed', 'error', 'eof', 'response.incomplete'])('does not dispatch a call on %s', async type => {
         const call = { type: 'function_call', call_id: 'call', name: 'lookup', arguments: '{}' };
         const event = { type, response: { usage, incomplete_details: { reason: 'max_output_tokens' } } };

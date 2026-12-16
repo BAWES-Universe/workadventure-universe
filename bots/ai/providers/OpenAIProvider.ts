@@ -361,8 +361,13 @@ export class OpenAIProvider implements AIProvider {
                 throw error;
             }
             if (response.ok) return { response, controller, timer, responses };
-            clearTimeout(timer);
-            const errorText = await response.text();
+            // The attempt's timer stays armed until the error body has been read, so a body that never ends is still cut off by the timeout
+            let errorText: string;
+            try {
+                errorText = await response.text();
+            } finally {
+                clearTimeout(timer);
+            }
             // A separate, one-way redirect even after Chat refused other fields. Never forward a key to an
             // address from an error, change reasoning to 'none', or apply Chat retries to a Responses failure.
             if (!responses && sent.tools?.length && !config.ownKey?.addressTyped && requiresResponses(response.status, errorWords(errorText))) {

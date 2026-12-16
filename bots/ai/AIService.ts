@@ -5004,7 +5004,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
-    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number }> {
+    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         const resolved = await this.resolveProvider(opts.providerId, opts.botId);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
@@ -5066,7 +5066,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 ledger.summary(),
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
-            if (errored) return { ended: 'failed', error: failed ?? meta?.errorText ?? 'The model did not answer', ...(meta?.errorStatus ? { status: meta.errorStatus } : {}) };
+            if (errored) {
+                return {
+                    ended: 'failed', error: failed ?? meta?.errorText ?? 'The model did not answer',
+                    ...(meta?.errorStatus ? { status: meta.errorStatus } : {}),
+                    // A refusal the provider reported inside a successful stream has no status; its fixed-words reason still says what it was
+                    ...(meta?.refusal ? { refusal: meta.refusal } : {}),
+                };
+            }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
                 if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
