@@ -1,4 +1,4 @@
-import { asksToTryAgain, finalCommand, plainWords, retryCommand, retryDescription } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, mentionsRetry, plainWords, retryCommand, retryDescription } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
@@ -78,10 +78,11 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
     if (interrupt(command) || retryCommand(command)) return false;
+    // Check the fallback before ordinary work. “Search again” must not silently start from scratch.
+    if (mentionsRetry(words) || retryDescription.test(ask)) return true;
     if (asksForWork(command) && /[?؟]/.test(message)) return false;
-    if (retryDescription.test(ask)) return true;
-    // An unrecognized mention of retry cannot authorize a fresh paid start.
-    if (/ (?:retry|try (?:it |that )?again|عيدها|تعيدها|اعادة المحاولة) /.test(words)) return true;
+    // Gulf Arabic inflects the verb itself (وقفت, كملتها, فشلوا). A later explicit command wins above.
+    if (/ (?:ليش|هل|وين|لماذا) /.test(words) && / (?:[يتنا]?(?:وقف|كمل|فشل|خلص)|اكتمل)\p{Script=Arabic}* /u.test(words)) return true;
     if (/ (?:stopped|stop|pause|cancel|تحاول|[ات]?وقف(?:ه|ها)?|تلغي|ايقاف|التوقف|فشل) /.test(words) &&
         (!command || /[?؟]/.test(message))) return true;
     if (statusPhrases.some(pattern => pattern.test(words)) || shortStatus.test(ask)) return true;
@@ -98,11 +99,12 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const requestedArtifact = /^(?:please )?(?:make|create|build|edit|change|update) (?:an? |the |my )?artifact\b/.test(words);
     const yes = !fresh && assent.test(words);
     const command = finalCommand(message);
-    const readOnly = !fresh && !requestedArtifact && (rejected || statusOnly(message, command));
+    // Repeating an artifact request may still use the artifact tools. It cannot authorize a paid computer start.
+    const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
-        computerOn, control, offer,
+        computerOn, control, offer, requestedArtifact,
         reply: memory?.computerConfirmations,
         readOnly,
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
@@ -123,7 +125,7 @@ export function unavailableForRequest(request: ComputerRequest, name: string, of
     if (request.offer && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== COMPUTER_TOOL;
     if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
     if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
-    if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly) || request.decline;
+    if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly && !request.requestedArtifact) || request.decline;
     return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 
@@ -133,7 +135,7 @@ export function blockedComputerCall(
 ): string | undefined {
     if (name === 'make_artifact' || name === 'change_artifact') {
         if (request.decline || request.rejected) return 'They declined. Do not create or modify an artifact.';
-        if (request.computerOn && request.readOnly) return READ_ONLY_NOTE;
+        if (request.computerOn && request.readOnly && !request.requestedArtifact) return READ_ONLY_NOTE;
         if (request.destination) return 'Keep the requested browser destination. An artifact cannot substitute for the requested tab.';
         return;
     }

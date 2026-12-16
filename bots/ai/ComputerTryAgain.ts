@@ -38,12 +38,6 @@ const TRY_AGAIN_PHRASES: readonly string[] = [
     'try it again',
     'try that again',
     'try once more',
-    'one more try',
-    'another try',
-    'another go',
-    'have another go',
-    'give it another go',
-    'give it another try',
     'retry',
     're try',
     'redo it',
@@ -99,6 +93,24 @@ export function plainWords(text: string): string {
         .trim()} `;
 }
 
+// These are whole requests. In particular, “redo” alone can refer to the previous job,
+// but “redo the layout” does not identify that job.
+const repeatRequests = new Set([
+    'run it again', 'run that again', 'run the job again', 'start it again', 'start the job again',
+    'restart the job', 'restart it', 'do the same job again', 'do that again', 'redo', 'one more time',
+    'one more try', 'another try', 'another go', 'have another go', 'give it another go',
+    'give it another try', 'give it another shot', 'have another shot',
+    'اعد المحاولة', 'عيد المحاولة', 'جربها مرة ثانية', 'جربها مرة اخرى',
+    'المحاولة مرة ثانية', 'المحاولة مرة اخرى',
+].map(phrase => plainWords(phrase).trim()));
+
+/** Words about repeating work are weaker evidence than a command. Never default them to a new paid task.
+ * Match whole phrases so a new request like “go to the site” or “take a screen shot” is unaffected. */
+export function mentionsRetry(words: string): boolean {
+    return / (?:retry|re try|again|once more|one more (?:time|try|go|shot)|another (?:try|shot|go|attempt)|re ?do|re ?start|re ?run|do it over) /.test(words)
+        || / (?:[وت]?عيدها|اعدها|المحاول[ةه]|مر[هة] (?:ثاني[هة]|اخري)) /.test(words);
+}
+
 const PLAIN_PHRASES = TRY_AGAIN_PHRASES.map((phrase) => plainWords(phrase));
 
 export const retryDescription = /^(?:retry|resume|continue) (?:status|button|message|failed|means|did not|was|is|has)(?: |$)/;
@@ -115,6 +127,8 @@ const explanations = [
 
 export function retryCommand(said: string): boolean {
     if (retryDescription.test(said)) return false;
+    const request = said.replace(courtesy, '').replace(/مره (ثاني[هة]|اخري)$/, 'مرة $1').replace(/مرة ثانيه$/, 'مرة ثانية');
+    if (repeatRequests.has(request)) return true;
     return PLAIN_PHRASES.some((phrase) => (' ' + said + ' ').startsWith(phrase)) || /^try (?:the )?.+ again(?: please)?$/.test(said);
 }
 
@@ -139,7 +153,7 @@ export function finalCommand(text: string): string {
         const lead = words.replace(/^(?:(?:also|and|then|yes|ok|okay|اي|نعم|يلا|بعد|ايضا|وكمان|وبعد) )+/, '');
         // A bare "retry?" or a question about an action gives no consent.
         if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
-            !/^(?:stop|pause|cancel) (?:it|the job)$/.test(lead)) return '';
+            !/^(?:(?:stop|pause|cancel) (?:it|the job)|have another go)$/.test(lead)) return '';
         if (/ (?:or|او|unless|instead of) /.test(' ' + lead + ' ')) return '';
         const command = lead.replace(requestPrefix, '').replace(/^(?:i said|قلت لك|قلتلك) (?=stop|cancel|pause|وقف|الغ)/, '')
             .replace(/^تعيدها(?= |$)/, 'عيدها').replace(/^تحاول /, 'حاول ').replace(/^تجرب /, 'جرب ')

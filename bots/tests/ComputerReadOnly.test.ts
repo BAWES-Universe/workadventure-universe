@@ -176,6 +176,7 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         ['Can you stop the job?', 'stop_computer'],
         ['Is it done? Stop it if not', 'stop_computer'],
         ['Why are you still running? I said stop', 'stop_computer'],
+        ['تقدر توقفها؟', 'stop_computer'],
         ['تقدر توقفه؟', 'stop_computer'],
         ['ممكن توقفها؟', 'stop_computer'],
         ['هل يمكنك إيقاف المهمة؟', 'stop_computer'],
@@ -215,13 +216,21 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         }
     );
 
-    it.each(['Can you try again?', 'Can you retry please?', 'Could you try again, please?', "Please try it again, it's fixed now",
+    it.each([
+        'Run it again', 'Start it again', 'Restart the job', 'Do the same job again', 'redo', 'One more time please',
+        'Can you give it another shot?', 'have another go?', 'اعد المحاولة', 'عيد المحاولة', 'جربها مرة ثانية',
+        'هل يمكنك المحاولة مرة اخرى؟', 'أَعِد المحاولة', 'جربها مره ثانيه', 'جربها مرة أخرى',
+        'will you try again?', 'ممكن تعيدها؟', 'Can you try again?', 'Can you retry please?', 'Could you try again, please?', "Please try it again, it's fixed now",
         'تقدر تعيدها؟', 'ممكن تحاول مرة ثانية؟', 'هل يمكنك إعادة المحاولة؟', 'لو سمحت عيدها، صلحت المشكلة الحين',
         'Could you retry? I signed in now.', 'Please retry, I fixed the password, I am signed in now.',
         'Why did it fail? Try again', 'ليش فشل؟ عيدها', 'I signed in now, try again', 'Why did it fail? Try again, please',
         'ok I fixed the password. retry', 'يلا عيدها', 'دخلت الحين، حاول مرة ثانية'])('%s continues only the recorded attempt', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.retry).toBe(true);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(false);
         const { run, admin } = await script(message, toldAt + 1);
         await run(calls[1]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
         await run(calls[0]);
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(admin.startComputerJob.mock.calls[0][2].continuesJobId).toBe(old);
@@ -254,7 +263,8 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         }
     );
 
-    it.each(['Where are we? Also search flights to Dubai', 'Is the computer free? Search flights to Dubai',
+    it.each(['Where are we? Then book the cheapest one', 'ليش وقفت؟ دور لي رحلات لدبي',
+        'Where are we? Also search flights to Dubai', 'Is the computer free? Search flights to Dubai',
         'وين وصلنا؟ بعد دور لي على رحلات لدبي', 'هل الكمبيوتر متاح؟ ابحث عن رحلات إلى دبي',
         'Where are we? Compare the fares', 'وين وصلنا؟ قارن أسعار الرحلات',
         'What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s requests new work', async message => {
@@ -304,5 +314,55 @@ describe('compound requests in the owner’s own words (#2249)', () => {
     it.each(['Show me the result in the Lagoon tab', 'ورني النتيجة في المتصفح'])('computer off leaves artifacts alone for %s', async message => {
         const { run } = await script(message, toldAt, 'error', false);
         expect((await run({ name: 'make_artifact', arguments: {} }))[0].result.outcome).not.toBe('not_sent');
+    });
+});
+
+describe('a mention of repeating work is not consent to a new paid start (#2249 B4/B5)', () => {
+    it('can remake an artifact without allowing an unrelated paid job', async () => {
+        const message = 'Make the artifact again';
+        const request = computerRequest(undefined, message);
+        expect(unavailableForRequest(request, 'make_artifact')).toBe(false);
+        expect(blockedComputerCall(request, 'make_artifact', {}, undefined)).toBeUndefined();
+        const { run, admin } = await script(message);
+        await run(calls[0]);
+        await run(calls[1]);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Go to the airport website', 'Take a screen shot', 'Write a resume', 'Open a new booking'])(
+        'does not treat unrelated words in "%s" as a retry', message => {
+            const request = computerRequest(undefined, message);
+            expect(request.retry).toBe(false);
+            expect(unavailableForRequest(request, 'use_computer')).toBe(false);
+            expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeUndefined();
+        }
+    );
+
+    it.each([
+        'Should I try again?', 'Did you try again?', 'What happens if you try again?',
+        'Can you try again later?', 'Could you try again tomorrow?', 'Did it fail? if so try again',
+        'Can you try again or should I do it myself?', 'retry?', 'Try again? Hmm, not sure', 'Why did you stop?',
+        'Did you run it again?', 'Can you explain “Run it again”?', 'Do not restart the job', 'redo?',
+        'Should I give it another shot?', 'Can you have another go later?', 'Maybe one more time',
+        'Another try failed', 'Another go would be too expensive', 'Should we rerun the job?',
+        'See if another try is possible', 'I was thinking about another go', 'What does redo mean?',
+        'Where are we? Search again', 'It broke on restart', 'The same thing happened again',
+        'لا تعيد المحاولة', 'هل أعدت المحاولة؟', 'قلت «جربها مرة ثانية»', 'ممكن جربها مرة ثانية باجر؟',
+        'شنو يعني مرة ثانية؟', 'صار مرة اخرى', 'صار مره ثانيه', 'متى المحاولة القادمة؟',
+        'ليش وقفت؟', 'ليش ما كملت؟', 'ليش وقّفت؟', 'هل وقفتوا؟', 'هل كملتها؟', 'وين فشلت؟',
+        'ليش ما خلصت', 'هل خلصتوا', 'وين وقفنا', 'ليش ما اكتملت المهمة؟', 'هل فشلت المحاولة؟',
+    ])('reads the record without a start, retry or control for "%s"', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(true);
+        expect(request.retry).toBe(false);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(true);
+        expect(unavailableForRequest(request, COMPUTER_JOBS_TOOL)).toBe(false);
+        const { run, admin } = await script(message);
+        for (const call of calls) {
+            expect((await run(call))[0].result.outcome).toBe('not_sent');
+        }
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+        expect((await run({ name: COMPUTER_JOBS_TOOL, arguments: {} }))[0].result.jobs).toMatchObject([{ id: 'current' }, { id: 'next' }]);
     });
 });
