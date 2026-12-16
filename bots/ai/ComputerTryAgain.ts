@@ -141,15 +141,18 @@ const endsOnResume = new RegExp(
 // A carry-on word ANYWHERE in the person's words, with something after it (“Fill in the password and finish the booking”, “كمل الحجز”, “وكمل شكرا”): the person may be carrying the job that
 // is stuck on, and a fresh start would pay for the same work twice. It starts nothing (see `carriesOn` in ComputerRequest), but it is no talk about the job either, so the turn is not read-only
 // and “Continue the story” still gets an ordinary reply. “go on”, “pick it up” and a carry-on bag are left out: they are everyday words.
-/** “خلص الحجز”: the finish word with an object (the bare word, “احجز فندق وخلص”, stays work). */
-const arabicFinishObject = / [وف]?(?:خلص) ال\p{Script=Arabic}+ /u;
+/** “خلص الحجز”, “تمم الحجز”, “انهي الحجز”, “خلصي الحجز”: a finish word with an object. The attached form “وخلص” (“اكتب الرمز وخلص”) is the same word; a bare, detached “خلص” stays work. */
+const arabicFinishObject = / [وف]?(?:خلص|خلصي|تمم|انهي|انه) ال\p{Script=Arabic}+ | [وف]خلص(?:ها|ه)? | (?:سو|سوي|اعمل) الباقي /u;
+// The things a stuck job is: finishing one of them is carrying the job on (“finish booking”, “wrap up the payment”, “get the booking done”).
+const JOB_NOUN = '(?:booking|payment|order|purchase|checkout|task|job|process|form|registration|reservation|transaction|sign.?up|application|survey|login|search|subscription search)';
+const THE = '(?:(?:the|this|that|my|your|our) )?';
 const anywhereEn = new RegExp(
-    ` (?:carry on(?! (?:luggage|bags?|baggage|suitcases?|allowance|only|sizes?|items?|fees?|rules?|cabin) )|continue|keep going|proceed|complete it|finish it|finish the job|(?:finish|complete) (?:the|this|that|my|your|our) (?:booking|payment|order|purchase|checkout|task|job|process|form|registration|reservation|transaction|sign.?up|application|survey|login)|keep it (?:running|going)|keep running|(?:to|please|just|you|can|will|should|could|must|us|then) resume) `
+    ` (?:carry on(?! (?:luggage|bags?|baggage|suitcases?|allowance|only|sizes?|items?|fees?|rules?|cabin) )|continue|keep going|proceed|complete it|finish it|finish the job|finish what (?:you|i|we) started|(?:do|finish|complete) the rest|(?:finish|complete|finalize|finalise|wrap up) ${THE}${JOB_NOUN}|get (?:the|this|that|my|your|our) ${JOB_NOUN} done|keep (?:the|this|that|my|your|our) ${JOB_NOUN} going|carry (?:the|this|that|my|your|our) ${JOB_NOUN} on|(?:go on|go ahead|get on) with ${THE}${JOB_NOUN}|keep it (?:running|going)|keep running|(?:to|please|just|you|can|will|should|could|must|us|then) resume) `
 );
-/** Whether any carry-on word stands anywhere in the person's words (`words` plain; a “resume” that is a document is not one). */
+/** Whether any carry-on word stands anywhere in the person's words (`words` plain; a “resume” that is a document is not one). A message may BEGIN on “resume” (“Resume the booking”). */
 export function talksOfCarryingOn(words: string): boolean {
     const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv) resume /g, ' ');
-    return anywhereEn.test(text) || arabicResume.test(text) || arabicFinishObject.test(text);
+    return anywhereEn.test(text) || arabicResume.test(text) || arabicFinishObject.test(text) || /^ resume /.test(text) || endsOnResume.test(text);
 }
 
 const laterWords = / (?:later|tomorrow|tonight|next (?:week|time|month)|this (?:evening|weekend)|after i|when i|بعدين|بكرة|باجر|لاحقا|الليلة|بعد شوي) /;
@@ -172,9 +175,6 @@ export function mentionsResume(words: string, command: string): boolean {
     // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
     const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv) resume /g, ' ');
     if (questionStart.test(words) && startWords.test(text)) return true;
-    // Whatever stands in front of the resume word: “Book a hotel and continue” too. A verb that names new work is also the verb people use to get a stuck job past a password, a code or a document
-    // (“Fill in the password and continue”), so no list of verbs can tell them apart: the job is never left to start fresh, and the person says which one they mean
-    if (endsOnResume.test(text)) return true;
     const about = resumeWords.test(text) || arabicResume.test(text);
     if (!about) return false;
     return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text);

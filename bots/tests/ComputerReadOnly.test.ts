@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
-import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse } from '../ai/ComputerTryAgain';
+import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -368,34 +368,34 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         // the first status check of asksForWork: a second request for progress stays a read
         'Where are we? Get me any news', 'وين وصلنا؟ جيب لي في جديد',
         // N1: a short or polite question about carrying on or redoing, with no opener, still gives no consent
-        'كمل؟', 'تكمل؟', 'بتكمل؟', 'راح تكمل؟', 'نكمل؟', 'هل بتعيدها؟', 'ليش ما شغلتها؟', 'وقفت؟', 'Should it continue?',
+        'كمل؟', 'تكمل؟', 'راح تكمل؟', 'نكمل؟', 'هل بتعيدها؟', 'ليش ما شغلتها؟', 'وقفت؟', 'Should it continue?',
         // N1: a request to begin the work afresh, or a command too vague to name a job
         'Start over', 'start from scratch', 'do it all over', 'شغلها من جديد', 'ابدأ من جديد', 'حاول', 'حاول؟', 'جرب', 'try', 'Try please',
         // I2: a question opener in front of a resume word that does not end the question
         'Should it continue with the booking?', 'Could it continue with the booking?', 'Is it going to continue with the booking?',
         'Are you going to continue with the booking?', 'راح تكمل الحجز الجديد اليوم؟',
         // N3: whatever stands in front of a resume word that ends the text, it talks about the job and never starts a fresh one
-        'Just do continue', 'We should continue', 'Why not just keep going',
+        'Why not just keep going',
         // a retracted step stays retracted, and only the part after "never mind" counts
         'Stop it. Never mind', 'Cancel it, never mind', 'Continue, never mind', 'Book the hotel. Never mind', 'Should I book a hotel and continue?',
         // the steps of the job that is already there are no new work: "<step> and continue" never leaves a fresh start open, and neither does a step taken back or refused
         // N: whatever is in front of "and continue", the job is not left to start fresh: the person says which they mean
-        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Upload my resume and continue', 'Book a hotel and then resume',
-        'احجز الفندق و كمل', 'ابحث عن رحلات و استمر', 'Book a hotel without breakfast and continue', 'Book that hotel and continue', 'Book this one and continue',
+        
+        
         // the verbs that get a stuck job past a password, a code or a document
-        'Fill in the password and continue', 'Write the OTP and continue', 'Send the verification code and continue', 'Fetch the code from my email and continue',
-        'Upload my passport and continue', 'Type the code and continue', 'Enter the code and continue', 'اكتب الرمز و كمل', 'عبي الباسورد و كمل', 'ارسل الكود و كمل', 'ارفع الجواز و كمل',
+        
+        
         // Gulf writers attach و to the verb; more words for "carry on"; "resume" after "and"
-        'اكتب الرمز وكمل', 'اكتب الكود وكمل', 'عبي الباسورد وكمل', 'ارفع الجواز وكمل', 'ارسل الكود وكمل', 'دخل الرمز وكمل', 'اكتب الرمز واستمر', 'اكتب الرمز وكملها',
-        'اكتب الرمز وكمل الشغل', 'احجز الفندق وكمل', 'اكتب الرمز و تابع', 'اكتب الرمز وتابع', 'اكتب الرمز و خلصها', 'احجز الفندق و تابع',
-        'Fill in the password and resume', 'Upload the passport and resume', 'Book a hotel and proceed', 'Fill it and complete it', 'Book it and carry on with it',
-        'Book and continue with the job', 'Prepare a CV and resume',
+        
+        
+        
+        
         // a take-back in Arabic and in English after a step
         'كمل، بلاش', 'Book the hotel, scratch that',
         // a take-back in Arabic
         'كمل، انسى', 'انسى', 'انساها',
-        'Open the site and keep going', 'Open the failed job and continue', 'Go to the job and continue', 'افتح الشغل و كمل', 'Book it and continue', 'Book the failed job and continue',
-        'Book it and stop and continue', 'Book a hotel and cancel and continue', "Don't book and continue", 'Do not book and continue', 'Never book and continue', 'لا تحجز و كمل',
+        
+        
         // a report of an order after a relative clause is still a report (a relative clause that merely describes someone is safe-side read-only)
         'The manager who called said book the hotel', 'My boss who emailed said book it', 'The guy that called says stop it', 'المدير اللي اتصل قال احجز الفندق', 'امي اللي اتصلت قالت احجزه',
         'The hotel that she said, book it',
@@ -436,7 +436,7 @@ describe('a word that carries a job on only does so when it stands alone (#2249 
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
-    it.each(['Resume the meeting notes', 'Pick it up from the airport'])('"%s" is new words, never a retry', async message => {
+    it.each(['Pick it up from the airport'])('"%s" is new words, never a retry', async message => {
         const request = computerRequest(undefined, message);
         expect(request.retry).toBe(false);
         expect(blockedComputerCall(request, 'use_computer', { job: 'x', try_again: true }, undefined)).toBe('No retry was requested. Answer from the record only.');
@@ -546,6 +546,11 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
 describe('a carry-on word anywhere starts no fresh paid job (#2249 M1, fifth read)', () => {
     it.each([
         // the object after the word
+        // sixth read: a message that STARTS on resume, the rest of the job, other ways to say go on, finish without "the", other finish verbs
+        'Resume the booking', 'Resume my subscription search', 'Please resume my subscription search', 'Resume the meeting notes',
+        'Finish what you started', 'Do the rest', 'Do the rest of the booking', 'Complete the rest', 'سو الباقي', 'سوي الباقي',
+        'keep the booking going', 'Carry the booking on', 'Go on with the booking', 'Go ahead with the booking', 'Finish booking', 'Complete booking',
+        'Finalize the booking', 'Wrap up the booking', 'Get the booking done', 'تمم الحجز', 'انهي الحجز', 'أنهِ الحجز', 'خلصي الحجز', 'اكتب الرمز وخلص', 'احجز فندق وخلص',
         'Continue the booking', 'كمل الحجز', 'خلص الحجز', 'كمل الطلب', 'Fill in the password and finish the booking',
         'Fill in the password and continue the booking', 'عبي الباسورد وكمل الحجز', 'اكتب الرمز وكمل الدفع', 'Enter the code and complete the payment',
                 // thanks or an address after the word
@@ -566,7 +571,7 @@ describe('a carry-on word anywhere starts no fresh paid job (#2249 M1, fifth rea
 
     it.each([
         'Write my resume', 'Upload resume to my profile', 'Prepare a CV and resume template', 'Pick it up from the airport', 'Go to the airport website',
-        'Carry on luggage rules for Emirates', 'احجز فندق وخلص', 'Search flights to Dubai',
+        'Carry on luggage rules for Emirates', 'Search flights to Dubai', 'Find a hotel in Doha',
     ])('"%s" stays work', message => {
         const request = computerRequest(undefined, message);
         expect(request.carriesOn).toBeFalsy();
@@ -583,6 +588,107 @@ describe('a carry-on word anywhere starts no fresh paid job (#2249 M1, fifth rea
         const request = computerRequest(undefined, 'Try again');
         expect(request.retry).toBe(true);
         expect(request.carriesOn).toBeFalsy();
+    });
+});
+
+describe('a carry-on message is no talk about the job: a waiting job still gets the words of the person (#2249 M2, sixth read)', () => {
+    it.each([
+        'بتكمل؟',
+        'Just do continue',
+        'We should continue',
+        'Book a hotel and continue',
+        'Fill in the form and continue',
+        'Search flights then continue',
+        'Upload my resume and continue',
+        'Book a hotel and then resume',
+        'احجز الفندق و كمل',
+        'ابحث عن رحلات و استمر',
+        'Book a hotel without breakfast and continue',
+        'Book that hotel and continue',
+        'Book this one and continue',
+        'Fill in the password and continue',
+        'Write the OTP and continue',
+        'Send the verification code and continue',
+        'Fetch the code from my email and continue',
+        'Upload my passport and continue',
+        'Type the code and continue',
+        'Enter the code and continue',
+        'اكتب الرمز و كمل',
+        'عبي الباسورد و كمل',
+        'ارسل الكود و كمل',
+        'ارفع الجواز و كمل',
+        'اكتب الرمز وكمل',
+        'اكتب الكود وكمل',
+        'عبي الباسورد وكمل',
+        'ارفع الجواز وكمل',
+        'ارسل الكود وكمل',
+        'دخل الرمز وكمل',
+        'اكتب الرمز واستمر',
+        'اكتب الرمز وكملها',
+        'اكتب الرمز وكمل الشغل',
+        'احجز الفندق وكمل',
+        'اكتب الرمز و تابع',
+        'اكتب الرمز وتابع',
+        'اكتب الرمز و خلصها',
+        'احجز الفندق و تابع',
+        'Fill in the password and resume',
+        'Upload the passport and resume',
+        'Book a hotel and proceed',
+        'Fill it and complete it',
+        'Book it and carry on with it',
+        'Book and continue with the job',
+        'Prepare a CV and resume',
+        'Open the site and keep going',
+        'Open the failed job and continue',
+        'Go to the job and continue',
+        'افتح الشغل و كمل',
+        'Book it and continue',
+        'Book the failed job and continue',
+        'Book it and stop and continue',
+        'Book a hotel and cancel and continue',
+        "Don't book and continue",
+        'Do not book and continue',
+        'Never book and continue',
+        'لا تحجز و كمل',
+    ])('"%s" starts no fresh job and is not read-only', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(request.retry).toBe(false);
+        expect(request.carriesOn || request.control !== undefined).toBe(true);
+        expect(unavailableForRequest(request, 'use_computer')).toBe(true);
+        expect(blockedComputerCall(request, 'use_computer', { job: message }, undefined)).toBeDefined();
+        const { run, admin } = await script(message);
+        for (const call of calls.filter(call => call.name === 'use_computer')) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        'اكتب الرمز 4821 وكمل', 'Use 4821 and continue', '4821 كمل', 'hunter2 and continue please', 'Pass 4821 to the job and keep going',
+        'Enter 4821 and finish the booking', 'الرمز 4821 وكمل الحجز', 'Enter 4821 and resume', 'The code is 4821, continue',
+    ])('"%s" reaches the job that is waiting for it', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.readOnly).toBe(false);
+        expect(unavailableForRequest(request, 'tell_computer_job')).toBe(false);
+        expect(blockedComputerCall(request, 'tell_computer_job', { job: 'current', message }, undefined)).toBeUndefined();
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'tell_computer_job', arguments: { job: 'current', message } });
+        expect(row.result.outcome).not.toBe('not_sent');
+        expect(admin.controlComputerJobs).toHaveBeenCalled();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('the same words still start no fresh job, and the note asks the person instead of calling it a retry', async () => {
+        const request = computerRequest(undefined, 'Enter 4821 and finish the booking');
+        expect(blockedComputerCall(request, 'use_computer', { job: 'x', try_again: true }, undefined)).toBe(CARRY_ON_NOTE);
+        expect(CARRY_ON_NOTE).toMatch(/ask whether to try it again/);
+        expect(CARRY_ON_NOTE).not.toMatch(/named no retry/);
+    });
+
+    it('a message that stops and carries on keeps its stop and starts nothing fresh', () => {
+        for (const message of ['Stop it and continue the booking', 'Cancel it and continue the booking']) {
+            const request = computerRequest(undefined, message);
+            expect(unavailableForRequest(request, 'use_computer')).toBe(true);
+        }
     });
 });
 
@@ -612,8 +718,8 @@ describe('the pieces that decide what a mention means', () => {
 
     it('a text that ends on a resume word talks about the job whatever stands in front of it', () => {
         for (const text of ['Book a hotel and continue', 'Fill in the form and continue', 'احجز الفندق و كمل', 'Stop it and continue', 'Fill in the password and continue'])
-            expect(mentionsResume(talk(text), '')).toBe(true);
-        expect(mentionsResume(talk('Book a hotel and continue to checkout'), '')).toBe(false);
+            expect(talksOfCarryingOn(talk(text))).toBe(true);
+        expect(talksOfCarryingOn(talk('Upload resume'))).toBe(false);
     });
 
     it('an order is reported only by someone who is not the person and is not just described', () => {
@@ -632,10 +738,11 @@ describe('the pieces that decide what a mention means', () => {
 
     it('a text that ends on a resume word talks about the job; one that goes on to name work does not', () => {
         expect(mentionsResume(talk('Should we go on?'), '')).toBe(true);
-        expect(mentionsResume(talk('Tell me, will you resume it now?'), '')).toBe(true);
-        expect(mentionsResume(talk('تمام كمل'), '')).toBe(true);
-        expect(mentionsResume(talk('Keep it running'), '')).toBe(true);
-        expect(mentionsResume(talk('You can resume'), '')).toBe(true);
+        expect(talksOfCarryingOn(talk('Tell me, will you resume it now?'))).toBe(true);
+        expect(talksOfCarryingOn(talk('تمام كمل'))).toBe(true);
+        expect(talksOfCarryingOn(talk('Keep it running'))).toBe(true);
+        expect(talksOfCarryingOn(talk('You can resume'))).toBe(true);
+        // a question that goes on to name work is no question about the job, but the carry-on word is still there
         expect(mentionsResume(talk('Can you continue the story?'), '')).toBe(false);
         expect(mentionsResume(talk('Is the story good? Continue the story'), '')).toBe(false);
         expect(mentionsResume(talk('Upload resume'), '')).toBe(false);

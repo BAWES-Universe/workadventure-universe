@@ -3,7 +3,7 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 
-export const CARRY_ON_NOTE = 'They wrote about carrying on and named no retry. Nothing was started. Answer from the record only.';
+export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, or ask whether to try it again.';
 export const READ_ONLY_NOTE =
     'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
 
@@ -137,7 +137,9 @@ export function unavailableForRequest(request: ComputerRequest, name: string, of
     if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
     if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
     if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly && !request.requestedArtifact) || request.decline;
-    return (request.readOnly || request.carriesOn) && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
+    // A carry-on message is no talk about the job: the tool that passes the person's words to a waiting job (a code, a password) must still work. Only a fresh start is withheld.
+    if (request.carriesOn && name === COMPUTER_TOOL) return true;
+    return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 
 /** A model's choice of tool is never itself evidence of a request to retry. This also covers the ended-job lookup fallback. */
@@ -153,7 +155,7 @@ export function blockedComputerCall(
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
     if (request.readOnly) return READ_ONLY_NOTE;
-    if (request.carriesOn) return CARRY_ON_NOTE;
+    if (request.carriesOn && name === COMPUTER_TOOL) return CARRY_ON_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';
     if (request.control && name !== request.control) return 'Only the requested control is allowed.';
     if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';
