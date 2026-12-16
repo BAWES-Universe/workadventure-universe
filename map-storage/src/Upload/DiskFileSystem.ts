@@ -242,7 +242,11 @@ export class DiskFileSystem implements FileSystemInterface {
             }
         } catch (cleanupError) {
             if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
-                console.error(`[${new Date().toISOString()}] Could not remove partial file ${fullPath}:`, cleanupError);
+                // The other writer's complete file may still be under its hidden name: say where, so it can be found.
+                console.error(
+                    `[${new Date().toISOString()}] Could not remove partial file ${fullPath} (a file moved aside may remain at ${asidePath}):`,
+                    cleanupError
+                );
             }
         }
     }
