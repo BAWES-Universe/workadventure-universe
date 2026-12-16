@@ -169,6 +169,22 @@ describe('the instruction stays with the turn', () => {
 
 describe('compound requests in the owner’s own words (#2249)', () => {
     it.each([
+        ['Can you stop it?', 'stop_computer'],
+        ['Can you stop it, please?', 'stop_computer'],
+        ['Can you stop it for now?', 'pause_computer_job'],
+        ['Could you stop it?', 'stop_computer'],
+        ['Can you stop the job?', 'stop_computer'],
+        ['Is it done? Stop it if not', 'stop_computer'],
+        ['Why are you still running? I said stop', 'stop_computer'],
+        ['تقدر توقفه؟', 'stop_computer'],
+        ['ممكن توقفها؟', 'stop_computer'],
+        ['هل يمكنك إيقاف المهمة؟', 'stop_computer'],
+        ['خلصت؟ وقفها إذا ما خلصت', 'stop_computer'],
+        ['ليش للحين شغال؟ قلت لك وقف', 'stop_computer'],
+        ['Can you cancel the job?', 'cancel_computer_job'],
+        ['ممكن تلغي المهمة؟', 'cancel_computer_job'],
+        ['Could you pause it please?', 'pause_computer_job'],
+        ['تقدر توقفها مؤقتاً؟', 'pause_computer_job'],
         ['What are you doing? Stop it', 'stop_computer'],
         ['Why is it so slow? cancel it', 'cancel_computer_job'],
         ['شنو صار؟ وقفه', 'stop_computer'],
@@ -178,6 +194,7 @@ describe('compound requests in the owner’s own words (#2249)', () => {
     ])('%s reaches the existing control and no start', async (message, name) => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);
+        expect(request.control).toBe(name);
         expect(unavailableForRequest(request, name)).toBe(false);
         const { run, admin } = await script(message);
         await run(calls[1]);
@@ -198,13 +215,33 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         }
     );
 
-    it.each(['Why did it fail? Try again', 'ليش فشل؟ عيدها', 'I signed in now, try again', 'Why did it fail? Try again, please',
+    it.each(['Can you try again?', 'Can you retry please?', 'Could you try again, please?', "Please try it again, it's fixed now",
+        'تقدر تعيدها؟', 'ممكن تحاول مرة ثانية؟', 'هل يمكنك إعادة المحاولة؟', 'لو سمحت عيدها، صلحت المشكلة الحين',
+        'Could you retry? I signed in now.', 'Please retry, I fixed the password, I am signed in now.',
+        'Why did it fail? Try again', 'ليش فشل؟ عيدها', 'I signed in now, try again', 'Why did it fail? Try again, please',
         'ok I fixed the password. retry', 'يلا عيدها', 'دخلت الحين، حاول مرة ثانية'])('%s continues only the recorded attempt', async message => {
         const { run, admin } = await script(message, toldAt + 1);
         await run(calls[1]);
         await run(calls[0]);
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(admin.startComputerJob.mock.calls[0][2].continuesJobId).toBe(old);
+    });
+
+    it.each([
+        'Can you tell me why it stopped?', 'Can you tell me if you can retry?', 'Could you not stop it?',
+        'Why did you stop?', 'Can you explain “try again”?', 'Could you please not retry?', 'Can you "stop it"?',
+        'Can you retry or cancel it?', 'Why did it fail? Retry?', 'Can you retry the status check?',
+        'Please try it again, actually don’t', 'Can you retry if it is safe?', 'Try again, or maybe wait',
+        'Can you retry, or should I sign in?', 'تقدر تعيدها إذا ممكن؟', 'Can you stop or pause it?', 'Where are we? Also search for a status update',
+        'Could you retry later?', 'Can you pause it tomorrow?', 'تقدر تعيدها باجر؟',
+        'Where are we? Send me the latest', 'Is the computer free? Check its status', 'Where are we? Also show me progress',
+        'وين وصلنا؟ عطيني آخر تحديث', 'هل يمكنك شرح سبب التوقف؟', 'ممكن ما تعيدها؟', 'تقدر تقول لي ليش وقف؟',
+        'وين وصلنا؟ لا تبحث عن رحلات', 'ليش فشل؟ «عيدها»', 'وين وصلنا؟ ابحث عن حالة المهمة',
+    ])('no authority to mutate from %s', async message => {
+        const { run, admin } = await script(message);
+        for (const call of calls) await run(call);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
     });
 
     it.each(['Why did it fail? “try again”', 'ليش فشل؟ «عيدها»', 'Why did it fail? do not retry', 'ليش فشل؟ لا تعيدها',
@@ -217,10 +254,13 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         }
     );
 
-    it.each(['What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s requests new work', async message => {
+    it.each(['Where are we? Also search flights to Dubai', 'Is the computer free? Search flights to Dubai',
+        'وين وصلنا؟ بعد دور لي على رحلات لدبي', 'هل الكمبيوتر متاح؟ ابحث عن رحلات إلى دبي',
+        'Where are we? Compare the fares', 'وين وصلنا؟ قارن أسعار الرحلات',
+        'What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s requests new work', async message => {
         const { run, admin } = await script(message);
         await run(calls[0]);
-        await run({ name: 'use_computer', arguments: { job: 'Get the links' } });
+        await run({ name: 'use_computer', arguments: { job: message.split(/[?؟]/).at(-1)?.trim() } });
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
     });

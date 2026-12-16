@@ -101,24 +101,60 @@ export function plainWords(text: string): string {
 
 const PLAIN_PHRASES = TRY_AGAIN_PHRASES.map((phrase) => plainWords(phrase));
 
-/** Keep the boundary before stripping punctuation. A quoted, hypothetical or negated instruction is not a command. */
-export function finalCommand(text: string): string {
-    if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]|[?؟]\s*$/u.test(text)) return '';
-    const words = plainWords(text);
-    if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|لاتعيد|لاتحاول|لاتكمل) /.test(words)) return '';
-    const clause = text.trim().replace(/[.!،,]+$/, '').replace(/[,،]\s*(?:please|لو سمحت)$/i, '')
-        .split(/[.!?؟،,;؛\n]+/).at(-1) ?? '';
-    return plainWords(clause).trim().replace(/^(?:(?:yes|please|ok|okay|can you|could you|would you|go ahead and|لو سمحت|ممكن|اي|نعم|يلا) )+/, '');
-}
-
 export const retryDescription = /^(?:retry|resume|continue) (?:status|button|message|failed|means|did not|was|is|has)(?: |$)/;
 
-/** A request can follow an explanation or a question. Never scan for arbitrary substrings. */
-export function asksToTryAgain(text: string | undefined | null): boolean {
-    if (!text) return false;
-    const said = finalCommand(text);
+const requestPrefix = /^(?:(?:please|can you|could you|would you|will you|go ahead and|لو سمحت|ممكن|تقدر|هل يمكنك|هل تستطيع|هل تقدر) )+/;
+const courtesy = /(?: please| لو سمحت| من فضلك)$/;
+// Only a statement of repair or sign-in can follow an earlier retry. An alternative, a condition
+// or another question must never count as consent to that earlier action.
+const explanations = [
+    /^(?:(?:it s|it is|that s|the problem is|the issue is) )?(?:now )?fixed(?: now)?$/,
+    /^i (?:just )?(?:signed in|logged in|fixed (?:it|the password|the problem)|am signed in|changed (?:the|my) password)(?: now)?$/,
+    /^(?:(?:صلحت|حليت) (?:المشكلة|المشكله|كلمة المرور)|دخلت|سجلت الدخول|انحلت المشكلة)(?: الحين| الان)?$/,
+];
+
+export function retryCommand(said: string): boolean {
     if (retryDescription.test(said)) return false;
     return PLAIN_PHRASES.some((phrase) => (' ' + said + ' ').startsWith(phrase)) || /^try (?:the )?.+ again(?: please)?$/.test(said);
+}
+
+/** Keep clause boundaries and question marks until we know whether the person is asking for an action. */
+export function finalCommand(text: string): string {
+    if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]/u.test(text)) return '';
+    // "Stop it if not" refers to the preceding completion question. Do not relax negation for other actions.
+    const input = text.replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
+        .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');
+    if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /.test(plainWords(input))) return '';
+    const clauses = input.match(/[^.!?؟،,;؛\n]+[?؟]*/g)?.filter(part => part.trim()) ?? [];
+    let explained = false;
+    while (clauses.length) {
+        const part = clauses.pop()!;
+        const words = plainWords(part).trim();
+        const question = /[?؟]/.test(part);
+        if (!question && clauses.length && /^(?:please|لو سمحت|من فضلك)$/.test(words)) continue;
+        if (!question && clauses.length && explanations.some(pattern => pattern.test(words))) {
+            explained = true;
+            continue;
+        }
+        const lead = words.replace(/^(?:(?:also|and|then|yes|ok|okay|اي|نعم|يلا|بعد|ايضا|وكمان|وبعد) )+/, '');
+        // A bare "retry?" or a question about an action gives no consent.
+        if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
+            !/^(?:stop|pause|cancel) (?:it|the job)$/.test(lead)) return '';
+        if (/ (?:or|او|unless|instead of) /.test(' ' + lead + ' ')) return '';
+        const command = lead.replace(requestPrefix, '').replace(/^(?:i said|قلت لك|قلتلك) (?=stop|cancel|pause|وقف|الغ)/, '')
+            .replace(/^تعيدها(?= |$)/, 'عيدها').replace(/^تحاول /, 'حاول ').replace(/^تجرب /, 'جرب ')
+            .replace(/^(?:اعادة|تعيد) المحاولة(?= |$)/, 'عيدها');
+        // A question about doing something later cannot authorize a send now.
+        if (/ (?:later|tomorrow|next week|after i|when i|بعدين|بكرة|باجر|لاحقا) /.test(' ' + command + ' ')) return '';
+        if (retryCommand(command) && / (?:if|whether|status|progress|eta|updates?|اذا|حالة المهمة|تحديث) /.test(' ' + command + ' ')) return '';
+        return explained && !retryCommand(command) ? '' : command;
+    }
+    return '';
+}
+
+/** The same clause drives both the retry hint and the dispatch guard. */
+export function asksToTryAgain(text: string | undefined | null): boolean {
+    return !!text && retryCommand(finalCommand(text));
 }
 
 /**

@@ -1,4 +1,4 @@
-import { asksToTryAgain, finalCommand, plainWords, retryDescription } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, plainWords, retryCommand, retryDescription } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
@@ -23,15 +23,18 @@ const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تما
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
 function interrupt(command: string): string | undefined {
-    if (/^(?:pause|hold|وقفها? م[ؤو]قتا|علقها|علق)(?: |$)/.test(command) || /^stop (?:it )?for now$/.test(command)) return PAUSE_JOB_TOOL;
-    if (/^(?:stop|وقف|وقفه|وقفها|اوقف|اوقفه|اوقفها)(?: |$)/.test(command)) return STOP_COMPUTER_TOOL;
-    if (/^(?:cancel|الغ|الغها|الغي|الغه|الغيها)(?: |$)/.test(command)) return CANCEL_JOB_TOOL;
+    if (/^(?:pause|hold|(?:[ات]?وقف(?:ه|ها)?|ايقاف)(?: المهمة)? م[ؤو]قتا|علقها|علق)(?: |$)/.test(command) || /^stop (?:it )?for now(?: please)?$/.test(command)) return PAUSE_JOB_TOOL;
+    if (/^(?:stop|[ات]?وقف(?:ه|ها)?|ايقاف)(?: |$)/.test(command)) return STOP_COMPUTER_TOOL;
+    if (/^(?:cancel|[ات]لغي?(?:ها|ه)?|الغاء)(?: |$)/.test(command)) return CANCEL_JOB_TOOL;
     return;
 }
 
+// Only an explicit action with an object overrides a preceding status question.
+// An unknown clause, a second question or another request for progress stays a read.
 function asksForWork(command: string): boolean {
-    if (/^(?:get me|fetch|find me) (?:an? |the )?(?:status|progress|update|eta)(?: |$)/.test(command)) return false;
-    return /^(?:get me|fetch|find me|collect|look up|open|start a new job|جيب لي|جيبلي|هات|اجمع|افتح|ابحث عن) .+/.test(command);
+    if (statusPhrases.some(pattern => pattern.test(' ' + command + ' '))) return false;
+    if (/ (?:updates?|status|progress|eta|how far|what happened|how it|what you|the latest|latest news|where we|where you|حالة المهمة|تحديث|التقدم) /.test(' ' + command + ' ')) return false;
+    return /^(?:get me|fetch|find|collect|look up|open|start a new job|search|research|compare|book|download|check prices|create|build|write|prepare|send|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل) .+/.test(command);
 }
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
@@ -69,16 +72,18 @@ function browserDestination(words: string): boolean {
         || / (?:في|علي|داخل) (?:المتصفح|متصفحي|متصفحك|التبويب|تبويب (?!جديد )\S+) /.test(words);
 }
 
-export function statusOnly(message: string): boolean {
+export function statusOnly(message: string, command = finalCommand(message)): boolean {
     const words = plainWords(message);
     const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |tell me |check |give me |show me |the |an? |لو سمحت )+/, '');
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
-    const command = finalCommand(message);
-    if (interrupt(command) || asksToTryAgain(message)) return false;
+    if (interrupt(command) || retryCommand(command)) return false;
     if (asksForWork(command) && /[?؟]/.test(message)) return false;
     if (retryDescription.test(ask)) return true;
-    if (!command && / (?:retry|try again|عيدها|تعيدها|تحاول|وقفه|توقفه|cancel|pause|stop) /.test(words)) return true;
+    // An unrecognized mention of retry cannot authorize a fresh paid start.
+    if (/ (?:retry|try (?:it |that )?again|عيدها|تعيدها|اعادة المحاولة) /.test(words)) return true;
+    if (/ (?:stopped|stop|pause|cancel|تحاول|[ات]?وقف(?:ه|ها)?|تلغي|ايقاف|التوقف|فشل) /.test(words) &&
+        (!command || /[?؟]/.test(message))) return true;
     if (statusPhrases.some(pattern => pattern.test(words)) || shortStatus.test(ask)) return true;
     if (observation.test(ask) && / (?:retry|try again|start|finish|stop|cancel|done|ready|take|taking|wait|fail|failed|went|found|job|computer|render|queue|progress|status|result|results|work|worked|working|going|running|doing|left|يوصل|تخلص|انتهت) /.test(words)) return true;
     return /^(?:why |did it |is it |are you |have you |has it |how s it |how is it |what s the latest|when will it )/.test(ask);
@@ -92,8 +97,9 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const rejected = / (?:stop making|why are you making|don t make|dont make|do not make|no more|instead of) (?:an? |any )?artifacts? /.test(' ' + words + ' ');
     const requestedArtifact = /^(?:please )?(?:make|create|build|edit|change|update) (?:an? |the |my )?artifact\b/.test(words);
     const yes = !fresh && assent.test(words);
-    const readOnly = !fresh && !requestedArtifact && (rejected || statusOnly(message));
-    const control = !fresh && !readOnly ? interrupt(finalCommand(message)) : undefined;
+    const command = finalCommand(message);
+    const readOnly = !fresh && !requestedArtifact && (rejected || statusOnly(message, command));
+    const control = !fresh && !readOnly ? interrupt(command) : undefined;
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
         computerOn, control, offer,
@@ -102,7 +108,7 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
         rejected,
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
-        retry: !fresh && asksToTryAgain(message),
+        retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
         selection: words.match(/^(?:number |option |رقم )?([0-9٠-٩]+)$/)?.[1]?.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - '٠'.charCodeAt(0))),
     };
