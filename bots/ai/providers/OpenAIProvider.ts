@@ -370,7 +370,9 @@ export class OpenAIProvider implements AIProvider {
             }
             // A separate, one-way redirect even after Chat refused other fields. Never forward a key to an
             // address from an error, change reasoning to 'none', or apply Chat retries to a Responses failure.
-            if (!responses && sent.tools?.length && !config.ownKey?.addressTyped && requiresResponses(response.status, errorWords(errorText))) {
+            // Only OpenAI's own address has a /responses route to go to: another hosted provider that happens to speak the Chat format is never sent a derived address
+            // (Orbit's pick check makes the same choice), so its refusal is the answer
+            if (!responses && sent.tools?.length && !config.ownKey?.addressTyped && isOpenAIHost(config.endpoint) && requiresResponses(response.status, errorWords(errorText))) {
                 OpenAIProvider.responsesForTools.add(route);
                 responses = true;
                 continue;

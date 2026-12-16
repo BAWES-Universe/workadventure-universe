@@ -213,7 +213,7 @@ describe('stateless Responses for Brick tools (#1568)', () => {
     });
 
     it('composes with learned token, temperature and stream option refusals without spending the redirect on them', async () => {
-        const key = { ...config('combined'), endpoint: 'https://compatible.example/v1/' };
+        const key = { ...config('combined'), endpoint: root + '/' };
         send.mockResolvedValueOnce(refuse(400, 'use max_completion_tokens', { code: 'unsupported_parameter', param: 'max_tokens' }))
             .mockResolvedValueOnce(refuse(400, 'temperature is unsupported'))
             .mockResolvedValueOnce(refuse(400, 'stream_options unsupported'))
@@ -222,7 +222,7 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(body(1).max_completion_tokens).toBe(555);
         expect(body(2)).not.toHaveProperty('temperature');
         expect(body(3)).not.toHaveProperty('stream_options');
-        expect(urls()[4]).toBe('https://compatible.example/v1/responses');
+        expect(urls()[4]).toBe(root + '/responses');
         expect(body(4).max_output_tokens).toBe(555);
     });
 
@@ -364,12 +364,14 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         expect(result.last.metadata?.finishReason).toBe('tool_calls');
     });
 
-    it.each(['typed', 'plain', 'outage', 'repeat'])('does not follow an ineligible redirect (%s)', async kind => {
-        const key = { ...config('guard-' + kind), ownKey: { addressTyped: kind === 'typed' } };
+    it.each(['typed', 'plain', 'outage', 'repeat', 'host'])('does not follow an ineligible redirect (%s)', async kind => {
+        // 'host': a hosted provider that speaks the Chat format but is not OpenAI is never sent a derived /responses address
+        const base = kind === 'host' ? 'https://compatible.example/v1' : root;
+        const key = { ...config('guard-' + kind), endpoint: base, ownKey: { addressTyped: kind === 'typed' } };
         send.mockResolvedValueOnce(redirect(kind === 'outage' ? 503 : 400)).mockResolvedValueOnce(redirect());
         const result = await run(key, { plain: kind === 'plain' });
         expect(result.last.metadata?.error).toBe(true);
-        expect(urls()).toEqual(kind === 'repeat' ? [root + '/chat/completions', root + '/responses'] : [root + '/chat/completions']);
+        expect(urls()).toEqual(kind === 'repeat' ? [root + '/chat/completions', root + '/responses'] : [base + '/chat/completions']);
         if (kind === 'repeat') expect(body(1).tools[0].name).toBe('lookup');
     });
 
@@ -438,6 +440,19 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         const second = await run(config('conflict-added-added'));
         expect(second.calls).toEqual([]);
         expect(second.last.metadata).toMatchObject({ error: true, finishReason: 'error' });
+    });
+
+    it.each([
+        ['only the call name', { name: 'other_tool' }],
+        ['only the item id', { id: 'fc_other' }],
+        ['only the call id', { call_id: 'call_other' }],
+    ])('rejects a batch whose announced call differs from the finished one in %s', async (_what, change) => {
+        const a = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'lookup', arguments: '{}', status: 'completed' };
+        const added = { type: 'response.output_item.added', output_index: 0, item: { ...a, ...change, status: 'in_progress', arguments: '' } };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, a), added, completed([a])));
+        const result = await run(config('identity-' + Object.keys(change)[0]));
+        expect(result.calls).toEqual([]);
+        expect(result.last.metadata).toMatchObject({ error: true, finishReason: 'error' });
     });
 
     it('lets a batch with one consistent identity through, announced again or not', async () => {
