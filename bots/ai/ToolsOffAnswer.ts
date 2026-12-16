@@ -45,7 +45,7 @@ const OWN_TOOLS = new Set<string>([...ARTIFACT_TOOL_NAMES, MAKE_FILE_TOOL]);
  */
 const CALL_TAG = /(?:^|\n)[ \t]*<\s*(?:tool_call|tool_calls|function_call|function_calls|invoke|use_mcp_tool)\b[^<>]*>\s*[{[<]|[｜|]\s*DSML\s*[｜|]/i;
 /** The first call tag opened anywhere: only its own closing tag after it makes it a call. */
-const CALL_TAG_OPEN = /<\s*(tool_call|tool_calls|function_call|function_calls|use_mcp_tool)\b[^<>]*>/i;
+const CALL_TAG_OPEN = /<\s*(tool_call|tool_calls|function_call|function_calls|invoke|use_mcp_tool)\b[^<>]*>/i;
 /** Keys only a written call has. */
 const CALL_JSON_KEYS = /"(?:tool_calls|tool_call|tool_use|function_call|tool_name|toolName)"\s*:/i;
 /** A call that names a tool (`"name": "x"`) and its arguments. */

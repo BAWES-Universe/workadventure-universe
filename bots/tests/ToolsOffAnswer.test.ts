@@ -25,6 +25,10 @@ describe("heldToolsOff", () => {
             'Sure! <tool_call>{"name":"make_artifact","arguments":{"title":"x"}}</tool_call>',
             'Sure! <function_calls><invoke name="make_artifact"><parameter name="title">x</parameter></invoke></function_calls>',
             "On it <tool_call>make_file</tool_call>",
+            'Sure! <invoke name="make_artifact"><parameter name="title">x</parameter></invoke>',
+            // Another shape of arguments, with a tool the bot has
+            '{"tool":"generate_music","input":{"prompt":"x"}}',
+            '{"function":"make_file","args":{"name":"a"}}',
         ]) {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "written tool call" });
         }
@@ -86,6 +90,11 @@ describe("heldToolsOff", () => {
             '{"name":"Alice","args":{"a":1}}',
             // Prose about call tags, in a list or with both tags named, and another API's reply
             "- <tool_call> is the tag some models write",
+            "Use <invoke>x</invoke> in your XML config, and <invoke> alone is not a call.",
+            // JSON that has no arguments, or names a tool as plain data
+            '{"input":[1,2]}',
+            '{"name":"generate_music","genre":"funk"}',
+            '{"tool":"make_file","note":"this is only data"}',
             "<tool_call> is what some models write at the start of a call",
             "- <invoke><parameter> are two tags that nest",
             "> <tool_call> appears in the log\n* <function_calls> too",

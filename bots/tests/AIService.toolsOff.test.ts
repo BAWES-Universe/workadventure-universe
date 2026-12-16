@@ -417,4 +417,19 @@ describe("AIService – a call with no tools never shows a tool call or a page a
             expect(said(chunks)).toBe("No new version was saved.");
         }
     });
+
+    it("says the fixed line itself on a regeneration (isRetry), where the saved-artifact check does not run", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "I've built the dashboard, open the card.", done: false };
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(says(`${TYPED_CALL}\n\n${PAGE}`));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "make a page", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+        const text = said(chunks);
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+        expect(text).toBe("I've built the dashboard, open the card.\n\nNo new version was saved.");
+    });
 });
