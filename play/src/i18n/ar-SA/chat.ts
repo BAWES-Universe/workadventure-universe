@@ -810,6 +810,17 @@ const chat: DeepPartial<Translation["chat"]> = {
             notReady: "تعذّر تجهيز الحاسوب. لم يتغيّر شيء عليه. حاول مرة أخرى.",
             takeOverShared:
                 "يعمل {name} على أكثر من مهمة واحدة على هذا الحاسوب. يمكنك تولّي التحكم عندما تبقى مهمة واحدة، أو أوقف المهام الأخرى مؤقتًا أولًا.",
+            machine: "حاسوب {name}",
+            stop: "إيقاف",
+            watch: "شاهد",
+            takeOver: "تولَّ التحكم",
+        },
+        computerCard: {
+            live: "مباشر",
+            stillAt: "{time}",
+            doneAt: "حاسوب {name} · انتهى {time}",
+            activity: "النشاط",
+            screenLabel: "شاشة {name}: {step}",
         },
         templates: {
             // Brick جديد، والقوائم القصيرة الثلاث
