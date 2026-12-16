@@ -8,7 +8,13 @@
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { brickComputerAction, brickComputers, brickTakeOver, followBrickComputer } from "./BrickComputerStore";
+    import {
+        brickComputerAction,
+        brickComputers,
+        brickTakeOver,
+        followBrickComputer,
+        loadBrickComputer,
+    } from "./BrickComputerStore";
     import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
@@ -65,6 +71,12 @@
     // Take over, take over anyway, or restart first: Orbit asks the person when something is still running, which is no failure
     function takeOverAction(how: "take-over" | "take-over-anyway" | "restart") {
         if (busy) return;
+        // Repeating Take over while the screen is returning can take it right back after the return.
+        // Refresh the view only. A later, deliberate tap on a settled screen can request control.
+        if (how === "take-over" && view?.screenChangingHands) {
+            void loadBrickComputer(brick.id);
+            return;
+        }
         busy = true;
         acting = how === "take-over" ? "take-over" : how === "restart" ? "restart" : "anyway";
         dismissedFor = undefined;

@@ -53,6 +53,7 @@ export interface ComputerCheck {
 }
 
 export interface BrickComputerView {
+    screenChangingHands?: boolean;
     /** False on a server with no computers: the page says they are not open yet. */
     available: boolean;
     on: boolean;
@@ -142,6 +143,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
     const month = row.month as Record<string, unknown> | null | undefined;
     const files = (row.files ?? {}) as Record<string, unknown>;
     return {
+        ...(row.screenChangingHands === true ? { screenChangingHands: true } : {}),
         available: row.available === true,
         on: row.on === true,
         machine:
@@ -181,6 +183,7 @@ function parseCheck(value: unknown): ComputerCheck | null {
  */
 export const personHasScreen = (view: BrickComputerView | undefined): boolean =>
     !!view?.job &&
+    !view.screenChangingHands &&
     view.job.status === "waiting" &&
     view.job.control === "person" &&
     view.job.screenHeldByPerson !== false &&

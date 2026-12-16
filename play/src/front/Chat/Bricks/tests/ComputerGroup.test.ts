@@ -683,6 +683,40 @@ describe("a Brick's computer on screen (#2000)", () => {
             await settle();
         }
 
+        it.each([
+            ["fencing", "waiting", "person"],
+            ["returning", "waiting", "person"],
+            ["returning", "running", "brick"],
+        ])("repeated Take over during %s (%s, %s) only refreshes Watch", async (_, status, control) => {
+            await openScreen(
+                computer({
+                    machine: "working",
+                    screenChangingHands: true,
+                    job: job({ status, control, screenHeldByPerson: false }),
+                })
+            );
+            expect(byId("brickScreenHandBack")).toBeNull();
+            expect(byId("brickScreenStop")).not.toBeNull();
+            expect(byId("brickScreenTakeOver")?.textContent).toContain("Take over");
+            game.getBrickComputer.mockClear();
+            byId("brickScreenTakeOver")?.click();
+            await settle();
+            byId("brickScreenTakeOver")?.click();
+            await settle();
+            expect(game.brickComputerAction).not.toHaveBeenCalled();
+            expect(game.getBrickComputer).toHaveBeenCalledWith(BRICK);
+            expect(game.screenTicketForBrick.mock.calls).toEqual([[BRICK, "watch"]]);
+
+            game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: job() }));
+            await loadBrickComputer(BRICK);
+            await settle();
+            game.brickComputerAction.mockResolvedValue(waitingForYou(null, { screenHeldByPerson: true }));
+            byId("brickScreenTakeOver")?.click();
+            await settle();
+            expect(game.brickComputerAction.mock.calls).toEqual([[BRICK, "take-over"]]);
+            expect(byId("brickScreenHandBack")).not.toBeNull();
+        });
+
         it("watches until input is confirmed and closing a dismissed check sends no control action (#2251)", async () => {
             const close = vi.fn();
             const initial = waitingForYou(null, { screenHeldByPerson: false });
