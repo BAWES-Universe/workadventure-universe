@@ -2655,7 +2655,7 @@ export class AIService {
                             // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it
                             // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
                             // once, and tries again): not said here as well
-                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent);
+                            const leftToCheck = !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
                             if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
                                 let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
                                 // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply

@@ -21,6 +21,10 @@ describe("heldToolsOff", () => {
             'Here you go:\n{"name":"make_artifact","arguments":{"title":"x"}}',
             'Here you go:\n```json\n{"tool_calls":[{"function":{"name":"make_file"}}]}\n```',
             'Sure!\n[{"name":"generate_music","parameters":{"prompt":"x"}}]',
+            // A call tag in the middle of a line, with its closing tag and a call inside
+            'Sure! <tool_call>{"name":"make_artifact","arguments":{"title":"x"}}</tool_call>',
+            'Sure! <function_calls><invoke name="make_artifact"><parameter name="title">x</parameter></invoke></function_calls>',
+            "On it <tool_call>make_file</tool_call>",
         ]) {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "written tool call" });
         }
@@ -48,6 +52,10 @@ describe("heldToolsOff", () => {
             `<div><style>${big}</style><h1>x</h1></div>`,
             `<script>${"let a = 1;".repeat(60)}</script><canvas id=c></canvas>`,
             `<style>${big}<div>x</div>`,
+            // A document that starts after a line of introduction
+            "Here is your page: <!DOCTYPE html><html><head><title>x</title></head>",
+            'Here is your page: <!DOCTYPE html>\n<html lang="en">',
+            "Here is your page: <html><body><h1>x</h1></body></html>",
         ]) {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "whole page" });
         }
@@ -76,6 +84,14 @@ describe("heldToolsOff", () => {
             "In JS you can write:\nfetch({ method: 'GET' })",
             "Steps:\n- search: {query} finds pages\n- list: [1, 2, 3]\nread: { size } too",
             '{"name":"Alice","args":{"a":1}}',
+            // Prose about call tags, in a list or with both tags named, and another API's reply
+            "- <tool_call> is the tag some models write",
+            "<tool_call> is what some models write at the start of a call",
+            "- <invoke><parameter> are two tags that nest",
+            "> <tool_call> appears in the log\n* <function_calls> too",
+            "Wrap it in <tool_call> and close it with </tool_call>, that is all.",
+            "Use <html> and then <head> for the top of a page.",
+            '{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","tool_calls":[{"function":{"name":"get_weather","arguments":"{}"}}]}}]}',
             // A JSON example inside a longer answer is an answer
             `${"A long explanation of how this works. ".repeat(10)}\n{"tool_calls":[]}`,
             'First part.\n\nSecond part with an example:\n{"name":"make_artifact","arguments":{"a":1}}',
@@ -99,6 +115,11 @@ describe("heldToolsOff stays fast on a 1 MB answer", () => {
         ["a JSON key repeated", '{"name": "'.repeat(MB / 10)],
         ["lines of spaces", ("   \n").repeat(MB / 4)],
         ["a call tag opened and never closed", "<tool_call ".repeat(MB / 11)],
+        ["a call tag opened and never closed, with its brackets", "<tool_call>".repeat(MB / 11)],
+        ["a closing slash repeated after a call tag", "<tool_call>" + "</ ".repeat(MB / 3)],
+        ["a doctype opened and never closed", "<!doctype html ".repeat(MB / 15)],
+        ["an html tag opened and never closed", "<html ".repeat(MB / 6)],
+        ["a tool name quoted in a long call", '{"tool_calls":[' + '{"x":"y"},'.repeat(MB / 10)],
         ["words", "word ".repeat(MB / 5)],
     ])("%s", (_name, text) => {
         const started = performance.now();

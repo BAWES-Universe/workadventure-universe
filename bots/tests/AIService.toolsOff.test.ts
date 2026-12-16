@@ -392,4 +392,29 @@ describe("AIService – a call with no tools never shows a tool call or a page a
         expect(said(chunks)).toBe("Your song is ready, it is");
         expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
     });
+
+    it("says \"No file was sent.\" for a written make_file call even when the words before it claim a save (the saved-artifact check adds its own line)", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "I've built the dashboard, open the card.", done: false };
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(says('make_file: {"name":"Notes","format":"md","content":"x"}')).mockImplementationOnce(says("I couldn't make it."));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        const text = said(chunks);
+        expect(text).toContain("No file was sent.");
+        expect(text.split("No file was sent.")).toHaveLength(2);
+        expect(text).not.toContain("make_file");
+    });
+
+    it("holds a call tag and a page that start in the middle of a line, with nothing of them said", async () => {
+        for (const answer of ['Sure! <tool_call>{"name":"make_artifact","arguments":{"title":"x"}}</tool_call>', "Here is your page: <!DOCTYPE html><html><head><title>x</title></head><body>hi</body></html>"]) {
+            mockGenerateStream.mockReset();
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(says(answer));
+            const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+            expect(said(chunks)).toBe("No new version was saved.");
+        }
+    });
 });
