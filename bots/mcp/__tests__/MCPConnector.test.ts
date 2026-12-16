@@ -450,6 +450,31 @@ describe('MCPConnector', () => {
             mockedAxios.post.mockReset();
         });
 
+        it.each(['refused', 'provider', 'lost', 'duplicate', 'paused'])('keeps an Orbit refusal separate from an uncertain write (%s)', async (scenario) => {
+            vi.stubEnv('BOT_SERVICE_TOKEN', 'fake-token');
+            try {
+                const reason = 'Apps are busy right now. Nothing was done. Try again in a moment.';
+                const result = { isError: true, content: [{ type: 'text', text: reason }], dispatch: 'refused' };
+                const body = JSON.stringify({ jsonrpc: '2.0', id: '2', result });
+                const link = { orbitUrl: 'https://orbit.example', botId: 'b', serverId: 's', callId: 'attempt1', requesterKey: 'sara' };
+                mockedAxios.post.mockImplementation(async (_url, input: any) => {
+                    if (input.message.method !== 'tools/call') return { data: { status: 200 } };
+                    if (scenario === 'lost') throw makeNetworkError('ECONNRESET');
+                    if (scenario === 'duplicate') throw makeAxiosError(409, { code: 'already_asked' });
+                    if (scenario === 'paused') throw makeAxiosError(503, { code: 'paused' });
+                    return { data: { status: 200, body, ...(scenario === 'refused' ? { dispatch: 'refused' } : {}) } };
+                });
+                const answer = await MCPConnector.executeToolCall('s', '', 'COMPOSIO_MULTI_EXECUTE_TOOL', {}, 'none', undefined, undefined, undefined, undefined, undefined, link);
+                expect(mockedAxios.post.mock.calls.filter(([, input]: any) => input.message.method === 'tools/call')).toHaveLength(1);
+                if (scenario === 'refused') expect(answer).toEqual({ error: reason, outcome: 'not_sent' });
+                else if (scenario === 'paused') expect(answer).toMatchObject({ outcome: 'not_sent' });
+                else if (scenario === 'provider') expect(answer).toMatchObject({ error: 'Tool error: ' + reason, outcome: 'failed' });
+                else expect(answer).toMatchObject({ outcome: 'uncertain' });
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
         it('sends correct JSON-RPC and returns content array', async () => {
             mockedAxios.post.mockImplementation(async (url: string, body: any, config?: any) => {
                 if (body?.method === 'initialize') {

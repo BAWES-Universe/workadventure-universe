@@ -343,11 +343,17 @@ function answerData(answer: unknown): Record<string, unknown> | undefined {
     return undefined;
 }
 
+function reportsFailure(value: Record<string, unknown>): boolean {
+    const error = value.error;
+    return value.successful === false || value.success === false || value.isError === true ||
+        (typeof error === 'string' ? error.trim() !== '' : error != null && error !== false);
+}
+
 /**
  * Each action's own outcome in a batch call that answered (the provider's documented shape: `{ successful, error?, data: {
  * results: [{ index, tool_slug, response?, error? }] } }`, results in the order they were sent). An action whose result carries an
- * error, or that has no result in a list that has some, is not known to be done. An answer whose shape can't be read keeps the
- * call's own outcome for every action, as before. `slugs` are the actions as sent, in order.
+ * error, or that has no result in a list that has some, is not known to be done. A group needs individual evidence. A single action can still
+ * return its answer directly. `slugs` are the actions as sent, in order.
  */
 export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: PartOutcome): PartOutcome[] {
     // A tool that answered with an error may have run some of the work before it failed (see `toolErrorMayHaveRun`): no action is known undone
@@ -358,25 +364,26 @@ export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: 
     const results = inner?.results;
     if (!Array.isArray(results)) {
         // No list to read: an answer that says it was not successful is not known to be done
-        return slugs.map(() => (data?.successful === false ? 'uncertain' : 'succeeded'));
+        return slugs.map(() => (slugs.length > 1 || (data && reportsFailure(data)) ? 'uncertain' : 'succeeded'));
     }
     const outcomes: PartOutcome[] = slugs.map(() => 'uncertain');
     const taken = new Set<number>();
     results.forEach((item, position) => {
         if (!isObject(item)) return;
-        const slug = typeof item.tool_slug === 'string' ? slugKey(item.tool_slug) : undefined;
-        const at =
-            typeof item.index === 'number' && Number.isInteger(item.index) && item.index >= 0 && item.index < slugs.length && (!slug || slugKey(slugs[item.index]) === slug)
-                ? item.index
-                : slug
-                ? slugs.findIndex((one, i) => !taken.has(i) && slugKey(one) === slug)
-                : position < slugs.length && !taken.has(position)
-                ? position
-                : -1;
-        if (at < 0 || taken.has(at)) return;
+        // Never reassign a bad index to another invocation of the same action. Without an
+        // index only the documented order is usable, and a partial list can have gaps.
+        const at = item.index === undefined && results.length === slugs.length ? position : item.index;
+        if (typeof at !== 'number' || !Number.isInteger(at) || at < 0 || at >= slugs.length) return;
+        if (taken.has(at)) {
+            outcomes[at] = 'uncertain';
+            return;
+        }
         taken.add(at);
-        const failed = (typeof item.error === 'string' && item.error.trim() !== '') || item.successful === false;
-        outcomes[at] = failed ? 'uncertain' : 'succeeded';
+        if (item.tool_slug !== undefined && (typeof item.tool_slug !== 'string' || slugKey(item.tool_slug) !== slugKey(slugs[at]))) return;
+        if (reportsFailure(item) || (isObject(item.response) && reportsFailure(item.response))) return;
+        if (item.response != null || item.successful === true || item.success === true) outcomes[at] = 'succeeded';
     });
+    // A contradictory envelope cannot confirm the group, even with a full set of positive rows.
+    if (data && reportsFailure(data) && outcomes.every((one) => one === 'succeeded')) return slugs.map(() => 'uncertain');
     return outcomes;
 }
