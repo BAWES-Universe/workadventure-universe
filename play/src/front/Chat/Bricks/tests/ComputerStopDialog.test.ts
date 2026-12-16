@@ -493,6 +493,43 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(onClose).toHaveBeenCalledTimes(1);
         });
 
+        it("ignores a Check again made from a sheet that was dismissed once a newer Stop has begun (CodeRabbit)", async () => {
+            const onClose = await openAsked();
+            game.brickComputerAction.mockRejectedValue(new Error("offline"));
+            game.getBrickComputer.mockRejectedValue(new Error("offline"));
+            inSheet("computerEndAskEnd")?.click();
+            await settle();
+            expect(words(inSheet("computerEndAskTrouble"))).toBe("Couldn't confirm it stopped");
+            // Check again is on its way (its read is held) when the sheet is dismissed
+            const check = held();
+            game.getBrickComputer.mockReset();
+            game.getBrickComputer.mockReturnValueOnce(check.promise);
+            inSheet("computerEndAskCheck")?.click();
+            await settle();
+            inSheet("computerJobsSheetClose")?.click();
+            await settle();
+            expect(sheetOpen()).toBe(false);
+            // The page reads one other job running, and the person stops that one: a new Stop, a new request
+            const third = computer({ machine: "working", job: job({ id: "j3", title: "Taxi" }) });
+            game.getBrickComputer.mockResolvedValue(third);
+            await loadBrickComputer(BRICK);
+            await settle();
+            const slow = held();
+            game.brickComputerAction.mockReset();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("brickScreenStop")?.click();
+            await settle();
+            expect(stopRequests()).toHaveLength(1);
+            // The old check now answers: the first two jobs are gone. That is not the answer to the newer Stop
+            check.answer(third);
+            await settle();
+            expect(onClose).not.toHaveBeenCalled();
+            expect(words(byId("brickScreenStop"))).toBe("Stopping…");
+            slow.answer(resting);
+            await settle();
+            expect(onClose).toHaveBeenCalledTimes(1);
+        });
+
         it("keeps the keyboard inside the sheet while it says Stopping… (the tapped button is gone) (opus read Low)", async () => {
             await openAsked();
             const slow = held();

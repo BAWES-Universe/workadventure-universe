@@ -140,11 +140,16 @@
             closed = false;
             stopTrouble = null;
             stopNamed = jobsStopEnds(view).map((each) => each.id);
+            // What a Stop (or the sheet it opened, or a check from that sheet) answers later belongs to this tap only: after another tap it says nothing
+            const runAtTap = stopRun;
             void askToEnd(
                 brick,
                 { stop: true },
-                () => closeStopped(brickAtTap),
+                () => {
+                    if (runAtTap === stopRun) closeStopped(brickAtTap);
+                },
                 (why) => {
+                    if (!gone && brick.id === brickAtTap && runAtTap !== stopRun) return;
                     if (!gone && brick.id === brickAtTap) stopTrouble = why;
                     // The screen went away before the answer: nobody is looking at it, so the person hears it as a notice
                     else warningMessageStore.addWarningMessage(stopTroubleWords($LL, why));
