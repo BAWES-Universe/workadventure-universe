@@ -377,7 +377,13 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         // N3: whatever stands in front of a resume word that ends the text, it talks about the job and never starts a fresh one
         'Just do continue', 'We should continue', 'Why not just keep going',
         // a retracted step stays retracted, and only the part after "never mind" counts
-        'Stop it. Never mind', 'Cancel it, never mind', 'Should I book a hotel and continue?',
+        'Stop it. Never mind', 'Cancel it, never mind', 'Continue, never mind', 'Book the hotel. Never mind', 'Should I book a hotel and continue?',
+        // the steps of the job that is already there are no new work: "<step> and continue" never leaves a fresh start open, and neither does a step taken back or refused
+        'Open the site and keep going', 'Open the failed job and continue', 'Go to the job and continue', 'افتح الشغل و كمل', 'Book it and continue', 'Book the failed job and continue',
+        'Book it and stop and continue', 'Book a hotel and cancel and continue', "Don't book and continue", 'Do not book and continue', 'Never book and continue', 'لا تحجز و كمل',
+        // a report of an order after a relative clause is still a report (a relative clause that merely describes someone is safe-side read-only)
+        'The manager who called said book the hotel', 'My boss who emailed said book it', 'The guy that called says stop it', 'المدير اللي اتصل قال احجز الفندق', 'امي اللي اتصلت قالت احجزه',
+        'The hotel that she said, book it',
         // L-a: someone else's order, however it is introduced
         'قالي وقفها', 'He wrote "start a new job to book a hotel"', 'Hey, this is from my manager: he said stop it', 'She texted me to book a hotel',
         // the try-again list inside a sentence, an alternative, and the shorter Gulf forms
@@ -473,6 +479,8 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
     });
 
     it.each([
+        // signing in is a step of the job that is already there: "<sign in> and continue" carries it on
+        'Log in and continue', 'Sign in and continue', 'سجل دخول و كمل', 'سجلت دخول، كمل', 'I logged in, continue',
         'تقدر تكمل؟', 'ممكن تكمل؟', 'Can you continue?', 'خلنا نكمل', "Let's continue", 'Let us carry on',
         // N3: a lead word, a wish or a permission in front of a command is the command
         'تمام كمل', 'طيب كمل', 'خلاص كمل', 'Never mind, continue', 'Keep it running', 'Keep it going', 'I want you to continue', 'I need you to retry', 'You can continue',
@@ -494,10 +502,8 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
         'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
         'Upload resume to my profile', 'Upload resume',
         // the work in front of "and continue" is named, so it is work
-        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Open the site and keep going', 'Upload my resume and continue',
-        'Book a hotel and then resume', 'احجز الفندق و كمل', 'سجل دخول و كمل', 'ابحث عن رحلات و استمر', 'احجز الفندق وكمل',
-        // a relative clause with its own subject is no report of an order
-        'The hotel that she said, book it', 'The flight that Ali wrote, search it',
+        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Upload my resume and continue',
+        'Book a hotel and then resume', 'احجز الفندق و كمل', 'ابحث عن رحلات و استمر', 'احجز الفندق وكمل',
     ])('"%s" is work, not a reported order and not a resume of a job', message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);

@@ -76,6 +76,8 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     const words = plainWords(message);
     const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |tell me |check |give me |show me |the |an? |لو سمحت )+/, '');
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
+    // “…, never mind”: whatever came before is taken back, so nothing is left to start, carry on or stop
+    if (/ (?:never mind|forget it|forget that|scratch that|انسى|انسها|بلاش) $/.test(words)) return true;
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
     if (interrupt(command) || retryCommand(command)) return false;
     // Check the fallback before ordinary work. “Search again” must not silently start from scratch.

@@ -145,16 +145,20 @@ const reportedSpeech = new RegExp(
     `^ (?!(?:i|we|انا|نحن) )(?!(?:find|book|search|get|open|احجز|ابحث|افتح|جيب|دور) )(?:${notRelative}{0,3}?(?:${speechMarkers})) `, 'u'
 );
 const reportedCommand = new RegExp(
-    `(?<!(?: i| we| انا| نحن| that| which| who| اللي| الذي| التي)|(?: that| which| who| اللي| الذي| التي) \\S+) (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
+    `(?<!(?: i| we| انا| نحن| that| which| who| اللي| الذي| التي)) (?:${speechMarkers}) (?:to |that |لي )?(?:(?:stop|cancel|pause|start|begin|run|retry|try|continue|carry|resume|restart|redo|search|book|find|open|get|go|make|create|finish|keep|send|buy|order) |(?:وقف|الغ|ايقاف|ابدا|شغل|عيد|اعد|كمل|اكمل|استمر|حاول|جرب|ابحث|احجز|افتح|جيب|دور|ارسل)\\S* )`,
     'u'
 );
 
-// The clause in front of “and/then continue” asks for work when it opens with one of these verbs (the same ones a status question may be followed by: lib/ComputerRequest `asksForWork`)
-const WORK_VERBS = 'get me|fetch|find|collect|look up|open|start a new job|search|research|compare|book|download|check prices|create|build|write|prepare|send|fill|fill in|upload|log in|login|sign in|go to|order|buy|reserve|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل|سجل|عبي|ارفع|اطلب';
+// The clause in front of “and/then continue” asks for NEW paid work only when it opens with one of these verbs: an allowlist, so a verb nobody thought of is never work. Signing in, opening
+// and going to a page are the steps of the job that is already there (“Log in and continue” is the reply to a job stuck at a sign-in wall), so none of them is here.
+const WORK_VERBS = 'get me|fetch|find|collect|look up|search|research|compare|book|download|check prices|create|build|write|prepare|send|fill|fill in|upload|order|buy|reserve|جيب لي|جيبلي|اجمع|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل|عبي|ارفع|اطلب';
 const workFirst = new RegExp(`^(?: (?:please|just|now|also|can you|could you|then|ok|okay))* (?:${WORK_VERBS})(?: \\S+)* (?:and then|and|then|و|ثم|وبعدين)(?: [\\p{L}\\p{N}]+)* $`, 'u');
+// Work that is aimed at the job already there, a step taken back, or a refusal in front of the conjunction is no new work
+const aboutOldJob = / (?:it|them|that|this|the (?:failed |old |same |current |last |previous )?(?:job|task|attempt|work)|الشغل|المهمة|المحاولة) /;
+const takesBack = / (?:stop|cancel|pause|not|don t|dont|never|without|وقف\S*|الغ\S*|ايقاف|لا|بدون) /u;
 function asksWorkFirst(text: string): boolean {
     const lead = text.replace(endsOnResume, ' ');
-    return lead !== text && workFirst.test(lead.replace(/ $/, ' '));
+    return lead !== text && workFirst.test(lead) && !aboutOldJob.test(lead) && !takesBack.test(lead);
 }
 
 /** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
@@ -228,7 +232,7 @@ export function finalCommand(text: string): string {
             explained = true;
             continue;
         }
-        const lead = words.replace(/^(?:(?:also|and|then|yes|ok|okay|fine|alright|all right|sure|let s|let us|actually|wait|sorry|hmm|oh|اي|ايوه|ايوا|نعم|يلا|تمام|طيب|خلاص|زين|اوكي|اكيد|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
+        const lead = words.replace(/^(?:(?:(?:log ?in|sign ?in|logged in|signed in|سجل دخول|سجل الدخول|سجلت دخول|سجلت الدخول|ادخل) (?:and then|and|then|و|ثم)|also|and|then|yes|ok|okay|fine|alright|all right|sure|let s|let us|actually|wait|sorry|hmm|oh|اي|ايوه|ايوا|نعم|يلا|تمام|طيب|خلاص|زين|اوكي|اكيد|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
         // A bare "retry?" or a question about an action gives no consent.
         if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
             !/^(?:(?:stop|pause|cancel) (?:it|the job)|have another go)$/.test(lead)) return '';
