@@ -375,6 +375,16 @@ describe('stateless Responses for Brick tools (#1568)', () => {
         if (kind === 'repeat') expect(body(1).tools[0].name).toBe('lookup');
     });
 
+    it.each(['https://eu.api.openai.com/v1', 'https://api.openai.com.evil.example/v1', 'https://openai.com/v1', 'https://notapi.openai.com/v1'])(
+        'follows the redirect only on api.openai.com itself, never on %s', async base => {
+            const key = { ...config('exact-host-' + base.length), endpoint: base };
+            send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(redirect());
+            const result = await run(key);
+            expect(result.last.metadata?.error).toBe(true);
+            expect(urls()).toEqual([base + '/chat/completions']);
+        }
+    );
+
     it.each(['blank', 'unfinished'])('rejects an incomplete call alongside a good one (%s)', async kind => {
         const a = { type: 'function_call', id: 'fc1', call_id: 'a', name: 'lookup', arguments: '{}' };
         const item = { ...a, id: 'fc2', call_id: kind === 'blank' ? '   ' : 'b' };
