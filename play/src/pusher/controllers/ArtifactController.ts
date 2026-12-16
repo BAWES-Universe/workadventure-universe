@@ -4,7 +4,13 @@ import Debug from "debug";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
-import { ArtifactsError, artifactsService, CHANGE_SCOPES, OPEN_SCOPES } from "../services/ArtifactsService";
+import {
+    ArtifactsError,
+    artifactsService,
+    CHANGE_SCOPES,
+    OPEN_SCOPES,
+    RenderToken,
+} from "../services/ArtifactsService";
 import type { ArtifactPayRequest, ArtifactViewer } from "../services/ArtifactsService";
 import { socketManager } from "../services/SocketManager";
 import { isBubbleSpaceName } from "../services/SpaceJoinPolicy";
@@ -14,6 +20,10 @@ const debug = Debug("pusher:requests");
 
 const MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE = 120;
 const artifactRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
+
+// Same policy, separate bucket: reporting a render must never eat into opens, publishing or payments.
+const renderRateLimiter = new PerUserRateLimiter(MAX_ARTIFACT_REQUESTS_PER_USER_PER_MINUTE, 60_000);
+const RenderBody = z.object({ renderToken: RenderToken }).strict();
 
 const ArtifactId = z.string().uuid();
 
@@ -26,6 +36,7 @@ const Chat = z.object({ kind: z.enum(["nearby", "dm"]), ref: z.string().min(1).m
 
 const OpenBody = z.object({
     chat: Chat.optional(),
+    intent: z.enum(["window", "lookup"]).optional().catch(undefined),
     version: z.number().int().min(1).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
@@ -143,6 +154,9 @@ export class ArtifactController extends BaseHttpController {
         this.app.options("/artifacts/:id/open", (req: Request, res: Response) => {
             res.status(200).send("");
         });
+        this.app.options("/artifacts/:id/render", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
         this.app.options("/artifacts/:id/versions", (req: Request, res: Response) => {
             res.status(200).send("");
         });
@@ -225,9 +239,26 @@ export class ArtifactController extends BaseHttpController {
             await this.answer(req, res, "open", async (viewer, id) => {
                 const body = OpenBody.safeParse(req.body ?? {});
                 if (!body.success) throw new ArtifactsError("invalid_request", 400);
-                return artifactsService.open(id, viewer(body.data.chat), body.data.version);
+                return artifactsService.open(id, viewer(body.data.chat), body.data.version, body.data.intent);
             });
         });
+
+        // Same empty answer for a missing, expired or already used receipt. This route has no bearing on the UI.
+        this.app.post(
+            "/artifacts/:id/render",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                const user = res.userIdentifier;
+                const id = ArtifactId.safeParse(req.params.id);
+                const body = RenderBody.safeParse(req.body);
+                if (user && id.success && body.success && renderRateLimiter.take(user)) {
+                    const viewer = viewerOf(user, res.isLogged ?? false, undefined);
+                    await artifactsService.render(id.data, body.data.renderToken, viewer).catch(() => undefined);
+                }
+                res.setHeader("Cache-Control", "no-store");
+                res.status(204).end();
+            }
+        );
 
         this.app.post(
             "/artifacts/:id/versions",

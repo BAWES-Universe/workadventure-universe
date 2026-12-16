@@ -87,7 +87,14 @@ const Rights = z.object({
 });
 
 const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights });
-const OpenedAnswer = Opened.extend({ version: OpenedVersionAnswer });
+/** Orbit's format: opening UUID, two positive JS integers and two base64url SHA-256 MACs. Orbit verifies both. */
+export const RenderToken = z
+    .string()
+    .regex(/^[a-f0-9-]{36}\.[1-9]\d{0,15}\.[1-9]\d{0,15}\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/);
+const OpenedAnswer = Opened.extend({
+    version: OpenedVersionAnswer,
+    renderToken: RenderToken.optional().catch(undefined),
+});
 
 /** What the browser is told about the address of the version on show, when that address stops (a "Just you" one). */
 export interface ArtifactAddressLife {
@@ -101,6 +108,7 @@ export interface ArtifactAddressLife {
 }
 export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
     version: ArtifactVersionView & ArtifactAddressLife;
+    renderToken?: string;
 };
 
 const Shared = z.object({ artifact: ArtifactView });
@@ -232,17 +240,26 @@ export class ArtifactsService {
     }
 
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
-    async open(id: string, viewer: ArtifactViewer, version?: number): Promise<OpenedArtifact> {
+    async open(
+        id: string,
+        viewer: ArtifactViewer,
+        version?: number,
+        intent: "window" | "lookup" = "lookup"
+    ): Promise<OpenedArtifact> {
         const answer = await this.call(
             `/api/artifacts/${encodeURIComponent(id)}/open`,
             { viewer, version },
-            OpenedAnswer
+            OpenedAnswer,
+            "post",
+            { "X-Artifact-Intent": intent }
         );
+        const { renderToken, ...opened } = answer;
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell
         const life = shown.url !== null && urlExpiresAt ? Date.parse(urlExpiresAt) - this.now() : NaN;
         return {
-            ...answer,
+            ...opened,
+            ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),
             version: {
                 ...shown,
                 ...(Number.isFinite(life) && life > 0
@@ -250,6 +267,21 @@ export class ArtifactsService {
                     : {}),
             },
         };
+    }
+
+    /** Orbit binds the one-use receipt to the viewer and version. No chat, page address or box-supplied details. */
+    async render(id: string, renderToken: string, viewer: ArtifactViewer): Promise<void> {
+        if (!this.isEnabled()) return;
+        await this.http.post(
+            `${this.baseUrl}/api/artifacts/${encodeURIComponent(id)}/render`,
+            { renderToken, viewer },
+            {
+                headers: { Authorization: `${this.token}` },
+                maxRedirects: 0,
+                // OTLP default export deadline: github.com/open-telemetry/opentelemetry-specification/blob/main/specification/protocol/exporter.md
+                signal: AbortSignal.timeout(10_000),
+            }
+        );
     }
 
     async listVersions(id: string, viewer: ArtifactViewer): Promise<ArtifactVersionView[]> {
@@ -328,14 +360,15 @@ export class ArtifactsService {
         path: string,
         body: unknown,
         answer: z.ZodType<T, z.ZodTypeDef, unknown>,
-        method: "post" | "put" = "post"
+        method: "post" | "put" = "post",
+        headers?: Record<string, string>
     ): Promise<T> {
         if (!this.isEnabled()) {
             throw new ArtifactsError("artifacts_unavailable", 503);
         }
         try {
             const response = await this.http[method](`${this.baseUrl}${path}`, body, {
-                headers: { Authorization: `${this.token}` },
+                headers: { ...headers, Authorization: `${this.token}` },
             });
             return answer.parse(response.data);
         } catch (e) {
