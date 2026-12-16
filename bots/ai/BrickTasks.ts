@@ -539,20 +539,30 @@ const word = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${list})(?![\\
 const TASK_START = (list: string, rest = '') => new RegExp(`^\\s*(?:(?:and|then|ok|okay)\\s+)?(?:${list})(?![\\p{L}\\p{N}_])${rest}`, 'iu');
 /** A task that opens with a refusal, a question or a status word is not a task. */
 const NOT_A_TASK = [
-    TASK_START("don'?t|don’t|do\\s+not|dont|never|not|no|nothing|without|instead|forget|skip|ignore|hold|wait|status|لا|ما|بدون|حالة|انس|تجاهل"),
-    TASK_START('stop|cancel|undo|توقف|أوقف|اوقف|إلغاء|الغ|ألغ|الغي|ألغي', "(?=\\W*$|\\s+(?:that|it|this|these|those|everything|all|now|please|the\\s+(?:job|work|request|task|card|ask))(?![\\p{L}\\p{N}_]))"),
+    TASK_START("never|no|nothing|do\\s+nothing|without|instead|forget|skip|ignore|hold|wait|status|لا|ما|بدون|حالة|انس|تجاهل"),
+    TASK_START('stop|halt|abort|pause|cancel|undo|توقف|أوقف|اوقف|إلغاء|الغ|ألغ|الغي|ألغي', "(?=\\W*$|\\s+(?:that|it|this|these|those|everything|all|now|please|the\\s+(?:job|work|request|task|card|ask))(?![\\p{L}\\p{N}_]))"),
     TASK_START('progress|updates?', "(?=\\W*$|\\s+(?:on|about|from|me|please)(?![\\p{L}\\p{N}_]))"),
     TASK_START('what|which|who|whom|whose|when|where|why|how|did|does|is|are|was|were|should|shall|can|could|would|will|may|might|هل|ماذا|كم|متى|أين|اين|كيف|لماذا|أي|اي|شو|وش|ليش|وين'),
 ];
+/** "Do not publish" opens a restriction only when something to do follows it ("do not publish, only draft"); alone it is a retraction. */
+const RESTRICTION_START = TASK_START("don'?t|don’t|do\\s+not|dont|not");
+const RESTRICTION_THEN_TASK = /(?:[,;.]|\s)\s*(?:only|just|but)\s+\S/iu;
+/** A status or an update asked of the helper, which holds no job state: in a short task these words make it a status request, not work. */
+const STATUS_IN_SHORT_TASK = word("status|progress|any\\s+updates?|updates?\\s+(?:on|about|from)|الوضع|حالة|الجديد");
+/** The owner taking it back at the end of the message. */
+const RETRACTION = word(
+    "actually,?\\s+(?:don'?t|don’t|do\\s+not|no|never|cancel|stop|forget|wait)|no[,.]?\\s+wait|never\\s*mind|scratch\\s+that|on\\s+second\\s+thought|لا\\s+خلاص|خلاص\\s+لا|بلاش"
+);
+const RETRACTION_END = new RegExp("(?<![\\p{L}\\p{N}_])(?:forget|ignore|disregard)\\s+(?:it|that|this)\\W*$", 'iu');
 /** A time or a condition for later, anywhere: these phrases have no other meaning in a request. */
 const LATER_ANYWHERE = word(
-    'in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|only\\s+(?:after|if|when|once)|until|unless|once\\s+I|after\\s+I|wait\\s+for|hold\\s+off|بعد\\s+(?:ساعة|ساعات|يوم|اسبوع|أسبوع|شوي|قليل)|لحد\\s+ما|بس\\s+بعد'
+    'in\\s+(?:a|an|\\d+)\\s+(?:minute|hour|day|week)s?|after\\s+(?:that|lunch|work)|after\\s+(?:the|my|our)|(?:on|next|this|every)\\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.m\\.|p\\.m\\.)|at\\s+\\d{1,2}:\\d{2}|at\\s+(?:noon|midnight)|(?:tomorrow|this|tonight|next)\\s+(?:morning|evening|afternoon|night)|only\\s+(?:after|if|when|once)|until|unless|once\\s+I|after\\s+I|wait\\s+for|hold\\s+off|بعد\\s+(?:ساعة|ساعات|يوم|اسبوع|أسبوع|شوي|قليل)|لحد\\s+ما|بس\\s+بعد'
 );
 /** A day or a time at the start or the end of a task ("review it tomorrow") is a later time; in the middle ("plan tomorrow's tasks") it is part of the task. */
 const LATER_EDGE_WORDS =
     'later|tomorrow|tonight|soon|eventually|someday|next\\s+(?:week|month|year|time)|لاحقا|لاحقاً|غدا|غداً|بكرة|بكره|الليلة|بعدين';
 const LATER_EDGE = [TASK_START(LATER_EDGE_WORDS), new RegExp(`(?<![\\p{L}\\p{N}_])(?:${LATER_EDGE_WORDS})\\W*$`, 'iu')];
-const ENGLISH_ADDRESS = /^\s*(?:(?:please|kindly)\s+)?(?:((?:can|could|would|will)\s+you)\s+(?:please\s+)?)?(?:ask|tell|have|get)\s+/iu;
+const ENGLISH_ADDRESS = /^\s*(?:(?:please|kindly)\s+)?(?:((?:can|could|would|will)\s+you)\s+(?:please\s+)?)?(ask|tell|have|get)\s+/iu;
 const ARABIC_ADDRESS = /^\s*(?:من\s+فضلك\s+)?[اأ]طلب\s+من\s+/u;
 
 /** The task the owner gave to `name`, or 'unclear' when the message is not an explicit request right now, or '' when the name is not in it. */
@@ -571,7 +581,12 @@ function ownerTask(instruction: string, name: string): string {
     const english = ENGLISH_ADDRESS.exec(text);
     const arabic = english ? null : ARABIC_ADDRESS.exec(text);
     if (english && text.startsWith(name, english[0].length)) {
-        task = asked(text.slice(english[0].length + name.length), Boolean(english[1]), /^(?:\s+to\s+|\s*[:：]\s*)([\s\S]+)$/iu);
+        const bare = /^(?:have|get)$/i.test(english[2]);
+        task = asked(
+            text.slice(english[0].length + name.length),
+            Boolean(english[1]),
+            bare ? /^(?:\s+to\s+|\s*[:：]\s*|\s+)([\s\S]+)$/iu : /^(?:\s+to\s+|\s*[:：]\s*)([\s\S]+)$/iu
+        );
     } else if (arabic && text.startsWith(name, arabic[0].length)) {
         task = asked(text.slice(arabic[0].length + name.length), false, /^\s+(?:[أا]ن\s+)?([\s\S]+)$/u);
     } else if (text.startsWith(name)) {
@@ -580,6 +595,9 @@ function ownerTask(instruction: string, name: string): string {
     if (task === unclear) return unclear;
     // The task itself must not be a refusal, a question, a status or a later time.
     if (NOT_A_TASK.some((re) => re.test(task)) || LATER_ANYWHERE.test(task) || LATER_EDGE.some((re) => re.test(task))) return unclear;
+    if (RESTRICTION_START.test(task) && !RESTRICTION_THEN_TASK.test(task)) return unclear;
+    if (RETRACTION.test(task) || RETRACTION_END.test(task)) return unclear;
+    if (task.split(/\s+/u).length <= 6 && STATUS_IN_SHORT_TASK.test(task)) return unclear;
     return task;
 }
 
