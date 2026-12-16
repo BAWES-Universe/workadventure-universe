@@ -206,6 +206,32 @@ describe('withoutFileClaims keeps whole sentences and plain markdown (Opus on b6
     });
 });
 
+describe('what ends a sentence, and what closes a code block (Opus on cd5a8b5f)', () => {
+    it.each([
+        ['I sent the contract to Acme Inc. The PDF is attached.', 'I sent the contract to Acme Inc.'],
+        ['I emailed it to Acme Ltd. The files are attached.', 'I emailed it to Acme Ltd.'],
+        ['The report is by Smith Jr. The PDF is attached below.', 'The report is by Smith Jr.'],
+    ])('a company or generation mark ends its sentence: "%s"', (words, rest) => {
+        expect(claimsFilesSent(words)).toBe(true);
+        expect(withoutFileClaims(words)).toBe(rest);
+    });
+
+    it('a title before a name does not end one: sent to Dr. Smith is a place named, so no line', () => {
+        expect(claimsFilesSent('I sent them to Dr. Smith. They are attached.')).toBe(false);
+    });
+
+    it('a "~~~" line does not close a "```" block, and a shorter fence does not close a longer one', () => {
+        const tilde = '```\n~~~\nI have attached the files here.\n```\nDone.';
+        expect(claimsFilesSent(tilde)).toBe(false);
+        expect(withoutFileClaims(tilde)).toBe(tilde);
+        const longer = '````\n```\nI have attached the files here.\n````\nDone.';
+        expect(claimsFilesSent(longer)).toBe(false);
+        // a closed block ends: the claim after it counts
+        expect(claimsFilesSent('```\nls\n```\nI have attached the files here.')).toBe(true);
+        expect(claimsFilesSent('~~~\nls\n~~~\nI have attached the files here.')).toBe(true);
+    });
+});
+
 describe('plainFileName: a name from somebody else is plain text before the Brick reads it', () => {
     it('keeps an ordinary name', () => {
         expect(plainFileName('Invoice (March) - 2.pdf', 'https://x.test/a')).toBe('Invoice (March) - 2.pdf');

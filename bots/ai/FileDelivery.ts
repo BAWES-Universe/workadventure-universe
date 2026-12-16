@@ -107,7 +107,7 @@ function claimingSentences(parts: string[]): number[] {
  * The words cut into sentences, each followed by the stops that ended it. A "." ends a sentence only before a space, another stop, a closing mark or the end, so a dot inside
  * a name ("Your report.pdf is attached.") or a number ("3.5") never cuts one, and a title ("Dr. Smith") does not end one either.
  */
-const SENTENCE_STOPS = /((?:(?<!\b(?:dr|mr|mrs|ms|prof|sr|jr|st|vs|inc|ltd)|\be\.g|\bi\.e)\.(?=[\s.!?)\]*_"'’”]|$)|[!?\n])+)/i;
+const SENTENCE_STOPS = /((?:(?<!\b(?:dr|mr|mrs|ms|prof)|\be\.g|\bi\.e)\.(?=[\s.!?)\]*_"'’”]|$)|[!?\n])+)/i;
 function sentenceParts(reply: string): string[] {
     return reply.split(SENTENCE_STOPS);
 }
@@ -119,11 +119,21 @@ function sentenceParts(reply: string): string[] {
 const HELD_LINE = /\u0000(\d+)\u0000/g;
 function holdQuotedLines(reply: string): { words: string; held: string[] } {
     const held: string[] = [];
-    let fenced = false;
+    // The fence that opened the block being read: it closes only with the same mark, at least as long, and nothing after it (a "~~~" line does not close a "```" block)
+    let fence: { mark: string; length: number } | undefined;
     const lines = reply.split('\n').map((line) => {
-        const fence = /^\s*(?:```|~~~)/.test(line);
-        if (fence) fenced = !fenced;
-        if (!fence && !fenced && !/^\s*>/.test(line)) return line;
+        const found = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+        let inBlock = fence !== undefined;
+        if (found) {
+            if (!fence) {
+                fence = { mark: found[1][0], length: found[1].length };
+                inBlock = true;
+            } else if (found[1][0] === fence.mark && found[1].length >= fence.length && found[2].trim() === '') {
+                fence = undefined;
+                inBlock = true;
+            }
+        }
+        if (!inBlock && !/^\s*>/.test(line)) return line;
         held.push(line);
         return `\u0000${held.length - 1}\u0000`;
     });
