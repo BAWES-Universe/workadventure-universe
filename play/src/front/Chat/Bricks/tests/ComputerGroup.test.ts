@@ -683,6 +683,84 @@ describe("a Brick's computer on screen (#2000)", () => {
             await settle();
         }
 
+        it("watches until input is confirmed and closing a dismissed check sends no control action (#2251)", async () => {
+            const close = vi.fn();
+            const initial = waitingForYou(null, { screenHeldByPerson: false });
+            game.getBrickComputer.mockResolvedValue(initial);
+            await loadBrickComputer(BRICK);
+            piece = new BrickScreen({ target, props: { brick, onClose: close } });
+            await settle();
+            expect(game.screenTicketForBrick.mock.calls).toEqual([[BRICK, "watch"]]);
+            expect(byId("brickScreenHandBack")).toBeNull();
+
+            game.getBrickComputer.mockResolvedValue(waitingForYou({ state: "blocked", restartOffered: true }));
+            await loadBrickComputer(BRICK);
+            await settle();
+            expect(byId("brickScreenNotNow")).not.toBeNull();
+            byId("brickScreenNotNow")?.click();
+            await settle();
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(close).toHaveBeenCalledTimes(1);
+            expect(game.brickComputerAction).not.toHaveBeenCalled();
+            expect(game.screenTicketForBrick.mock.calls).toEqual([[BRICK, "watch"]]);
+        });
+
+        it("does not carry a dismissed takeover check into a new same-title attempt (#2251)", async () => {
+            const blocked = { state: "blocked", restartOffered: true };
+            await openScreen(waitingForYou(blocked));
+            byId("brickScreenNotNow")?.click();
+            await settle();
+            expect(byId("brickScreenBlock")).toBeNull();
+            game.getBrickComputer.mockResolvedValue(waitingForYou(blocked, { id: "j2" }));
+            await loadBrickComputer(BRICK);
+            await settle();
+            expect(byId("brickScreenBlock")).not.toBeNull();
+            expect(game.brickComputerAction).not.toHaveBeenCalled();
+        });
+
+        it("drops a late ticket and asks afresh only when the active attempt changes (#2249)", async () => {
+            let late!: (answer: unknown) => void;
+            game.screenTicketForBrick.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    late = resolve;
+                })
+            );
+            await openScreen(computer({ machine: "working", job: job() }));
+            expect(game.screenTicketForBrick.mock.calls).toEqual([[BRICK, "watch"]]);
+            game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: job({ id: "j2" }) }));
+            await loadBrickComputer(BRICK);
+            await settle();
+            await loadBrickComputer(BRICK);
+            late({ ticket: "for-j1" });
+            await settle();
+            expect(game.screenSocketUrl).not.toHaveBeenCalled();
+            expect(game.screenTicketForBrick.mock.calls).toEqual([
+                [BRICK, "watch"],
+                [BRICK, "watch"],
+            ]);
+        });
+
+        it("does not show a late fill acknowledgement on the retry (#2249)", async () => {
+            await openScreen(waitingForYou(null, { ready: { what: "your name", where: "the form" } }));
+            let late!: (answer: unknown) => void;
+            game.brickComputerAction.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    late = resolve;
+                })
+            );
+            byId("brickScreenFill")?.click();
+            await settle();
+            expect(game.brickComputerAction).toHaveBeenCalledTimes(1);
+            game.getBrickComputer.mockResolvedValue(waitingForYou(null, { id: "j2" }));
+            await loadBrickComputer(BRICK);
+            await settle();
+            late({ job: job({ control: "person" }) });
+            await settle();
+            expect(byId("brickScreenFilled")).toBeNull();
+            expect(byId("brickScreenHandBack")).not.toBeNull();
+        });
+
         it("says nothing when the check passed: the person is in control with the plain lines", async () => {
             await openScreen(waitingForYou(null));
             expect(byId("brickScreenBlock")).toBeNull();
