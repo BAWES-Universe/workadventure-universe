@@ -106,6 +106,32 @@ describe("a chat message may only hold the elements Markdown makes", () => {
         expect(root.querySelectorAll("span")[2]?.hasAttribute("class")).toBe(false);
     });
 
+    it("keeps a highlighter class on code, pre and span only, never on another element", () => {
+        const root = page(
+            shown(
+                '<p class="hljs">a</p><a class="hljs-keyword" href="https://example.com">b</a><ul><li class="language-js">c</li></ul><blockquote class="hljs-title">d</blockquote><table class="hljs"><tr><td class="hljs-keyword">e</td></tr></table><pre class="hljs"><code>f</code></pre><span class="hljs-keyword">g</span>'
+            )
+        );
+        expect(
+            [...root.querySelectorAll("p, a, li, blockquote, table, td")].some((element) =>
+                element.hasAttribute("class")
+            )
+        ).toBe(false);
+        expect(root.querySelector("pre")?.getAttribute("class")).toBe("hljs");
+        expect(root.querySelector("span")?.getAttribute("class")).toBe("hljs-keyword");
+    });
+
+    it("keeps the highlighter's classes that have more than one hyphen", () => {
+        const root = page(
+            shown(
+                '<pre><code class="hljs language-css"><span class="hljs-selector-tag">div</span><span class="hljs-selector-class">.a</span><span class="hljs-template-variable">{{ b }}</span></code></pre>'
+            )
+        );
+        expect(root.querySelector(".hljs-selector-tag")?.textContent).toBe("div");
+        expect(root.querySelector(".hljs-selector-class")?.textContent).toBe(".a");
+        expect(root.querySelector(".hljs-template-variable")?.textContent).toBe("{{ b }}");
+    });
+
     it("keeps what normal Markdown makes, the way it looked before", () => {
         const html = shown(
             [

@@ -69,4 +69,12 @@ describe("MessageText draws only words and what Markdown makes", () => {
         expect(code?.querySelector(".hljs-keyword")?.textContent).toBe("const");
         expect(body.querySelector("[style]")).toBeNull();
     });
+
+    it("keeps the colours of a css code block", async () => {
+        const body = await draw("```css\ndiv.a > #b { color: red; }\n```");
+        expect(body.querySelector("code")?.getAttribute("class")).toBe("hljs language-css");
+        expect(body.querySelector(".hljs-selector-tag")?.textContent).toBe("div");
+        expect(body.querySelector(".hljs-selector-class")?.textContent).toBe(".a");
+        expect(body.querySelector(".hljs-selector-id")?.textContent).toBe("#b");
+    });
 });

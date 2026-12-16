@@ -100,7 +100,7 @@ const CHAT_ATTRIBUTES = [
 ];
 
 /** The classes a message may keep, and only on the elements that need them: a code block's own (`hljs`, `language-js`) and the highlighter's word colours (`hljs-keyword`, `hljs-title function_`). */
-const CODE_CLASS = /^(?:hljs(?:-[a-z0-9_]+)?|language-[a-z0-9_+#.-]+|[a-z]+_{1,2})$/i;
+const CODE_CLASS = /^(?:hljs(?:-[a-z0-9_-]+)?|language-[a-z0-9_+#.-]+|[a-z]+_{1,2})$/i;
 const CODE_ELEMENTS = new Set(["CODE", "PRE", "SPAN"]);
 
 // Its own cleaner, so these rules never touch the other parts of the game that clean HTML.
