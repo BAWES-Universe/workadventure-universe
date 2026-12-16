@@ -149,25 +149,14 @@ const reportedCommand = new RegExp(
     'u'
 );
 
-// The clause in front of “and/then continue” asks for NEW paid work only when it opens with one of these verbs: an allowlist, so a verb nobody thought of is never work. Signing in, opening
-// and going to a page are the steps of the job that is already there (“Log in and continue” is the reply to a job stuck at a sign-in wall), so none of them is here.
-const WORK_VERBS = 'get me|fetch|find|collect|look up|search|research|compare|book|download|check prices|create|build|write|prepare|send|fill|fill in|upload|order|buy|reserve|جيب لي|جيبلي|اجمع|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل|عبي|ارفع|اطلب';
-const workFirst = new RegExp(`^(?: (?:please|just|now|also|can you|could you|then|ok|okay))* (?:${WORK_VERBS})(?: \\S+)* (?:and then|and|then|و|ثم|وبعدين)(?: [\\p{L}\\p{N}]+)* $`, 'u');
-// Work that is aimed at the job already there, a step taken back, or a refusal in front of the conjunction is no new work
-const aboutOldJob = / (?:it|them|that|this|the (?:failed |old |same |current |last |previous )?(?:job|task|attempt|work)|الشغل|المهمة|المحاولة) /;
-const takesBack = / (?:stop|cancel|pause|not|don t|dont|never|without|وقف\S*|الغ\S*|ايقاف|لا|بدون) /u;
-function asksWorkFirst(text: string): boolean {
-    const lead = text.replace(endsOnResume, ' ');
-    return lead !== text && workFirst.test(lead) && !aboutOldJob.test(lead) && !takesBack.test(lead);
-}
-
 /** Whether a person's own words only TALK about carrying on, resuming or starting a job. Never consent to start or continue one. */
 export function mentionsResume(words: string, command: string): boolean {
     // “my resume” is a document. A job word needs no object to mean “go on”, only a noun after “a/my/the” does.
     const text = words.replace(/ (?:a|an|my|your|the|his|her|our|their|new|updated|this|that|cv|and) resume /g, ' ');
     if (questionStart.test(words) && startWords.test(text)) return true;
-    // …unless what stands in front of the resume word is itself a request for work (“Book a hotel and continue”, “احجز الفندق و كمل”): that names the new work, and the person is left to say which
-    if (endsOnResume.test(text) && !asksWorkFirst(text)) return true;
+    // Whatever stands in front of the resume word: “Book a hotel and continue” too. A verb that names new work is also the verb people use to get a stuck job past a password, a code or a document
+    // (“Fill in the password and continue”), so no list of verbs can tell them apart: the job is never left to start fresh, and the person says which one they mean
+    if (endsOnResume.test(text)) return true;
     const about = resumeWords.test(text) || arabicResume.test(text);
     if (!about) return false;
     return laterWords.test(text) || questionStart.test(words) || reportedSpeech.test(words) || / (?:or|او) /.test(text);

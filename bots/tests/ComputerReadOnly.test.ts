@@ -379,6 +379,14 @@ describe('a mention of repeating work is not consent to a new paid start (#2249 
         // a retracted step stays retracted, and only the part after "never mind" counts
         'Stop it. Never mind', 'Cancel it, never mind', 'Continue, never mind', 'Book the hotel. Never mind', 'Should I book a hotel and continue?',
         // the steps of the job that is already there are no new work: "<step> and continue" never leaves a fresh start open, and neither does a step taken back or refused
+        // N: whatever is in front of "and continue", the job is not left to start fresh: the person says which they mean
+        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Upload my resume and continue', 'Book a hotel and then resume',
+        'احجز الفندق و كمل', 'ابحث عن رحلات و استمر', 'Book a hotel without breakfast and continue', 'Book that hotel and continue', 'Book this one and continue',
+        // the verbs that get a stuck job past a password, a code or a document
+        'Fill in the password and continue', 'Write the OTP and continue', 'Send the verification code and continue', 'Fetch the code from my email and continue',
+        'Upload my passport and continue', 'Type the code and continue', 'Enter the code and continue', 'اكتب الرمز و كمل', 'عبي الباسورد و كمل', 'ارسل الكود و كمل', 'ارفع الجواز و كمل',
+        // a take-back in Arabic
+        'كمل، انسى', 'انسى', 'انساها',
         'Open the site and keep going', 'Open the failed job and continue', 'Go to the job and continue', 'افتح الشغل و كمل', 'Book it and continue', 'Book the failed job and continue',
         'Book it and stop and continue', 'Book a hotel and cancel and continue', "Don't book and continue", 'Do not book and continue', 'Never book and continue', 'لا تحجز و كمل',
         // a report of an order after a relative clause is still a report (a relative clause that merely describes someone is safe-side read-only)
@@ -501,9 +509,8 @@ describe('words that look like a retry but are new work (#2249 N2)', () => {
     it.each([
         'Find the shop that says open now', 'احجز الفندق اللي قالت عنه امي', 'I said search flights to Dubai', 'Search for the hotel who wrote open on its door',
         'Upload resume to my profile', 'Upload resume',
-        // the work in front of "and continue" is named, so it is work
-        'Book a hotel and continue', 'Fill in the form and continue', 'Search flights then continue', 'Upload my resume and continue',
-        'Book a hotel and then resume', 'احجز الفندق و كمل', 'ابحث عن رحلات و استمر', 'احجز الفندق وكمل',
+        // attached و still names new work
+        'احجز الفندق وكمل',
     ])('"%s" is work, not a reported order and not a resume of a job', message => {
         const request = computerRequest(undefined, message);
         expect(request.readOnly).toBe(false);
@@ -540,12 +547,10 @@ describe('the pieces that decide what a mention means', () => {
         expect(mentionsResume(talk(message), '')).toBe(true);
     });
 
-    it('the work in front of a resume word is told from a bare resume', () => {
-        expect(mentionsResume(talk('Book a hotel and continue'), '')).toBe(false);
-        expect(mentionsResume(talk('Fill in the form and continue'), '')).toBe(false);
-        expect(mentionsResume(talk('احجز الفندق و كمل'), '')).toBe(false);
-        expect(mentionsResume(talk('Stop it and continue'), '')).toBe(true);
-        expect(mentionsResume(talk('Sounds good and continue'), '')).toBe(true);
+    it('a text that ends on a resume word talks about the job whatever stands in front of it', () => {
+        for (const text of ['Book a hotel and continue', 'Fill in the form and continue', 'احجز الفندق و كمل', 'Stop it and continue', 'Fill in the password and continue'])
+            expect(mentionsResume(talk(text), '')).toBe(true);
+        expect(mentionsResume(talk('Book a hotel and continue to checkout'), '')).toBe(false);
     });
 
     it('an order is reported only by someone who is not the person and is not just described', () => {
