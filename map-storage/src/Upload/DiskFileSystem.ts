@@ -149,9 +149,22 @@ export class DiskFileSystem implements FileSystemInterface {
      * replacing a file that appeared meanwhile, and it is only deleted from its place aside once it is back, so
      * nobody else's data is lost. While it is aside a reader of that name gets "not found", and while it is copied back
      * a reader can see it incomplete; a plain overwrite-in-place upload that lands on the partial file in this window
-     * is removed as ours (as before).
+     * is removed as ours (as before). This request's own identity is taken before the name is touched (if that fails,
+     * nothing is moved); a moved file that cannot be looked at is treated as somebody else's and given back.
      */
     private async removePartialFile(fullPath: string, fd: number): Promise<void> {
+        // Who we are is looked up BEFORE the name is touched: if it cannot be, nothing is moved at all (a partial file
+        // may stay, which is better than hiding somebody else's complete one).
+        let mine: { dev: number; ino: number };
+        try {
+            mine = await fs.fstat(fd);
+        } catch (e) {
+            console.error(
+                `[${new Date().toISOString()}] Could not identify the file written to ${fullPath}; leaving it:`,
+                e
+            );
+            return;
+        }
         const asidePath = path.join(path.dirname(fullPath), `${TEMP_PREFIX}${randomUUID()}${TEMP_SUFFIX}`);
         try {
             await fs.rename(fullPath, asidePath);
@@ -162,14 +175,25 @@ export class DiskFileSystem implements FileSystemInterface {
             return;
         }
         try {
-            const mine = await fs.fstat(fd);
-            const moved = await fs.stat(asidePath);
-            if (mine.dev === moved.dev && mine.ino === moved.ino) {
+            // Only a clear "same file" lets it be deleted. If the moved file cannot be looked at, it is treated as
+            // somebody else's: it is given back below, never deleted.
+            let isOurs = false;
+            try {
+                const moved = await fs.stat(asidePath);
+                isOurs = mine.dev === moved.dev && mine.ino === moved.ino;
+            } catch (statError) {
+                if ((statError as NodeJS.ErrnoException).code === "ENOENT") return;
+                console.error(
+                    `[${new Date().toISOString()}] Could not identify the moved-aside file for ${fullPath}; giving it back:`,
+                    statError
+                );
+            }
+            if (isOurs) {
                 await fs.rm(asidePath, { force: true });
                 return;
             }
-            // Not ours: another writer replaced the partial file in the meantime. Give it back its name, but only if
-            // the name is still free (exclusive create): a file written since is newer and stays.
+            // Not ours (or not known to be): another writer replaced the partial file in the meantime. Give it back its
+            // name, but only if the name is still free (exclusive create): a file written since is newer and stays.
             let restored: number | undefined;
             let restoreFailure: unknown;
             try {

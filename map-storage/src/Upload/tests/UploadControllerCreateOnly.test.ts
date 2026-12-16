@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, it, vi, expect, beforeEach } from "vitest";
 import type { Express, NextFunction, Request, Response } from "express";
 
@@ -24,22 +25,24 @@ type Handler = (req: Request, res: Response, next: NextFunction) => void;
 /** An in-memory file system whose writes take a while, so that overlapping requests really overlap. */
 function slowFileSystem() {
     const files = new Map<string, string>();
+    // Like a real disk or bucket, a/b and a//b are the same file.
+    const key = (virtualPath: string) => path.posix.normalize(virtualPath);
     const writes: string[] = [];
     let running = 0;
     let maxRunning = 0;
     const fileSystem = {
-        exist: (virtualPath: string) => Promise.resolve(files.has(virtualPath)),
-        fileExists: (virtualPath: string) => Promise.resolve(files.has(virtualPath)),
+        exist: (virtualPath: string) => Promise.resolve(files.has(key(virtualPath))),
+        fileExists: (virtualPath: string) => Promise.resolve(files.has(key(virtualPath))),
         // Like the real stores: the check and the write are one step, decided by the store.
         writeStringAsFileIfAbsent: async (virtualPath: string, content: string) => {
-            if (files.has(virtualPath)) return false;
+            if (files.has(key(virtualPath))) return false;
             running++;
             maxRunning = Math.max(maxRunning, running);
             writes.push(virtualPath);
             await new Promise<void>((resolve) => {
                 setTimeout(resolve, 20);
             });
-            files.set(virtualPath, content);
+            files.set(key(virtualPath), content);
             running--;
             return true;
         },
@@ -50,20 +53,22 @@ function slowFileSystem() {
             await new Promise<void>((resolve) => {
                 setTimeout(resolve, 20);
             });
-            files.set(virtualPath, content);
+            files.set(key(virtualPath), content);
             running--;
         },
-        readFileAsString: (virtualPath: string) => Promise.resolve(files.get(virtualPath) ?? ""),
+        readFileAsString: (virtualPath: string) => Promise.resolve(files.get(key(virtualPath)) ?? ""),
     };
     return { fileSystem: fileSystem as unknown as FileSystemInterface, files, writes, maxRunning: () => maxRunning };
 }
 
 function setup() {
-    const handlers: { put?: Handler } = {};
+    const handlers: { put?: Handler; patch?: Handler } = {};
     const app = {
         get: vi.fn(),
         post: vi.fn(),
-        patch: vi.fn(),
+        patch: vi.fn((_path: unknown, ...rest: Handler[]) => {
+            handlers.patch = rest[rest.length - 1];
+        }),
         delete: vi.fn(),
         put: vi.fn((_path: string, ...rest: Handler[]) => {
             handlers.put = rest[rest.length - 1];
@@ -73,8 +78,10 @@ function setup() {
     const updateWAMFileInCache = vi.fn().mockResolvedValue(undefined);
     new UploadController(app, storage.fileSystem, { updateWAMFileInCache } as unknown as MapListService);
     const put = handlers.put;
+    const patch = handlers.patch;
     if (!put) throw new Error("The PUT route was not registered");
-    return { put, updateWAMFileInCache, ...storage };
+    if (!patch) throw new Error("The PATCH route was not registered");
+    return { put, patch, updateWAMFileInCache, ...storage };
 }
 
 /** Sends one PUT with a JSON body and resolves with the HTTP status the handler answered. */
@@ -113,6 +120,8 @@ function send(handler: Handler, path: string, body: unknown, headers: Record<str
 describe("PUT upload", () => {
     let ctx: ReturnType<typeof setup>;
     beforeEach(() => {
+        // eslint-disable-next-line @typescript-eslint/unbound-method -- a mock created by vi.fn()
+        vi.mocked(uploadDetector.refresh).mockClear();
         ctx = setup();
     });
 
@@ -182,6 +191,34 @@ describe("PUT upload", () => {
             send(ctx.put, "/rooms/b/notes.txt", { v: 2 }),
         ]);
         expect(ctx.maxRunning()).toBe(2);
+    });
+
+    it("a PATCH and a PUT of the same WAM file wait for each other, and the file keeps both changes (GPT read of #2260)", async () => {
+        const wam = {
+            version: "1.0.0",
+            mapUrl: "https://maps.example.test/a.tmj",
+            entities: {},
+            areas: [],
+            entityCollections: [],
+        };
+        ctx.files.set("rooms/a/map.wam", JSON.stringify(wam));
+        // The whole-file write is slow (see slowFileSystem). A patch to the same file, written with another spelling of
+        // the path, is sent while it is in progress: it must read the file only after the write has landed.
+        const [putStatus, patchStatus] = await Promise.all([
+            send(ctx.put, "/rooms/a/map.wam", { ...wam, vendor: { note: "from the whole-file write" } }),
+            send(ctx.patch, "/rooms//a/map.wam", [
+                { op: "replace", path: "/mapUrl", value: "https://maps.example.test/b.tmj" },
+            ]),
+        ]);
+        expect(putStatus).toBe(200);
+        expect(patchStatus).toBe(200);
+        expect(ctx.maxRunning()).toBe(1); // never two writes of the file at once
+        const stored = JSON.parse(ctx.files.get("rooms/a/map.wam") ?? "{}") as {
+            mapUrl?: string;
+            vendor?: { note?: string };
+        };
+        expect(stored.mapUrl).toBe("https://maps.example.test/b.tmj");
+        expect(stored.vendor?.note).toBe("from the whole-file write"); // the patch read the file AFTER the write landed
     });
 
     describe("a create-only retry repairs the maps list (CodeRabbit on #2260)", () => {
