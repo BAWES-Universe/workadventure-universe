@@ -46,7 +46,7 @@ import { appendStreamedChunk } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
-import { holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
+import { heldToolsOff, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
 import { normalizeWebUrl } from '../utils/chatLinks';
@@ -189,6 +189,8 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
+/** What a retry without tools says when it has no answer to give (the sentence the no-content follow-up retry has always said). */
+const NO_ANSWER_LINE = 'Let me check on that for you.';
 
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 /** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
@@ -1522,15 +1524,22 @@ export class AIService {
      * answer says nothing here and the caller's plain fallback stands. Logs the reason only, never the text. Returns the words said.
      */
     private *saidInsteadOfHeld(botId: string, held: HeldToolsOff, turn: TurnFacts | undefined, before = ''): Generator<AIStreamChunk, string> {
-        const file = held.tool === MAKE_FILE_TOOL;
         const named = held.tool !== undefined && writesArtifact(held.tool) ? held.tool : undefined;
+        const page = held.reason === 'whole page';
         // An artifact was the aim only when its call was written out, or a whole page was held while the bot could make artifacts: a written call
-        // to any other tool, or a page nobody could have meant as an artifact, gets the call's plain fallback
-        const aim: 'file' | 'artifact' | undefined = file ? 'file' : named || (held.reason === 'whole page' && turn?.artifactTools) ? 'artifact' : undefined;
-        console.warn(`[AIService] Bot ${botId} held an answer written without tools (${held.reason}, ${aim ? `${aim} was the aim` : 'no artifact or file was the aim'}); the person reads the fixed line, never its words`);
+        // to any other tool, or a page nobody could have meant as an artifact, gets the call's plain fallback. A page that names no tool, in a turn
+        // that could make files and not artifacts, was a file's aim. A tool the held answer names is always the aim it names.
+        let aim: 'file' | 'artifact' | undefined =
+            held.tool === MAKE_FILE_TOOL ? 'file' : named || (page && turn?.artifactTools) ? 'artifact' : page && turn?.fileTools ? 'file' : undefined;
+        // "No new version was saved." / "No file was sent." are only true while nothing of that kind was saved in this turn: after a real
+        // save or send the words would deny it, so the call's plain fallback stands
+        const doneAlready = (aim === 'artifact' && turn?.artifactSaved) || (aim === 'file' && turn?.fileMade);
+        if (doneAlready) aim = undefined;
+        console.warn(`[AIService] Bot ${botId} held an answer written without tools (${held.reason}, ${aim ? `${aim} was the aim` : doneAlready ? 'one was already made this turn' : 'no artifact or file was the aim'}); the person reads the fixed line, never its words`);
         if (!aim) return '';
+        const file = aim === 'file';
         const id = `held-${crypto.randomUUID()}`;
-        const name = aim === 'file' ? MAKE_FILE_TOOL : named ?? MAKE_ARTIFACT_TOOL;
+        const name = file ? MAKE_FILE_TOOL : named ?? MAKE_ARTIFACT_TOOL;
         yield { content: '', done: false, toolSteps: [describeStep({ id, name, arguments: {} })] };
         yield { content: '', done: false, toolStepResults: [{ id, ok: false, done: aim === 'file' ? "Couldn't finish the file" : cutOffStepDone(name) }] };
         const line = aim === 'file' ? NO_FILE_SENT_LINE : NOTHING_SAVED_LINE;
@@ -2648,7 +2657,12 @@ export class AIService {
                             // once, and tries again): not said here as well
                             const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent);
                             if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
-                                const instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
+                                let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
+                                // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply
+                                if (!instead && !accumulatedContent) {
+                                    instead = NO_ANSWER_LINE;
+                                    yield {content: instead, done: false};
+                                }
                                 accumulatedContent += instead;
                                 firstCallContent += instead;
                             }
@@ -2675,7 +2689,8 @@ export class AIService {
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -3377,7 +3392,8 @@ ${toolsOffClosing()}`;
                                             promptTokens += prompt;
                                             completionTokens += completion;
                                             cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                        }
+                                        },
+                                        this.toolsOffNames(tools, toolServerMap)
                                     )) {
                                         yield {content: contText, done: false, metadata: undefined};
                                     }
@@ -3397,7 +3413,7 @@ ${toolsOffClosing()}`;
                                 } else {
                                     // Send a fallback so the user sees something happened instead of
                                     // an empty bubble that gets silently dropped by the frontend.
-                                    yield {content: "Let me check on that for you.", done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
+                                    yield {content: NO_ANSWER_LINE, done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     yield {content: '', done: true, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     lastFollowUpDoneChunk = null;
                                 }
@@ -4052,9 +4068,13 @@ ${toolsOffClosing()}`;
         ledger: UsageLedger,
         visionImages: string[] | undefined,
         accumulateContent: (text: string) => void,
-        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void
+        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void,
+        toolsOffNames?: readonly string[]
     ): AsyncGenerator<string> {
         const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
+        // The continuation of a call that had no tools is a call with no tools too: it is held until it is whole and checked, and a written
+        // tool call or a page is dropped (what was said before it stands)
+        let heldBack = '';
         for await (const contChunk of this.continueTruncatedResponse(
             providerId,
             systemPrompt,
@@ -4065,12 +4085,23 @@ ${toolsOffClosing()}`;
             ledger,
             visionImages
         )) {
-            if (contChunk.content) {
-                accumulateContent(contChunk.content);
-                yield contChunk.content;
+            if (!contChunk.content) continue;
+            if (toolsOffNames) {
+                heldBack += contChunk.content;
+                continue;
             }
+            accumulateContent(contChunk.content);
+            yield contChunk.content;
         }
         accumulateTokens(contTokens.used, contTokens.prompt, contTokens.completion, contTokens.cached);
+        if (toolsOffNames && heldBack && !abortSignal?.aborted) {
+            const held = heldToolsOff(`${partialContent}${heldBack}`, toolsOffNames);
+            if (held) console.warn(`[AIService] A continuation written without tools was held (${held.reason}); its words are not said`);
+            else {
+                accumulateContent(heldBack);
+                yield heldBack;
+            }
+        }
     }
 
     /**

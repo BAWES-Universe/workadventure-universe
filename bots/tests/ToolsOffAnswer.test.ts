@@ -17,6 +17,10 @@ describe("heldToolsOff", () => {
             '<tool_call>{"name":"make_artifact"}</tool_call>',
             "<function_calls><invoke name=\"make_artifact\">",
             "<｜DSML｜function_calls>",
+            // After one short line of introduction
+            'Here you go:\n{"name":"make_artifact","arguments":{"title":"x"}}',
+            'Here you go:\n```json\n{"tool_calls":[{"function":{"name":"make_file"}}]}\n```',
+            'Sure!\n[{"name":"generate_music","parameters":{"prompt":"x"}}]',
         ]) {
             expect(heldToolsOff(text, NAMES), text).toMatchObject({ reason: "written tool call" });
         }
@@ -72,6 +76,9 @@ describe("heldToolsOff", () => {
             "In JS you can write:\nfetch({ method: 'GET' })",
             "Steps:\n- search: {query} finds pages\n- list: [1, 2, 3]\nread: { size } too",
             '{"name":"Alice","args":{"a":1}}',
+            // A JSON example inside a longer answer is an answer
+            `${"A long explanation of how this works. ".repeat(10)}\n{"tool_calls":[]}`,
+            'First part.\n\nSecond part with an example:\n{"name":"make_artifact","arguments":{"a":1}}',
             '```json\n{"name":"Alice","input":"x","arguments":{"a":1}}\n```',
         ]) {
             expect(heldToolsOff(text, NAMES), text).toBeUndefined();

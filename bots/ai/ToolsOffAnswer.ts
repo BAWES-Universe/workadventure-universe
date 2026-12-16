@@ -58,11 +58,6 @@ const BLOCK_START = /<(style|script)\b[^<>]*>/gi;
 /** What a page has around its style or script and a CSS or script example does not: markup that lays out content. */
 const PAGE_MARKUP = /<(?:div|section|main|header|nav|footer|article|aside|h[1-6]|p|button|form|table|ul|ol|canvas|img)\b/i;
 
-/** The start of a reply without the fence a model may put round a call. */
-function unfenced(text: string): string {
-    return text.trimStart().replace(/^```[a-z]*\s*\n?/i, '');
-}
-
 /**
  * A tool's name written as the start of a line and followed by its arguments: `make_artifact: {...}`, `make_artifact({...})`. Our own tools
  * are named only by us, so an opening brace or bracket is enough. Another App's tool name can be an ordinary word (`fetch`, `search`, `list`):
@@ -77,10 +72,21 @@ function namedCall(text: string, toolNames: readonly string[]): string | undefin
     return undefined;
 }
 
-/** A JSON object (or a list of them) at the start of the reply that is a call: its own keys, or a known tool's name with arguments. */
+/** The first line that opens a JSON object or list, with the fence a model may put round a call. Linear: one match, anchored at a line start. */
+const JSON_LINE_START = /(?:^|\n)[ \t]*(?:```[a-z]*[ \t]*\n[ \t]*)?[[{]/i;
+/** What may come before a written call: one short line of introduction ("Here you go:"), never a paragraph of answer. */
+const INTRO_MAX = 200;
+
+/**
+ * A JSON object (or a list of them) that is a call: its own keys, or a known tool's name with arguments. It starts the reply, or follows one
+ * short line of introduction ("Here you go:"); a long answer that happens to hold a JSON example further down is an ordinary answer.
+ */
 function jsonCall(text: string, toolNames: readonly string[]): boolean {
-    const start = unfenced(text);
-    if (!/^[[{]/.test(start)) return false;
+    const found = JSON_LINE_START.exec(text);
+    if (!found) return false;
+    const intro = text.slice(0, found.index);
+    if (intro.length > INTRO_MAX || /\n[ \t]*\n/.test(intro.trim())) return false;
+    const start = text.slice(found.index);
     if (CALL_JSON_KEYS.test(start)) return true;
     if (!ARGUMENTS_KEY.test(start)) return false;
     for (const match of start.matchAll(NAME_VALUE)) if (toolNames.includes(match[1])) return true;

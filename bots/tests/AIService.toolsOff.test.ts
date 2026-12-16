@@ -308,4 +308,88 @@ describe("AIService – a call with no tools never shows a tool call or a page a
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "hi");
         expect(said(chunks)).toBe("Hello! How can I help?");
     });
+
+    it("says the plain sentence, never an empty reply, when the first call's retry is held with nothing said before and no artifact in sight", async () => {
+        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
+        vi.stubEnv("UPLOADER_URL", "");
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(says(WRITTEN_MUSIC));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "hi");
+        expect(said(chunks)).toBe("Let me check on that for you.");
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
+
+    it("says \"No file was sent.\" for a whole page held in a turn that could make files and no artifacts", async () => {
+        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(says(PAGE));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(said(chunks)).toBe("No file was sent.");
+        expect(said(chunks)).not.toContain("No new version was saved.");
+    });
+
+    it("never says \"No new version was saved.\" when an artifact was saved earlier in the turn: the plain sentence stands", async () => {
+        const { admin, memory } = buildMocks({ ...LIMITS, steps: 1 });
+        admin.makeArtifact = vi.fn(async () => ({ artifact: { id: "art-1", title: "Board", kind: "app", makerName: "Scout" }, version: { number: 1, summary: null }, hidden: false }));
+        async function* savesAndMusic() {
+            yield { content: "", done: false, toolCalls: [{ id: "a1", name: "make_artifact", arguments: JSON.stringify({ title: "Board", kind: "app", content: "<h1>first version</h1>" }) }, { id: "c1", name: "generate_music", arguments: JSON.stringify({ prompt: "a song" }) }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        mockGenerateStream.mockImplementationOnce(savesAndMusic).mockImplementationOnce(callsMusic).mockImplementationOnce(says(`${TYPED_CALL}\n\n${PAGE}`));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        expect(said(chunks)).not.toContain("No new version was saved.");
+        expect(said(chunks)).not.toContain("DOCTYPE");
+        expect(said(chunks)).toContain("I've gathered information. One moment while I put it together.");
+        expect(chunks.some((chunk) => chunk.toolStepResults?.some((result: any) => String(result.id).startsWith("held-")))).toBe(false);
+    });
+
+    it("drops a continuation of a clean retry that writes a page, and keeps what the retry said", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        const cutOffClean = async function* () {
+            yield { content: "Here is the plan, step one is", done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(cutOffClean).mockImplementationOnce(says(` to start.\n\n${TYPED_CALL}\n\n${PAGE}`));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "hi");
+        expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        expect(said(chunks)).toBe("Here is the plan, step one is");
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
+
+    it("lets a clean continuation of that retry through, in one piece", async () => {
+        const { admin, memory } = buildMocks();
+        async function* noName() {
+            yield { content: "", done: false, toolCalls: [{ id: "c0", name: "", arguments: "{}" }] };
+            yield { content: "", done: true, metadata: META };
+        }
+        const cutOffClean = async function* () {
+            yield { content: "Here is the plan, step one is", done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+        mockGenerateStream.mockImplementationOnce(noName).mockImplementationOnce(cutOffClean).mockImplementationOnce(says(" to start."));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")), "hi");
+        expect(said(chunks)).toBe("Here is the plan, step one is to start.");
+    });
+
+    it("drops a continuation of the carry-on call's clean retry that writes a page too", async () => {
+        const { admin, memory } = buildMocks();
+        const cutOffClean = async function* () {
+            yield { content: "Your song is ready, it is", done: false };
+            yield { content: "", done: true, metadata: { ...META, truncated: true, finishReason: "length" } };
+        };
+        mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(cutOffClean).mockImplementationOnce(says(` an upbeat tune.\n\n${TYPED_CALL}\n\n${PAGE}`));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(mockGenerateStream).toHaveBeenCalledTimes(4);
+        expect(said(chunks)).toBe("Your song is ready, it is");
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
 });
