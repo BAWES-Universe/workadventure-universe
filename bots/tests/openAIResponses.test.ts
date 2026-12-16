@@ -1,0 +1,227 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AIProviderConfig, AIStreamChunk } from '../ai/types';
+import { priceMetadata, UsageLedger } from '../ai/pricing/ledger';
+import { stepOf, type ReplySteps } from '../ai/replySteps';
+import { OpenAIProvider } from '../ai/providers/OpenAIProvider';
+
+vi.mock('../ai/encryption', () => ({ decryptApiKey: () => 'fixture' }));
+const send = vi.fn();
+beforeEach(() => {
+    send.mockReset();
+    vi.stubGlobal('fetch', send);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const root = 'https://api.openai.com/v1';
+const tools = [{ type: 'function', function: { name: 'lookup', description: 'Look up a place', parameters: { type: 'object', properties: { area: { type: 'string' } } } } }];
+const config = (model: string): AIProviderConfig => ({
+    providerId: 'sample-key', name: 'Sample', endpoint: root, model, type: 'openai', enabled: true, ownKey: { addressTyped: false },
+    apiKeyEncrypted: 'sealed', supportsStreaming: true, temperature: 0.3, maxTokens: 555, settings: { reasoning_effort: 'low' },
+});
+const body = (i: number) => JSON.parse(send.mock.calls[i][1].body);
+const urls = () => send.mock.calls.map(([url]) => url);
+const refuse = (status: number, message: string, extra = {}) => new Response(JSON.stringify({ error: { message, ...extra } }), { status });
+const redirect = () => refuse(400, "Function tools with reasoning_effort are not supported for sample in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.");
+const usage = { input_tokens: 18, output_tokens: 11, total_tokens: 29, input_tokens_details: { cached_tokens: 7 }, output_tokens_details: { reasoning_tokens: 4 } };
+const expected = { promptTokens: 18, completionTokens: 11, cachedPromptTokens: 7, reasoningTokens: 4 };
+const completed = (output: unknown[] = []) => ({ type: 'response.completed', response: { status: 'completed', output, usage } });
+const message = (text: string) => ({ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] });
+const done = (output_index: number, item: unknown) => ({ type: 'response.output_item.done', output_index, item });
+const delta = (text: string) => ({ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: text });
+function stream(...events: { type: string; [key: string]: unknown }[]) {
+    const bytes = new TextEncoder().encode(events.map(e => 'event: ' + e.type + '\r\ndata: ' + JSON.stringify(e) + '\r\n\r\n').join(''));
+    return new Response(new ReadableStream({
+        start(controller) {
+            // Split fields, JSON and multi-byte characters at transport boundaries.
+            for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+            controller.close();
+        },
+    }));
+}
+const chat = () => new Response('data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+async function run(key: AIProviderConfig, opts: { steps?: ReplySteps; plain?: boolean; images?: string[]; signal?: AbortSignal } = {}) {
+    const chunks: AIStreamChunk[] = [];
+    for await (const c of new OpenAIProvider().generateStream('Guide', 'Where?', key, opts.plain ? undefined : tools, opts.signal, opts.images, opts.steps)) chunks.push(c);
+    expect(chunks.filter(c => c.done)).toHaveLength(1);
+    return { chunks, text: chunks.map(c => c.content).join(''), calls: chunks.flatMap(c => c.toolCalls ?? []), last: chunks[chunks.length - 1] };
+}
+
+describe('stateless Responses for Brick tools (#1568)', () => {
+    it('learns the specific refusal and replays ordered reasoning, commentary and parallel calls before their results', async () => {
+        const key = { ...config('sample-round'), __promptCacheKey: 'brick-sample', supportsVision: true };
+        const reasoning = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'opaque' };
+        const second = { ...reasoning, id: 'rs_2', encrypted_content: 'next-opaque' };
+        const note = { ...message('Checking.'), id: 'msg_1', phase: 'commentary' };
+        const a = { type: 'function_call', id: 'fc_1', call_id: 'call_a', name: 'lookup', arguments: '{"area":"park"}', status: 'completed' };
+        const b = { ...a, id: 'fc_2', call_id: 'call_b', arguments: '{}' };
+        const output = [reasoning, note, a, second, b];
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
+            { type: 'response.created' },
+            { type: 'response.output_item.added', output_index: 0, item: { ...reasoning, encrypted_content: 'unfinished' } },
+            done(0, reasoning), { ...delta('Checking.'), output_index: 1 }, done(1, note),
+            { type: 'response.output_item.added', output_index: 2, item: { ...a, arguments: '' } },
+            { type: 'response.function_call_arguments.delta', output_index: 2, item_id: 'fc_1', delta: '{"area":' },
+            { type: 'response.function_call_arguments.delta', output_index: 2, item_id: 'fc_1', delta: '"park"}' },
+            { type: 'response.function_call_arguments.done', output_index: 2, item_id: 'fc_1', arguments: a.arguments },
+            done(2, a), done(3, second), done(4, b), completed(output)
+        )).mockResolvedValueOnce(stream(delta('أهلاً'), delta('!'), completed([message('أهلاً!')])));
+        const result = await run(key, { images: ['https://sample.example/park.jpg'] });
+        expect(urls()).toEqual([root + '/chat/completions', root + '/responses']);
+        expect(body(1)).toEqual({
+            model: key.model, stream: true, store: false, include: ['reasoning.encrypted_content'], prompt_cache_key: 'brick-sample',
+            reasoning: { effort: 'low' }, max_output_tokens: 555, tools: [{ type: 'function', ...tools[0].function, strict: false }], tool_choice: 'auto',
+            input: [{ role: 'system', content: 'Guide' }, { role: 'user', content: [
+                { type: 'input_text', text: 'Where?' }, { type: 'input_image', image_url: 'https://sample.example/park.jpg', detail: 'auto' },
+            ] }],
+        });
+        expect(result.text).toBe('Checking.');
+        expect(result.calls).toEqual([{ id: 'call_a', name: 'lookup', arguments: a.arguments }, { id: 'call_b', name: 'lookup', arguments: '{}' }]);
+        expect(result.last.metadata).toMatchObject({ ...expected, error: false, finishReason: 'tool_calls', tokensUsed: 29 });
+        const step = stepOf(1, result.text, result.calls, [
+            { id: 'call_b', name: 'lookup', text: 'South' }, { id: 'call_a', name: 'lookup', text: 'North' },
+        ], result.last.reasoning);
+        const final = await run(key, { steps: { steps: [step], after: 'Finish' } });
+        expect(urls()[2]).toBe(root + '/responses');
+        expect(body(2).input.slice(2)).toEqual([...output,
+            { type: 'function_call_output', call_id: 'call_a', output: 'North' },
+            { type: 'function_call_output', call_id: 'call_b', output: 'South' },
+            { role: 'user', content: 'Finish' },
+        ]);
+        expect(body(2).store).toBe(false);
+        expect(body(2).previous_response_id).toBeUndefined();
+        expect(final.text).toBe('أهلاً!');
+        expect(final.chunks.map(c => c.content)).toEqual(['أهلاً', '!', '']);
+        expect(final.chunks.filter(c => c.metadata)).toHaveLength(1);
+        expect(final.last.metadata).toMatchObject({ ...expected, error: false, finishReason: 'stop', tokensUsed: 29 });
+    });
+
+    it('prices two calls exactly as Chat would and never counts cached or reasoning tokens twice', async () => {
+        const key = config('sample-price');
+        const same = new Response('data: ' + JSON.stringify({ choices: [], usage: {
+            prompt_tokens: 18, completion_tokens: 11, prompt_tokens_details: { cached_tokens: 7 }, completion_tokens_details: { reasoning_tokens: 4 },
+        } }) + '\n\ndata: [DONE]\n\n');
+        send.mockResolvedValueOnce(same).mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([message('Hi')])));
+        const chat = await run(key);
+        const responses = await run(key);
+        const at = new Date('2026-12-16T00:00:00Z');
+        const ledger = new UsageLedger();
+        for (const result of [chat, responses]) ledger.add(priceMetadata(key, result.last.metadata, at));
+        expect(priceMetadata(key, responses.last.metadata, at)).toEqual(priceMetadata(key, chat.last.metadata, at));
+        expect(ledger.summary()?.usage).toEqual({ inputTokens: 22, cachedTokens: 14, cacheWriteTokens: 0, outputTokens: 14, reasoningTokens: 8 });
+    });
+
+    it('keeps tool history on Responses for a final round with no new tools and uses the current shortened arguments', async () => {
+        const key = config('shortened');
+        const call = { type: 'function_call', call_id: 'c', name: 'lookup', arguments: '{"area":"park"}' };
+        const reasoning = { type: 'reasoning', id: 'rs', summary: [], encrypted_content: 'sealed' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, reasoning), done(1, call), completed()))
+            .mockResolvedValueOnce(stream(completed([message('Hi')])));
+        const answer = await run(key);
+        const step = stepOf(1, '', answer.calls, [{ id: 'c', name: 'lookup', text: 'North' }], answer.last.reasoning);
+        step.calls[0].arguments = '{}';
+        await run(key, { plain: true, steps: { steps: [step] } });
+        expect(urls()[2]).toBe(root + '/responses');
+        expect(body(2)).not.toHaveProperty('tools');
+        expect(body(2).input.slice(2)).toEqual([reasoning, { ...call, arguments: '{}' }, { type: 'function_call_output', call_id: 'c', output: 'North' }]);
+    });
+
+    it('keeps the original hosted chat request and isolates the learned route from other models, keys, hosts and plain messages', async () => {
+        const key = config('isolated');
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([message('Hi')]))).mockImplementation(chat);
+        expect((await run(key)).text).toBe('Hi');
+        expect(body(0)).toEqual({ model: key.model, stream: true, temperature: 0.3, max_tokens: 555, stream_options: { include_usage: true },
+            tools, tool_choice: 'auto', messages: [{ role: 'system', content: 'Guide' }, { role: 'user', content: 'Where?' }] });
+        await run(key, { plain: true });
+        await run({ ...key, model: 'another' });
+        await run({ ...key, providerId: 'different' });
+        await run({ ...key, endpoint: 'https://proxy.example/v1' });
+        expect(urls().slice(2)).toEqual([root + '/chat/completions', root + '/chat/completions', root + '/chat/completions', 'https://proxy.example/v1/chat/completions']);
+        expect(body(2)).not.toHaveProperty('tools');
+    });
+
+    it('preserves model defaults, usage and zero cache on one-shot requests', async () => {
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(new Response(JSON.stringify({
+            status: 'completed', output: [message('Hello')], usage: { ...usage, input_tokens_details: { cached_tokens: 0 } },
+        })));
+        const answer = await new OpenAIProvider().generate('Guide', 'Where?', { ...config('once'), settings: {} }, tools);
+        expect(answer).toMatchObject({ error: false, content: 'Hello', tokensUsed: 29, usage: { ...expected, cachedPromptTokens: 0 } });
+        expect(body(1)).toMatchObject({ store: false, stream: false });
+        expect(body(1)).not.toHaveProperty('reasoning');
+    });
+
+    it('composes with learned token, temperature and stream option refusals without spending the redirect on them', async () => {
+        const key = { ...config('combined'), endpoint: 'https://compatible.example/v1/' };
+        send.mockResolvedValueOnce(refuse(400, 'use max_completion_tokens', { code: 'unsupported_parameter', param: 'max_tokens' }))
+            .mockResolvedValueOnce(refuse(400, 'temperature is unsupported'))
+            .mockResolvedValueOnce(refuse(400, 'stream_options unsupported'))
+            .mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([message('Hi')])));
+        expect((await run(key)).text).toBe('Hi');
+        expect(body(1).max_completion_tokens).toBe(555);
+        expect(body(2)).not.toHaveProperty('temperature');
+        expect(body(3)).not.toHaveProperty('stream_options');
+        expect(urls()[4]).toBe('https://compatible.example/v1/responses');
+        expect(body(4).max_output_tokens).toBe(555);
+    });
+
+    it('never treats an unrelated refusal or a failed redirect as a reason to retry without tools', async () => {
+        const key = config('refusal');
+        send.mockResolvedValueOnce(refuse(400, 'Invalid function tools: check schema or /v1/responses'))
+            .mockResolvedValueOnce(redirect()).mockResolvedValueOnce(refuse(429, 'insufficient_quota'));
+        expect((await run(key)).last.metadata).toMatchObject({ error: true, errorStatus: 400 });
+        expect((await run(key)).last.metadata).toMatchObject({ error: true, errorStatus: 402 });
+        expect(urls()).toEqual([root + '/chat/completions', root + '/chat/completions', root + '/responses']);
+    });
+
+    it('uses the final arguments event only once if the stream omits the output snapshot', async () => {
+        const item = { type: 'function_call', id: 'fc', call_id: 'call', name: 'lookup', status: 'in_progress', arguments: '' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(
+            { type: 'response.output_item.added', item, output_index: 0 },
+            { type: 'response.function_call_arguments.delta', item_id: 'fc', output_index: 0, delta: '{' },
+            { type: 'response.function_call_arguments.done', item_id: 'fc', output_index: 0, arguments: '{}' },
+            completed()
+        ));
+        expect((await run(config('final-args'))).calls).toEqual([{ id: 'call', name: 'lookup', arguments: '{}' }]);
+    });
+
+    it.each(['invalid', 'unoffered', 'duplicate'])('does not hand a bad batch to the executor (%s)', async kind => {
+        const a = { type: 'function_call', call_id: 'a', name: 'lookup', arguments: '{}' };
+        const b = { ...a, call_id: kind === 'duplicate' ? 'a' : 'b', name: kind === 'unoffered' ? 'other' : 'lookup', arguments: kind === 'invalid' ? '{' : '{}' };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(completed([a, b])));
+        const result = await run(config(kind));
+        expect(result.calls).toEqual([]);
+        expect(result.last.metadata).toMatchObject({ error: true, ...expected });
+    });
+
+    it('reports cancellation without treating it as a provider failure', async () => {
+        const controller = new AbortController();
+        send.mockResolvedValueOnce(redirect()).mockImplementationOnce((_url, init) => {
+            controller.abort();
+            init.signal.throwIfAborted();
+        });
+        const result = await run(config('cancel'), { signal: controller.signal });
+        expect(result.last.metadata).toMatchObject({ error: false, cancelled: true });
+        expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    it('preserves a quota failure inside a successful HTTP stream without exposing its message', async () => {
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream({ type: 'error', code: 'insufficient_quota', message: 'private text' }));
+        const answer = await run(config('quota'));
+        expect(answer.last.metadata).toMatchObject({ error: true, errorStatus: 402 });
+        expect(JSON.stringify(answer)).not.toContain('private text');
+    });
+
+    it.each(['response.failed', 'error', 'eof', 'response.incomplete'])('does not dispatch a call on %s', async type => {
+        const call = { type: 'function_call', call_id: 'call', name: 'lookup', arguments: '{}' };
+        const event = { type, response: { usage, incomplete_details: { reason: 'max_output_tokens' } } };
+        send.mockResolvedValueOnce(redirect()).mockResolvedValueOnce(stream(done(0, call), ...(type === 'eof' ? [] : [event])));
+        const answer = await run(config(type));
+        expect(urls()[1]).toBe(root + '/responses');
+        expect(answer.calls).toEqual([]);
+        if (type === 'response.incomplete') {
+            expect(answer.last.metadata).toMatchObject({ ...expected, error: false, truncated: true, finishReason: 'length' });
+        } else {
+            expect(answer.last.metadata?.error).toBe(true);
+            if (type === 'response.failed') expect(answer.last.metadata).toMatchObject(expected);
+        }
+    });
+});
