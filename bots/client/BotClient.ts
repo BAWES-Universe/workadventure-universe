@@ -2896,8 +2896,14 @@ export class BotClient {
     }
 
     /** A recorded voice note, as the game names it: an audio file called "Voice message". */
-    static isVoiceNote(spaceMessage: { mediaType?: string; fileName?: string }): boolean {
-        return spaceMessage.mediaType === 'audio' && /^voice message\.[a-z0-9]{1,5}$/i.test((spaceMessage.fileName ?? '').trim());
+    static isVoiceNote(spaceMessage: { mediaType?: string; fileName?: string; mimeType?: string; url?: string }): boolean {
+        if (!/^voice message\.[a-z0-9]{1,5}$/i.test((spaceMessage.fileName ?? '').trim())) return false;
+        if (spaceMessage.mediaType === 'audio') return true;
+        // Tabs still open on an earlier game version sent a note as a plain "file": it is audio all the same, by its type or its link
+        if (spaceMessage.mediaType !== 'file') return false;
+        if ((spaceMessage.mimeType ?? '').toLowerCase().startsWith('audio/')) return true;
+        const extension = (spaceMessage.url ?? '').split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
+        return ['mp3', 'wav', 'weba', 'oga', 'ogg', 'aac', 'flac', 'm4a', 'wma', 'webm', 'mp4'].includes(extension);
     }
 
     /**
@@ -2907,7 +2913,7 @@ export class BotClient {
     private async noteIsForMe(
         spaceName: string,
         senderId: number,
-        spaceMessage: { id?: string; url?: string; mediaType?: string; fileName?: string; replyTo?: { senderUserId?: string } }
+        spaceMessage: { id?: string; url?: string; mediaType?: string; mimeType?: string; fileName?: string; replyTo?: { senderUserId?: string } }
     ): Promise<boolean> {
         if (!BotClient.isVoiceNote(spaceMessage) || !spaceMessage.url || !spaceMessage.id) return false;
         const hearing = sharedNoteHearing(adminApiService);
@@ -4022,7 +4028,8 @@ export class BotClient {
                             lineText,
                             senderId,
                             detectedUrl,
-                            spaceMessage.mediaType,
+                            // A note that was heard is audio, however the sender's game version labelled it
+                            noteForBot ? 'audio' : spaceMessage.mediaType,
                             detectedMime,
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
