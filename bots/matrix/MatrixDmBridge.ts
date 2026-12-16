@@ -3082,16 +3082,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
             // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
             // next turn sends only the missing files. Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
-            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names
-            const filesLine = stopped || !alone() || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? null : filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone: false });
+            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names.
+            // Asked again right before EVERY try, so a person who joined while the first try was pending (or failing) never gets the second
+            const mayTell = (): boolean => !stopped && alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            const filesLine = mayTell() ? filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone: false }) : null;
             if (filesLine) {
                 // Two tries that are one message to Matrix (the same transaction id): a first try that arrived but whose answer was lost is not sent twice. A notice that still fails is only logged:
                 // the words and the files went, and the person can ask for what is missing
                 const txnId = randomUUID();
                 const content = { msgtype: 'm.text', body: filesLine };
-                const lineEvent = await out
-                    .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                const tryNotice = async (): Promise<string | undefined> => (mayTell() ? ((await out.sendMessage(botUserId, event.room_id, content, txnId)) as string | undefined) : undefined);
+                const lineEvent = await tryNotice()
+                    .catch(() => tryNotice())
                     .catch((error) => {
                         console.warn(`[MatrixDmBridge] Could not tell the person which files did not arrive from bot ${botId}:`, error?.message ?? error);
                         return undefined;
