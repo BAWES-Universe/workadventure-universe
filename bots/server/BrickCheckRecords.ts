@@ -19,6 +19,35 @@ export interface CheckMessage {
     runId: string;
     itemId: string;
     items: { name: string | null }[];
+    /** The one thing the message offers to set up, exactly as the tool would be called: a plain yes may run this and nothing else. */
+    offer?: CheckOffer;
+}
+
+/** `set_reminder` with `text` and `when` ("2026-12-18 09:00"), or `set_watch` with `text` and `speak_when`: the key arguments, as the person was told them. */
+export interface CheckOffer {
+    tool: 'set_reminder' | 'set_watch';
+    text: string;
+    detail: string;
+}
+
+const OFFER_TOOLS: readonly string[] = ['set_reminder', 'set_watch'];
+const OFFER_TEXT_MAX = 200;
+
+/** What a check says it offered, or nothing: a tool the chat may run from a yes, both key arguments short, plain and free of anything to hide. */
+export function offerOf(raw: unknown): CheckOffer | undefined {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+    const one = raw as Record<string, unknown>;
+    const text = typeof one.text === 'string' ? one.text.replace(/\s+/g, ' ').trim() : '';
+    const detail = typeof one.detail === 'string' ? one.detail.replace(/\s+/g, ' ').trim() : '';
+    if (typeof one.tool !== 'string' || !OFFER_TOOLS.includes(one.tool) || !text || !detail || text.length > OFFER_TEXT_MAX || detail.length > OFFER_TEXT_MAX) return undefined;
+    if (hideSecrets(text) !== text || hideSecrets(detail) !== detail) return undefined;
+    return { tool: one.tool as CheckOffer['tool'], text, detail };
+}
+
+/** Whether the arguments a tool is called with are the offer: the same words, not the same meaning (case and blanks aside). */
+export function offerMatches(offer: CheckOffer, tool: string, args: Record<string, unknown>): boolean {
+    const same = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, ' ').trim().toLowerCase() === b.toLowerCase();
+    return offer.tool === tool && same(args.text, offer.text) && same(tool === 'set_reminder' ? args.when : args.speak_when, offer.detail);
 }
 
 export interface CheckHistory {

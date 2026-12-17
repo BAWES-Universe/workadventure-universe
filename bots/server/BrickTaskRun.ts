@@ -10,7 +10,7 @@
  *    sends or deletes asking on a card first. A computer is not offered, and the Brick says plainly that it cannot do that step yet.
  */
 import type { DueRun } from './BrickRunner';
-import { checkpointLines, historyLines, hasRecords, recordsOf, type CheckRecords } from './BrickCheckRecords';
+import { checkpointLines, historyLines, hasRecords, recordsOf, type CheckOffer, type CheckRecords } from './BrickCheckRecords';
 import { hideSecrets } from './hideSecretsInChat';
 
 export const READ_PAGE_TOOL = 'read_web_page';
@@ -26,9 +26,9 @@ const STEPS_MAX = 30;
 /** What a run came back with, read and checked. */
 export type TaskResult =
     | { kind: 'nothing_new'; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; offer?: CheckOffer }
     | { kind: 'reached'; message: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; offer?: CheckOffer }
     | { kind: 'cannot'; reason: string };
 
 /** What a goal can ask its person once: it is not sure it reached the outcome, or the date it cared about has passed. */
@@ -96,6 +96,17 @@ export function taskToolDefinitions(): ToolDefinition[] {
                             type: 'array',
                             description: 'Things you found and left out because the list of what they were already told has the same id in the same state. Same shape as raised.',
                             items: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, state: { type: 'string' } }, required: ['source', 'ref', 'state'] },
+                        },
+                        offer: {
+                            type: 'object',
+                            description:
+                                'tell_them or ask_them, only when your message ends with ONE question offering to set up ONE reminder or ONE watch: that offer as the exact words you would pass to the tool. A plain yes then runs it and nothing else. Leave it out when the message offers nothing, or more than one thing.',
+                            properties: {
+                                tool: { type: 'string', enum: ['set_reminder', 'set_watch'] },
+                                text: { type: 'string', description: 'set_reminder or set_watch: its text, in the words your message uses.' },
+                                detail: { type: 'string', description: 'set_reminder: its when, like "2026-12-18 09:00". set_watch: its speak_when, in the words your message uses.' },
+                            },
+                            required: ['tool', 'text', 'detail'],
                         },
                         briefing: { type: 'string', description: 'The rest of a briefing, excluding every raised or held item. Leave out the Still open line, it is added for you.' },
                         complete: { type: 'boolean', description: 'true only when you looked at everything this check is about: every source read, none refused or cut short.' },

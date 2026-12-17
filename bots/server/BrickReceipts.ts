@@ -20,6 +20,17 @@ export interface PendingReceipt {
     /** The run was reported already and only its goal question is left to confirm (no hand-out will come back for it). */
     asked?: boolean;
     receiptKept?: boolean;
+    /** When it was first kept (ms): a retry never starts the 24 hours again, and one past them is let go. */
+    since?: number;
+}
+
+/** Seconds a receipt may still wait, from when it was first kept (at least 1, so the store always has an end for it). */
+export function receiptSecondsLeft(receipt: PendingReceipt, now: number): number {
+    return Math.max(1, Math.min(RECEIPT_TTL_SECONDS, Math.ceil(((receipt.since ?? now) + RECEIPT_TTL_SECONDS * 1000 - now) / 1000)));
+}
+
+export function receiptExpired(receipt: PendingReceipt, now: number): boolean {
+    return receipt.since !== undefined && now - receipt.since >= RECEIPT_TTL_SECONDS * 1000;
 }
 
 export interface ReceiptStore {
@@ -46,6 +57,7 @@ export function receiptOf(raw: unknown): PendingReceipt | null {
         ...(report && typeof report.state === 'string' ? { report } : {}),
         ...(one.asked === true ? { asked: true } : {}),
         ...(one.receiptKept === true ? { receiptKept: true } : {}),
+        ...(typeof one.since === 'number' && Number.isFinite(one.since) ? { since: one.since } : {}),
     };
 }
 
@@ -58,7 +70,7 @@ export class RedisReceipts implements ReceiptStore {
         try {
             const key = RECEIPT_PREFIX + runId;
             await redis.hSet(key, 'v', JSON.stringify(receipt));
-            await redis.expire(key, RECEIPT_TTL_SECONDS);
+            await redis.expire(key, receiptSecondsLeft(receipt, Date.now()));
             return true;
         } catch (error) {
             this.log.warn('[BrickReceipts] Could not keep a receipt waiting:', error instanceof Error ? error.message : error);

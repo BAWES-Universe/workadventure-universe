@@ -20,9 +20,9 @@ import { createHash } from 'node:crypto';
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
-import type { PendingReceipt, ReceiptStore } from './BrickReceipts';
+import { receiptExpired, type PendingReceipt, type ReceiptStore } from './BrickReceipts';
 import { hideSecrets } from './hideSecretsInChat';
-import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
+import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckOffer, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
 /** A run Orbit handed out, as far as this part needs it (POST /api/bricks/items/due). */
 export interface DueRun {
@@ -283,10 +283,11 @@ export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
 const RESULT_MAX = 1000;
 
 /** Index i here is index i in the delivery. Only the chat field gets the name. */
-function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)[]): CheckMessage | undefined {
+function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)[], offer?: CheckOffer): CheckMessage | undefined {
     if (!raised?.length) return undefined;
     const items = raised.map((_, index) => ({ name: names?.[index] ? hideSecrets(names[index]) : null }));
-    return { v: 1, runId: run.runId, itemId: run.itemId, items };
+    // An offer belongs to a message about ONE thing: with more, a yes could not be said to be about any of them
+    return { v: 1, runId: run.runId, itemId: run.itemId, items, ...(offer && raised.length === 1 ? { offer } : {}) };
 }
 
 const ERROR_MAX = 300;
@@ -458,21 +459,24 @@ export class BrickRunner {
      * could be said (nothing is reported: the lease hands the run out again, and the same transaction id keeps it one message), 'failed' when
      * it never can be (reported failed), else the event id.
      */
-    private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
+    private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[], offer?: CheckOffer): Promise<string> {
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
-        const check = checkMessage(run, report?.raised, names);
+        const check = checkMessage(run, report?.raised, names, offer);
         const spoke = check
             ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
             : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
+            // A message with tracked things is written down as waiting for its receipt BEFORE Orbit is asked: a crash, or a lease that moves, between the send and
+            // the asking must find it and never word and send it again
+            const tracked = keep && (report?.raised?.length ?? 0) > 0;
+            if (tracked) await this.keepReceipt(run.runId, { eventId: spoke.eventId, kept: report! });
             if (keep && !(await (report ? this.api.keepDelivered(run.runId, spoke.eventId, report) : this.api.keepDelivered(run.runId, spoke.eventId)))) {
                 // Never finish a tracked occurrence without the receipt. The same transaction id reclaims the same message on retry.
-                if (report?.raised?.length) {
-                    await this.keepReceipt(run.runId, { eventId: spoke.eventId, kept: report });
-                    return 'left';
-                }
+                if (tracked) return 'left';
                 this.log.warn(`[BrickRunner] Orbit did not keep where run ${run.runId} spoke; it is reported all the same`);
+            } else if (tracked) {
+                await this.dropReceipt(run.runId);
             }
             return spoke.eventId;
         }
@@ -614,7 +618,7 @@ export class BrickRunner {
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
         // A message that carries tracked things is one message of THIS text: a re-run that words it differently is another message, never the first one's receipt
         const tracked = report.raised?.length ? `${transactionIdOfRun(run.runId)}:${createHash('sha256').update(result.message).digest('hex').slice(0, 12)}` : transactionIdOfRun(run.runId);
-        const said = await this.say(run, result.message, tracked, true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}) }, result.names);
+        const said = await this.say(run, result.message, tracked, true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}), ...(report.held?.length ? { held: report.held } : {}), ...(report.complete ? { complete: true } : {}) }, result.names, 'offer' in result ? result.offer : undefined);
         if (said === 'left') {
             const pending = this.receipts.get(run.runId);
             if (pending) {
@@ -647,7 +651,7 @@ export class BrickRunner {
         if (!answer?.askPerson) return;
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
-        const check = checkMessage(run, result.records?.raised, result.names);
+        const check = checkMessage(run, result.records?.raised, result.names, result.offer);
         const spoke = check
             ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId), { check })
             : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId));
@@ -657,17 +661,21 @@ export class BrickRunner {
         }
         if (check) {
             const kept: KeptReport = { outcome: 'waiting', result: result.message.slice(0, RESULT_MAX), raised: result.records?.raised, ...(result.records?.held.length ? { held: result.records.held } : {}), ...(result.records?.complete ? { complete: true } : {}) };
+            // Written down before Orbit is asked, like any tracked message: the question is out and the run is reported, so only the receipt is left to settle
+            await this.keepReceipt(run.runId, { eventId: spoke.eventId, kept, asked: true });
             if (!(await this.api.keepDelivered(run.runId, spoke.eventId, kept))) {
-                // The question is out and the run is reported: the receipt is offered again each round, without asking a second time, and it counts as asked only once Orbit has it
+                // It is offered again each round, without asking a second time, and it counts as asked only once Orbit has it
                 this.log.warn(`[BrickRunner] Orbit did not keep where the goal question of run ${run.runId} went; it is offered again`);
-                await this.keepReceipt(run.runId, { eventId: spoke.eventId, kept, asked: true });
                 return;
             }
+            await this.dropReceipt(run.runId);
         }
         if (!(await this.api.keepAsked?.(run.runId))) this.log.warn(`[BrickRunner] Orbit did not keep that the goal of run ${run.runId} asked; it is asked again by the next check that asks`);
     }
 
     private async keepReceipt(runId: string, receipt: PendingReceipt): Promise<void> {
+        // Kept again (a retry, a report added): it keeps the time it was first kept, so the 24 hours never start over
+        receipt.since ??= this.receipts.get(runId)?.since ?? Date.now();
         this.receipts.delete(runId);
         this.receipts.set(runId, receipt);
         if (this.receipts.size > UNREPORTED_MAX) this.receipts.delete(this.receipts.keys().next().value!);
@@ -697,6 +705,12 @@ export class BrickRunner {
         const due = [...this.receipts].filter(([, receipt]) => receipt.asked).slice(0, RECEIPTS_PER_TICK);
         for (const [runId, receipt] of due) {
             if (this.stopped) break;
+            if (receiptExpired(receipt, Date.now())) {
+                // Never accepted in 24 hours from when it was first kept: let go, said plainly, never retried for ever
+                this.log.warn(`[BrickRunner] Orbit never kept where the goal question of run ${runId} went in 24 hours; it is let go`);
+                await this.dropReceipt(runId);
+                continue;
+            }
             try {
                 if (!receipt.receiptKept) receipt.receiptKept = await this.api.keepDelivered(runId, receipt.eventId, receipt.kept);
                 if (!receipt.receiptKept) {

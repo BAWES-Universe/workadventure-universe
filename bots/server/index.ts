@@ -20,6 +20,8 @@ import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { RedisReceipts } from './BrickReceipts';
+import { brickSpeaker } from './BrickSpeaker';
+import { RedisOffers, setOfferStore } from '../ai/BrickCheckChat';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -107,6 +109,8 @@ const aiService = botManager.getAIService();
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
+// Which offers a yes already made something for: shared between servers, so a replayed yes cannot make it twice
+setOfferStore(new RedisOffers(() => botRegistry.evidenceClient()));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
 // The relay notes what it refused for a person's allowance or rules, and the runner of the same job reads it to tell whose failure a turn was
 // and records how each model call ended in Orbit's durable fault record, which Orbit judges a failed job's refund by (never held up for it)
@@ -396,13 +400,7 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        brickSpeaker(bridge),
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({

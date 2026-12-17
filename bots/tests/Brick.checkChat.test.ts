@@ -1,7 +1,8 @@
 /** The inbox, people, messages and key fragments in this file are invented. No live chat, App or model. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
-import { withCheckReply } from '../ai/BrickCheckChat';
+import { MemoryOffers, RedisOffers, setOfferStore, withCheckReply } from '../ai/BrickCheckChat';
+import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
 import { AIService } from '../ai/AIService';
 import { openToolGate } from './helpers/openToolGate';
 import { forgetTaskSettings, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, type TaskToolContext } from '../ai/BrickTasks';
@@ -32,7 +33,7 @@ function fixture() {
         itemId: check, runId: run, words: 'Watch my bills', deliveredEventId: eventId, deliveredAt: at, current: true,
         pendingApproval: false, result: 'Your Postline bill was due.', records: [record], raisedCount: 1,
     };
-    const field = { v: 1, runId: run, itemId: check, items: [{ name: 'Postline' }] };
+    const field = { v: 1, runId: run, itemId: check, items: [{ name: 'Postline' }], offer: { tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-07 09:30:00' } };
     const event: MatrixEvent = {
         type: 'm.room.message', room_id: room, sender, event_id: eventId,
         content: { msgtype: 'm.text', body, 'universe.check': field },
@@ -57,7 +58,10 @@ function fixture() {
     return { admin, chat, delivery, event, field, record, context, read, act };
 }
 
-beforeEach(() => forgetTaskSettings());
+beforeEach(() => {
+    forgetTaskSettings();
+    setOfferStore(new MemoryOffers());
+});
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 describe('one private, on-demand read', () => {
@@ -521,6 +525,80 @@ describe('review findings on #2282', () => {
         wrong.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
         await withCheckReply(wrong.chat, async () => { expect(await wrong.act('close')).toHaveProperty('error'); });
         expect(wrong.admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
+    it('runs from a yes only the tool and the words the check recorded with its message', async () => {
+        const { chat, admin, context } = fixture();
+        const setBrickItem = vi.fn(async (_bot: string, body: Record<string, unknown>) => ({
+            ok: true, item: { id: 'new-1', kind: body.kind, words: body.words, cadence: body.cadence, nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' },
+        }));
+        Object.assign(admin, { setBrickItem });
+        chat.words = 'yes';
+        const reminder = { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' };
+        await withCheckReply(chat, async () => {
+            // Other words, another time, another tool: none of them is the offer, and none of them uses it up
+            expect(await runTaskTool('set_reminder', { ...reminder, text: 'Buy a laptop' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('set_reminder', { ...reminder, when: '2026-12-31 23:00:00' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('set_watch', { text: 'Look for the receipt', speak_when: '2026-12-07 09:30:00', repeat: 'every_day', when: '2026-12-07 09:00' }, context)).toHaveProperty('error');
+            expect(setBrickItem).not.toHaveBeenCalled();
+            // The offer itself, spoken with other capitals and blanks, is the offer
+            expect(await runTaskTool('set_reminder', { ...reminder, text: '  look for  the RECEIPT ' }, context)).toMatchObject({ set: true });
+        });
+        expect(setBrickItem).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs nothing from a yes when the message recorded no offer, or the offer is not clear', async () => {
+        const reminder = { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' };
+        const none = fixture();
+        delete (none.field as { offer?: unknown }).offer;
+        const unclear = fixture();
+        unclear.event.content!.body = 'Shall I look for the receipt? Or should I remind you?';
+        for (const one of [none, unclear]) {
+            const setBrickItem = vi.fn(async () => ({ ok: true, item: { id: 'new-1', kind: 'reminder', state: 'on' } }));
+            Object.assign(one.admin, { setBrickItem });
+            one.chat.words = 'yes';
+            await withCheckReply(one.chat, async () => {
+                // The read itself says it is not clear which offer a yes answers, so the Brick asks
+                expect(await one.read()).toMatchObject({ needs: 'which' });
+                expect(await runTaskTool('set_reminder', reminder, one.context)).toHaveProperty('error');
+            });
+            expect(setBrickItem).not.toHaveBeenCalled();
+        }
+    });
+
+    it('makes the offer once for every server: a second server, a store that says used, or one that cannot be asked runs nothing', async () => {
+        const used = new Set<string>();
+        const redis = (over: Partial<EvidenceRedis> = {}): EvidenceRedis => ({
+            hGetAll: async () => ({}), hSet: async () => undefined, hDel: async () => undefined, expire: async () => undefined, scan: async () => ({ cursor: 0, keys: [] }),
+            eval: async (_script, { keys }) => { if (used.has(keys[0])) return 0; used.add(keys[0]); return 1; },
+            ...over,
+        });
+        const reminder = { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' };
+        const attempt = async (store: RedisOffers) => {
+            const { chat, admin, context } = fixture();
+            const setBrickItem = vi.fn(async () => ({ ok: true, item: { id: 'new-1', kind: 'reminder', nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' } }));
+            Object.assign(admin, { setBrickItem });
+            setOfferStore(store);
+            chat.words = 'yes';
+            await withCheckReply(chat, async () => { await runTaskTool('set_reminder', reminder, context); });
+            return setBrickItem.mock.calls.length;
+        };
+        expect(await attempt(new RedisOffers(() => redis()))).toBe(1);
+        // Another server, with its own memory, sees the offer used in the shared store
+        expect(await attempt(new RedisOffers(() => redis()))).toBe(0);
+        expect(used.size).toBe(1);
+        // A store that cannot be asked is never "not used yet"
+        expect(await attempt(new RedisOffers(() => redis({ eval: async () => { throw new Error('down'); } })))).toBe(0);
+    });
+
+    it('refuses a record that does not match its message (a read that is wrong is a read that failed)', async () => {
+        const { chat, admin, act, delivery, record } = fixture();
+        chat.replyTo = undefined;
+        chat.words = 'already paid';
+        admin.deliveredChecks.mockResolvedValue({ ok: true, messages: [{ ...delivery, records: [{ ...record, toldRunId: other }] }] } as never);
+        admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+        await withCheckReply(chat, async () => { expect(await act('close')).toHaveProperty('error'); });
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
     });
 
     it('lets a yes to one clear offer make one reminder, once: never a second write, another kind of task, or the same yes again', async () => {

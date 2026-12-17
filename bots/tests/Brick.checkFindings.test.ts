@@ -306,12 +306,28 @@ describe('receipts carry what Orbit needs to bind a reply', () => {
         (orbit as unknown as { brickCall: typeof call }).brickCall = call;
         const report = { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')], held: [failed('inv_00044')], complete: true };
         expect(await orbit.keepItemDelivered('run-1', '$e1', report)).toBe(false);
-        expect(call).toHaveBeenCalledTimes(1);
+        // The same report once without held and complete (an older Orbit), never the event alone
+        expect(call).toHaveBeenCalledTimes(2);
         expect(call.mock.calls[0][2]).toEqual({ eventId: '$e1', report });
+        expect(call.mock.calls[1][2]).toEqual({ eventId: '$e1', report: { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')] } });
         // A report that names nothing still falls back to where the message went
         call.mockClear();
         expect(await orbit.keepItemDelivered('run-1', '$e1', { outcome: 'spoke', result: 'Hello.' })).toBe(true);
         expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the receipt with an older Orbit that refuses held and complete, by sending the report without them once', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+        const call = vi.fn(async (_method: string, _path: string, body: unknown) => {
+            const sent = (body as { report?: Record<string, unknown> }).report;
+            if (sent && ('held' in sent || 'complete' in sent)) throw Object.assign(new Error('Unrecognized keys'), { response: { status: 400 } });
+            return {};
+        });
+        (orbit as unknown as { brickCall: typeof call }).brickCall = call;
+        expect(await orbit.keepItemDelivered('run-1', '$e1', { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')], held: [], complete: true })).toBe(true);
+        expect(call).toHaveBeenCalledTimes(2);
+        expect(call.mock.calls[1][2]).toEqual({ eventId: '$e1', report: { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')] } });
     });
 
     it('reports what was held and that the look was complete when the run is handed out again after a restart', async () => {

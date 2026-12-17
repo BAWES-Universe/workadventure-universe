@@ -1884,7 +1884,11 @@ export class AdminApiService {
         const path = `api/bricks/items/runs/${encodeURIComponent(runId)}/delivered`;
         // A report that names the things the message carried is the whole point of the call: an Orbit that refuses it is not told "kept" by the event alone
         const tracked = (report?.raised?.length ?? 0) > 0;
-        for (const body of report ? (tracked ? [{ eventId, report: this.withoutEmpty(report) }] : [{ eventId, report: this.withoutEmpty(report) }, { eventId }]) : [{ eventId }]) {
+        // An Orbit from before held and complete refuses a report that carries them (its schema is strict): the same report without them is tried once
+        const { held: _held, complete: _complete, ...older } = report ?? {};
+        const withoutNew = report && (report.held !== undefined || report.complete !== undefined) ? { eventId, report: this.withoutEmpty(older) } : null;
+        const bodies = report ? (tracked ? [{ eventId, report: this.withoutEmpty(report) }, ...(withoutNew ? [withoutNew] : [])] : [{ eventId, report: this.withoutEmpty(report) }, { eventId }]) : [{ eventId }];
+        for (const body of bodies) {
             // A call that fails for a reason that is not a refusal is tried again a short while later (twice), so a blip does not lose the report
             for (let attempt = 0; attempt <= KEEP_DELIVERED_RETRY_MS.length; attempt++) {
                 try {

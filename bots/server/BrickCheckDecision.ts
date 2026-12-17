@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { isRepeat, keyOf, MAX_RAISED, offerOf, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -129,7 +129,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
     const nameOf = (list: RaisedRef[]) => list.map((one) => labels.get(keyOf(one))?.name ?? null);
-    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...(raised.length ? { names: nameOf(raised) } : {}) };
+    // What the message offers (one reminder or one watch) travels with it only while the words are the model's own: a message built here offers nothing
+    const offer = offerOf(args.offer);
+    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...(raised.length ? { names: nameOf(raised) } : {}), ...(result.kind === 'ask' && raised.length && offer ? { offer } : {}) };
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
     const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
@@ -177,5 +179,6 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: nameOf(carried) } : {}),
+        ...(!rebuild && carried.length === 1 && offer ? { offer } : {}),
     };
 }

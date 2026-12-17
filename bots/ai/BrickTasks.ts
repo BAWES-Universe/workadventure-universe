@@ -441,7 +441,7 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
     try {
         const checkAction = name === CHANGE_TASK_TOOL && typeof args.action === 'string' && CHECK_ACTIONS.includes(args.action);
         if (checkAction) return await changeCheck(context.admin, context.botId, context.userId, args, settings.timeZone, now);
-        if (name !== MY_TASKS_TOOL && await itemAnswerOnly(context.admin, context.botId, context.userId, name)) {
+        if (name !== MY_TASKS_TOOL && await itemAnswerOnly(context.admin, context.botId, context.userId, name, args)) {
             return { error: 'Ask which item they mean. Never change the whole check for an item reply.' };
         }
         switch (name) {

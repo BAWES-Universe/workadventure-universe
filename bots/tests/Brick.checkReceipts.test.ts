@@ -14,6 +14,8 @@ import { decideCheck } from '../server/BrickCheckDecision';
 import { MAX_RAISED } from '../server/BrickCheckRecords';
 import { readFinish } from '../server/BrickTaskRun';
 import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
+import { brickSpeaker } from '../server/BrickSpeaker';
+import { offerMatches, offerOf } from '../server/BrickCheckRecords';
 
 const at = '2026-12-06T08:00:00.000Z';
 const dueAt = '2026-12-07T08:00:00.000Z';
@@ -141,6 +143,107 @@ describe('a receipt waiting in the shared store', () => {
         await runner.tick();
         await runner.idle();
         expect(model).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a receipt is written down before Orbit is asked, and never outlives 24 hours from the first time', () => {
+    it('is in the store when Orbit is asked to keep a tracked message, and gone once Orbit has it', async () => {
+        const { redis, hashes } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const task = run();
+        const orbit = api([true]);
+        const during: boolean[] = [];
+        vi.mocked(orbit.keepDelivered).mockImplementation(async () => { during.push(hashes.has(RECEIPT_PREFIX + 'occ-1')); return true; });
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const runner = new BrickRunner(orbit, { say: vi.fn(async () => ({ ok: true as const, eventId: '$first' })) }, { warn: vi.fn() }, { run: async () => tell }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(during).toEqual([true]);
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(false);
+    });
+
+    it('does the same for a goal question', async () => {
+        const { redis, hashes } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const goal = run({ kind: 'goal' });
+        const orbit = api([true]);
+        const during: boolean[] = [];
+        vi.mocked(orbit.keepDelivered).mockImplementation(async () => { during.push(hashes.has(RECEIPT_PREFIX + 'occ-1')); return true; });
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [goal], held: [] });
+        vi.mocked(orbit.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' } as never);
+        const runner = new BrickRunner(orbit, { say: vi.fn(async () => ({ ok: true as const, eventId: '$question' })) }, { warn: vi.fn() }, { run: async () => ask }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(during).toEqual([true]);
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(false);
+        expect(orbit.keepAsked).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the time it was first kept: a failed retry does not give it another 24 hours, and one past them is let go', async () => {
+        const { redis, hashes, ttl } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const orbit = api([false]);
+        const warn = vi.fn();
+        const runner = new BrickRunner(orbit, { say: vi.fn() }, { warn }, { run: vi.fn() }, store);
+        const t0 = Date.parse('2026-12-17T10:00:00Z');
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(t0);
+        await store.put('goal-1', { eventId: '$q1', kept, asked: true, since: t0 });
+        expect(ttl.get(RECEIPT_PREFIX + 'goal-1')).toBe(RECEIPT_TTL_SECONDS);
+        clock.mockReturnValue(t0 + 10 * 3600 * 1000);
+        await runner.tick();
+        expect(orbit.keepDelivered).toHaveBeenCalledTimes(1);
+        expect(ttl.get(RECEIPT_PREFIX + 'goal-1')).toBe(RECEIPT_TTL_SECONDS - 10 * 3600);
+        clock.mockReturnValue(t0 + 25 * 3600 * 1000);
+        await runner.tick();
+        expect(orbit.keepDelivered).toHaveBeenCalledTimes(1);
+        expect(hashes.has(RECEIPT_PREFIX + 'goal-1')).toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('let go'));
+        clock.mockRestore();
+    });
+});
+
+describe('what a message carries to the chat', () => {
+    it('hands the check field (and nothing else of the extras) through the speaker to the bridge', async () => {
+        const speak = vi.fn(async () => ({ ok: true as const, eventId: '$e' }));
+        const speaker = brickSpeaker({ speakInDirectChat: speak } as never);
+        const check = { v: 1 as const, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Gas' }] };
+        expect(await speaker.say('brick-1', '@p:example.test', 'Hi', 'txn-1', { check })).toEqual({ ok: true, eventId: '$e' });
+        expect(speak).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Hi', 'txn-1', { check });
+        const refused = brickSpeaker({ speakInDirectChat: vi.fn(async () => ({ ok: false as const, reason: 'refused' })) } as never);
+        expect(await refused.say('brick-1', '@p', 'Hi', 'txn-1')).toEqual({ ok: false, reason: 'unsure' });
+    });
+
+    it('records the offer in the event for one thing, and for nothing else', async () => {
+        const offer = { tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-18 09:00' };
+        const sent: Array<Record<string, unknown> | undefined> = [];
+        const say = vi.fn(async (_b: string, _u: string, _t: string, _txn: string, extra?: Record<string, unknown>) => { sent.push(extra); return { ok: true as const, eventId: '$e' }; });
+        const outcome = (raised: Array<ReturnType<typeof failed>>, withOffer: boolean): TaskOutcome => ({
+            kind: 'result',
+            result: { kind: 'tell', message: 'A payment failed. Shall I look for the receipt?', needsYou: false, progress: {}, records: { raised, held: [], complete: true }, ...(withOffer ? { offer } : {}) } as never,
+        });
+        for (const one of [outcome([failed('inv_00042')], true), outcome([failed('inv_00042'), failed('inv_00043')], true), outcome([failed('inv_00042')], false)]) {
+            const orbit = api([true]);
+            vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [run()], held: [] });
+            const runner = new BrickRunner(orbit, { say } as never, { warn: vi.fn() }, { run: async () => one });
+            await runner.tick();
+            await runner.idle();
+        }
+        expect((sent[0]?.check as { offer?: unknown }).offer).toEqual(offer);
+        expect((sent[1]?.check as { offer?: unknown }).offer).toBeUndefined();
+        expect((sent[2]?.check as { offer?: unknown }).offer).toBeUndefined();
+    });
+
+    it('takes an offer only as one reminder or one watch with its key words, and nothing that holds a secret', () => {
+        expect(offerOf({ tool: 'set_reminder', text: ' Look  for the receipt ', detail: '2026-12-18 09:00' })).toEqual({ tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-18 09:00' });
+        expect(offerOf({ tool: 'set_goal', text: 'Buy a laptop', detail: 'x' })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'The flight', detail: '' })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'x'.repeat(201), detail: 'cheaper' })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'The flight, password: Ab1x9z', detail: 'cheaper' })).toBeUndefined();
+        expect(offerOf([])).toBeUndefined();
+        const offer = offerOf({ tool: 'set_watch', text: 'The flight', detail: 'the price drops' })!;
+        expect(offerMatches(offer, 'set_watch', { text: 'the FLIGHT', speak_when: 'The price  drops' })).toBe(true);
+        expect(offerMatches(offer, 'set_reminder', { text: 'The flight', when: 'the price drops' })).toBe(false);
+        expect(offerMatches(offer, 'set_watch', { text: 'The flight', speak_when: 'always' })).toBe(false);
     });
 });
 
@@ -287,9 +390,10 @@ describe('the receipt lookup a later read must make', () => {
     it('is still needed when the first read already named the thing and the same read is made again', () => {
         const reads = new CheckReads();
         const bill = [{ source: 'billing', ref: 'inv_1001', state: 'unpaid' }];
-        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'inv_1001' });
+        // A first read that already names the thing and asks about its receipt: the same read again is not a later one
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'receipt inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(true);
-        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'inv_1001' });
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'receipt inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(true);
     });
 });

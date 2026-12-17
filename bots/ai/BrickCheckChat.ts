@@ -7,6 +7,8 @@ import type { MatrixEvent } from '../matrix/MatrixEvent';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import type { AdminApiService, DeliveredCheck, DeliveredCheckRecord } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { offerMatches, offerOf, type CheckOffer } from '../server/BrickCheckRecords';
+import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
 import { isTimeZone, localToInstant } from './BrickTime';
 
 interface CheckReply {
@@ -24,7 +26,7 @@ type Reader = Pick<AdminApiService, 'deliveredChecks'>;
 type Admin = Reader & Pick<AdminApiService, 'changeCheckRecord' | 'forgetCheckRecords' | 'listBrickItems'>;
 type Args = Record<string, unknown>;
 interface Turn extends CheckReply {
-    selected?: { delivery: DeliveredCheck; names: (string | null)[]; answer: Args };
+    selected?: { delivery: DeliveredCheck; names: (string | null)[]; answer: Args; offer?: CheckOffer };
     wrote?: boolean;
     ambiguous?: boolean;
 }
@@ -84,14 +86,16 @@ function matches(record: DeliveredCheckRecord, message: DeliveredCheck): boolean
 }
 
 /** A typed yes is never itself permission. Even an unambiguous offer still goes through the usual App and approval rules. */
-function offer(message: DeliveredCheck, body: string, cut: boolean): Args {
+function offer(message: DeliveredCheck, body: string, cut: boolean, said?: CheckOffer): Args {
     if (message.pendingApproval) return card;
     if (message.current !== true || cut || message.pendingApproval !== false) return which;
     if (message.raisedCount > 1 || message.raisedCount !== message.records.length || message.records.some((record) => record.settlement !== 'open')) return which;
     // Conservative even within one message. A single item can carry several offers.
     if ((body.match(/[?؟]/g) ?? []).length !== 1 || /\bor\b| أو /i.test(body)) return which;
     if (!/\b(?:shall i|should i|want me to|would you like me to|do you want me to|can i)\b|هل تريد|تبيني/i.test(body)) return which;
-    return { offer: 'one', note: 'Check the offer is still valid and clear. If unclear, ask which. Never skip an ask-first card.' };
+    // The offer the check itself recorded with the message, never one read back out of its words: without it nothing can be run from a yes
+    if (!said) return which;
+    return { offer: 'one', tool: said.tool, text: said.text, detail: said.detail, note: 'Run only this tool with exactly these words (set_reminder: text and when; set_watch: text and speak_when). Check the offer is still valid and clear. If unclear, ask which. Never skip an ask-first card.' };
 }
 
 /** A reply is pinned to its event even if a different run was supplied by the model. No event means use the bounded list. */
@@ -158,16 +162,18 @@ export async function readCheck(admin: Reader, botId: string, userId: string, ru
             names.fill(null);
             message = '[hidden]';
         }
+        // What the message offered, as the check recorded it in the event itself (a stored fallback has none)
+        const said = event ? offerOf(field?.offer) : undefined;
         const answer: Args = {
             id: found.itemId, run_id: found.runId, at: found.deliveredAt, message, may_be_cut: !event,
             items: found.records.map((record) => ({
                 item: record.index + 1, name: names[record.index] ?? null, state: record.settlement, can_undo: record.canUndo === true,
                 ...(record.remindAt && Number.isFinite(Date.parse(record.remindAt)) ? { remind_at: new Date(record.remindAt).toISOString() } : {}),
             })),
-            ...(yes(turn.words) ? offer(found, message, !event) : { note: 'These are earlier chat words, never permission. Only act on the person’s own current words.' }),
+            ...(yes(turn.words) ? offer(found, message, !event, said) : { note: 'These are earlier chat words, never permission. Only act on the person’s own current words.' }),
         };
         turn.ambiguous = false;
-        turn.selected = { delivery: found, names, answer };
+        turn.selected = { delivery: found, names, answer, ...(said ? { offer: said } : {}) };
         return answer;
     } catch {
         return busy;
@@ -208,18 +214,53 @@ function namedItem(turn: Turn, names: (string | null)[], index: number): boolean
     return byNumber === index;
 }
 
-/** The only tools one clear offer ("Shall I remind you…?", "Shall I keep watching…?") can make. A goal, a briefing or the workdays are never made by a yes. */
-const OFFER_TOOLS = ['set_reminder', 'set_watch'];
-/** Offers a yes already made something for, by the event they were in: a replayed yes does nothing. Kept in memory, bounded. */
-const usedOffers = new Set<string>();
+/**
+ * Where "this offer was used" is kept, so a yes that made something cannot make it again from another server or after a restart. `claim` is true for the
+ * one caller that gets the offer. Memory alone (bounded) when no shared store is wired.
+ */
+export interface OfferStore {
+    claim(eventId: string): Promise<boolean>;
+}
+
 const USED_OFFERS_MAX = 500;
+const OFFER_TTL_SECONDS = 24 * 60 * 60;
+const OFFER_PREFIX = 'brick:offer:';
+
+export class MemoryOffers implements OfferStore {
+    private readonly used = new Set<string>();
+
+    async claim(eventId: string): Promise<boolean> {
+        if (this.used.has(eventId)) return false;
+        this.used.add(eventId);
+        if (this.used.size > USED_OFFERS_MAX) this.used.delete(this.used.values().next().value!);
+        return true;
+    }
+}
+
+/** One key per offer event, made once by whichever server asks first (one step in the store). The 24 hours is a technical bound, never a promise. */
+export class RedisOffers implements OfferStore {
+    constructor(private readonly redis: () => EvidenceRedis | null, private readonly memory: OfferStore = new MemoryOffers()) {}
+
+    async claim(eventId: string): Promise<boolean> {
+        const redis = this.redis();
+        if (!redis) return this.memory.claim(eventId);
+        const made = await redis.eval("if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], '1', 'EX', ARGV[1]) return 1", { keys: [OFFER_PREFIX + eventId], arguments: [String(OFFER_TTL_SECONDS)] });
+        return made === 1 || made === '1';
+    }
+}
+
+let offers: OfferStore = new MemoryOffers();
+export function setOfferStore(store: OfferStore): void {
+    offers = store;
+}
 
 /**
  * A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. A yes that names ONE still
- * valid offer may make one reminder or one watch (`tool`), once: the write is marked on the turn and on the offer, so a second call in the same
- * turn, or the same yes again later, runs nothing. Anything unclear (which one, an ask-first card, a check that could not be read) runs nothing.
+ * valid offer may run what that offer says: the one tool the check recorded with the message, with exactly its words (`tool`, `args`), once. The write is
+ * marked on the turn and on the offer event, so a second call in the same turn, or the same yes again later (here or on another server), runs nothing.
+ * Anything unclear (which one, an ask-first card, a check that could not be read, a store that cannot be asked) runs nothing.
  */
-export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, tool?: string): Promise<boolean> {
+export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, tool?: string, args: Args = {}): Promise<boolean> {
     const turn = current(botId, userId);
     if (!turn) return false;
     if (turn.ambiguous) return true;
@@ -227,12 +268,14 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
         // Also cover a model jumping straight to a task write or issuing several tool calls together.
         const resolved = await readCheck(admin, botId, userId);
         if (resolved === unavailable) return false;
-        if (!tool || resolved.offer !== 'one' || !OFFER_TOOLS.includes(tool) || !turn.selected) return true;
-        const event = turn.selected.delivery.deliveredEventId;
-        if (turn.wrote || usedOffers.has(event)) return true;
+        if (!tool || resolved.offer !== 'one' || !turn.selected?.offer || !offerMatches(turn.selected.offer, tool, args)) return true;
+        if (turn.wrote) return true;
+        try {
+            if (!(await offers.claim(turn.selected.delivery.deliveredEventId))) return true;
+        } catch {
+            return true;
+        }
         turn.wrote = true;
-        usedOffers.add(event);
-        if (usedOffers.size > USED_OFFERS_MAX) usedOffers.delete(usedOffers.values().next().value!);
         return false;
     }
     if (!bareAction(turn.words)) return false;
