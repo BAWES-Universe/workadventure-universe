@@ -218,7 +218,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
-    newJobOffer: { title: string } | undefined;
+    newJobOffer: { title: string; ask?: true; running?: string } | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
