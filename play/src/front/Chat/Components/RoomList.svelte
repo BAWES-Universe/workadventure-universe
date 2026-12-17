@@ -33,7 +33,7 @@
     import AreaChatRows from "./AreaRow/AreaChatRows.svelte";
     import OneList from "./OneList/OneList.svelte";
     import { brickEntry, type OneListEntry } from "./OneList/OneListStore";
-    import { CHAT_LAYOUT_LIMIT, resolveChatLayout } from "./ChatLayout";
+    import { CHAT_LAYOUT_LIMIT, resolveChatLayout, showNoRoomOpenPlaceholder } from "./ChatLayout";
     import {
         IconChevronRight,
         IconCloudLock,
@@ -162,6 +162,9 @@
     $: peekList = $chatBackPeekStore === "list" && sideBarWidth < CHAT_LAYOUT_LIMIT && $selectedRoomStore !== undefined;
     $: layout = resolveChatLayout(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined && !peekList);
     $: displayTwoColumnLayout = layout.twoColumns;
+    // The list column shows a page (Find a group, Bricks) in place of the chats: then the right side has no "Open a conversation"
+    $: pageOverList =
+        ($findGroupOpenStore && $chatConnectionStatus === "ONLINE") || ($bricksPageOpenStore && $userIsConnected);
 
     const isMatrixChatEnabled = gameScene.room.isMatrixChatEnabled;
 </script>
@@ -320,7 +323,7 @@
                 <RoomTimeline room={$selectedRoomStore} />
             {/key}
         </div>
-    {:else if $selectedRoomStore === undefined && sideBarWidth >= CHAT_LAYOUT_LIMIT}
+    {:else if showNoRoomOpenPlaceholder(sideBarWidth, CHAT_LAYOUT_LIMIT, $selectedRoomStore !== undefined, !pageOverList)}
         <div class="flex flex-col flex-1 ps-4 items-center pt-8">
             <div class="text-center px-3 max-w-md">
                 <img src={getCloseImg} alt="Discussion bubble" draggable="false" />

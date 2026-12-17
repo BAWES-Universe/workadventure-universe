@@ -205,16 +205,20 @@ vi.mock("../Templates/OpenBrick", async () => {
     const store = await import("svelte/store");
     const requested = store.writable<string | undefined>(undefined);
     let fromChat = false;
+    let chatKept = false;
     return {
         brickPageRequest: { subscribe: requested.subscribe },
         takeBrickPageRequest: () => {
             const backToChat = fromChat;
+            const kept = chatKept;
             fromChat = false;
+            chatKept = false;
             requested.set(undefined);
-            return { backToChat };
+            return { backToChat, chatKept: kept };
         },
-        openBrickPage: (id: string, options: { backToChat?: boolean } = {}) => {
+        openBrickPage: (id: string, options: { backToChat?: boolean; chatKept?: boolean } = {}) => {
             fromChat = options.backToChat === true;
+            chatKept = options.chatKept === true;
             requested.set(id);
         },
     };
@@ -1285,6 +1289,22 @@ describe("the Bricks page (#1995)", () => {
             await settle();
             expect(get(bricksPageOpenStore)).toBe(false);
             expect(game.openBrickChat).toHaveBeenCalledWith(MADE);
+        });
+
+        it("only closes the page when the chat stayed open beside it (a wide panel): the chat is not opened again", async () => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            // The mock of the request also knows whether the chat stayed open beside the page (the real one decides that itself)
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
+            await open();
+            expect(byId("brickPage")).not.toBeNull();
+
+            byId("edit-panel-back")?.click();
+            await settle();
+            expect(get(bricksPageOpenStore)).toBe(false);
+            expect(game.openBrickChat).not.toHaveBeenCalled();
         });
 
         it("goes back to the Bricks list, as it always did, when it was opened from the list", async () => {
