@@ -176,6 +176,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Renvoyer",
     delete: "Supprimer",
     messageDeleted: "Message supprimé",
+    deleting: "Suppression…",
+    deletingFiles: "Suppression… {done} sur {total}",
+    deleteFailed: "Suppression impossible. Le message est toujours dans la discussion.",
+    deleteFailedFiles:
+        "Impossible de supprimer {failed} fichier{{failed:|s}} sur {total}. {{failed:Il est|Ils sont}} toujours dans la discussion.",
+    deleteRetry: "Réessayer",
     emoji: {
         icon: "Emojis",
         search: "Chercher un emoji...",
@@ -1049,6 +1055,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Créez une nouvelle clé qui peut modifier {name}, ou retirez-la pour utiliser votre connexion GitHub.",
         lineKeyUnreadable:
             "Universe ne peut plus lire la clé enregistrée pour {name}. Créez-en une nouvelle, ou retirez-la pour utiliser votre connexion GitHub.",
+        titleForkSignIn: "Copier {name} nécessite votre connexion GitHub",
+        lineForkSignIn:
+            "Votre propre copie se fait toujours avec votre connexion GitHub, jamais avec une clé. Laissez entrer Universe dans {name} pour continuer.",
         removeKey: "Retirer la clé, utiliser ma connexion GitHub",
         removingKey: "Retrait…",
         removeFailed: "Impossible de retirer la clé pour l'instant. Réessayez.",

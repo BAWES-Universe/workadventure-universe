@@ -166,6 +166,21 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         ]);
     });
 
+    it("ends the Reading step of a Universe share address, which ran as read_artifact, with how the read went", async () => {
+        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
+        const { admin, memory } = buildMocks();
+        admin.orbitUrls = () => ["https://orbit.example"];
+        // Orbit refuses it: the step must end as not done, never be left for the line to call done
+        admin.readArtifact = vi.fn(async () => { throw Object.assign(new Error("No such artifact."), { status: 404 }); });
+        const id = "0b7c1d2e-1111-4222-8333-944455556666";
+        mockGenerateStream
+            .mockImplementationOnce(calls({ id: "r1", name: "read_web_page", args: { url: `https://orbit.example/a/${id}` } }))
+            .mockImplementationOnce(says("I couldn't open it."));
+        const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
+        expect(chunks.find((chunk) => chunk.toolSteps && chunk.reset).toolSteps).toEqual([expect.objectContaining({ id: "r1", group: "page" })]);
+        expect(chunks.find((chunk) => chunk.toolStepResults).toolStepResults).toEqual([expect.objectContaining({ id: "r1", ok: false })]);
+    });
+
     it("ends calls the bot announced but never ran, once it reached its step limit, as not done", async () => {
         const { admin, memory } = buildMocks();
         admin.getBotAiCredentials.mockResolvedValue({ ...provider, limits: { steps: 1 } });
