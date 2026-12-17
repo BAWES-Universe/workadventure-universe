@@ -23,10 +23,10 @@ import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
-import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { batchOutcomes, batchParts, isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { stableJson, type ToolHeading } from './ToolCatalog';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
-import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
 import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
@@ -284,7 +284,12 @@ export class ToolApprovals {
     async propose(input: ProposeInput): Promise<Proposed> {
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
-        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
+        const key = JSON.stringify([
+            input.botId, input.roomId, input.person.uuid, input.person.playerId, input.entry.serverId, input.toolName,
+            input.decision.heading === 'looksUp' ? stableJson(input.args) : input.args,
+            input.decision.fingerprint, input.decision.policyRevision, !!input.decision.coversWorkflows, !!input.decision.workflowUnchecked,
+            input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null,
+        ]);
         const running = this.proposing.get(key);
         if (running) return running;
         const run = this.proposeNow(input).finally(() => {
@@ -527,7 +532,9 @@ export class ToolApprovals {
         decision: Extract<GateDecision, { kind: 'ask' }>,
         conversationKey: string
     ): Card | undefined {
-        const wanted = JSON.stringify(args);
+        // JSON object order can change on a round trip through Orbit. Array order still identifies the call.
+        const serialize = decision.heading === 'looksUp' ? stableJson : JSON.stringify;
+        const wanted = serialize(args);
         for (const card of this.cards.values()) {
             const action = card.facts.action;
             if (!card.waiting || card.closing || card.botId !== botId || card.roomId !== roomId || card.person.uuid !== requesterKey) continue;
@@ -539,7 +546,7 @@ export class ToolApprovals {
             // A card that did not ask about a workflow is not the card for a call that changes one (nor the other way round)
             if ((action.coversWorkflows === true) !== (decision.coversWorkflows === true)) continue;
             if (!(Date.parse(action.reviewExpiresAt) > this.now())) continue;
-            if (JSON.stringify(action.arguments) === wanted) return card;
+            if (action.policyRevision === decision.policyRevision && serialize(action.arguments) === wanted) return card;
         }
         return undefined;
     }
@@ -728,7 +735,10 @@ export class ToolApprovals {
     /** A card whose tap lost: it shows what the action is now. */
     private async redrawFor(id: string, card: Card, action: SavedAction): Promise<void> {
         card.waiting = action.status === 'waiting';
-        await this.redraw(id, card, action, action.status === 'waiting' ? undefined : answerFor(action));
+        // A repeat tap only returns the aggregate from Orbit. Keep this revision's individual results.
+        const same = action.revision === card.facts.action.revision && action.status === card.facts.action.status;
+        const saved = same && card.lastAnswer?.operations ? card.lastAnswer : undefined;
+        await this.redraw(id, card, action, card.waiting ? undefined : saved ?? answerFor(action));
     }
 
     /** "Review again": a fresh card from the saved call, once the checks pass again. */
@@ -844,7 +854,13 @@ export class ToolApprovals {
             }
             // A batch of actions whose tool answered with its own error may have run some of them: not sure, never "nothing was done"
             // (a single action of an App is run through that batch tool underneath: its card names the action, its entry the batch tool)
-            const outcome = (isBatchTool(action.toolName) || entry.appAction !== undefined) && toolErrorMayHaveRun(result) ? 'uncertain' : outcomeOf(result);
+            const batch = isBatchTool(action.toolName);
+            const whole = (batch || entry.appAction) && toolErrorMayHaveRun(result) ? 'uncertain' : outcomeOf(result);
+            const slugs = entry.appAction ? [entry.appAction.slug] : batch ? batchParts(action.arguments)?.map((part) => part.slug) : undefined;
+            const operations = slugs && batchOutcomes(result, slugs, whole, slugs.length > 1 ? 'uncertain' : whole);
+            // The card has one claim. A partial result must never make the whole group done or retryable.
+            const outcome = operations?.includes('uncertain') ? 'uncertain' : whole;
+            if (operations) picked.operations = operations;
             // What this tap let be made counts in the request, so a later step doesn't ask again for the same ones. A call that
             // proved it made nothing counts for nothing.
             if (madeNew && (outcome === 'succeeded' || outcome === 'uncertain')) {

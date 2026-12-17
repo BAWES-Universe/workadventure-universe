@@ -327,6 +327,16 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(await off.gate.decide(appCall({ toolName: 'COMPOSIO_REMOTE_WORKBENCH' }))).toMatchObject({ kind: 'refuse', why: 'off' });
     });
 
+    it('keeps a reviewed batch of reads under read consent at proposal and recheck', async () => {
+        const { gate, check } = gateFor(gmail([], { ...APP_SETTINGS, looksUp: 'asksFirst' }), { allowed: () => false });
+        const request = appCall({ args: batch('GMAIL_FETCH_EMAILS', 'GMAIL_FETCH_EMAILS', 'GMAIL_FETCH_EMAILS') });
+        const split = await gate.split(request);
+        if (split.kind !== 'parts') throw new Error('Expected three separate reads');
+        expect(split.parts.map((part) => part.heading)).toEqual(['looksUp', 'looksUp', 'looksUp']);
+        expect(await gate.decide(request)).toMatchObject({ kind: 'ask', heading: 'looksUp' });
+        expect(check).not.toHaveBeenCalled();
+    });
+
     it('splits a batch: reads run, what asks first asks, what is Off is refused with its words', async () => {
         const off = gmail([], { ...APP_SETTINGS, deletesOrSends: 'asksFirst' });
         off.tools.get('GMAIL_DELETE_MESSAGE')!.setting = 'off';
