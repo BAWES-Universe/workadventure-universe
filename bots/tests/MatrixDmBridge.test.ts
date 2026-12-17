@@ -4087,7 +4087,7 @@ describe('DmReplyService history', () => {
             ['working', 'Make a song…'],
             // Both calls ended, so the bot is writing its answer (#1723)
             ['working', 'Writing the answer…'],
-            ['done', "Make a song · 1 didn't work"],
+            ['done', "Make a song · 1 step didn't work"],
         ]);
         expect(shown[0][0].steps.map((s: any) => s.state)).toEqual(['running', 'running']);
         expect(shown[2][0].steps).toMatchObject([

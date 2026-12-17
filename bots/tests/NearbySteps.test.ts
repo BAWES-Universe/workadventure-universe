@@ -60,7 +60,7 @@ describe('withNearbySteps', () => {
             ['done', true],
         ]);
         expect(sent[0].text).toBe('Make a song…');
-        expect(sent[2].text).toBe("Make a song · 1 didn't work");
+        expect(sent[2].text).toBe("Make a song · 1 step didn't work");
         expect(sent[2].field.steps[1]).toMatchObject({ state: 'failed', again: true, note: 'daily limit reached' });
     });
 
