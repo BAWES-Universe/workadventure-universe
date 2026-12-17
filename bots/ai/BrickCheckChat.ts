@@ -7,7 +7,7 @@ import type { MatrixEvent } from '../matrix/MatrixEvent';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import type { AdminApiService, DeliveredCheck, DeliveredCheckRecord } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
-import { offerMatches, offerOf, type CheckOffer } from '../server/BrickCheckRecords';
+import { offerMatches, offerOf, offerShown, type CheckOffer } from '../server/BrickCheckRecords';
 import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
 import { isTimeZone, localToInstant } from './BrickTime';
 
@@ -163,7 +163,9 @@ export async function readCheck(admin: Reader, botId: string, userId: string, ru
             message = '[hidden]';
         }
         // What the message offered, as the check recorded it in the event itself (a stored fallback has none)
-        const said = event ? offerOf(field?.offer) : undefined;
+        // ...and only when the words the owner read say it: a hidden offer nobody was shown is no offer
+        const recorded = event ? offerOf(field?.offer) : undefined;
+        const said = recorded && offerShown(recorded, raw) ? recorded : undefined;
         const answer: Args = {
             id: found.itemId, run_id: found.runId, at: found.deliveredAt, message, may_be_cut: !event,
             items: found.records.map((record) => ({

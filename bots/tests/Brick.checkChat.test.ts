@@ -25,7 +25,7 @@ const at = '2026-12-07T03:58:00.000Z';
 const room = '!chat:universe.test';
 const sender = '@brick:universe.test';
 const eventId = '$older';
-const body = 'Your Postline bill was due. Shall I look for the receipt?';
+const body = 'Your Postline bill was due. Shall I look for the receipt and remind you on 2026-12-07 09:30:00?';
 
 function fixture() {
     const record: DeliveredCheckRecord = { id: recordId, version: 2, index: 0, toldRunId: run, toldEventId: eventId, settlement: 'open', remindAt: null, canUndo: true, lastActionId: last };
@@ -539,12 +539,39 @@ describe('review findings on #2282', () => {
             // Other words, another time, another tool: none of them is the offer, and none of them uses it up
             expect(await runTaskTool('set_reminder', { ...reminder, text: 'Buy a laptop' }, context)).toHaveProperty('error');
             expect(await runTaskTool('set_reminder', { ...reminder, when: '2026-12-31 23:00:00' }, context)).toHaveProperty('error');
-            expect(await runTaskTool('set_watch', { text: 'Look for the receipt', speak_when: '2026-12-07 09:30:00', repeat: 'every_day', when: '2026-12-07 09:00' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('set_watch', { text: 'Look for the receipt', speak_when: '2026-12-07 09:30:00', repeat: 'every_hours', hours: 1 }, context)).toHaveProperty('error');
+            // The reminder of the offer, made every day or in a few minutes, is another thing
+            expect(await runTaskTool('set_reminder', { ...reminder, repeat: 'every_day' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('set_reminder', { text: reminder.text, in_minutes: 5 }, context)).toHaveProperty('error');
             expect(setBrickItem).not.toHaveBeenCalled();
             // The offer itself, spoken with other capitals and blanks, is the offer
             expect(await runTaskTool('set_reminder', { ...reminder, text: '  look for  the RECEIPT ' }, context)).toMatchObject({ set: true });
         });
         expect(setBrickItem).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a hidden offer the owner was never shown: a visible question about a receipt cannot set a watch on the inbox', async () => {
+        const probe = fixture();
+        probe.event.content!.body = 'Your Postline bill was due. Shall I look for the receipt?';
+        Object.assign(probe.field, { offer: { tool: 'set_watch', text: 'every new email in my inbox', detail: 'any email arrives', hours: 1 } });
+        const setBrickItem = vi.fn(async () => ({ ok: true, item: { id: 'new-1', kind: 'watch', state: 'on' } }));
+        Object.assign(probe.admin, { setBrickItem });
+        probe.chat.words = 'yes';
+        const args = { text: 'every new email in my inbox', speak_when: 'any email arrives', repeat: 'every_hours', hours: 1 };
+        await withCheckReply(probe.chat, async () => {
+            expect(await probe.read()).toMatchObject({ needs: 'which' });
+            expect(await runTaskTool('set_watch', args, probe.context)).toHaveProperty('error');
+        });
+        expect(setBrickItem).not.toHaveBeenCalled();
+        // The same offer in words the owner did read is the offer
+        const shown = fixture();
+        shown.event.content!.body = 'Your Postline bill was due. Shall I watch every new email in my inbox and tell you when any email arrives, looking every 1 hours?';
+        Object.assign(shown.field, { offer: { tool: 'set_watch', text: 'every new email in my inbox', detail: 'any email arrives', hours: 1 } });
+        const made = vi.fn(async () => ({ ok: true, item: { id: 'new-1', kind: 'watch', nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' } }));
+        Object.assign(shown.admin, { setBrickItem: made });
+        shown.chat.words = 'yes';
+        await withCheckReply(shown.chat, async () => { await runTaskTool('set_watch', args, shown.context); });
+        expect(made).toHaveBeenCalledTimes(1);
     });
 
     it('runs nothing from a yes when the message recorded no offer, or the offer is not clear', async () => {

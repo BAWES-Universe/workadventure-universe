@@ -100,11 +100,13 @@ export function taskToolDefinitions(): ToolDefinition[] {
                         offer: {
                             type: 'object',
                             description:
-                                'tell_them or ask_them, only when your message ends with ONE question offering to set up ONE reminder or ONE watch: that offer as the exact words you would pass to the tool. A plain yes then runs it and nothing else. Leave it out when the message offers nothing, or more than one thing.',
+                                'tell_them or ask_them, only when your message ends with ONE question offering to set up ONE reminder (once, at a time) or ONE watch (looking every so many hours): that offer as the exact words you would pass to the tool. ' +
+                                'The message must SAY the text and the detail (and the hours) in those words, or the offer is dropped. A plain yes then runs it and nothing else. Leave it out when the message offers nothing, or more than one thing.',
                             properties: {
                                 tool: { type: 'string', enum: ['set_reminder', 'set_watch'] },
-                                text: { type: 'string', description: 'set_reminder or set_watch: its text, in the words your message uses.' },
-                                detail: { type: 'string', description: 'set_reminder: its when, like "2026-12-18 09:00". set_watch: its speak_when, in the words your message uses.' },
+                                text: { type: 'string', description: 'What it is about, in the words your message uses.' },
+                                detail: { type: 'string', description: 'set_reminder: its when, like "2026-12-18 09:00" (write that time in your message). set_watch: its speak_when, in the words your message uses.' },
+                                hours: { type: 'integer', description: 'set_watch only: how many hours between looks (say it in your message). Leave out for a reminder.' },
                             },
                             required: ['tool', 'text', 'detail'],
                         },

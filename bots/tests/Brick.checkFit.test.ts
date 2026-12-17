@@ -46,19 +46,38 @@ describe('a message that hiding makes longer', () => {
 
 describe('the offer of a message', () => {
     const offer = { tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-18 09:00' };
+    const asked = 'A payment failed. Shall I look for the receipt and remind you on 2026-12-18 09:00?';
     const ids = ['inv_50001'];
     const raised = [{ source: 'billing', ref: 'inv_50001', state: 'failed' }];
 
     it('goes with the model\'s own words about one thing, and never with a message built here or about several things', () => {
-        const own = decide({ result: 'tell_them', message: 'A payment failed. Shall I look for the receipt?', raised, complete: true, offer }, ids);
+        const own = decide({ result: 'tell_them', message: asked, raised, complete: true, offer }, ids);
         expect(own).toMatchObject({ kind: 'tell', offer });
         // Several things: no yes could be about one of them
-        const many = decide({ result: 'tell_them', message: 'Two failed. Shall I look?', raised: [...raised, { source: 'billing', ref: 'inv_50002', state: 'failed' }], complete: true, offer }, [...ids, 'inv_50002']);
+        const many = decide({ result: 'tell_them', message: asked, raised: [...raised, { source: 'billing', ref: 'inv_50002', state: 'failed' }], complete: true, offer }, [...ids, 'inv_50002']);
         expect(many).not.toHaveProperty('offer');
         // A message built from the details has no question to say yes to
-        const built = decide({ result: 'tell_them', message: 'A payment failed. Shall I look?', raised: [{ source: 'billing', ref: 'inv_00042', state: 'failed' }, { ...raised[0], detail: 'It failed.' }], complete: true, offer }, [...ids, 'inv_00042']);
+        const built = decide({ result: 'tell_them', message: asked, raised: [{ source: 'billing', ref: 'inv_00042', state: 'failed' }, { ...raised[0], detail: 'It failed.' }], complete: true, offer }, [...ids, 'inv_00042']);
         expect(built).not.toHaveProperty('offer');
         // An offer that is not one reminder or watch goes nowhere
-        expect(decide({ result: 'tell_them', message: 'A payment failed. Shall I?', raised, complete: true, offer: { ...offer, tool: 'set_goal' } }, ids)).not.toHaveProperty('offer');
+        expect(decide({ result: 'tell_them', message: asked, raised, complete: true, offer: { ...offer, tool: 'set_goal' } }, ids)).not.toHaveProperty('offer');
+        // A hidden offer the message never says (another time, another thing) goes nowhere
+        expect(decide({ result: 'tell_them', message: 'A payment failed. Shall I look for the receipt?', raised, complete: true, offer }, ids)).not.toHaveProperty('offer');
+        expect(decide({ result: 'tell_them', message: asked, raised, complete: true, offer: { ...offer, detail: '2027-01-01 10:00' } }, ids)).not.toHaveProperty('offer');
+    });
+
+    it('goes with a goal question only when its words say it', () => {
+        const goal = dueRunOf({ kind: 'goal', runId: 'occ-2', itemId: 'item-2', brickId: 'brick-1', userId: 'person-1', matrixUserId: '@p:example.test', timeZone: 'UTC', words: 'Get the bills paid', attempt: 1, dueAt: '2026-12-07T08:00:00.000Z', checkpoint: { lastCompleteAt: at, told: [] } })!;
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: ids.map((id) => ({ id })) }));
+        const ask = (message: string) => {
+            const args = { result: 'ask_them', ask: 'unsure', message, raised, complete: true, offer };
+            const parsed = readFinish(args, 'goal');
+            if ('error' in parsed) throw new Error(parsed.error);
+            return decideCheck(goal, parsed.result, reads, args, false);
+        };
+        expect(ask('Is it paid? Shall I look for the receipt and remind you on 2026-12-18 09:00?')).toMatchObject({ kind: 'ask', offer });
+        expect(ask('Is it paid? Shall I look for the receipt?')).not.toHaveProperty('offer');
     });
 });
+

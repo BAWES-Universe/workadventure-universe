@@ -15,7 +15,7 @@ import { MAX_RAISED } from '../server/BrickCheckRecords';
 import { readFinish } from '../server/BrickTaskRun';
 import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
 import { brickSpeaker } from '../server/BrickSpeaker';
-import { offerMatches, offerOf } from '../server/BrickCheckRecords';
+import { offerMatches, offerOf, offerShown } from '../server/BrickCheckRecords';
 
 const at = '2026-12-06T08:00:00.000Z';
 const dueAt = '2026-12-07T08:00:00.000Z';
@@ -236,14 +236,39 @@ describe('what a message carries to the chat', () => {
     it('takes an offer only as one reminder or one watch with its key words, and nothing that holds a secret', () => {
         expect(offerOf({ tool: 'set_reminder', text: ' Look  for the receipt ', detail: '2026-12-18 09:00' })).toEqual({ tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-18 09:00' });
         expect(offerOf({ tool: 'set_goal', text: 'Buy a laptop', detail: 'x' })).toBeUndefined();
-        expect(offerOf({ tool: 'set_watch', text: 'The flight', detail: '' })).toBeUndefined();
-        expect(offerOf({ tool: 'set_watch', text: 'x'.repeat(201), detail: 'cheaper' })).toBeUndefined();
-        expect(offerOf({ tool: 'set_watch', text: 'The flight, password: Ab1x9z', detail: 'cheaper' })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'The flight', detail: '' , hours: 6 })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'x'.repeat(201), detail: 'cheaper', hours: 6 })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'The flight, password: Ab1x9z', detail: 'cheaper', hours: 6 })).toBeUndefined();
+        // A watch says how often it looks; a reminder has no such number
+        expect(offerOf({ tool: 'set_watch', text: 'The flight', detail: 'cheaper' })).toBeUndefined();
+        expect(offerOf({ tool: 'set_watch', text: 'The flight', detail: 'cheaper', hours: 0 })).toBeUndefined();
+        expect(offerOf({ tool: 'set_reminder', text: 'The flight', detail: '2026-12-18 09:00', hours: 6 })).toBeUndefined();
         expect(offerOf([])).toBeUndefined();
-        const offer = offerOf({ tool: 'set_watch', text: 'The flight', detail: 'the price drops' })!;
-        expect(offerMatches(offer, 'set_watch', { text: 'the FLIGHT', speak_when: 'The price  drops' })).toBe(true);
-        expect(offerMatches(offer, 'set_reminder', { text: 'The flight', when: 'the price drops' })).toBe(false);
-        expect(offerMatches(offer, 'set_watch', { text: 'The flight', speak_when: 'always' })).toBe(false);
+    });
+
+    it('matches the arguments of a tool to the offer: the same words, and nothing else chosen by the model', () => {
+        const watch = offerOf({ tool: 'set_watch', text: 'The flight', detail: 'the price drops', hours: 6 })!;
+        const args = { text: 'the FLIGHT', speak_when: 'The price  drops', repeat: 'every_hours', hours: 6 };
+        expect(offerMatches(watch, 'set_watch', args)).toBe(true);
+        expect(offerMatches(watch, 'set_reminder', { text: 'The flight', when: 'the price drops' })).toBe(false);
+        expect(offerMatches(watch, 'set_watch', { ...args, speak_when: 'always' })).toBe(false);
+        expect(offerMatches(watch, 'set_watch', { ...args, hours: 1 })).toBe(false);
+        expect(offerMatches(watch, 'set_watch', { ...args, repeat: 'every_day' })).toBe(false);
+        expect(offerMatches(watch, 'set_watch', { ...args, when: '2026-12-18 09:00' })).toBe(false);
+        expect(offerMatches(watch, 'set_watch', { ...args, time_zone: 'Asia/Kuwait' })).toBe(false);
+        const reminder = offerOf({ tool: 'set_reminder', text: 'Pick up the car', detail: '2026-12-18 09:00' })!;
+        expect(offerMatches(reminder, 'set_reminder', { text: 'pick up the car', when: '2026-12-18 09:00' })).toBe(true);
+        expect(offerMatches(reminder, 'set_reminder', { text: 'pick up the car', when: '2026-12-18 09:00', repeat: 'none' })).toBe(true);
+        expect(offerMatches(reminder, 'set_reminder', { text: 'pick up the car', when: '2026-12-18 09:00', repeat: 'every_day' })).toBe(false);
+        expect(offerMatches(reminder, 'set_reminder', { text: 'pick up the car', when: '2026-12-18 09:00', in_minutes: 5 })).toBe(false);
+    });
+
+    it('shows an offer only when the message says its words', () => {
+        const watch = offerOf({ tool: 'set_watch', text: 'The flight', detail: 'the price drops', hours: 6 })!;
+        expect(offerShown(watch, 'Shall I watch the flight and tell you when the price drops, looking every 6 hours?')).toBe(true);
+        expect(offerShown(watch, 'Shall I watch the flight and tell you when the price drops?')).toBe(false);
+        expect(offerShown(watch, 'Shall I watch the flight and tell you when the price drops, every 16 hours?')).toBe(false);
+        expect(offerShown(watch, 'Shall I look for the receipt?')).toBe(false);
     });
 });
 

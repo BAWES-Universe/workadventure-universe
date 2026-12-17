@@ -23,17 +23,23 @@ export interface CheckMessage {
     offer?: CheckOffer;
 }
 
-/** `set_reminder` with `text` and `when` ("2026-12-18 09:00"), or `set_watch` with `text` and `speak_when`: the key arguments, as the person was told them. */
+/**
+ * What a yes may set up, as the person was told it: ONE reminder (`text`, and `detail` = the time it comes, once) or ONE watch (`text`, `detail` = when it
+ * speaks, and `hours` = how often it looks). Every other argument of the tool is fixed by the yes path, never chosen by the model.
+ */
 export interface CheckOffer {
     tool: 'set_reminder' | 'set_watch';
     text: string;
     detail: string;
+    hours?: number;
 }
 
 const OFFER_TOOLS: readonly string[] = ['set_reminder', 'set_watch'];
 const OFFER_TEXT_MAX = 200;
+/** A look every so many hours: a year of hours at most, so a made-up number cannot overflow anything. */
+const OFFER_HOURS_MAX = 24 * 365;
 
-/** What a check says it offered, or nothing: a tool the chat may run from a yes, both key arguments short, plain and free of anything to hide. */
+/** What a check says it offered, or nothing: a tool the chat may run from a yes, its key words short, plain and free of anything to hide. */
 export function offerOf(raw: unknown): CheckOffer | undefined {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
     const one = raw as Record<string, unknown>;
@@ -41,13 +47,29 @@ export function offerOf(raw: unknown): CheckOffer | undefined {
     const detail = typeof one.detail === 'string' ? one.detail.replace(/\s+/g, ' ').trim() : '';
     if (typeof one.tool !== 'string' || !OFFER_TOOLS.includes(one.tool) || !text || !detail || text.length > OFFER_TEXT_MAX || detail.length > OFFER_TEXT_MAX) return undefined;
     if (hideSecrets(text) !== text || hideSecrets(detail) !== detail) return undefined;
-    return { tool: one.tool as CheckOffer['tool'], text, detail };
+    // A watch says how often it looks (every so many hours); a reminder comes once, so it has no such number
+    const hours = one.hours;
+    if (one.tool === 'set_watch' ? !(typeof hours === 'number' && Number.isSafeInteger(hours) && hours >= 1 && hours <= OFFER_HOURS_MAX) : hours !== undefined) return undefined;
+    return { tool: one.tool as CheckOffer['tool'], text, detail, ...(typeof hours === 'number' ? { hours } : {}) };
 }
 
-/** Whether the arguments a tool is called with are the offer: the same words, not the same meaning (case and blanks aside). */
+const plain = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Whether the words the person read say the offer: its text and its detail (and, for a watch, its hours) are in the message. A hidden offer nobody was shown is no offer. */
+export function offerShown(offer: CheckOffer, body: string): boolean {
+    const words = plain(body);
+    return words.includes(plain(offer.text)) && words.includes(plain(offer.detail)) && (offer.hours === undefined || new RegExp(`(?<![\\p{L}\\p{N}])${offer.hours}(?![\\p{L}\\p{N}])`, 'u').test(words));
+}
+
+/**
+ * Whether the arguments a tool is called with are the offer: the same words (case and blanks aside) and nothing else chosen by the model. A reminder is once,
+ * at the time given; a watch looks every so many hours. A repeat, a minutes count, a time of day or a time zone of the model's own is another thing than the offer.
+ */
 export function offerMatches(offer: CheckOffer, tool: string, args: Record<string, unknown>): boolean {
-    const same = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, ' ').trim().toLowerCase() === b.toLowerCase();
-    return offer.tool === tool && same(args.text, offer.text) && same(tool === 'set_reminder' ? args.when : args.speak_when, offer.detail);
+    const same = (a: unknown, b: string) => typeof a === 'string' && plain(a) === plain(b);
+    if (offer.tool !== tool || !same(args.text, offer.text) || args.in_minutes !== undefined || args.time_zone !== undefined) return false;
+    if (tool === 'set_reminder') return same(args.when, offer.detail) && (args.repeat === undefined || args.repeat === 'none') && args.hours === undefined;
+    return same(args.speak_when, offer.detail) && args.repeat === 'every_hours' && args.hours === offer.hours && args.when === undefined;
 }
 
 export interface CheckHistory {
