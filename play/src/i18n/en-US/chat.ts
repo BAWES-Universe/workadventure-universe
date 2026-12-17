@@ -957,6 +957,7 @@ const chat: BaseTranslation = {
         keyTurnedDown: "Your key was turned down. Add it again, or use Universe AI.",
         outOfCredit: "Your {provider} account is out of credit.",
         modelNotFound: "{providerFirst} doesn't have this model for your key. Pick another.",
+        modelNoTools: "This model can't use tools. Pick another model.",
         modelRefused: "{providerFirst} turned this request down for {model} on your key. Sending it again won't help.",
         modelRefusedNoModel: "{providerFirst} turned this request down on your key. Sending it again won't help.",
         busy: "{providerFirst} is busy. Try again in a minute.",

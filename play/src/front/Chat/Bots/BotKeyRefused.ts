@@ -11,6 +11,7 @@ export type KeyRefusedReason =
     | "out_of_credit"
     | "model_not_found"
     | "model_refused"
+    | "model_no_tools"
     | "busy"
     | "cut_off";
 
@@ -19,6 +20,7 @@ const REASONS: KeyRefusedReason[] = [
     "out_of_credit",
     "model_not_found",
     "model_refused",
+    "model_no_tools",
     "busy",
     "cut_off",
 ];
