@@ -204,7 +204,7 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
         const resolved = await readCheck(admin, botId, userId);
         return resolved !== unavailable;
     }
-    return turn.selected?.delivery.raisedCount > 0 && !!bareAction(turn.words);
+    return (turn.selected?.delivery.raisedCount ?? 0) > 0 && !!bareAction(turn.words);
 }
 
 // A tool argument alone is not evidence that the person asked for an action. Fail closed on an unclear instruction.
