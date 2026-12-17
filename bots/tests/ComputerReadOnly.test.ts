@@ -356,7 +356,7 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
-    it.each(['Start a new job and continue the booking', 'Start another task and finish the booking', 'ابدا مهمة جديدة وكمل الحجز', 'Continue the booking as a new task', 'Please start a new job, then continue the booking'])(
+    it.each(['Start a new job and continue the booking', 'Start another task and finish the booking', 'ابدا مهمة جديدة وكمل الحجز', 'Continue the booking as a new task', 'Start a new job to book a hotel and continue to checkout, don’t pay without asking', 'Start a new job and continue to checkout, wait for my OK before paying', 'ابدا مهمة جديدة وكمل الدفع، بس لا تدفع قبل ما تسالني'])(
         '“%s” is an order for a new job: it starts one', async message => {
             const { run, admin } = await script(message);
             await run({ name: 'use_computer', arguments: { job: message } });
@@ -474,6 +474,71 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         const [row] = await run({ name: 'use_computer', arguments: { job: message } });
         expect(row.result.outcome).toBe('not_sent');
         expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    // Opus delta #13. M1: structural: the order overrides carry-on only when order and carry-on words sit in ONE clause joined by “to” / “and” / و, with no clause break between them
+    it.each([
+        'Start a new job to book a hotel. Continue the booking', 'ابدا مهمة جديدة لحجز فندق. كمل الحجز', 'Start a new job, no, continue the booking', 'Start a new job. No. Continue the booking', 'Start a new job, nah, continue the booking', 'Start a new job, nope, continue the booking',
+        'Start a new job, on second thought continue the booking', 'Start a new job, correction: continue the booking', 'Start a new job, sorry, I meant continue the booking',
+        'Start a new job, oops, continue the booking', 'Start a new job, lol no, continue the booking', 'Start a new job, my bad, continue the booking', 'Start a new job, hold on, continue the booking',
+        'Start a new job. Let me rephrase: continue the booking', 'Start a new job, rather, continue the booking', 'Start a new job, I take that back, continue the booking',
+        'Start a new job, change of plan, continue the booking', 'Start a new job, no need, continue the booking', 'ابدا مهمة جديدة، اقصد كمل الحجز', 'ابدا مهمة جديدة، قصدي كمل الحجز',
+        'ابدا مهمة جديدة، غلطت، كمل الحجز', 'ابدا مهمة جديدة، خلاص كمل الحجز', 'ابدا مهمة جديدة، بالعكس كمل الحجز', 'ابدا مهمة جديدة، لحظة، كمل الحجز', 'ابدا مهمة جديدة، اسف، كمل الحجز',
+        'Please start a new job, then continue the booking', 'Forget the old one. Book a hotel and continue to checkout', 'Start new one: book a hotel and continue to checkout',
+        'Start a new job - no wait - continue the booking', 'Start a new job... continue the booking', 'Start a new job costs money so continue the booking', 'Start a new job would cost twice and continue the booking',
+    ])('“%s” is no order for this work: a fresh paid start is refused', async message => {
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    // M2: with ANY job on record a short question that is not a research question is about it
+    const shortQuestions = [
+        'Hotel sorted?', 'Seats reserved?', 'Order placed?', 'Any good?', 'Everything ok?', 'Sorted?', 'All set?', 'All good?', 'We good?', 'الفندق محجوز؟', 'الطلب وصل؟', 'كله تمام؟',
+        'الغرفة جاهزة؟', 'ضبطت الفندق؟', 'وش الوضع؟', 'How’s the Hilton coming along?', 'Got the room?', 'Room secured?',
+        // …whatever the words, a short question with a job on record is about it
+        'Any news?', 'Anything new?', 'Dubai trip?', 'Flight details?',
+    ];
+    it.each(shortQuestions)('“%s” asks about the work on record: nothing starts, with only finished work on record', async message => {
+        for (const title of ['Preview', 'Book Hilton room']) {
+            const state = { ...finished, jobs: { live: [], ended: [{ ...finished.jobs.ended[0], title }] } };
+            const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, state);
+            await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+            expect(admin.startComputerJob, title).not.toHaveBeenCalled();
+        }
+    });
+
+    it.each(['What’s the cheapest flight to Dubai?', 'Which hotel is cheapest?', 'How much is the Hilton?', 'Is there a flight on Friday?'])('“%s” is a research question: it still starts when only finished work is on record', async message => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
+        await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('a question that asks for new facts is read-only when a retry is named, even with only finished jobs on record', () => {
+        const request = computerRequest(undefined, 'What’s the cheapest flight to Dubai?');
+        settleCarryOn(request, { on: true, read: true, retry: { id: 'x', title: 'Preview', how: 'error', toldAt }, jobs: { live: [], ended: [{ id: 'done-1', title: 'Preview', status: 'done' }] } } as never);
+        expect(request.readOnly).toBe(true);
+    });
+
+    // M3: a condition followed by a main clause of its own is a reason for the order (it acts now); only a condition that ends the sentence holds it
+    it.each([
+        'Stop it, if it books the room I’m stuck with it', 'Stop it, if it finishes the booking I can’t get a refund', 'Cancel it, once it books there’s no refund', 'Stop it, if it reaches checkout it’ll use my saved card',
+        'Stop it, when it books it’s non-refundable', 'وقفها، لو خلصت الحجز ما في استرجاع', 'وقفها، اذا وصلت للدفع بتاخذ من بطاقتي',
+    ])('“%s” stops or cancels at once: the condition has a main clause of its own', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toMatch(/^(?:stop_computer|pause_computer_job|cancel_computer_job)$/);
+    });
+
+    // L4: a deadline holds a stop, with or without an “if”
+    it.each([
+        'Stop it in 10 minutes', 'Stop it at 6pm', 'Cancel it tonight', 'Stop it if it’s not done by 6pm', 'Stop it if it isn’t finished by tonight', 'وقفها بعد ساعة', 'Stop it after an hour',
+        'Stop it by 6', 'Pause it within 20 minutes', 'الغها الليلة',
+    ])('“%s” is held back for its deadline and asks', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
     });
 
     // L: a reason that is a consequence, a present-state condition or a conjunction's “ما” never holds a stop; a deadline or a real future event does
@@ -989,8 +1054,8 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
         });
 
     it.each([
-        'Start a new job to book a hotel and continue to checkout', 'Forget the old one. Book a hotel and continue to checkout', 'Book a hotel and continue to checkout as a new task',
-        'ابدأ مهمة جديدة واحجز فندق وكمل الدفع', 'Start new one: book a hotel and continue to checkout',
+        'Start a new job to book a hotel and continue to checkout', 'Book a hotel and continue to checkout as a new task',
+        'ابدأ مهمة جديدة واحجز فندق وكمل الدفع',
     ])('"%s" says it is a new job: with a failed job on record it still starts one', async message => {
         const request = computerRequest(undefined, message);
         expect(request.carriesOn).toBe(false);

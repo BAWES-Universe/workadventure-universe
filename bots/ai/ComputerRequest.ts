@@ -12,22 +12,25 @@ const NEW_JOB_OPENS = new RegExp(`^(?:(?:and|then|also|please|so|but|ok|okay|jus
 const NEW_JOB_ENDS = /(?:^| )as (?:a |an )?new (?:computer )?(?:job|task)(?: please)?$/;
 const REFUSAL = / (?:not|no|never|without|don t|dont|do not|didn t|won t|wouldn t|shouldn t|instead of|rather than|need for|want|think|should|reason|ask|asked|if|would|i ll|myself|ignore|مو|مش|لا|ما|بدون|غير|بلا|اذا|لو) /;
 
-// What takes a new-job order back, refuses it or makes it conditional when it comes after it in the same message (“Start a new job, I mean no, continue the booking”, “…only if it fails…”, “…would cost twice…”)
-const TAKEN_BACK = / (?:actually|kidding|joking|i mean|wait|scratch that|never mind|forget (?:that|it)|if|unless|would|wouldn t|costs?|cost|twice|expensive|don t|dont|do not|never|لا|اذا|لو|مزح|بس مزح|استني|انتظر|يكلف|غالي) /;
+// The order for a new job overrides the carry-on refusal only when it and the carry-on words sit in ONE clause, joined directly (“Start a new job to book a hotel and continue to checkout”, “Continue the
+// booking as a new task”, ابدا مهمة جديدة وكمل الحجز). A comma, period, colon, dash or “…” between them (“Start a new job, no, continue the booking”, “Start a new job. Just kidding, continue…”) is a clause
+// break: the order is then no order for this work, whatever the words after it say, and the carry-on refusal stands.
+const CLAUSE_BREAK = /[,;:،؛…—–]|\.{2,}|\s-\s/;
 
 function asksForNewJob(message: string): boolean {
     // A quoted button or phrase is not the person's own order
     const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
-    const sentences = own.split(/(?<=[.!?؟])\s+|\n+/).map((one) => one.trim()).filter(Boolean);
-    for (const [index, raw] of sentences.entries()) {
-        if (/[?؟]$/.test(raw)) continue;
-        const words = plainWords(raw).trim();
-        // Nothing later in the message (the rest of this sentence, and every sentence after it) takes the order back, refuses it or makes it conditional
-        const later = (from: number) => ` ${words.slice(from)} ${sentences.slice(index + 1).map((one) => plainWords(one)).join(' ')} `;
-        if (NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ')) return true;
-        const first = plainWords(raw.split(/[,;:،؛]| and | then | ثم | وبعدين | بعدين /i)[0] ?? '').trim();
-        const opens = NEW_JOB_OPENS.exec(first + ' ');
-        if (opens && !TAKEN_BACK.test(later(words.startsWith(first) ? opens[0].length : 0))) return true;
+    for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
+        const raw = sentence.trim();
+        if (!raw || /[?؟]$/.test(raw)) continue;
+        for (const clause of raw.replace(/[.!]+$/, '').split(CLAUSE_BREAK)) {
+            const words = plainWords(clause).trim();
+            if (!talksOfCarryingOn(' ' + words + ' ')) continue;
+            // The order is followed by what it is for or by the carry-on words, joined by “to” / “and” / و: not by a statement about the order (“Start a new job costs money so continue…”)
+            const opens = NEW_JOB_OPENS.exec(words + ' ');
+            if (opens && /^(?:(?:to|and|then|for|with|in order to|ثم) |و)/.test(words.slice(opens[0].length).trim() + ' ')) return true;
+            if (NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ')) return true;
+        }
     }
     return false;
 }
@@ -252,7 +255,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
 export type ComputerRequest = ReturnType<typeof computerRequest>;
 
 // Words that make a question one about the work on record: the job itself, or how it went (“Did…”, “Booked?”, “Any luck?”, “Done yet?”, “Is my reservation confirmed?”, تمت العملية؟)
-const ABOUT_RECORD = / (?:it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العمليه|العمليه)(?: |$)/;
+const RESEARCH_OPENER = /^ (?:what|which|who|whose|where|how much|how many|how do|how can|how to|is there|are there|can i|do you know|why|when) /;
+const ABOUT_RECORD = / (?:coming along|sorted|reserved|placed|secured|set|good|ok|okay|got|how s|it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العملية|العمليه|الوضع|تمام|محجوز|محجوزه|محجوزة|وصل|وصلت|ضبطت|جاهزة|جاهزه|جاهز)(?: |$)/;
 
 /**
  * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry or lists among the ended ones, or one working, waiting or in line. With none, “Resume templates please”
@@ -273,7 +277,9 @@ export function settleCarryOn(
         const about = ABOUT_RECORD.test(request.askText) || titles.some((word) => request.askText.includes(` ${word}`));
         // With only finished work on record the question must be about it; with a failed or stopped job on record, or a retry named, any question is about that job (a fresh paid start would pay twice for the same work)
         const everyJobDone = (on?.ended ?? []).every((job) => (job as { status?: unknown } | null)?.status === 'done');
-        if (!known || on!.live.length > 0 || ((!!state!.retry || (on!.ended ?? []).length > 0) && (about || !!state!.retry || !everyJobDone))) request.readOnly = true;
+        // With any job on record a short question (four words or fewer) that is not a research question is about it too: “Hotel sorted?”, “All set?”, “Any good?”, الفندق محجوز؟
+        const short = request.askText.trim().split(' ').length <= 4 && !RESEARCH_OPENER.test(request.askText);
+        if (!known || on!.live.length > 0 || ((!!state!.retry || (on!.ended ?? []).length > 0) && (about || short || !!state!.retry || !everyJobDone))) request.readOnly = true;
     }
     request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
 }
