@@ -297,6 +297,34 @@ describe('each reply id is bound to its own turn (#1993, Opus read of #2217: R1,
         expect(t.readers.readerOf(SPACE, 'bot-bot-1-player-9-public', now)).toBeUndefined();
     });
 
+    it('binds the steps line of a private reply to the same answer, so a newer group turn cannot send it to everyone (Opus L2)', async () => {
+        const t = setup();
+        let go!: () => void;
+        const later = new Promise<void>((resolve) => (go = resolve));
+        const song = { id: 'a', doing: 'Read your page', done: 'Read your page', group: 'tool:read' };
+        const stream = t.streams.make(
+            () => true,
+            async function* () {
+                await later;
+                yield { content: '', done: false, reset: true, toolNames: ['read'], toolSteps: [song] } as never;
+                yield { content: '', done: false, toolStepResults: [{ id: 'a', ok: true }] } as never;
+                yield { content: 'Done.', done: false };
+                yield { content: '', done: true };
+            },
+            (alone) => t.readers.starts(SPACE, PLAYER, alone)
+        );
+        const run = t.behavior.run(stream, `bot-bot-1-player-${PLAYER}-first`);
+        await Promise.resolve();
+        // Someone walks up and the person's own next message starts a group turn: the steps line is still part of the private reply
+        t.setAlone(false);
+        t.readers.starts(SPACE, PLAYER, false);
+        go();
+        await run;
+        const lines = t.pieces.filter((p) => p.responseId.includes('-steps-'));
+        expect(lines.length).toBeGreaterThan(0);
+        expect(lines.every((p) => p.reader === 'room-1_7')).toBe(true);
+    });
+
     it('binds a group turn\'s replies to everyone there, whatever a newer turn for the same person says', async () => {
         const t = setup();
         t.setAlone(false);
@@ -389,7 +417,10 @@ describe('regenerateOnRepetition: what the new try is told it just said (#1993, 
     it('still quotes it when the person is alone with the bot, and to the last line of a reply for them alone', async () => {
         const t = regenerateWith([], 'alone');
         await t.run();
-        expect(prompts(t.ai)[0]).toContain('Your Salary plan says 1,200.');
+        // The quote goes along as the version the stream uses once it knows nobody else reads the reply (Opus L1: the stream decides it)
+        expect(prompts(t.ai)[0]).not.toContain('1,200');
+        expect(String((t.ai.generateBotResponseStream.mock.calls[0] as unknown[])[19])).toContain('You just said "Your Salary plan says 1,200."');
+        expect(String((t.ai.generateBotResponseStream.mock.calls[0] as unknown[])[19])).toContain('DO NOT repeat');
         expect(String(t.ai.quickGenerate.mock.calls[0][2])).toContain('1,200');
     });
 
@@ -398,5 +429,30 @@ describe('regenerateOnRepetition: what the new try is told it just said (#1993, 
         await t.run();
         expect(t.ai.quickGenerate).toHaveBeenCalled();
         expect(String(t.ai.quickGenerate.mock.calls[0][2])).not.toContain('1,200');
+    });
+});
+
+describe('ReplyReaders.belongsTo (Opus L2 on #2217)', () => {
+    it('keeps the reader a reply was bound to when a later turn says everyone', () => {
+        const readers = new ReplyReaders();
+        readers.belongsTo(SPACE, REPLY, true, now);
+        expect(readers.knownReaderOf(REPLY)).toBe('room-1_7');
+        readers.belongsTo(SPACE, REPLY, false, now);
+        expect(readers.knownReaderOf(REPLY)).toBe('room-1_7');
+    });
+
+    it('keeps a reply private that was decided for one person whose id in the space was not known yet', () => {
+        const readers = new ReplyReaders();
+        let known: string | undefined;
+        const later = { spaceUserIdOf: () => known };
+        // For the person alone, but they cannot be named yet: nothing is bound, and it is held as private
+        readers.belongsTo(SPACE, REPLY, true, later);
+        expect(readers.knownReaderOf(REPLY)).toBeNull();
+        // A newer turn says everyone: it is still private, and once the person can be named it is theirs
+        readers.belongsTo(SPACE, REPLY, false, later);
+        expect(readers.knownReaderOf(REPLY)).toBeNull();
+        known = 'room-1_7';
+        readers.belongsTo(SPACE, REPLY, false, later);
+        expect(readers.knownReaderOf(REPLY)).toBe('room-1_7');
     });
 });

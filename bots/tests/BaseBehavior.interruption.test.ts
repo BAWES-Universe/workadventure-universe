@@ -572,3 +572,48 @@ describe('lines that answer a person outside their turn (#1993, Opus read of #22
         expect(playerOfReply(ack![1] as string)).toBe(7);
     });
 });
+
+describe('the lines a person is answered at once name that person at every place that sends them (#1993, Opus L2 on #2217)', () => {
+    const SENDER = 7;
+    const SPACE = 'space-1';
+
+    async function setup() {
+        const behavior = new TestableBehavior();
+        const bot = createBotMock();
+        const ai = createAiMock();
+        behavior.setBot(bot as never);
+        behavior.setServices(ai as never, {} as never);
+        const { playerOfReply } = await import('../client/ReplyReaders');
+        return { behavior, bot, ai, playerOfReply };
+    }
+
+    it('names the person on the acknowledgement of a message put in line', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: 'One moment.' });
+        await behavior.testHandleInterruption(SENDER, 'and the other one?', 'and the other one?');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'One moment.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the acknowledgement of a message that stops the answer', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopped.' });
+        await behavior.testHandleInterruption(SENDER, 'stop', 'stop');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Stopped.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the busy line, when the line is full', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'One moment.' });
+        for (let i = 0; i < 12; i++) await behavior.testHandleInterruption(SENDER, `m${i}`, `m${i}`);
+        const busy = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === BUSY_LINE);
+        expect(busy).toBeTruthy();
+        expect(playerOfReply(busy![1] as string)).toBe(SENDER);
+    });
+});

@@ -1443,7 +1443,10 @@ export class AIService {
         // A greeting the bot makes on its own (see generateGreetingStream): free for the person
         greeting = false,
         // Set here to who the reply is for, when it is decided (see `replyTurnOf`). Only `generateBotResponseStream` passes it
-        readers?: ReplyTurn
+        readers?: ReplyTurn,
+        // A reply written again (#1993): the same instructions with what it just said quoted in them. They replace `chatInstructions` only
+        // here, once this try is known to reach nobody the first one was not sent to (a direct message, or the person alone with the bot)
+        quotedInstructions?: string
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
@@ -1469,8 +1472,11 @@ export class AIService {
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
+        // The quote is a rule of the stream, decided from the same answer as the reply's readers, so nobody who joins between the caller's
+        // check and this point can be handed a quote of a first try that was for the person alone
+        const instructions = quotedInstructions !== undefined && (channel === 'dm' || !others) ? quotedInstructions : chatInstructions;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+            this.generateTurn(botId, playerId, text, instructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;

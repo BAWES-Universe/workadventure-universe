@@ -1671,15 +1671,6 @@ export abstract class BaseBehavior {
     }
 
     /**
-     * Whether a reply written again may be told what the bot just said (#1993): in a direct message, or when the person is alone with
-     * the bot now, so the new try is for them alone and they were sent the first. With anyone else here (or nobody can tell) it is not.
-     */
-    private mayQuoteTo(spaceName: string, playerId: number, channel?: 'world' | 'dm'): boolean {
-        if (!this.bot || channel === 'dm') return true;
-        return this.bot.othersWith?.(spaceName, playerId)?.length === 0;
-    }
-
-    /**
      * A reply's stream with its steps line in nearby chat (#1545): one line the bot edits while it uses its tools,
      * shown only when the bot's "Show tool calls" switch is on.
      */
@@ -1916,9 +1907,11 @@ export abstract class BaseBehavior {
             // Instead, generate a new response with explicit anti-repetition instruction
             const urgency = regenerationAttempts > 1 ? `ATTEMPT ${regenerationAttempts} - ` : '';
             // What it just said is quoted only when the new try cannot reach anyone it was not sent to (#1993): with someone else here the new
-            // try is made for them too, and the first may have been for the asker alone
-            const said = this.mayQuoteTo(spaceName, playerId, params.channel) ? `You just said "${currentMessage.substring(0, 100)}". ` : 'You just repeated yourself. ';
-            const antiRepetitionPrompt = `${chatInstructions}\n\n${urgency}CRITICAL: ${said}DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            // try is made for them too, and the first may have been for the asker alone. The stream decides it, from who is here as it
+            // starts, so the quoted version goes along and is used there only when nobody else reads the reply
+            const antiRepetition = (said: string) => `${chatInstructions}\n\n${urgency}CRITICAL: ${said}DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            const antiRepetitionPrompt = antiRepetition('You just repeated yourself. ');
+            const quotedAntiRepetitionPrompt = antiRepetition(`You just said "${currentMessage.substring(0, 100)}". `);
 
             // Regenerate with anti-repetition prompt
             let regeneratedMessage = '';
@@ -1944,7 +1937,12 @@ export abstract class BaseBehavior {
                     params.toolTimeoutSeconds,
                     params.homeRoomUrl,
                     params.peopleInRoom,
-                    true
+                    true,
+                    // A repeat is what a person said again, not a greeting; the stream puts in its own answer of who reads it
+                    false,
+                    false,
+                    undefined,
+                    quotedAntiRepetitionPrompt
                 ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
