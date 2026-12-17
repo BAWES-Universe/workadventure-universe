@@ -445,6 +445,71 @@ describe("ArtifactsService", () => {
         expect((await old.publish(ID, undefined, viewer)).artifact.published).toBeUndefined();
     });
 
+    it("unpublishes as the viewer with a POST, and passes on the new fields of an Orbit that says them (Publish round 2)", async () => {
+        const http = {
+            put: vi.fn(),
+            post: vi.fn(() =>
+                Promise.resolve({
+                    data: {
+                        artifact: {
+                            ...opened.artifact,
+                            openScope: "link",
+                            published: null,
+                            followsLatest: false,
+                            updatedAt: "2026-12-08T09:40:00.000Z",
+                        },
+                    },
+                })
+            ),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = await service.unpublish(ID, viewer);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/unpublish`,
+            { viewer },
+            { headers: { Authorization: "secret" } }
+        );
+        expect(answer.artifact).toMatchObject({
+            published: null,
+            followsLatest: false,
+            updatedAt: "2026-12-08T09:40:00.000Z",
+        });
+        // Not the owner: the refusal is passed on with its status and code
+        const notOwner = new ArtifactsService("https://orbit.test", "secret", {
+            put: vi.fn(),
+            post: vi.fn(() =>
+                Promise.reject(orbitError(403, { error: "owner_only", message: "Only the owner can do this." }))
+            ),
+        });
+        await expect(notOwner.unpublish(ID, viewer)).rejects.toEqual(new ArtifactsError("owner_only", 403));
+    });
+
+    it("keeps the title and the publish time of each version, and an older Orbit that does not say them still answers", async () => {
+        const version = {
+            number: 2,
+            summary: "Changed",
+            askedByName: "Sara",
+            sizeBytes: 10,
+            createdAt: "2026-12-08T09:40:00.000Z",
+            url: "https://files.test/2.html",
+        };
+        const http = {
+            put: vi.fn(),
+            post: vi.fn().mockResolvedValueOnce({
+                data: {
+                    versions: [
+                        { ...version, title: "Summer meetup", publishedAt: "2026-12-08T09:12:00.000Z" },
+                        version,
+                    ],
+                },
+            }),
+        };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const list = await service.listVersions(ID, viewer);
+        expect(list[0]).toMatchObject({ title: "Summer meetup", publishedAt: "2026-12-08T09:12:00.000Z" });
+        expect(list[1].title).toBeUndefined();
+    });
+
     it("tells a published version that is gone to its owner, and passes on that it cannot be published", async () => {
         const http = {
             put: vi.fn(),

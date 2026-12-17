@@ -416,9 +416,13 @@ export class FileParser {
                     if (whole && total <= whole.length) {
                         whole.set(value, before);
                     } else {
-                        // The server said another size: what came in so far joins the chunks, and the file is put together at the end
-                        if (whole) chunks.push(whole.subarray(0, before));
-                        whole = null;
+                        // The server said another size: what came in so far joins the chunks, and the file is put together at the end.
+                        // What came in is COPIED, so the allocation made for the stated size is let go (a view of it would keep all of it alive, even an empty one).
+                        // Nothing more needs counting for it: the file has passed the stated size, so what is held is at least what the pool is told already
+                        if (whole) {
+                            if (before > 0) chunks.push(whole.slice(0, before));
+                            whole = null;
+                        }
                         chunks.push(value);
                     }
                 }
