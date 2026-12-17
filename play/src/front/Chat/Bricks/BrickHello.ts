@@ -113,7 +113,10 @@ export const NEW_JOB_NOT_NOW = "not_now";
  * With `ask` (the Brick has a job on record and did not start this one) it is the question that comes BEFORE a paid start, with "Not now" beside the start: the start's line says when it starts
  * ("Starts when “…” ends" while a job runs), and "Not now" says nothing new starts.
  */
-export function brickNewJobCard(job: { title: string; ask?: boolean; running?: string }, ll: TranslationFunctions): BotAsk {
+export function brickNewJobCard(
+    job: { title: string; ask?: boolean; running?: string },
+    ll: TranslationFunctions
+): BotAsk {
     const text = ll.chat.brick.newJobCard;
     if (!job.ask) {
         return ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
@@ -121,7 +124,11 @@ export function brickNewJobCard(job: { title: string; ask?: boolean; running?: s
         ]);
     }
     return ownCard(BRICK_NEW_JOB_CARD, text.ask({ title: job.title }), [
-        { id: NEW_JOB_START, label: text.start(), line: job.running ? text.startsWhen({ running: job.running }) : text.startLine() },
+        {
+            id: NEW_JOB_START,
+            label: text.start(),
+            line: job.running ? text.startsWhen({ running: job.running }) : text.startLine(),
+        },
         { id: NEW_JOB_NOT_NOW, label: text.notNow(), line: text.notNowLine() },
     ]);
 }
@@ -130,7 +137,10 @@ export function brickNewJobCard(job: { title: string; ask?: boolean; running?: s
  * What a tap on the new-job card does: "start" sends the person's words for that job; "close" (Not now, only on the card that asks first) sends NOTHING and starts nothing; any other
  * choice, or Not now on a card that has no such button, does nothing.
  */
-export function newJobTap(job: { ask?: boolean } | undefined, choice: string | undefined): "start" | "close" | undefined {
+export function newJobTap(
+    job: { ask?: boolean } | undefined,
+    choice: string | undefined
+): "start" | "close" | undefined {
     if (!job) return undefined;
     if (choice === NEW_JOB_START) return "start";
     return job.ask && choice === NEW_JOB_NOT_NOW ? "close" : undefined;

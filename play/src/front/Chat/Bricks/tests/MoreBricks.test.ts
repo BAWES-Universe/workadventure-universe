@@ -245,15 +245,30 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
         const offer = { title: "Flight search", ask: true, running: "Hotel booking" };
         const content = { msgtype: "m.text", body: "Flight search", "universe.computer_new_job_offer": offer };
         expect(readNewJobOffer(BRICK, content)).toEqual(offer);
-        expect(readNewJobOffer(BRICK, { ...content, "universe.computer_new_job_offer": { title: "Flight search", ask: true } })).toEqual({
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", ask: true },
+            })
+        ).toEqual({
             title: "Flight search",
             ask: true,
         });
         // a running job means nothing without the ask, and ask must be exactly true
-        expect(readNewJobOffer(BRICK, { ...content, "universe.computer_new_job_offer": { title: "Flight search", running: "Hotel booking" } })).toEqual({
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", running: "Hotel booking" },
+            })
+        ).toEqual({
             title: "Flight search",
         });
-        expect(readNewJobOffer(BRICK, { ...content, "universe.computer_new_job_offer": { title: "Flight search", ask: "yes" } })).toEqual({
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", ask: "yes" },
+            })
+        ).toEqual({
             title: "Flight search",
         });
         expect(readNewJobOffer("@sara:chat.test", content)).toBeUndefined();
@@ -278,18 +293,21 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
             "لن يبدأ شيء جديد",
             "Brick بحاجة إلى إجابتك",
         ],
-    ] as const)("asks before a paid start in %s: Start a new job and Not now", (locale, ask, start, startsWhen, notNow, notNowLine, head) => {
-        const LL = i18nObject(locale);
-        const shown = brickNewJobCard({ title: "Flight search", ask: true, running: "Hotel booking" }, LL);
-        expect(shown.id).toBe(BRICK_NEW_JOB_CARD);
-        expect(shown.title).toBe(ask);
-        expect(shown.question?.choices).toEqual([
-            { id: NEW_JOB_START, label: start, line: startsWhen },
-            { id: NEW_JOB_NOT_NOW, label: notNow, line: notNowLine },
-        ]);
-        expect(shown.question?.multiple).toBe(false);
-        expect(LL.chat.brick.newJobCard.head({ name: "Brick" })).toBe(head);
-    });
+    ] as const)(
+        "asks before a paid start in %s: Start a new job and Not now",
+        (locale, ask, start, startsWhen, notNow, notNowLine, head) => {
+            const LL = i18nObject(locale);
+            const shown = brickNewJobCard({ title: "Flight search", ask: true, running: "Hotel booking" }, LL);
+            expect(shown.id).toBe(BRICK_NEW_JOB_CARD);
+            expect(shown.title).toBe(ask);
+            expect(shown.question?.choices).toEqual([
+                { id: NEW_JOB_START, label: start, line: startsWhen },
+                { id: NEW_JOB_NOT_NOW, label: notNow, line: notNowLine },
+            ]);
+            expect(shown.question?.multiple).toBe(false);
+            expect(LL.chat.brick.newJobCard.head({ name: "Brick" })).toBe(head);
+        }
+    );
 
     it("starts on Start, closes without sending on Not now (only on the ask-first card), and ignores anything else", () => {
         expect(newJobTap({ ask: true }, NEW_JOB_START)).toBe("start");
@@ -308,6 +326,8 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
             label: "Start a new job",
             line: "From the beginning",
         });
-        expect(brickNewJobCard({ title: "Flight search", running: "Hotel booking" }, LL).question?.choices).toHaveLength(1);
+        expect(
+            brickNewJobCard({ title: "Flight search", running: "Hotel booking" }, LL).question?.choices
+        ).toHaveLength(1);
     });
 });
