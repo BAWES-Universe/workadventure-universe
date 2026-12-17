@@ -57,7 +57,8 @@ export interface SummarySlot {
 
 /**
  * Only a direct chat where the viewer and the viewer's own Brick have both joined. Other members are not counted: the card only ever reads
- * the viewer's own Usage. Recheck when ownership, membership or deletion changes.
+ * the viewer's own Usage. A member who has left (the room keeps them, with only their membership changed) no longer counts; one who is
+ * joined or invited does. The roster is read from the membership stores, so a member leaving or joining changes what is shown at once.
  */
 export function brickSummarySlots(
     direct: boolean,
@@ -68,39 +69,42 @@ export function brickSummarySlots(
 ): Readable<Map<string, SummarySlot>> {
     const empty = readable(new Map<string, SummarySlot>());
     if (!direct || !viewer) return empty;
-    const self = members.find((member) => member.id === viewer);
-    const brick = ownBrickInChat(
-        members.map((member) => member.id),
-        viewer,
-        own
-    );
-    if (!self || !brick) return empty;
-    const sender = brickChatId(brick.id, viewer);
-    const partner = members.find((member) => member.id === sender);
-    if (!sender || !partner) return empty;
+    const selfAt = members.findIndex((member) => member.id === viewer);
+    if (selfAt < 0) return empty;
     const matches = messages.filter(
-        (message) =>
-            !message.isMyMessage &&
-            !message.isQuotedMessage &&
-            !message.local &&
-            message.brickSummary?.sender === sender
+        (message) => !message.isMyMessage && !message.isQuotedMessage && !message.local && message.brickSummary
     );
     if (!matches.length) return empty;
     const removed = derived(
         matches.map((message) => message.isDeleted),
         (values) => values
     );
-    return derived([self.membership, partner.membership, removed], ([mine, theirs, deleted]) => {
+    const roster = derived(
+        members.map((member) => member.membership),
+        (values) => values
+    );
+    return derived([roster, removed], ([states, deleted]) => {
         const slots = new Map<string, SummarySlot>();
-        if (mine !== "join" || theirs !== "join") return slots;
+        if (states[selfAt] !== "join") return slots;
+        const present = members.filter((_, i) => states[i] === "join" || states[i] === "invite");
+        const brick = ownBrickInChat(
+            present.map((member) => member.id),
+            viewer,
+            own
+        );
+        if (!brick) return slots;
+        const sender = brickChatId(brick.id, viewer);
+        const partnerAt = members.findIndex((member) => member.id === sender);
+        if (!sender || partnerAt < 0 || states[partnerAt] !== "join") return slots;
         let refreshed = false;
         let newerJobs = false;
         for (let i = matches.length - 1; i >= 0; i--) {
             const message = matches[i];
             const card = message.brickSummary;
-            if (deleted[i] || !card) continue;
-            // A newly delivered ask may invalidate an in-flight Usage response. Historical asks coalesce into one refresh.
-            const refresh = !refreshed && !!card.asked;
+            if (deleted[i] || !card || card.sender !== sender) continue;
+            // A newly delivered marker (an ask, or a Usage card) may invalidate a Usage read already in flight. Older markers coalesce into
+            // that one refresh: only the newest of them reads again.
+            const refresh = !refreshed && (!!card.asked || !!card.usage);
             if (refresh) refreshed = true;
             // Timeline order, independent of what the sender's clock said. Ordinary messages do not age out a card.
             const live = !!card.jobs && !newerJobs;

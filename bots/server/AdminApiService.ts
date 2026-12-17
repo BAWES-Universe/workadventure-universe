@@ -14,7 +14,7 @@ import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
-import { askForReport, readAsk, readFacts, type AskAnswer, type CostFacts, type UsageCategory } from '../ai/UsageTools';
+import { readAsk, readFacts, type AskAnswer, type CostFacts, type UsageCategory } from '../ai/UsageTools';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
@@ -1548,9 +1548,21 @@ export class AdminApiService {
         });
     }
 
+    /** The service token and the person's id go only where an Orbit session may go (https in production): never over plain http to a public host. */
+    private requireSecureOrbit(): void {
+        let orbit: URL;
+        try {
+            orbit = new URL(this.adminApiUrl);
+        } catch {
+            throw new Error('Orbit is not set up for Bricks');
+        }
+        if (!canSendSessionTo(orbit)) throw new Error('Orbit address is not safe for the service token');
+    }
+
     /** Brick service responses are reduced to a closed vocabulary. Never fetch a member's usage figures here. */
     async askForUsage(botId: string, personId: string, category: UsageCategory): Promise<AskAnswer> {
         try {
+            this.requireSecureOrbit();
             const response = await this.brickCall<unknown>('post', `api/bricks/${encodeURIComponent(botId)}/usage/ask-for-more`, { personId, category });
             return readAsk(response.data);
         } catch {
@@ -1572,6 +1584,7 @@ export class AdminApiService {
 
     async usageCostFacts(botId: string, personId: string): Promise<CostFacts> {
         try {
+            this.requireSecureOrbit();
             const response = await this.brickCall<unknown>('post', `api/bricks/${encodeURIComponent(botId)}/usage/facts`, { personId });
             return readFacts(response.data);
         } catch {
@@ -1955,9 +1968,8 @@ export class AdminApiService {
         // kinds only to a game that names it (an older game is untouched while Orbit is deployed first)
         const response = await this.brickCall<{ reports?: unknown }>('get', 'api/computer/jobs/reports', undefined, { accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
         const reports = Array.isArray(response.data?.reports) ? response.data.reports : [];
-        const due = reports.map(computerReportOf).filter((report): report is ComputerReport => report !== null);
-        await Promise.all(due.map((report) => askForReport(this, report)));
-        return due;
+        // Reading the batch never waits on a request to the Universe team: the delivery asks for a pause's own request just before it says it (ComputerReports)
+        return reports.map(computerReportOf).filter((report): report is ComputerReport => report !== null);
     }
 
     /** That a report was said, or can never be: Orbit does not offer it again. False when Orbit did not take it (it is offered again and said as the same message). Never throws. */
