@@ -217,7 +217,7 @@ const explanations = [
  * for the order (“because if it finishes I lose money”).
  */
 const FUTURE_COMPLETION = / (?:complete|completed|completes|done|finish|finishes|finished|uploaded|uploading|upload|upload is|ready|ends|ended|this step|that step|the next step|خلص|تخلص|يخلص|خلصت|اكتمل|يكتمل|تكتمل|انتهي|ينتهي|تنتهي|جاهز|جاهزه) /;
-const FUTURE_EVENT = / (?:reach|reaches|reached|get to|gets to|got to|goes through|go through|went through|finds|found|nothing is found|asks for|ask for|asked for|price goes|is over|goes over|over \d+|as soon as|checkout|payment page|books|توصل|توصل|وصلت|لقت|تلقي|يلقي|لقي|صفحة الدفع|يطلب|تطلب|طلبت) /;
+const FUTURE_EVENT = / (?:reach|reaches|reached|get to|gets to|got to|goes through|go through|went through|finds|found|nothing is found|asks for|ask for|asked for|price goes|is over|goes over|over \d+|as soon as|checkout|payment page|books|picks|chooses|selects|enters|submits|clicks|توصل|توصل|وصلت|لقت|تلقي|يلقي|لقي|صفحة الدفع|يطلب|تطلب|طلبت) /;
 // Negated or present-tense uses of a completion word say how the job is now, not when it ends
 const NOT_COMPLETION = / (?:(?:hasn t|hasnt|haven t|isn t|aren t|wasn t|not|never|no|ما|مو|مش|لسا ما|لسا)(?: \S+){0,2} (?:finished|finish|done|complete|completed|ready|خلصت|خلص|تخلص|جاهز|جاهزه|اكتمل)|almost (?:done|finished|complete|ready)|nearly (?:done|finished|complete|ready)|ready to \S+|done anything|done reading|done with this|done enough|(?:you|i) (?:read|see|finish reading) this|after you read(?: this)?) /g;
 const REASON_WORDS = / (?:because|since|cause|otherwise|عشان|علشان|لان|لانه|لانها|لاني) /;
@@ -233,7 +233,9 @@ const DEADLINE = new RegExp(
 );
 /** Is this stop, pause or cancel held back for a condition on the job's future (never for a reason or for how it is now)? `text` is plain words padded with spaces. */
 export function heldCondition(text: string): boolean {
-    if (REASON_WORDS.test(text) || CONSEQUENCE.test(text)) return false;
+    // Their own plan for when the job gets there (“…checkout I want to check the price first”, “…the search I'll pick myself”, لما توصل للدفع عشان ادخل البطاقة) is part of the condition, not a reason to stop now
+    const purposeful = PURPOSE.test(text);
+    if ((REASON_WORDS.test(text) && !purposeful) || CONSEQUENCE.test(text)) return false;
     if (DEADLINE.test(text)) return true;
     const condition = CONDITION_WORD.exec(text);
     if (!condition) return false;
@@ -243,8 +245,11 @@ export function heldCondition(text: string): boolean {
     if (!event) return false;
     // A condition holds the stop unless it is followed by a NEW clause with a subject and a verb of its own (“if it books the room I'm stuck with it”, “once it books there's no refund”): that is the reason for the
     // order, and the order acts now. Objects, places, courtesy words and a second order (“…reaches checkout and wait for me”, “…the payment page for the hotel”, “…please”, “…so I can check the files”) are not
-    return !NEW_CLAUSE.test(' ' + body.slice(event.index + event[0].length) + ' ');
+    const rest = ' ' + body.slice(event.index + event[0].length) + ' ';
+    return PURPOSE.test(rest) || !NEW_CLAUSE.test(rest);
 }
+// What the person means to do themselves once the job gets there: a purpose, not a reason to stop now
+const PURPOSE = / (?:(?:i|we) (?:want to|need to|have to|would like to|d like to|wanna|gotta|must|(?:ll|will|can) (?:pick|take|check|review|do|choose|enter|fill|add|look|see|handle|finish|decide|type|sign|log|approve|confirm))|that s where (?:i|we)|عشان (?:ادخل|اراجع|اختار|اشوف|اتحقق|اكتب|اوافق|املا)|علشان (?:ادخل|اراجع|اختار|اشوف|اتحقق|اكتب|اوافق|املا)) /;
 // A clause of its own after the event: a subject then a verb, not led by a word that makes it part of the condition (so I can, before I get back, and I will, until I ...)
 const NEW_CLAUSE = /(?<! (?:so|before|until|till|while|after|and|then|that|when|if|once|because|since|unless|as|in case|so that))(?: (?:i|we|you|they) (?:m|ll|ve|d|am|are|will|would|have|had|can|cannot|can t|couldn t|won t|don t|didn t|get|got|lose|need|needed|want|end|think|know)| (?:there s|there is|there are|it ll|it will|it would|it s|it is|that ll|that s|that will|ما في|ما راح|راح|مقدر|ما اقدر|بتاخذ|بيخصم|بتخصم|بتدفع|بيدفع)) /;
 // The words that open a stop, pause or cancel; the clause after one that only gives its reason or a condition (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”)
@@ -265,7 +270,7 @@ export function retryCommand(said: string): boolean {
 export function finalCommand(text: string): string {
     if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]/u.test(text)) return '';
     // "Stop it if not" refers to the preceding completion question. Do not relax negation for other actions.
-    const input = text.replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
+    const input = text.replace(/\b([a-z0-9-]+)\.(com|net|org|io|co|ai|app|dev|me|uk|sa|ae|kw)\b/gi, '$1 $2').replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
         // “never mind” takes back everything before it (“Stop it. Never mind” stops nothing); it is no negation of what follows
         .replace(/^[\s\S]*\bnever mind\b[,.!]?\s*/i, '')
         .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');

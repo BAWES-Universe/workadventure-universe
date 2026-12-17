@@ -207,7 +207,7 @@ describe('AIService – a reply keeps its own steps', () => {
         ['a job is working', { retry: null, live: [{ title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null }], ended: [] }, false],
         ['there is no job at all', { retry: null, live: [], ended: [] }, true],
         ['only finished jobs are on record', { retry: null, live: [], ended: [{ title: 'Booking', status: 'done', files: [], why: null }] }, true],
-    ])('a chat turn of "Continue the booking" when %s: a fresh computer start is asked about first unless there is nothing to carry on', async (_name, jobs, starts) => {
+    ])('a chat turn of "Continue the booking" when %s: a fresh computer start is refused unless there is nothing to carry on', async (_name, jobs, starts) => {
         const { admin, memory } = buildMocks();
         const now = Date.now();
         const held = {
@@ -232,12 +232,12 @@ describe('AIService – a reply keeps its own steps', () => {
         await reply(service, 'Continue the booking');
         expect(admin.startComputerJob).toHaveBeenCalledTimes(starts ? 1 : 0);
         if (!starts) expect(JSON.stringify(seen[1])).toContain('not_sent');
-        // With a job on record the start is not made: the card is asked instead ("Start a new job?"); with none the start goes through as before
-        expect(held.pendingNewJob).toEqual(starts ? undefined : expect.objectContaining({ ask: true, title: 'Book the hotel' }));
-        expect(held.newJobAskedLine !== undefined).toBe(!starts);
-        // The provider is still offered the tool (the card needs the model's own call) and the one that passes words to a waiting job
+        // Carry-on words with a job on record never get the "Start a new job?" card: the fresh start is refused as before, nothing is asked
+        expect(held.pendingNewJob).toBeUndefined();
+        expect(held.newJobAskedLine).toBeUndefined();
+        // The provider is not even offered a tool it cannot use this turn; the one that passes words to a waiting job stays (CodeRabbit on #2269)
         const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
-        expect(offered).toContain('use_computer');
+        expect(offered.includes('use_computer')).toBe(starts);
         expect(offered).toContain('tell_computer_job');
     });
 

@@ -22,13 +22,21 @@ const CLAUSE_BREAK = /[,;:،؛…—–]|\.{2,}|\s-\s/;
 /** Words about a new job that are no clear order for one (“…, not a new job”, “no new task please”): the person has spoken to it, so the card is not asked on top of their answer. */
 const mentionsNewJob = (words: string): boolean => /(?:^| )(?:new|another) (?:computer )?(?:job|task)(?: |$)|مهم[ةه] (?:جديد|ثاني)/.test(words) && !NEW_JOB_OPENS.test(words + ' ');
 
-// What takes an order back, or hedges it, after it was given (“Start a new job and continue the booking. Wait, don't.”, “…unless it costs extra”, “…and do not pay twice”, ابدا مهمة جديدة وكمل الحجز، لا لا).
-// Such an order is no clear order: nothing starts on it (with a job on record the card asks, and nothing is paid before a tap).
-const HEDGE = /(?:^| )(?:if|unless|only if|would|too (?:expensive|much|costly)|not|never|without|do not|don t|dont|اذا|لو|ما|بدون|لا)(?= |$)/;
+// An order for a new job is CLEAR only when everything after it is task content or a known safety clause (“don't pay without asking”, “wait for my OK before paying”). Anything else (a retraction, a
+// hedge, a timing, a question, “forget about it”, “maybe”, “when the old one finishes”) makes it no clear order: nothing starts on it, and with a job on record the card asks (the card costs little).
+const STRICT = /(?:^| )(?:if|unless|only|would|could|should|too|not|never|without|do not|don t|dont|didn t|won t|can t|no|nope|nah|forget|forgot|leave|bother|skip|ignore|kidding|kid|joking|jk|lol|maybe|perhaps|probably|possibly|later|tomorrow|tonight|today|soon|now|yet|when|once|after|before|until|till|or|wait|actually|instead|think|sorry|mistake|stop|cancel|hold|pause|anyway|اذا|لو|ما|لا|بدون|انسي|انسى|بلاش|يمكن|ممكن|بعدين|لاحقا|بكره|بكرة|باجر|الليلة|لما|عندما|بعد|قبل|او|لحظة|استني|استنى|اقصد|غلطت|مزح|امزح|خلاص|مو)(?= |$)/;
+const SAFETY = [
+    /(?:^| )(?:and |but |just )?(?:don t|do not|never) (?:pay|buy|purchase|book|charge|spend|send|submit|confirm)(?: \S+){0,4} (?:without|before|until|unless) (?:asking|checking|confirming|my (?:ok|okay|approval|confirmation|go ahead|yes)|i (?:say|confirm|approve|ok)|checking with me|asking me)(?= |$)/g,
+    /(?:^| )(?:and |but )?wait for my (?:ok|okay|approval|confirmation|go ahead|yes)(?: before (?:paying|buying|booking|spending|charging|submitting))?(?= |$)/g,
+    /(?:^| )(?:and |but )?ask me before (?:paying|buying|booking|spending|charging|submitting)(?= |$)/g,
+    /(?:^| )(?:بس |و)?لا (?:تدفع|تشتري|تحجز|تصرف)(?: \S+){0,3} قبل ما (?:تسالني|تاخذ موافقتي|اوافق|اقول)(?= |$)/g,
+    /(?:^| )(?:و)?انتظر موافقتي(?: قبل \S+)?(?= |$)/g,
+];
+const withoutSafety = (words: string): string => SAFETY.reduce((rest, pattern) => rest.replace(pattern, ' '), ' ' + words + ' ');
 const WEAK_FILLER = /(?:^| )(?:please|then|just|so|well|ok|okay|uh|um|ah|طيب|بس|يعني|والله)(?= |$)/g;
 const STRONG_FILLER = /(?:^| )(?:no|nope|nah|wait|hmm+|oh|sorry|actually|hold on|i mean|on second thought|lol|لا|لحظة|استني|استنى|اقصد)(?= |$)/g;
 const BARE_NEGATION = /^(?:don t|dont|do not|not|never mind|nevermind|kidding|jk|joking|forget it|forget that|cancel that|scratch that|مزح|امزح|غلطت|خلاص)$/;
-/** A clause that is only a retraction (“Wait, don't.”, “No.”, “Nope”, “Just kidding”, “jk”, “I mean, don't”, لا لا), however it is dressed. A safety clause with more in it (“don't pay without asking”, “wait for my OK”) is not. */
+/** A clause that is only a retraction (“Wait, don't.”, “No.”, “Nope”, “Just kidding”, “jk”, “I mean, don't”, لا لا), however it is dressed. */
 function takesItBack(clause: string): boolean {
     const bare = clause.replace(WEAK_FILLER, ' ').replace(/\s+/g, ' ').trim();
     if (!bare) return false;
@@ -36,25 +44,28 @@ function takesItBack(clause: string): boolean {
     return rest === '' || BARE_NEGATION.test(rest);
 }
 
-/** The person's own clauses, in order: sentences that are not questions, with quoted words left out, split at the clause breaks. */
-function orderClauses(message: string): string[] {
+/** The person's own clauses, in order, with quoted words left out and split at the clause breaks; `question` marks the ones that ended a question. */
+function orderClauses(message: string): { words: string; question: boolean }[] {
     const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
-    const out: string[] = [];
+    const out: { words: string; question: boolean }[] = [];
     for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
         const raw = sentence.trim();
-        if (!raw || /[?؟]$/.test(raw)) continue;
-        for (const clause of raw.replace(/[.!]+$/, '').split(CLAUSE_BREAK)) out.push(plainWords(clause).trim());
+        if (!raw) continue;
+        const question = /[?؟]$/.test(raw);
+        for (const clause of raw.replace(/[.!?؟]+$/, '').split(CLAUSE_BREAK)) out.push({ words: plainWords(clause).trim(), question });
     }
     return out;
 }
 
-/** An order given at clause `at`, with `rest` of that clause after it, stands only if nothing in the rest hedges it and no later clause takes it back. */
-const stands = (clauses: string[], at: number, rest: string): boolean => !HEDGE.test(' ' + rest + ' ') && !clauses.slice(at + 1).some(takesItBack);
+/** An order given at clause `at`, with `rest` of that clause after it, stands only if the rest and EVERYTHING after it is task content or a known safety clause: no question, retraction, hedge or timing. */
+const stands = (clauses: { words: string; question: boolean }[], at: number, rest: string): boolean =>
+    !STRICT.test(withoutSafety(rest)) && !clauses.slice(at + 1).some((next) => next.question || takesItBack(next.words) || STRICT.test(withoutSafety(next.words)));
 
 /** Whether the message holds a CLEAR order for a new job: a clause of its own that opens with it (“Start a new job: find flights to Dubai”), not a question, quote or refusal, and not taken back or hedged. */
 function ordersNewJob(message: string): boolean {
     const clauses = orderClauses(message);
-    return clauses.some((words, at) => {
+    return clauses.some(({ words, question }, at) => {
+        if (question) return false;
         const opens = NEW_JOB_OPENS.exec(words + ' ');
         if (opens) return stands(clauses, at, words.slice(opens[0].length));
         return NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ') && stands(clauses, at, '');
@@ -63,8 +74,8 @@ function ordersNewJob(message: string): boolean {
 
 function asksForNewJob(message: string): boolean {
     const clauses = orderClauses(message);
-    return clauses.some((words, at) => {
-        if (!talksOfCarryingOn(' ' + words + ' ')) return false;
+    return clauses.some(({ words, question }, at) => {
+        if (question || !talksOfCarryingOn(' ' + words + ' ')) return false;
         // The order is followed by what it is for or by the carry-on words, joined by “to” / “and” / و: not by a statement about the order (“Start a new job costs money so continue…”)
         const opens = NEW_JOB_OPENS.exec(words + ' ');
         const after = opens ? words.slice(opens[0].length) : '';
@@ -114,7 +125,8 @@ function interruptVerb(command: string): string | undefined {
 function leadingInterrupt(message: string, command: string): string | undefined {
     const sentence = message.split(/(?<=[.!?؟])\s+|\n+/)[0]?.trim() ?? '';
     if (!sentence || /[?؟]$/.test(sentence)) return;
-    const parts = sentence.split(/[,;:،؛]/).map((part) => plainWords(part).trim()).filter(Boolean);
+    // The order ends where a comma, a dash or a reason word begins (“Stop it because the flight is tomorrow”, “Stop it - the flight is at 6pm”): what follows is what it is for, not part of it
+    const parts = sentence.split(/[,;:،؛—–]|\s-\s|\s(?=(?:because|since|cause|عشان|علشان|لان\S*)\s)/i).map((part) => plainWords(part).trim()).filter(Boolean);
     const clause = parts[0] ?? '';
     const verb = interruptVerb(clause);
     if (!verb || clause.split(' ').length > 4 || !STOPPING.test(clause)) return;
@@ -313,7 +325,7 @@ export type ComputerRequest = ReturnType<typeof computerRequest>;
 
 // Words that make a question one about the work on record: the job itself, or how it went (“Did…”, “Booked?”, “Any luck?”, “Done yet?”, “Is my reservation confirmed?”, تمت العملية؟)
 const RESEARCH_OPENER = /^ (?:what|which|who|whose|where|how much|how many|how do|how can|how to|is there|are there|can i|do you know|why|when) /;
-const ABOUT_RECORD = / (?:coming along|sorted|reserved|placed|secured|set|good|ok|okay|got|how s|it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|arranged|handled|squared away|taken care of|my stay|stay at|check in|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|صار|بموضوع|طلبته|طلبت|عندي غرفة|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العملية|العمليه|الوضع|تمام|محجوز|محجوزه|محجوزة|وصل|وصلت|ضبطت|جاهزة|جاهزه|جاهز)(?: |$)/;
+const ABOUT_RECORD = / (?:coming along|sorted|reserved|placed|secured|set|good|ok|okay|got|how s|it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|arranged|handled|squared away|taken care of|my stay|stay at|check in|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|صار|بموضوع|طلبته|طلبت|عندي غرفة|locked in|staying|what about|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العملية|العمليه|الوضع|تمام|محجوز|محجوزه|محجوزة|وصل|وصلت|ضبطت|جاهزة|جاهزه|جاهز)(?: |$)/;
 
 /**
  * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry or lists among the ended ones, or one working, waiting or in line. With none, “Resume templates please”
@@ -340,12 +352,12 @@ export function settleCarryOn(
     }
     request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
     // “Start a new job?”: with a job of theirs on record (running, waiting or paused; or one that ended without finishing) their words are no order for a paid start unless they are a CLEAR order for a new job.
-    // The model's start is not made: a fixed line and a card ask first, and nothing is lined up or paid until a tap or a typed yes. (The jobs unreadable: only carry-on words ask, the safe side as before.)
+    // The model's start is not made: a fixed line and a card ask first, and nothing is lined up or paid until a tap or a typed yes. Carry-on words (continue, resume, كمل…) never get this card: they keep the old refusal of a fresh start, and the jobs unreadable keep the words in charge as before.
     const live = known && state!.jobs!.live.length > 0;
     const exists = known && state!.on === true && (live || unfinished || !!state!.retry);
     request.runningTitle = live ? String((state!.jobs!.live[0] as { title?: unknown } | null)?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined : undefined;
     request.carriesOn = request.carriesOn || (request.refusedNewJob && !request.control && !request.conditionalControl && !request.offer && exists);
-    request.askFirst = request.canAsk && !request.readOnly && !request.clearNewJob && (request.carriesOn || exists);
+    request.askFirst = request.canAsk && !request.readOnly && !request.clearNewJob && !request.carriesOn && exists;
 }
 
 /**
@@ -375,8 +387,7 @@ export function unavailableForRequest(request: ComputerRequest, name: string, of
     if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
     if (name === 'make_artifact' || name === 'change_artifact') return request.rejected || request.destination || (request.computerOn && request.readOnly && !request.requestedArtifact) || request.decline;
     // A carry-on message is no talk about the job: the tool that passes the person's words to a waiting job (a code, a password) must still work. Only a fresh start is withheld.
-    // (a start is asked about, not withheld: the card needs the model's call)
-    if (request.carriesOn && !request.askFirst && name === COMPUTER_TOOL) return true;
+    if (request.carriesOn && name === COMPUTER_TOOL) return true;
     return request.readOnly && isComputerTool(name) && name !== COMPUTER_JOBS_TOOL && !interruptTools.includes(name);
 }
 

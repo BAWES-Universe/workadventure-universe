@@ -53,7 +53,9 @@ async function script(message: string, previousAt = toldAt - 1, how = 'error', o
     });
     await ai.computerOnFor(brick, 1);
     await ai.tryAgainNoteFor(brick, 1);
-    const run = (call: { name: string; arguments: object }) => ai.executeToolCalls([{ ...call, id: 'test' }], undefined, admin, undefined, user, undefined, brick, 1);
+    // `turn` is a request made earlier in the turn (the dispatch uses it when it is given), at position 23 of the call
+    const run = (call: { name: string; arguments: object }, turn?: unknown) =>
+        ai.executeToolCalls([{ ...call, id: 'test' }], undefined, admin, undefined, user, undefined, brick, 1, ...(turn && typeof turn === 'object' ? [...Array(14).fill(undefined), turn] : []));
     return { admin, run, memory, note: ai.computerJobsNoteFor(brick, 1) };
 }
 
@@ -1055,15 +1057,14 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
     });
 
     it.each(['Resume templates please', 'Resume the booking', 'Do the rest of my homework', 'Fill in the form and continue'])(
-        '"%s" with a failed or working job starts nothing fresh and asks "Start a new job?" instead', async message => {
+        '"%s" with a failed or working job starts nothing fresh and says why (carry-on words never get the card)', async message => {
             const { run, admin, memory } = await script(message);
             const [row] = await run({ name: 'use_computer', arguments: { job: message } });
             expect(row.result.outcome).toBe('not_sent');
-            expect(row.result.note).toBe(newJobAskSaid(memory.newJobAskedLine as string));
-            expect(memory.pendingNewJob).toMatchObject({ ask: true });
+            expect(row.result.note).toBe(CARRY_ON_NOTE);
+            expect(memory.pendingNewJob).toBeUndefined();
+            expect(memory.newJobAskedLine).toBeUndefined();
             expect(admin.startComputerJob).not.toHaveBeenCalled();
-            const [again] = await run({ name: 'use_computer', arguments: { job: message } });
-            expect(again.result.note).toBe(NEW_JOB_ASK_NOTE);
         });
 
     it.each([
@@ -1095,16 +1096,12 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
-    it('the same words without “new” start nothing and ask first; a carry-on that asks for no new job keeps the carry-on note', async () => {
+    it('the same words without “new” start nothing and keep the carry-on note; no card for carry-on words', async () => {
         const { run, admin, memory } = await script('Book a hotel and continue to checkout');
         const [row] = await run({ name: 'use_computer', arguments: { job: 'x' } });
-        expect(row.result.note).toBe(newJobAskSaid(memory.newJobAskedLine as string));
-        expect(memory.pendingNewJob).toMatchObject({ ask: true });
+        expect(row.result.note).toBe(CARRY_ON_NOTE);
+        expect(memory.pendingNewJob).toBeUndefined();
         expect(admin.startComputerJob).not.toHaveBeenCalled();
-        const refused = await script('Continue the booking, not a new job');
-        const [no] = await refused.run({ name: 'use_computer', arguments: { job: 'x' } });
-        expect(no.result.note).toBe(CARRY_ON_NOTE);
-        expect(refused.memory.pendingNewJob).toBeUndefined();
         expect(CARRY_ON_NOTE).toMatch(/offer to start a new job/);
     });
 
@@ -1326,7 +1323,8 @@ describe('“Start a new job?” asks before a paid start while a job is on reco
         expect(unknown.askFirst).toBe(false);
         const carry = computerRequest(undefined, 'Resume the booking');
         settleCarryOn(carry, undefined);
-        expect(carry.askFirst).toBe(true);
+        expect(carry.askFirst).toBe(false);
+        expect(carry.carriesOn).toBe(true);
     });
 
     it('a start that is a retry of the offered job, or a message to a waiting job, is not this question', async () => {
@@ -1336,13 +1334,18 @@ describe('“Start a new job?” asks before a paid start while a job is on reco
         expect(admin.startComputerJob).toHaveBeenCalledWith(brick, user, expect.objectContaining({ continuesJobId: old }));
     });
 
-    it('the tool stays offered while the card is the answer, and is withheld again once the person has refused a new job', () => {
-        const ask = computerRequest(undefined, 'Resume the booking');
-        settleCarryOn(ask, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+    it('the tool stays offered while the card is the answer, and is withheld for carry-on words and once the person has refused a new job', () => {
+        const live = { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } };
+        const ask = computerRequest(undefined, 'Also book me a hotel in Dubai');
+        settleCarryOn(ask, live);
+        expect(ask.askFirst).toBe(true);
         expect(unavailableForRequest(ask, 'use_computer')).toBe(false);
-        const refused = computerRequest(undefined, 'Resume the booking, not a new job');
-        settleCarryOn(refused, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
-        expect(unavailableForRequest(refused, 'use_computer')).toBe(true);
+        for (const words of ['Resume the booking', 'Resume the booking, not a new job']) {
+            const carry = computerRequest(undefined, words);
+            settleCarryOn(carry, live);
+            expect(carry.askFirst).toBe(false);
+            expect(unavailableForRequest(carry, 'use_computer')).toBe(true);
+        }
     });
 
     it('a typed yes sent after the card starts the card’s job once, and one sent before it starts nothing', async () => {
@@ -1407,7 +1410,7 @@ describe('stops, new-job orders and conditions (Opus delta #14)', () => {
         'Start a new job and continue the booking unless it costs extra', 'Start a new job and continue the booking if it won’t cost twice', 'Start a new job and continue the booking would cost twice',
         'Start a new job and continue the booking is too expensive', 'Start a new job and continue the booking and do not pay twice', 'Start a new job and continue the booking only if free', 'Start a new job and continue the booking if that is free',
         'ابدا مهمة جديدة وكمل الحجز اذا ما يكلف', 'Start a new job and continue the booking only if the old one can’t be resumed', 'Start a new job to book a hotel. Never mind.', 'Start a new job: book a hotel. Forget it.',
-    ])('“%s” is no clear order for a new job: nothing starts, the card asks instead', async message => {
+    ])('“%s” is no clear order for a new job: nothing starts', async message => {
         const request = computerRequest(undefined, message);
         expect(request.clearNewJob).toBe(false);
         expect(request.carryWords).toBe(message.includes('continue') || message.includes('كمل'));
@@ -1415,13 +1418,14 @@ describe('stops, new-job orders and conditions (Opus delta #14)', () => {
         const [row] = await run({ name: 'use_computer', arguments: { job: 'Book the hotel' } });
         expect(row.result.outcome).toBe('not_sent');
         expect(admin.startComputerJob).not.toHaveBeenCalled();
-        // (“never mind” takes the whole message back: read-only talk, nothing to ask)
-        if (!/never mind|forget it/i.test(message)) expect(memory.pendingNewJob).toMatchObject({ ask: true });
+        // carry-on words keep the old refusal, never the card; the rest ask (“never mind” takes the whole message back: read-only talk, nothing to ask)
+        if (request.carryWords) expect(memory.pendingNewJob).toBeUndefined();
+        else if (!/never mind|forget it/i.test(message)) expect(memory.pendingNewJob).toMatchObject({ ask: true });
     });
 
     it.each([
         'Start a new job to book a hotel and continue to checkout, don’t pay without asking', 'Start a new job and continue to checkout, wait for my OK before paying', 'ابدا مهمة جديدة وكمل الدفع، بس لا تدفع قبل ما تسالني',
-        'Start a new job and continue the booking, please', 'Start a new job and continue the booking. Then tell me when it is done.', 'Start a new job: book a hotel in Dubai. Don’t pay twice.',
+        'Start a new job and continue the booking, please', 'Start a new job and continue the booking. Then tell me.', 'Start a new job: book a hotel in Dubai and wait for my OK before paying.', 'Start a new job: book a hotel in Dubai. Never pay without asking me.',
     ])('“%s” stays a clear order: a safety clause or courtesy is no retraction', async message => {
         expect(computerRequest(undefined, message).clearNewJob).toBe(true);
         const { run, admin, memory } = await script(message);
@@ -1447,5 +1451,74 @@ describe('stops, new-job orders and conditions (Opus delta #14)', () => {
         const request = computerRequest(undefined, message);
         settleCarryOn(request, { on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'done', title: 'Booking' }] } });
         expect(request.readOnly).toBe(true);
+    });
+});
+
+
+// Opus read #15 on 1ef4e2e7 (F1, L1, L2, L4, and the stale-turn mutant)
+describe('strict new-job orders, purpose clauses and the rest of read #15', () => {
+    const asked = [
+        'Start a new job to book the Hilton. Forget about it.', 'Start a new job to book the Hilton. Don’t bother.', 'Start a new job to book the Hilton. Not now.', 'Start a new job to book the Hilton. Not yet.',
+        'Start a new job to book the Hilton. Leave it.', 'Start a new job to book the Hilton. I’m kidding.', 'Start a new job to book the Hilton. Actually wait for the old one.',
+        'ابدا مهمة جديدة تحجز الهيلتون. انسى الموضوع', 'Start a new job to book the Hilton, maybe', 'Start a new job to book the Hilton, maybe later', 'Start a new job to book the Hilton when the old one finishes',
+        'Start a new job to book the Hilton once this one is done', 'Start a new job to book the Hilton or should I wait', 'Start a new job to book the Hilton, what do you think', 'Start a new job to book the Hilton tomorrow',
+        'ابدا مهمة جديدة تحجز الهيلتون يمكن', 'ابدا مهمة جديدة تحجز الهيلتون بعدين', 'Start a new job to book the Hilton. Is that ok?', 'Start a new job to book the Hilton. Don’t pay twice.', 'Start a new job to book the Hilton. Skip it.',
+    ];
+    it.each(asked)('“%s” is no clear order: nothing starts and the card asks', async message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(false);
+        const { run, admin, memory } = await script(message);
+        await run({ name: 'use_computer', arguments: { job: 'Book the Hilton' } });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(memory.pendingNewJob).toMatchObject({ ask: true, title: 'Book the Hilton' });
+    });
+
+    it.each([
+        'Start a new job to book the Hilton', 'Start a new job to book the Hilton, don’t pay without asking', 'Start a new job to book the Hilton and wait for my OK before paying', 'Start a new job to book the Hilton. Wait for my OK before paying.',
+        'Start a new job to book the Hilton. Never pay without asking me.', 'Start a new job: book the Hilton. Ask me before paying.', 'ابدا مهمة جديدة تحجز الهيلتون، بس لا تدفع قبل ما تسالني', 'Start a new job: find flights to Dubai, then list the three cheapest',
+    ])('“%s” stays a clear order: only task content or a known safety clause follows', message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(true);
+    });
+
+    it('the same retraction after a clear order in an earlier question does not matter, and one in a later question does', () => {
+        expect(computerRequest(undefined, 'Is it still running? Start a new job: find flights to Dubai').clearNewJob).toBe(true);
+        expect(computerRequest(undefined, 'Start a new job: find flights to Dubai. Or should I wait?').clearNewJob).toBe(false);
+        expect(computerRequest(undefined, 'Start a new job: find flights to Dubai. Ok?').clearNewJob).toBe(false);
+    });
+
+    it.each([
+        'Stop it when it reaches checkout I want to check the price first', 'Pause it once the upload is done we need to check it', 'Stop it when it finishes the search I’ll pick myself',
+        'Stop it when it reaches the payment page that’s where I take over', 'وقفها لما توصل للدفع عشان ادخل البطاقة بنفسي', 'Cancel it if it picks the wrong date for my flight to Dubai', 'Stop it when it gets to the payment step on booking.com',
+    ])('“%s” is held: a purpose of their own, or a future step, is part of the condition', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
+    });
+
+    it.each(['Stop it because the flight is tomorrow', 'Stop it - the flight is at 6pm', 'Stop it — the flight is tomorrow', 'Cancel it since the hotel is for tonight'])('“%s” acts now: that is the reason, not a condition', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBeDefined();
+    });
+
+    it.each(['Are the Friday hotel rooms locked in?', 'So am I staying at the Hilton Friday?', 'And what about Friday’s hotel room then?'])('“%s” with only finished jobs on record is a question about the record', message => {
+        const request = computerRequest(undefined, message);
+        settleCarryOn(request, { on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'done', title: 'Booking' }] } });
+        expect(request.readOnly).toBe(true);
+    });
+
+    it('a turn that is over shows no card and starts nothing', async () => {
+        const { run, admin, memory } = await script('Also book me a hotel in Dubai');
+        const m = memory as { computerConfirmations?: unknown };
+        m.computerConfirmations = { say: () => undefined };
+        const turn = computerRequest(memory as never, '', true);
+        settleCarryOn(turn, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        expect(turn.askFirst).toBe(true);
+        // a newer turn took the room over meanwhile
+        m.computerConfirmations = { say: () => undefined };
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'Book the Hilton' } }, turn);
+        expect(row.result.note).toBe('That reply is over. No action was taken.');
+        expect(memory.pendingNewJob).toBeUndefined();
+        expect(memory.newJobAskedLine).toBeUndefined();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 });

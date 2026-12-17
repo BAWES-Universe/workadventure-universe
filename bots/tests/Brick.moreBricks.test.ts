@@ -423,7 +423,20 @@ describe('A reply that made a Brick, or suggests one', () => {
         reply!.keep!('$delivered');
         const request = (text: string) => computerRequest(memory.getMemory(BRICK, service.playerIdFor(ALICE)), text);
         const later = Date.now() + 60_000;
-        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first', eventTs: later });
+        // The words alone are no offer: a typed yes counts only once the CARD reached the chat (the bridge says so after it sent it)
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$nocard', eventTs: later });
+        expect(request('yes').offer).toBeUndefined();
+        const again = await (async () => {
+            generate.mockImplementationOnce(async function* () {
+                memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingNewJob = { title: 'Book the hotel', ask: true, running: 'Preview' };
+                yield { content: '“Preview” is still running.', done: false };
+                yield { content: '', done: true, metadata: {} };
+            });
+            return service.reply(BRICK, person, 'Also book the hotel', [], { roomId: ROOM });
+        })();
+        again!.keep!('$delivered2');
+        again!.newJobDelivered!();
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first', eventTs: later + 1000 });
         expect(request('yes').offer).toBe('Book the hotel');
         // A yes that was sent before the card was delivered accepts nothing
         await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$early', eventTs: 1 });
@@ -1255,6 +1268,23 @@ describe('the card that starts a job afresh when Orbit would not carry it on', (
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Also book the hotel'));
         expect(client.sendMessage.mock.calls[0][2]).toEqual({ msgtype: 'm.text', body: 'Book the hotel', [COMPUTER_NEW_JOB_OFFER_KEY]: { title: 'Book the hotel', ask: true, running: 'Preview' } });
+    });
+
+    // A typed yes accepts the ask only once the card is really in the chat
+    it('says the ask-first card was delivered only after it was sent, and not when it could not be', async () => {
+        const { bridge, deps, client } = makeBridge();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        client.sendText.mockImplementation(async () => '$evt');
+        const delivered = vi.fn();
+        deps.reply.mockResolvedValue({ text: '“Preview” is still running.', media: [], newJob: { title: 'Book the hotel', ask: true, running: 'Preview' }, newJobDelivered: delivered });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Also book the hotel'));
+        expect(delivered).toHaveBeenCalledTimes(1);
+        delivered.mockClear();
+        client.sendMessage.mockRejectedValue(new Error('down'));
+        await bridge.onEvent(message('And the flights'));
+        expect(client.sendMessage).toHaveBeenCalled();
+        expect(delivered).not.toHaveBeenCalled();
     });
 
     it('passes a tap on it to the reply as the job to start afresh, and reads nothing from a card without a title', async () => {
