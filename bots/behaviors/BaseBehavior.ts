@@ -17,6 +17,8 @@ import type { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
+import { universeArtifactIdOf } from '../ai/ArtifactReferences';
+import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
@@ -1819,7 +1821,7 @@ export abstract class BaseBehavior {
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1858,6 +1860,8 @@ export abstract class BaseBehavior {
         // retry, a refusal's card stays through its later rounds. Tools never run again for it
         let githubAccess: GitHubAccessCard | undefined;
         let toolsRan = false;
+        // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
+        let usedReviewNotes = false;
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1905,6 +1909,10 @@ export abstract class BaseBehavior {
                     params.peopleInRoom,
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
+                    if (chunk.usedReviewNotes) {
+                        usedReviewNotes = true;
+                        continue;
+                    }
                     if (chunk.githubAccess) {
                         // A tool in this retry was refused by GitHub: the newest card wins (the reply sends it once)
                         attemptCard = chunk.githubAccess;
@@ -2070,7 +2078,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**
@@ -2665,9 +2673,20 @@ export abstract class BaseBehavior {
         /** How much of each file is read, for a caller with no bot (the Brick for guests). */
         readCharsOverride?: number
     ): Promise<string> {
-        const allUrls = [...new Set([url, ...(galleryUrls || [])])];
+        const linked = [...new Set([url, ...(galleryUrls || [])])];
+        // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
+        // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
+        // Orbit still decides what it may see. Only where artifacts are on; read_artifact is not offered in every turn (a visitor's,
+        // a guest's), so the line says what to do without it too.
+        const orbitUrls = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
+        const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrls)).filter((id): id is string => !!id);
+        const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrls));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());
         let augmentedMessage = message;
+        for (const id of new Set(artifactLinks)) {
+            augmentedMessage = `${augmentedMessage}\n[User shared a Universe artifact (id ${id}). Its link page is only a frame, so it was not read as a web page: if you can use read_artifact, read it with that; if not, say you can't open it here.]`;
+        }
+        if (allUrls.length === 0) return augmentedMessage;
 
         // Hoist dynamic import and load all files in parallel
         const { FileParser } = await import('../services/FileParser');

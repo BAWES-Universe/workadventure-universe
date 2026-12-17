@@ -7,6 +7,7 @@ import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
+import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -98,6 +99,9 @@ export class ModelTaskRunner implements BrickTaskModel {
                 const status = ended.status ?? 0;
                 if (status === 401 || status === 403) return { kind: 'failed', error: KEY_TURNED_DOWN };
                 if (status >= 400 && status < 500 && ![408, 409, 425, 429].includes(status)) return { kind: 'failed', error: ASK_TURNED_DOWN };
+                // A stream can say "this model cannot use tools" inside HTTP 200 (Responses). That is as final as the same refusal from a Chat 400: the model
+                // will refuse the next lease too. Any other stream failure, with no status, still says nothing about the task.
+                if (ended.refusal?.split(';')[0] === NO_TOOLS_REFUSAL) return { kind: 'failed', error: ASK_TURNED_DOWN };
                 return { kind: 'unsure' };
             }
             case 'resting':

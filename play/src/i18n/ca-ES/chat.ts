@@ -219,6 +219,12 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "Obre Els teus artefactes",
         },
     },
+    deleting: "S'està suprimint…",
+    deletingFiles: "S'està suprimint… {done} de {total}",
+    deleteFailed: "No s'ha pogut suprimir. Encara és al xat.",
+    deleteFailedFiles:
+        "No s'{{failed:ha|han}} pogut suprimir {failed} de {total} fitxers. Encara {{failed:és|són}} al xat.",
+    deleteRetry: "Torna-ho a provar",
     sendTo: {
         title: "Envia a…",
         titleTo: "Envia a {who}",
@@ -307,6 +313,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} ho va demanar · {time}",
         madeAt: "{time}",
         backToLatest: "Torna a l'última",
+        unpublishFailed: "No s'ha pogut deixar de publicar. Torna-ho a provar.",
+        previewPublished: "Publicat",
+        previewChanges: "Els teus canvis",
+        previewOpenFirst: "Hi ha una versió més nova. Passa a «Els teus canvis» per veure-la i després publica.",
+        offTitle: "Aquesta pàgina ja no està publicada",
+        offBody: "Pregunta-ho a {owner} si encara la necessites.",
         restoreFailed: "No s'ha pogut restaurar. Torna-ho a provar.",
         share: "Comparteix",
         whoCanOpen: "Qui el pot obrir",
@@ -392,6 +404,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Mostra'n més",
         artifactsFailed: "No s'han pogut carregar els artefactes.",
     },
+    file: {
+        gone: "Aquest fitxer ja no hi és",
+    },
+    audioFile: {
+        cantLoad: "No s'ha pogut carregar aquest fitxer. Torna a obrir el xat per provar-ho de nou.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe no té accés a {name}",
         titleReadOnly: "Només pots llegir {name}",
@@ -411,6 +429,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una clau nova que pugui canviar {name}, o treu-la per fer servir el teu inici de sessió de GitHub.",
         lineKeyUnreadable:
             "Universe ja no pot llegir la clau desada per a {name}. Crea'n una de nova, o treu-la per fer servir el teu inici de sessió de GitHub.",
+        titleForkSignIn: "Copiar {name} necessita el teu inici de sessió de GitHub",
+        lineForkSignIn:
+            "Fer la teva pròpia còpia sempre fa servir el teu inici de sessió de GitHub, mai una clau. Deixa entrar Universe a {name} per continuar.",
         removeKey: "Treure la clau, fer servir el meu inici de sessió de GitHub",
         removingKey: "Traient…",
         removeFailed: "No s'ha pogut treure la clau ara. Torna-ho a provar.",

@@ -161,6 +161,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "إعادة الإرسال",
     delete: "حذف",
     messageDeleted: "تم حذف الرسالة",
+    deleting: "جارٍ الحذف…",
+    deletingFiles: "جارٍ الحذف… {done} من {total}",
+    deleteFailed: "تعذّر الحذف. لا تزال في المحادثة.",
+    deleteFailedFiles: "تعذّر حذف {failed} من {total} من الملفات. لا تزال في المحادثة.",
+    deleteRetry: "حاول مرة أخرى",
     emoji: {
         icon: "رمز لفتح أو إغلاق نافذة اختيار الرموز التعبيرية",
         search: "ابحث عن الرموز التعبيرية...",
@@ -188,6 +193,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     file: {
         fileContentNoEmbed: "المحتوى غير متاح للعرض. يرجى تنزيله",
         clickToOpen: "انقر للفتح",
+        gone: "هذا الملف لم يعد موجودًا",
         download: "تنزيل",
         openCoWebsite: "فتح في الموقع المشترك",
         copy: "نسخ الرابط",
@@ -1114,6 +1120,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         previewBar: "معاينة · ما سيراه الزوار",
         previewPublished: "المنشور",
         previewChanges: "تغييراتك",
+        previewOpenFirst: "وصلت نسخة أحدث. انتقل إلى «تغييراتك» لتراها، ثم انشر.",
         back: "رجوع",
         updated: "تم تحديث صفحتك",
         live: "صفحتك منشورة الآن",
@@ -1207,6 +1214,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "عرض المزيد",
         artifactsFailed: "تعذّر تحميل الأعمال.",
     },
+    audioFile: {
+        cantLoad: "تعذّر تحميل هذا الملف. أعد فتح الدردشة للمحاولة مرة أخرى.",
+    },
     githubAccess: {
         titleNotLetIn: "لا يملك Universe وصولًا إلى {name}",
         titleReadOnly: "يمكنك قراءة {name} فقط",
@@ -1225,6 +1235,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "أنشئ مفتاحًا جديدًا يستطيع تعديل {name}، أو احذفه لاستخدام تسجيل دخولك إلى GitHub.",
         lineKeyUnreadable:
             "لم يعد Universe قادرًا على قراءة المفتاح المحفوظ لـ {name}. أنشئ مفتاحًا جديدًا، أو احذفه لاستخدام تسجيل دخولك إلى GitHub.",
+        titleForkSignIn: "نسخ {name} يحتاج إلى تسجيل دخولك إلى GitHub",
+        lineForkSignIn:
+            "إنشاء نسختك الخاصة يستخدم دائمًا تسجيل دخولك إلى GitHub، وليس مفتاحًا أبدًا. اسمح لـ Universe بدخول {name} للمتابعة.",
         removeKey: "احذف المفتاح واستخدم تسجيل دخولي إلى GitHub",
         removingKey: "جارٍ الحذف…",
         removeFailed: "تعذّر حذف المفتاح الآن. حاول مرة أخرى.",

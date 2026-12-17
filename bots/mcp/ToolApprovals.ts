@@ -20,10 +20,11 @@ import { isMailTool } from '../server/BrickAppAnswer';
 import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
-import { WORKFLOW_CARD_LINE } from './GitHubWorkflowCheck';
+import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
 import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
+import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -67,7 +68,7 @@ export interface ToolRunner {
     /** `serverId`: the server the saved action was made for, so a ready-made App's action on its own card is found in that App. */
     find(botId: string, toolName: string, serverId?: string): Promise<ToolServerEntry | null>;
     /** `use` says which attempt this is and what heading the saved action was under, for the check an App on a connection gets (#2001). */
-    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string }): Promise<unknown>;
+    run(botId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, playerUuid: string, use: { heading: ToolHeading; callId: string; afterCard?: (task: () => Promise<void>) => void; approvedAt?: number }): Promise<unknown>;
 }
 
 export interface Asker {
@@ -89,6 +90,8 @@ export interface Outcome {
     /** done: it ran and answered. unknown: it may have run. failed: it did not work. */
     state: 'done' | 'unknown' | 'failed';
     result?: string;
+    /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
+    namesFile?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -102,6 +105,8 @@ export interface ApprovalDeps {
     questions?: QuestionCards;
     /** Whether a room is still only the bot's and this person's, asked right before a goal's card goes into it (the card shows what the step would do). */
     roomStillTheirs?: (botId: string, roomId: string, matrixUserId: string) => boolean;
+    /** Whether a direct chat still holds only the Brick and the person it was made for, by what the Brick was last told: for a card whose asker has no chat id (a card the Brick's own tool asked). */
+    roomIsOnlyTheirs?: (botId: string, roomId: string, personUuid: string) => boolean;
     /**
      * Whether this room is the person's own direct message with the bot, where a goal's card went. A tap on a goal's card this process
      * does not hold (it restarted since) is believed only from that room, so a tap from any other room neither runs the saved step nor
@@ -191,6 +196,9 @@ interface Card {
     lineTitle?: string;
 }
 
+/** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
+const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
+
 const WAITING_RESULT = {
     status: 'waiting_for_ok',
     message:
@@ -235,10 +243,12 @@ const CARD_LINES_MAX = 20;
  * A card that also asks about changing a GitHub Actions workflow ends with that line, always shown: when the call's own lines fill the card,
  * the last of them makes room for it.
  */
-export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean): AskLine[] {
-    if (!coversWorkflows) return lines;
+export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unchecked = false): AskLine[] {
+    // A card that asks about the workflow already says what Orbit found; the other line is for one that could not be checked
+    const line = coversWorkflows ? WORKFLOW_CARD_LINE : unchecked ? WORKFLOW_UNCHECKED_LINE : null;
+    if (!line) return lines;
     const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
-    return [...kept, { text: WORKFLOW_CARD_LINE }];
+    return [...kept, { text: line }];
 }
 
 export class ToolApprovals {
@@ -330,7 +340,16 @@ export class ToolApprovals {
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
             // is that card: no second card, so one tap can never run it twice
-            if (this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey)) {
+            const sameCard = this.findWaiting(botId, roomId, person.uuid, entry.serverId, toolName, args, decision, base.conversationKey);
+            if (sameCard) {
+                // The same call asked twice can get different checks: when this one could not finish its check, the waiting card says so too
+                if (decision.workflowUnchecked && !decision.coversWorkflows && !this.dispatching.has(sameCard.facts.action.id) && sameCard.waiting && !sameCard.closing && !sameCard.facts.lines.some((line) => line.text === WORKFLOW_UNCHECKED_LINE)) {
+                    sameCard.facts = { ...sameCard.facts, lines: withWorkflowLine(sameCard.facts.lines, false, true) };
+                    await this.redraw(sameCard.facts.action.id, sameCard, undefined);
+                    // A tap that settled the card while this edit was on its way: the chat may have taken the edit last, so it shows the card's real state again.
+                    // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
+                    if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
+                }
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
@@ -359,16 +378,17 @@ export class ToolApprovals {
             }
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
-            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName);
+            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
             const facts: CardFacts = {
                 action,
                 title: words ? cardTitle(toolName, words.title) : said.title,
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
-                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true),
+                lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
                 notReviewed: decision.notReviewed,
                 waitMinutes: wait,
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
+                ...(said.unfolded ? { unfolded: true } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = {
@@ -535,7 +555,8 @@ export class ToolApprovals {
     }
 
     /** Redraws the card at the action's revision with how it ended (or none, while it waits). */
-    private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<void> {
+    /** True when the card now shows its words (sent or changed); false when it could not be sent. */
+    private async redraw(id: string, card: Card, action: SavedAction | undefined, answer?: AskAnswer): Promise<boolean> {
         if (action) card.facts = { ...card.facts, action };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
@@ -547,8 +568,19 @@ export class ToolApprovals {
                 // This process did not send the card (it restarted since): the ended card goes in as a new notice
                 card.eventId = await this.sendCard(card, ask, false);
             }
+            return true;
         } catch (error) {
             console.warn(`[ToolApprovals] Could not update the card ${id}:`, errorText(error));
+            // How it ended is still owed to the person: when only the edit failed, it goes in the same private chat as a new notice. Taken as shown only once the chat gives back an event id for it
+            if (answer !== undefined && card.eventId && !card.nearby) {
+                try {
+                    card.eventId = await this.sendCard(card, ask, false);
+                    return true;
+                } catch (again) {
+                    console.warn(`[ToolApprovals] Could not send how ${id} ended as a new notice:`, errorText(again));
+                }
+            }
+            return false;
         }
     }
 
@@ -568,20 +600,22 @@ export class ToolApprovals {
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
         // Whether the tool was never checked is not saved with the action: ask the gate again for a card that still waits,
         // so its warning survives a restart. Whatever it can't tell, the card shows without the warning (as before).
-        const notReviewed =
+        const again =
             action.status === 'waiting' && entry && entry.fingerprint === action.toolFingerprint
                 ? await this.deps.gate
                       .decide(gateCall(botId, action.toolName, entry, person, action.arguments))
-                      .then((verdict) => verdict.kind === 'ask' && verdict.notReviewed)
-                      .catch(() => false)
-                : false;
-        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName);
+                      .then((verdict) => ({ notReviewed: verdict.kind === 'ask' && verdict.notReviewed, unchecked: verdict.kind === 'ask' && verdict.workflowUnchecked === true }))
+                      .catch(() => ({ notReviewed: false, unchecked: false }))
+                : { notReviewed: false, unchecked: false };
+        const notReviewed = again.notReviewed;
+        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
         const facts: CardFacts = {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: withWorkflowLine(said.lines, action.coversWorkflows === true),
+            lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(said.buttons ? { buttons: said.buttons } : {}),
+            ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
@@ -757,6 +791,8 @@ export class ToolApprovals {
         let recorded = false;
         // The GitHub card an approved call came back with, shown after the run is told
         let showAccess: (() => Promise<void>) | undefined;
+        // What a tool asks to be done once the card SHOWS how its run ended (a confirmation that the person was told); never done when the card could not be shown
+        const afterCard: Array<() => Promise<void>> = [];
         try {
             const claim = await this.deps.orbit.claim(botId, id);
             if (!claim.claimed) {
@@ -772,7 +808,8 @@ export class ToolApprovals {
                     return null;
                 });
                 recorded = done !== null;
-                await this.redraw(id, card, done ?? action, { ...picked, ...answer });
+                const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
+                if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
                 if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
             };
 
@@ -789,10 +826,16 @@ export class ToolApprovals {
                 return void (await finish('notSent', { result: 'The settings changed since, so nothing was done.' }, 'failed'));
             }
 
+            // The card asked about the call as it was; if the check now finds it changes a workflow, this card did not ask about that (the check was
+            // unfinished when it was shown, or the call changed): nothing runs, and asking again shows the whole question
+            if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
+                return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
+            }
+
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId });
+            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {
@@ -844,6 +887,11 @@ export class ToolApprovals {
 
     /** Shows the card, or the card as it ended: in a direct message the notice, in a bubble the person alone (#1658). */
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
+        // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
+        // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
+        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
+            throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
+        }
         if (card.nearby) {
             if (!this.deps.nearby) throw new Error('Nearby cards are not set up');
             await this.deps.nearby.card(card.botId, card.roomId, card.person, ask);
@@ -851,7 +899,10 @@ export class ToolApprovals {
             return ask.id;
         }
         const content = edit && card.eventId ? askEdit(card.eventId, ask) : askNotice(ask);
-        return this.deps.cards.send(card.botId, card.roomId, content);
+        const sent = await this.deps.cards.send(card.botId, card.roomId, content);
+        // The chat can answer without an event id (nothing was accepted): that is not a card shown, and nothing that waits for the card to show (a confirmation that the person was told) may go
+        if (typeof sent !== 'string' || sent === '') throw new Error('The chat did not take the card');
+        return sent;
     }
 
     /** A short plain line to the person alone: in a direct message in the chat, in a bubble a reply only they see. */
@@ -904,8 +955,17 @@ export class ToolApprovals {
     }
 
     /** After an approved action ran: a direct message's bot says how it ended in its own words; a bubble gets one plain line. */
+    /** Whether a file card's chat is still only theirs: by their chat id when the card has one, else by the person the chat was made for. A check that cannot be made is not passed. */
+    private fileRoomIsTheirs(card: Card): boolean {
+        const { botId, roomId, person } = card;
+        if (person.matrixUserId) return this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId) === true;
+        return this.deps.roomIsOnlyTheirs?.(botId, roomId, person.uuid) === true;
+    }
+
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
-        if (!card.nearby) return void (await this.deps.followUp?.(outcome).catch(() => undefined));
+        // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
+        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
+        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');
@@ -1146,6 +1206,12 @@ function errorLine(result: unknown): string {
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */
+/** The moment the person's tap was saved, as Orbit kept it (ms), or undefined when Orbit did not say. */
+const approvedAtOf = (action: SavedAction): number | undefined => {
+    const at = action.approvedAt ? Date.parse(action.approvedAt) : NaN;
+    return Number.isFinite(at) ? at : undefined;
+};
+
 const appOf = (entry: ToolServerEntry, botId: string): { app?: { botId: string; serverId: string; name: string } } =>
     entry.readyMade && entry.serverName ? { app: { botId, serverId: entry.serverId, name: entry.serverName } } : {};
 

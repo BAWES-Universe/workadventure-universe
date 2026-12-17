@@ -127,6 +127,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Zurücksenden",
     delete: "Löschen",
     messageDeleted: "Diese Nachricht wurde gelöscht von ",
+    deleting: "Wird gelöscht…",
+    deletingFiles: "Wird gelöscht… {done} von {total}",
+    deleteFailed: "Löschen fehlgeschlagen. Die Nachricht ist noch im Chat.",
+    deleteFailedFiles:
+        "{failed} von {total} Dateien {{failed:konnte|konnten}} nicht gelöscht werden. {{failed:Sie ist|Sie sind}} noch im Chat.",
+    deleteRetry: "Noch einmal versuchen",
     emoji: {
         icon: "Symbol zum Öffnen oder Schließen des ausgewählten Emoji-Popups",
         search: "Emojis suchen...",
@@ -158,6 +164,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} ist zu groß {maxFileSize}.",
         notLogged: "Sie müssen angemeldet sein, um eine Datei hochzuladen.",
         clickToOpen: "Klicken zum Öffnen",
+        gone: "Diese Datei ist nicht mehr da",
     },
     needRefresh:
         "Ihre Verbindung ist abgelaufen. Bitte aktualisieren Sie die Seite, um die Verbindung zum Chat wiederherzustellen.",
@@ -526,6 +533,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} hat gefragt · {time}",
         madeAt: "{time}",
         backToLatest: "Zurück zur neuesten",
+        unpublishFailed: "Die Veröffentlichung konnte nicht zurückgenommen werden. Versuche es erneut.",
+        previewPublished: "Veröffentlicht",
+        previewChanges: "Deine Änderungen",
+        previewOpenFirst:
+            "Es gibt eine neuere Version. Wechsle zu „Deine Änderungen“, sieh sie dir an und veröffentliche dann.",
+        offTitle: "Diese Seite ist nicht mehr veröffentlicht",
+        offBody: "Frag {owner}, falls du sie noch brauchst.",
         restoreFailed: "Wiederherstellen nicht möglich. Versuche es erneut.",
         share: "Teilen",
         whoCanOpen: "Wer es öffnen kann",
@@ -613,6 +627,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Mehr anzeigen",
         artifactsFailed: "Die Artefakte konnten nicht geladen werden.",
     },
+    audioFile: {
+        cantLoad: "Diese Datei konnte nicht geladen werden. Öffne den Chat erneut, um es noch einmal zu versuchen.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe hat keinen Zugang zu {name}",
         titleReadOnly: "Du kannst {name} nur lesen",
@@ -633,6 +650,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Erstelle einen neuen Schlüssel, der {name} ändern kann, oder entferne ihn, um deine GitHub-Anmeldung zu nutzen.",
         lineKeyUnreadable:
             "Universe kann den für {name} gespeicherten Schlüssel nicht mehr lesen. Erstelle einen neuen oder entferne ihn, um deine GitHub-Anmeldung zu nutzen.",
+        titleForkSignIn: "Das Kopieren von {name} braucht deine GitHub-Anmeldung",
+        lineForkSignIn:
+            "Deine eigene Kopie wird immer mit deiner GitHub-Anmeldung gemacht, nie mit einem Schlüssel. Lass Universe in {name} hinein, um fortzufahren.",
         removeKey: "Schlüssel entfernen, meine GitHub-Anmeldung nutzen",
         removingKey: "Wird entfernt…",
         removeFailed: "Der Schlüssel konnte gerade nicht entfernt werden. Versuch es noch mal.",

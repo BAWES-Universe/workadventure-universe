@@ -135,6 +135,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Terugsturen",
     delete: "Verwijderen",
     messageDeleted: "Bericht verwijderd",
+    deleting: "Verwijderen…",
+    deletingFiles: "Verwijderen… {done} van {total}",
+    deleteFailed: "Verwijderen mislukt. Het staat nog in de chat.",
+    deleteFailedFiles:
+        "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
+    deleteRetry: "Opnieuw proberen",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",
@@ -166,6 +172,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} is te groot {maxFileSize}.",
         notLogged: "Je moet ingelogd zijn om een bestand te uploaden.",
         clickToOpen: "Klik om te openen",
+        gone: "Dit bestand bestaat niet meer",
     },
     needRefresh: "Je verbinding is verlopen, je moet de pagina verversen om opnieuw verbinding te maken met de chat.",
     refresh: "Verversen",
@@ -544,6 +551,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} vroeg erom · {time}",
         madeAt: "{time}",
         backToLatest: "Terug naar de nieuwste",
+        unpublishFailed: "Publicatie intrekken is niet gelukt. Probeer het opnieuw.",
+        previewPublished: "Gepubliceerd",
+        previewChanges: "Jouw wijzigingen",
+        previewOpenFirst: "Er is een nieuwere versie. Ga naar ‘Jouw wijzigingen’ om hem te bekijken en publiceer dan.",
+        offTitle: "Deze pagina is niet meer gepubliceerd",
+        offBody: "Vraag het aan {owner} als je hem nog nodig hebt.",
         restoreFailed: "Herstellen is niet gelukt. Probeer het opnieuw.",
         share: "Delen",
         whoCanOpen: "Wie kan het openen",
@@ -630,6 +643,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Meer tonen",
         artifactsFailed: "De artefacten konden niet worden geladen.",
     },
+    audioFile: {
+        cantLoad: "Dit bestand kon niet worden geladen. Open de chat opnieuw om het nog eens te proberen.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe heeft geen toegang tot {name}",
         titleReadOnly: "Je kunt {name} alleen lezen",
@@ -649,6 +665,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Maak een nieuwe sleutel die {name} kan wijzigen, of verwijder hem om je GitHub-aanmelding te gebruiken.",
         lineKeyUnreadable:
             "Universe kan de sleutel voor {name} niet meer lezen. Maak een nieuwe, of verwijder hem om je GitHub-aanmelding te gebruiken.",
+        titleForkSignIn: "{name} kopiëren heeft je GitHub-aanmelding nodig",
+        lineForkSignIn:
+            "Je eigen kopie maak je altijd met je GitHub-aanmelding, nooit met een sleutel. Laat Universe binnen in {name} om door te gaan.",
         removeKey: "Sleutel verwijderen, mijn GitHub-aanmelding gebruiken",
         removingKey: "Verwijderen…",
         removeFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",

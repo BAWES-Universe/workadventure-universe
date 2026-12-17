@@ -142,6 +142,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Rimanda indietro",
     delete: "Elimina",
     messageDeleted: "Messaggio eliminato",
+    deleting: "Eliminazione…",
+    deletingFiles: "Eliminazione… {done} di {total}",
+    deleteFailed: "Impossibile eliminare. È ancora nella chat.",
+    deleteFailedFiles: "Impossibile eliminare {failed} file su {total}. {{failed:È ancora|Sono ancora}} nella chat.",
+    deleteRetry: "Riprova",
     emoji: {
         icon: "Icona per aprire o chiudere il popup di selezione emoji",
         search: "Cerca emoji...",
@@ -173,6 +178,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} è troppo grande {maxFileSize}.",
         notLogged: "Devi essere loggato per caricare un file.",
         clickToOpen: "Clicca per aprire",
+        gone: "Questo file non c'è più",
     },
     needRefresh: "La tua connessione è scaduta, devi aggiornare la pagina per riconnetterti alla chat.",
     refresh: "Aggiorna",
@@ -622,6 +628,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} l’ha chiesto · {time}",
         madeAt: "{time}",
         backToLatest: "Torna all’ultima",
+        unpublishFailed: "Impossibile annullare la pubblicazione. Riprova.",
+        previewPublished: "Pubblicato",
+        previewChanges: "Le tue modifiche",
+        previewOpenFirst: "È arrivata una versione più recente. Passa a «Le tue modifiche» per vederla, poi pubblica.",
+        offTitle: "Questa pagina non è più pubblicata",
+        offBody: "Chiedi a {owner} se ti serve ancora.",
         restoreFailed: "Impossibile ripristinarla. Riprova.",
         share: "Condividi",
         whoCanOpen: "Chi può aprirlo",
@@ -707,6 +719,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Mostra altro",
         artifactsFailed: "Impossibile caricare gli artefatti.",
     },
+    audioFile: {
+        cantLoad: "Impossibile caricare questo file. Riapri la chat per riprovare.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe non ha accesso a {name}",
         titleReadOnly: "Puoi solo leggere {name}",
@@ -726,6 +741,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una nuova chiave che possa modificare {name}, oppure rimuovila per usare il tuo accesso GitHub.",
         lineKeyUnreadable:
             "Universe non riesce più a leggere la chiave salvata per {name}. Creane una nuova, oppure rimuovila per usare il tuo accesso GitHub.",
+        titleForkSignIn: "Copiare {name} richiede il tuo accesso GitHub",
+        lineForkSignIn:
+            "La tua copia personale usa sempre il tuo accesso GitHub, mai una chiave. Fai entrare Universe in {name} per continuare.",
         removeKey: "Rimuovi la chiave, usa il mio accesso GitHub",
         removingKey: "Rimozione…",
         removeFailed: "Impossibile rimuovere la chiave ora. Riprova.",

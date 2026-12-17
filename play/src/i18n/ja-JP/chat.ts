@@ -141,6 +141,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Send back",
     delete: "削除",
     messageDeleted: "メッセージの削除",
+    deleting: "削除しています…",
+    deletingFiles: "削除しています… {done}/{total}",
+    deleteFailed: "削除できませんでした。まだチャットに残っています。",
+    deleteFailedFiles: "{total} 件中 {failed} 件のファイルを削除できませんでした。まだチャットに残っています。",
+    deleteRetry: "もう一度試す",
     emoji: {
         icon: "絵文字選択ポップアップを表示/非表示するアイコン",
         search: "絵文字の検索...",
@@ -172,6 +177,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} は大きすぎます {maxFileSize}。",
         notLogged: "ファイルをアップロードするにはログインする必要があります。",
         clickToOpen: "クリックして開く",
+        gone: "このファイルは存在しません",
     },
     needRefresh: "接続が切れました。チャットに再接続するには、ページを更新する必要があります。",
     refresh: "更新",
@@ -598,6 +604,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name}が依頼 · {time}",
         madeAt: "{time}",
         backToLatest: "最新に戻る",
+        unpublishFailed: "公開を取り消せませんでした。もう一度お試しください。",
+        previewPublished: "公開済み",
+        previewChanges: "あなたの変更",
+        previewOpenFirst: "新しいバージョンがあります。「あなたの変更」に切り替えて確認してから公開してください。",
+        offTitle: "このページは公開されなくなりました",
+        offBody: "まだ必要な場合は {owner} に聞いてみてください。",
         restoreFailed: "復元できませんでした。もう一度お試しください。",
         share: "共有",
         whoCanOpen: "開ける人",
@@ -682,6 +694,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "もっと見る",
         artifactsFailed: "アーティファクトを読み込めませんでした。",
     },
+    audioFile: {
+        cantLoad: "このファイルを読み込めませんでした。チャットを開き直して、もう一度お試しください。",
+    },
     githubAccess: {
         titleNotLetIn: "Universe は {name} に入れません",
         titleReadOnly: "{name} は読むことしかできません",
@@ -700,6 +715,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "{name} を変更できる新しいキーを作るか、キーを削除して GitHub のサインインを使ってください。",
         lineKeyUnreadable:
             "Universe は {name} に保存されたキーを読めなくなりました。新しいキーを作るか、削除して GitHub のサインインを使ってください。",
+        titleForkSignIn: "{name} をコピーするには GitHub のサインインが必要です",
+        lineForkSignIn:
+            "自分用のコピーは、キーではなく必ず GitHub のサインインで作られます。続けるには、Universe を {name} に入れてください。",
         removeKey: "キーを削除して GitHub のサインインを使う",
         removingKey: "削除中…",
         removeFailed: "今はキーを削除できませんでした。もう一度お試しください。",

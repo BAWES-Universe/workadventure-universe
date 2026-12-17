@@ -126,6 +126,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "wróćosyć",
     delete: "hašeć",
     messageDeleted: "Tuta powěsć bu hašena wot ",
+    deleting: "Hasa so…",
+    deletingFiles: "Hasa so… {done} z {total}",
+    deleteFailed: "Hašenje njeje so poradźiło. Je hišće w chaće.",
+    deleteFailedFiles: "{failed} z {total} datajow njeda so zhašeć. {{failed:Su|Je|Su|Su|Su|Su}} hišće w chaće.",
+    deleteRetry: "Hišće raz spytać",
     emoji: {
         icon: "Symbol k wočinjenju abo zawrjenju wuzwoleneho emoji-popupa",
         search: "Emojije pytać...",
@@ -157,6 +162,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} je pře wulki {maxFileSize}.",
         notLogged: "Dyrbiće přizjewjeni być, zo byšće dataju nakładowali.",
         clickToOpen: "Kliknyć, wočinić",
+        gone: "Tuta dataja njeje wjace tu",
     },
     needRefresh: "Waš zwisk je wotběžał. Prošu aktualizujće stronu, zo byšće zwisk k chatej zaso nawjazał.",
     refresh: "aktualizować",
@@ -541,6 +547,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "Wjace pokazać",
         artifactsFailed: "Artefakty njejsu so dali začitać.",
     },
+    audioFile: {
+        cantLoad: "Tuta dataja njeje so dała začitać. Wotewri chat znowa a spytaj hišće raz.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe nima přistup k {name}",
         titleReadOnly: "Móžeš {name} jenož čitać",
@@ -560,6 +569,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Wutwor nowy kluč, kotryž móže {name} změnić, abo wotstroń jón, zo by swoje přizjewjenje GitHub wužiwał.",
         lineKeyUnreadable:
             "Universe njemóže kluč za {name} hižo čitać. Wutwor nowy abo wotstroń jón, zo by swoje přizjewjenje GitHub wužiwał.",
+        titleForkSignIn: "Kopěrowanje {name} trjeba twoje přizjewjenje GitHub",
+        lineForkSignIn:
+            "Twoja swójska kopija so přeco z twojim přizjewjenjom GitHub čini, nihdy z klučom. Dowoł Universe do {name}, zo by pokročował.",
         removeKey: "Kluč wotstronić, moje přizjewjenje GitHub wužiwać",
         removingKey: "Wotstronja so…",
         removeFailed: "Kluč njeda so runje wotstronić. Spytaj hišće raz.",

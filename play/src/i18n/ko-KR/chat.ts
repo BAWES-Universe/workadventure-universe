@@ -169,6 +169,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "되돌려 보내기",
     delete: "삭제",
     messageDeleted: "메시지가 삭제되었습니다",
+    deleting: "삭제 중…",
+    deletingFiles: "삭제 중… {done}/{total}",
+    deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteRetry: "다시 시도",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",
@@ -201,6 +206,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         tooBig: "{fileName} 파일이 너무 큽니다. 최대 크기: {maxFileSize}.",
         notLogged: "파일을 업로드하려면 로그인해야 합니다.",
         clickToOpen: "클릭하여 열기",
+        gone: "이 파일은 더 이상 없습니다",
     },
     needRefresh: "연결이 만료되었습니다. 채팅에 다시 연결하려면 페이지를 새로고침해야 합니다.",
     refresh: "새로고침",
@@ -777,6 +783,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         askedAt: "{name} 님이 요청 · {time}",
         madeAt: "{time}",
         backToLatest: "최신으로 돌아가기",
+        unpublishFailed: "게시를 취소하지 못했습니다. 다시 시도해 주세요.",
+        previewPublished: "게시됨",
+        previewChanges: "내 변경 사항",
+        previewOpenFirst: "더 새로운 버전이 있습니다. ‘내 변경 사항’으로 전환해 확인한 뒤 게시하세요.",
+        offTitle: "이 페이지는 더 이상 게시되어 있지 않습니다",
+        offBody: "아직 필요하다면 {owner}님에게 문의해 보세요.",
         restoreFailed: "복원하지 못했습니다. 다시 시도하세요.",
         share: "공유",
         whoCanOpen: "열 수 있는 사람",
@@ -861,6 +873,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         artifactsMore: "더 보기",
         artifactsFailed: "아티팩트를 불러오지 못했습니다.",
     },
+    audioFile: {
+        cantLoad: "이 파일을 불러올 수 없습니다. 채팅을 다시 열고 다시 시도해 주세요.",
+    },
     githubAccess: {
         titleNotLetIn: "Universe가 {name}에 들어갈 수 없어요",
         titleReadOnly: "{name}은(는) 읽기만 할 수 있어요",
@@ -878,6 +893,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "{name}을(를) 바꿀 수 있는 새 키를 만들거나, 키를 지우고 GitHub 로그인을 사용하세요.",
         lineKeyUnreadable:
             "Universe가 {name}에 저장된 키를 더 이상 읽을 수 없어요. 새 키를 만들거나, 지우고 GitHub 로그인을 사용하세요.",
+        titleForkSignIn: "{name} 복사에는 GitHub 로그인이 필요해요",
+        lineForkSignIn:
+            "내 복사본은 키가 아니라 항상 GitHub 로그인으로 만들어져요. 계속하려면 Universe가 {name}에 들어올 수 있게 해 주세요.",
         removeKey: "키 지우고 내 GitHub 로그인 사용",
         removingKey: "지우는 중…",
         removeFailed: "지금은 키를 지울 수 없어요. 다시 시도하세요.",

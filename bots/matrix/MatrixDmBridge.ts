@@ -7,11 +7,13 @@ import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { BotConfiguration } from '../server/AdminApiService';
+import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
     detectLanguage,
+    keyRefusedContent,
     replyLimitContent,
     statusNoteContent,
     type BotAvailability,
@@ -330,6 +332,17 @@ function captionOf(content: Record<string, any> | undefined, trusted = false): s
 }
 /** What the chat writes on every file of one send of several files, so a later file is only given the words of a file of the SAME send. */
 const SEND_GROUP_KEY = 'universe.send_group';
+/** A file that is read, uploaded to Matrix and copied to our uploader, and not yet said in the chat. */
+interface PreparedMedia {
+    mxc: string;
+    mimeType: string;
+    filename: string;
+    size: number;
+    /** The bytes, kept until the file is said in the chat: its copy on our uploader is made only after that, so a file that is never sent leaves no copy behind. */
+    data: Buffer;
+}
+/** The most bytes a reply's files may be held in memory for while the whole gallery is made ready; a file past it is sent on its own afterwards. */
+const GALLERY_HOLD_BYTES = 64 * 1024 * 1024;
 /** On a kept message (never on a live event): the files sent before it in the same send, oldest first, so a resting Brick gets every file of one send, not only the last (game #2166). */
 const EARLIER_FILES_KEY = 'universe.earlier_files';
 /** On a kept message: how many files of the same send were left out because there were more than the Brick is given, or had no usable address. */
@@ -629,6 +642,9 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
     return event.type === 'm.room.member' && event.state_key === userId && Boolean(event.content?.displayname || event.content?.avatar_url);
 }
 
+/** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
+export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
+
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
     /** Settable for tests: how long a non-strict room lookup waits for the store to come back. */
@@ -704,6 +720,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private queuedJoinsSweptAt = 0;
     /** By bot and person: the room of their direct chat, so a line for it needs no message from them first (#1993). */
     private directRooms = new Map<string, string>();
+    /** By bot and chat id: who Orbit said that chat id is (their person id), as of their last message or tap here. A card that names a person by id only is shown in a room whose other member is this person. */
+    private personOfChatId = new Map<string, string>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -904,6 +922,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const config = await this.deps.getBotConfig(botId).catch(() => null);
         if (!config || config.enabled === false) return;
         const user = access.user!;
+        this.notePerson(botId, event.sender, user.uuid);
         // The tap is about to run what it approves (the card says what that is, and it can cost): this event is never handled a second time
         await hooks?.paid();
         await this.deps.approvals.handleTap(botId, event.room_id, { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest }, tap);
@@ -931,13 +950,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true }
+                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}) }
             );
             if (reply?.text && !reply.failed) {
-                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text!));
+                // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
+                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+                // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
+                // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
+                let words = reply.text;
+                let keep = reply.keep;
+                if (reply.usedReviewNotes && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    words = SOMEONE_JOINED_REVIEW_LINE;
+                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                }
+                const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
-                reply.keep?.(typeof sent === 'string' ? sent : undefined);
+                keep?.(typeof sent === 'string' ? sent : undefined);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
@@ -1539,6 +1568,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return members.size === 2 && members.has(botUserId) && members.has(matrixUserId);
     }
 
+    /** Whether this room still holds only the bot and one other (a direct chat nobody joined), by what the bot was last told: for a card that cannot tell who the other is. */
+    private notePerson(botId: string, matrixUserId: string, uuid: string): void {
+        const key = MatrixDmBridge.pair(botId, matrixUserId);
+        this.personOfChatId.delete(key);
+        this.personOfChatId.set(key, uuid);
+        if (this.personOfChatId.size > DIRECT_ROOMS_MAX) this.personOfChatId.delete(this.personOfChatId.keys().next().value!);
+    }
+
+    roomIsOnlyBrickAnd(botId: string, roomId: string, personUuid?: string): boolean {
+        const members = this.roomMembers.get(roomId);
+        if (!members || members.size !== 2 || !members.has(this.botUserId(botId))) return false;
+        // Two is not enough: the other one must be the person this room was made for. The room is registered to the person it was made for, so a different
+        // person who took their place (the first left, another joined) is not this room's registered person, and the card is not shown to them
+        const other = [...members].find((member) => member !== this.botUserId(botId));
+        if (!other || this.directRooms.get(MatrixDmBridge.pair(botId, other)) !== roomId) return false;
+        // A card about a person's own file (it names them by id only) goes only to the room of THAT person: the other member must be the one Orbit said that chat id is. A chat id not seen here (a restart) is not shown to be them
+        return personUuid === undefined || this.personOfChatId.get(MatrixDmBridge.pair(botId, other)) === personUuid;
+    }
+
     /** Whether this room is still only the bot's and this person's, by what the bot was last told (asked right before a card goes into it). */
     roomStillTheirs(botId: string, roomId: string, matrixUserId: string): boolean {
         return this.stillTheirs(roomId, this.botUserId(botId), matrixUserId);
@@ -1914,6 +1962,36 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return false;
             }
         );
+    }
+
+    /**
+     * The card that says why a Brick on its owner's own AI key could not answer, with the two buttons the owner presses (Pick another model, Use
+     * Universe AI for this Brick): nothing moves by itself. After the third refusal in a row the owner is also told once, right under it. Only the
+     * owner is sent this; anyone else in the chat gets the plain "Couldn't answer". Returns whether the card reached the chat.
+     */
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string): Promise<boolean> {
+        const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
+        // A send counts only when the homeserver gave back an event id: a send held back (the Brick is being purged, or a room is being cleared) gives none
+        const send = (content: Record<string, unknown>, what: string): Promise<boolean> =>
+            this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
+                (eventId) => !!eventId,
+                (error) => {
+                    console.warn(`[MatrixDmBridge] Could not send the key-refused ${what} in ${roomId}:`, error?.message ?? error);
+                    return false;
+                }
+            );
+        // The hold on the notice is renewed as this goes on, and asked again right before the notice: a send whose hold lapsed and was taken by another does not go
+        if (failure.noticeNow) failure.noticeHeld?.();
+        const sent = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
+        if (!failure.noticeNow) return sent;
+        // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
+        // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
+        if (sent && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && (failure.noticeHeld?.() ?? true) && (await send(keyRefusedContent({ kind: 'notice', ...card }), 'notice'))) {
+            failure.noticeSent?.();
+        } else {
+            failure.noticeFailed?.();
+        }
+        return sent;
     }
 
     /** A note that repeats at most every few minutes per chat. Only a note that reached the chat starts the wait. */
@@ -2355,7 +2433,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             completedHeld = false;
             return !!taken;
         };
-        const couldNotAnswer = async (config?: BotConfiguration) => {
+        const couldNotAnswer = async (config?: BotConfiguration, failure?: KeyFailure) => {
             const attempts = attemptsOf(event) + 1;
             // A live send of several files that was put together here (its last file came) goes back in line like a message that waited, as long as nothing was paid for
             if ((catchUp || (!paidBegun && keptRecords.has(event))) && attempts < WAITING_MAX_ATTEMPTS) {
@@ -2364,9 +2442,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await this.rememberWaiting(botId, event, attempts, hooks?.arrived);
                 return;
             }
-            if (batch?.troubleSent) return;
+            if (batch?.troubleSent) {
+                failure?.noticeFailed?.();
+                return;
+            }
             if (batch) batch.troubleSent = true;
-            const sent = await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            // The owner of a Brick on their own key is told why it could not answer, with the way out (key-refused message); anyone else gets the plain note
+            // ...and only while the room is still theirs alone, asked of the homeserver right before it goes in: what the bot was last told is not enough,
+            // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
+            const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
+            if (!forOwner) failure?.noticeFailed?.();
+            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender) : await this.sendNote(botId, event.room_id, 'trouble', language, config);
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };
@@ -2426,6 +2512,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return;
         }
         const user = access.user!;
+        this.notePerson(botId, event.sender, user.uuid);
         // The two of them alone, and Orbit says they may: this is their direct chat, and what waited for it goes first (#1993)
         try {
             await this.noteDirectRoom(botId, event.sender, event.room_id);
@@ -2658,7 +2745,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
-                onInterimMessage: async (interim) => {
+                onInterimMessage: async (interim, fromReview) => {
+                    // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
+                    if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                     // A lost "let me look" line must not cost the person the real answer, so it never throws.
                     try {
                         await out.sendText(botUserId, event.room_id, interim);
@@ -2667,11 +2756,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     }
                     if (typing) startTyping();
                 },
-                onSteps: (field, text) => {
+                onSteps: (field, text, fromReview) => {
                     // One notice per reply, updated in place: notices and updates don't notify (#1545). In order, and
                     // never throwing: a lost steps line must not cost the person the answer.
                     stepsSent = stepsSent
                         .then(async () => {
+                            // A step can name what was made from a review's notes (a file's name): asked right before each notice or change is sent, so someone who joined meanwhile reads none of it
+                            if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
                             const content = { msgtype: 'm.notice', body: text, [STEPS_KEY]: field };
                             if (!stepsEventId) {
                                 stepsEventId = await out.sendMessage(botUserId, event.room_id, content);
@@ -2743,7 +2834,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // A failed call is logged where it failed; these two were not logged anywhere (#1498)
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
-                await couldNotAnswer(config);
+                await couldNotAnswer(config, reply?.keyFailure);
                 // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
                 if (reply && !reply.failed) {
                     await sendSignIn();
@@ -2751,6 +2842,22 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 return;
             }
+            // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
+            // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
+            if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                reply.media = [];
+                reply.artifacts = undefined;
+                reply.roomLink = undefined;
+                reply.ideas = undefined;
+                reply.bricks = undefined;
+                // The button to start a job afresh belongs to the answer that was held back: it goes with it
+                reply.newJob = undefined;
+                // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
+                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+            }
+            // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
+            const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -2818,8 +2925,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The gentle offer, after the answer and never in the middle of it (#1996). Orbit is asked now, right before
             // the card goes out: once per person and topic on every device, so a second device racing it sends none.
             const offer = reply.text ? reply.bricks?.find((note) => note.kind === 'offer') : undefined;
-            const topic = offer && offer.kind === 'offer' && reply.claimOffer ? await reply.claimOffer() : null;
-            if (offer && offer.kind === 'offer' && topic) {
+            // A card of a reply made from a review's notes is not sent into a room someone has joined (checked before the claim, and again after it was awaited: a claim not used is given back)
+            const offerAlone = offer && alone();
+            const topic = offerAlone && offer.kind === 'offer' && reply.claimOffer ? await reply.claimOffer() : null;
+            if (offer && offer.kind === 'offer' && topic && !alone()) await reply.releaseOffer?.().catch(() => undefined);
+            else if (offer && offer.kind === 'offer' && topic) {
                 const { ask, name, line, instructions } = offer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 3eed7eeb6)
@@ -2841,7 +2951,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
-            const newJob = reply.text ? reply.newJob : undefined;
+            const newJob = reply.text && alone() ? reply.newJob : undefined;
             if (newJob) {
                 const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title } };
                 const txnId = randomUUID();
@@ -2852,8 +2962,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
-            const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp ? await reply.claimApp() : null;
-            if (appOffer && appOffer.kind === 'app' && appTopic) {
+            const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
+            if (appOffer && appOffer.kind === 'app' && appTopic && !alone()) await reply.releaseApp?.().catch(() => undefined);
+            else if (appOffer && appOffer.kind === 'app' && appTopic) {
                 const { app, name, connectKind, state, connectionId, ask, asked, other } = appOffer;
                 const txnId = randomUUID();
                 // The card carries its transaction id, so a card that got through while its answer was lost can be found in the room (Sentry on 21de3f046)
@@ -2895,6 +3006,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await proveIfWhole();
             };
             for (const card of reply.artifacts ?? []) {
+                if (!alone()) {
+                    parts.missed = true;
+                    break;
+                }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
                 await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(landed, (error) => {
@@ -2902,7 +3017,41 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
                 });
             }
-            for (const item of reply.media ?? []) {
+            // Files of one reply are one send (like several files from one composer): each carries the same name and the count, so the game shows them as the one gallery
+            // instead of a bubble each. A reply of one file is not a send of several and carries none. The count is of the files that are ready (fetched and uploaded),
+            // so it is told before the first goes out: a file that fails to fetch is not counted, and the gallery never waits for it
+            const files = reply.media ?? [];
+            const ready = new Map<PendingMedia, PreparedMedia>();
+            const later = new Set<PendingMedia>();
+            let held = 0;
+            if (files.length >= 2) {
+                for (const item of files) {
+                    if (!alone()) {
+                        parts.missed = true;
+                        break;
+                    }
+                    try {
+                        const file = await this.prepareMedia(botUserId, item, GALLERY_HOLD_BYTES - held);
+                        // Held only within the budget: a file past it is made ready when its turn comes, and goes on its own
+                        if (!file) {
+                            later.add(item);
+                            continue;
+                        }
+                        held += file.size;
+                        ready.set(item, file);
+                    } catch (error: any) {
+                        parts.missed = true;
+                        console.warn(`[MatrixDmBridge] Could not prepare media from bot ${botId}:`, error?.message ?? error);
+                    }
+                }
+            }
+            const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
+            for (const item of files) {
+                if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
+                if (!alone()) {
+                    parts.missed = true;
+                    break;
+                }
                 // Whether the send was begun: a purge that starts while a file is on its way does not undo a file that got through (it is still recorded)
                 let began = false;
                 let fileEvent: string | undefined;
@@ -2911,7 +3060,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -4072,14 +4221,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    /** Sends the file; returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>): Promise<string | null> {
+    /**
+     * A file made ready to send: read through the one address rulebook and uploaded to Matrix. Nothing is said in the chat yet, so a reply of several files knows how many
+     * will go before the first does. The copy on our uploader (the one place the file's list keeps it) is made after the file is sent, as it always was.
+     */
+    private async prepareMedia(botUserId: string, item: PendingMedia, bytesLeft?: number): Promise<PreparedMedia | null> {
         const { FileParser } = await import('../services/FileParser');
         await FileParser.validateUrl(item.url);
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
         // followed, and the time limit and size cap are the call's own
         const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes: MAX_OUTGOING_MEDIA_BYTES });
         const data = response.data;
+        // Past the bytes a gallery may hold: nothing is uploaded, the file waits for its own turn
+        if (bytesLeft !== undefined && data.length > bytesLeft) return null;
         const mimeType = item.mimeType || String(response.contentType || 'application/octet-stream');
         // A song ends as audio, so the game's card knows it (the "Open in player" row); another file keeps its own name
         const filename =
@@ -4088,18 +4242,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
             new URL(item.url).pathname.split('/').pop() ||
             `${item.mediaType}`;
         const mxc = await this.client.uploadMedia(botUserId, data, mimeType, filename);
+        return { mxc, mimeType, filename, size: data.length, data };
+    }
+
+    /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
+        const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
+        // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
+        if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';
         const sentAs = await this.client.sendMessage(botUserId, roomId, {
             msgtype,
-            body: item.caption || filename,
-            filename,
-            url: mxc,
-            info: { mimetype: mimeType, size: data.length },
+            body: item.caption || file.filename,
+            filename: file.filename,
+            url: file.mxc,
+            info: { mimetype: file.mimeType, size: file.size },
+            ...(send ? { [SEND_GROUP_KEY]: send.id, [SEND_TOTAL_KEY]: send.total } : {}),
         });
-        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted (and, for the last part, kept) BEFORE the copy is awaited (CodeRabbit
-        // on ea88b4c1, finding 8). Counting it never fails the send
+        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return this.keepCopy(item, data, mimeType, filename);
+        return this.keepCopy(item, file.data, file.mimeType, file.filename);
     }
 
     /**

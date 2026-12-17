@@ -7,6 +7,7 @@ import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
+import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
@@ -201,6 +202,14 @@ export interface ChatRoomModeration {
  */
 export type KeptQuiet = "" | "unsaid" | "stopped";
 
+/**
+ * What a delete of a message is doing, when the chat server has not said yet or said no: "Deleting…" while it is on its way (a
+ * gallery counts the files that went), "Couldn't delete" with Try again when it was refused or never reached the server.
+ */
+export type DeleteState =
+    | { kind: "deleting"; done: number; total: number }
+    | { kind: "failed"; failed: number; total: number };
+
 export interface ChatMessage {
     id: string;
     sender: AnyKindOfUser | undefined;
@@ -225,6 +234,8 @@ export interface ChatMessage {
     roomLink?: BotRoomLink;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
+    keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
     toolSignIn?: BotToolSignIn;
     /** Set when GitHub said no to a bot and this person owns it (permission card, 7 Dec 2026): drawn pinned above the message box. */
@@ -261,6 +272,8 @@ export interface ChatMessage {
     local?: boolean;
     /** Set on a message that is still being sent: drawn faded until the chat server has it, and normal from then on. */
     sending?: Readable<boolean>;
+    /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
+    deleteState?: Readable<DeleteState | undefined>;
     /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): while it is the newest message
      * it is a card above the message box, afterwards its question stays in the chat. */
     brickOffer?: BrickOffer;
@@ -292,6 +305,11 @@ export interface ChatMessage {
      * the chat's details can list everything shared without downloading it all.
      */
     readonly sharedFile?: SharedFileInfo;
+    /**
+     * A gallery made of the messages of one send (several files sent together in a chat that keeps one message per file): those messages,
+     * each a file with its own type, the first being this one. Nearby chat's galleries are one message and have none.
+     */
+    readonly galleryMessages?: readonly ChatMessage[];
 }
 
 export interface SharedFileInfo {
@@ -338,6 +356,8 @@ export type ChatMessageContent = {
     mediaFailed?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
     mediaGone?: boolean;
+    /** A gallery's files that could not be fetched (or are gone) while the others could: the gallery says so beside the files it shows. */
+    unavailable?: { name: string; gone: boolean }[];
     /**
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
@@ -350,6 +370,11 @@ export type ChatMessageContent = {
     plainBody?: string;
     /** What a bot heard in a voice message (shown inside the note's bubble), once it was asked to listen. */
     transcript?: NoteTranscript;
+    /**
+     * What each file of a gallery is, in the order of `url` then `urls`, when its address cannot tell (a file kept by
+     * the chat server has none). Without it the gallery reads the kind from the end of each address.
+     */
+    itemTypes?: Array<"image" | "video" | "audio" | "file">;
 };
 export const historyVisibilityOptions = ["joined", "invited", "world_readable"] as const;
 export type historyVisibility = (typeof historyVisibilityOptions)[number];

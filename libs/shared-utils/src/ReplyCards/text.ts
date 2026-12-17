@@ -84,8 +84,8 @@ const CHARACTER_REFERENCE =
 const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
 
 /**
- * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, the app
- * with the cards switched off, an older app): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
+ * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, an app that
+ * does not draw cards yet): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
  * One pass over the text, no backtracking, so no input makes it slow. It is also run on a card's WHOLE plain text (fields joined by
  * " · " and lines), because markup can be split across two fields that are each harmless alone.
  */
