@@ -142,7 +142,7 @@ describe("files sent together, arriving in a chat one by one", () => {
         expect(list[0].type).toBe("gallery");
         expect(list[0].galleryMessages).toHaveLength(3);
         expect(notifyNewMessage).toHaveBeenCalledTimes(1);
-        expect(notifyNewMessage).toHaveBeenCalledWith(list[0]);
+        expect(notifyNewMessage).toHaveBeenCalledWith(list[0], false);
     });
 
     it("show with what arrived when the rest never comes, after the short wait, told about once", () => {
@@ -277,7 +277,7 @@ describe("files of a send deleted, edited or refused while the send is still hel
 
         const lead = get(room.messages)[0];
         expect(get(lead.isModified)).toBe(true);
-        expect(notifyNewMessage).toHaveBeenCalledWith(lead);
+        expect(notifyNewMessage).toHaveBeenCalledWith(lead, false);
     });
 
     it("applies an edit to a file kept inside a shown gallery", () => {

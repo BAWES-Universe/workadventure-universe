@@ -103,6 +103,22 @@ describe("a group chat message that mentions people", () => {
     });
 });
 
+describe("a forwarded message that also carries a list of mentions", () => {
+    it("is drawn from its forward field with no chip: the body holds no words for a chip to stand in", () => {
+        const field = { v: 1, note: "look @Khalid", words: "Cheapest: Pegasus, 96 KD" };
+        const { event } = eventWith({
+            msgtype: "m.text",
+            body: `Forwarded:\n> ${field.words}\n\n${field.note}`,
+            "universe.forwarded": field,
+            "m.mentions": { user_ids: [FIRST] },
+        });
+        const content = get(new MatrixChatMessage(event, room, false, true).content);
+        expect(content.forwarded).toEqual({ note: field.note, words: field.words });
+        expect(content.body).toBe("");
+        expect(content.mentions).toBeUndefined();
+    });
+});
+
 describe("a mention that arrives encrypted", () => {
     it("lights the row once the keys come, and tells the list", () => {
         const { event, decrypt } = eventWith({ algorithm: "m.megolm.v1.aes-sha2", ciphertext: "..." });

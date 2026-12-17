@@ -226,6 +226,13 @@ describe("@ mentions in a group chat", () => {
         expect(switchedToChat).not.toHaveBeenCalled();
     });
 
+    it("marks a told-about mention as notified, so a file of a send held for its gallery does not tell again", () => {
+        const room = build(vi.fn());
+        const handle = (room as unknown as { handleNewMessage: (e: unknown) => void }).handleNewMessage.bind(room);
+        handle(event(SARA, { body: "@Me look", "m.mentions": { user_ids: [ME] } }));
+        expect((get(room.messages)[0] as unknown as { notified?: boolean }).notified).toBe(true);
+    });
+
     it("tells of a mention even when the chat is muted, and of nothing else", () => {
         const notify = vi.fn();
         const room = build(notify);
