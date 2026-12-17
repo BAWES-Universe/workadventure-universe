@@ -126,6 +126,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Slědk pósłaś",
     delete: "Wulašowaś",
     messageDeleted: "Tu powěsć jo wulašował ",
+    deleting: "Lašujo se…",
+    deletingFiles: "Lašujo se… {done} z {total}",
+    deleteFailed: "Lašowanje njejo se raźiło. Hyšći jo w chaśe.",
+    deleteFailedFiles:
+        "{failed} z {total} datajow njejo se dało wulašowaś. Hyšći {{failed:su|jo|su|su|su|su}} w chaśe.",
+    deleteRetry: "Hyšći raz wopytaś",
     emoji: {
         icon: "Symbol k wótcynjenju abo zacynjenju wuzwólonego emoji-menija",
         search: "Emoje pytaś...",
@@ -566,6 +572,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Napóraj nowy kluc, kótaryž móžo {name} změniś, abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
         lineKeyUnreadable:
             "Universe njamóžo kluc za {name} wěcej cytaś. Napóraj nowy abo wótwónoź jen, aby swójo pśizjawjenje GitHub wužywał.",
+        titleForkSignIn: "Kopěrowanje {name} pótrjebujo twójo pśizjawjenje GitHub",
+        lineForkSignIn:
+            "Twója swójska kopija se pśecej z twójim pśizjawjenim GitHub cyni, ženje z klucom. Dowóliś Universe do {name}, aby pókšacował.",
         removeKey: "Kluc wótwónoźeś, mójo pśizjawjenje GitHub wužywaś",
         removingKey: "Wótwónoźujo se…",
         removeFailed: "Kluc njedajo se rowno wótwónoźeś. Wopytaj hyšći raz.",

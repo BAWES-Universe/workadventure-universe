@@ -372,7 +372,7 @@ export interface BotConfiguration {
     // `deleted` (#1996): its owner deleted it and Undo can still give it back. It answers nobody and keeps its chat.
     // `visiting` (#2005): it walks beside this person (their game uuid) in the room `roomUrl`, and goes when they do.
     // `home` (#2005): it lives in the room `roomUrl`, put there by this person (their game uuid), and stays at its spot.
-    brick?: { ownerId: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
+    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
     userId?: string; // User who created the bot
     behaviorType: 'idle' | 'patrol' | 'social';
     behaviorConfig: Record<string, any>;
@@ -426,14 +426,14 @@ function companyOf(value: unknown): BrickCompany | undefined {
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
-function brickOf(data: unknown): { ownerId: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
+function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
     const brick = (data as { brick?: unknown } | null)?.brick;
     if (!brick || typeof brick !== 'object') return null;
-    const { ownerId, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
+    const { ownerId, ownerUuid, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
     if (typeof ownerId !== 'string' || !ownerId) return null;
     const company = companyOf(visiting);
     const lives = companyOf(home);
-    return { ownerId, isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -988,6 +988,8 @@ export type BotAiCredentialsAnswer =
           source: 'provider' | 'universe-ai' | 'own-key';
           keyOwnerId?: string;
           keyAddressTyped?: boolean;
+          /** Own key only: the number of the Brick's choice of key and model this answer is for; a report of the reply names it back (Orbit #1102). */
+          assignment?: number;
           standingInFor?: string;
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
@@ -1023,6 +1025,13 @@ function rejectedRowsOf(data: unknown, faults: Array<Record<string, unknown>>): 
     return { named: [...ids], unnamed: Math.max(0, counted - ids.size) };
 }
 
+/** How a reply through a person's own key went, and what it went out on: sent to Orbit's POST /api/bots/:id/ai-health */
+export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; status?: number }) & {
+    providerId?: string;
+    model?: string;
+    assignment?: number;
+};
+
 export class AdminApiService {
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
@@ -1042,6 +1051,15 @@ export class AdminApiService {
     constructor(adminApiUrl?: string, adminApiToken?: string) {
         this.adminApiUrl = adminApiUrl || process.env.ADMIN_API_URL || '';
         this.adminApiToken = adminApiToken || process.env.ADMIN_API_TOKEN || '';
+    }
+
+    /**
+     * Orbit's addresses, whose share pages (`/a/<id>`) are artifacts read with the artifact reader: the one this bot server
+     * talks to (ADMIN_API_URL), and the one the game builds share links with (ADMIN_URL, the same variable the game's play
+     * service reads) when this server is given it and it differs, as when Orbit is reached on an inside address.
+     */
+    orbitUrls(env: Record<string, string | undefined> = process.env): string[] {
+        return [...new Set([this.adminApiUrl, env.ADMIN_URL ?? ''].filter((url) => url.trim() !== ''))];
     }
 
     /**
@@ -2747,9 +2765,10 @@ export class AdminApiService {
      * Tells Orbit how a reply through a person's own key went (#374), so it can mark the key Down after two failed
      * replies in a row or a rejected key. `status` is the HTTP status the provider answered with, when it did: Orbit decides
      * which statuses count against the key (a 400 or a 429 says nothing about the key). Fire-and-forget: a report never
-     * slows or breaks a reply.
+     * slows or breaks a reply. `providerId`, `model` and `assignment` say which key, model and choice of the Brick the reply went out
+     * on (Orbit #1102): a report for a choice the Brick has since left is dropped there, so it never counts against the new one.
      */
-    async reportAiHealth(botId: string, outcome: { ok: true } | { ok: false; rejected: boolean; status?: number }): Promise<void> {
+    async reportAiHealth(botId: string, outcome: AiHealthReport): Promise<void> {
         if (!this.isConfigured()) return;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) return;

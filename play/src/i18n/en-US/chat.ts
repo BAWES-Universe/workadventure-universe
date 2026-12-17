@@ -185,6 +185,12 @@ const chat: BaseTranslation = {
     sendBack: "Send back",
     delete: "Delete",
     messageDeleted: "Message deleted",
+    deleting: "Deleting…",
+    deletingFiles: "Deleting… {done:number} of {total:number}",
+    deleteFailed: "Couldn't delete. It's still in the chat.",
+    deleteFailedFiles:
+        "Couldn't delete {failed:number} of {total:number} files. {{failed:It's|They're}} still in the chat.",
+    deleteRetry: "Try again",
     emoji: {
         icon: "Icon to open or close emoji selected popup",
         search: "Search emojis...",
@@ -963,6 +969,30 @@ const chat: BaseTranslation = {
         useMyKey: "Use my AI key",
         onlyYou: "Only you see this",
     },
+    keyRefused: {
+        titleCouldnt: "Couldn't answer",
+        titleModelRefused: "Couldn't answer: this model can't run a Brick yet",
+        titleNotice: "Your {provider} key's model refused {count} replies",
+        /** Stands in for the provider's name when the bot server could not name it ("Your {provider} key's…"). */
+        unknownProvider: "AI",
+        /** The same, where the name starts a sentence ("{provider} turned each one down"). */
+        unknownProviderFirst: "Your AI provider",
+        keyTurnedDown: "Your key was turned down. Add it again, or use Universe AI.",
+        outOfCredit: "Your {provider} account is out of credit.",
+        modelNotFound: "{providerFirst} doesn't have this model for your key. Pick another.",
+        modelNoTools: "This model can't use tools. Pick another model.",
+        modelRefused: "{providerFirst} turned this request down for {model} on your key. Sending it again won't help.",
+        modelRefusedNoModel: "{providerFirst} turned this request down on your key. Sending it again won't help.",
+        busy: "{providerFirst} is busy. Try again in a minute.",
+        cutOff: "The reply was cut off. Send it again, or ask for a shorter answer.",
+        notice: "Your Brick tried to answer on {model} and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
+        noticeNoModel:
+            "Your Brick tried to answer and {providerFirst} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.",
+        pickModel: "Pick another model",
+        useUniverseAi: "Use Universe AI for this Brick",
+        onlyYou: "Sent only to you",
+        onlyYouOnce: "Sent only to you · once",
+    },
     toolSignIn: {
         titleOne: "{name} needs signing in again",
         titleMany: "{count} Apps need signing in again",
@@ -1001,6 +1031,9 @@ const chat: BaseTranslation = {
         lineKeyRefused: "Make a new key that can change {name}, or remove it to use your GitHub sign-in.",
         lineKeyUnreadable:
             "Universe can't read the key saved for {name} any more. Make a new one, or remove it to use your GitHub sign-in.",
+        titleForkSignIn: "Copying {name} needs your GitHub sign-in",
+        lineForkSignIn:
+            "Making your own copy always uses your GitHub sign-in, never a key. Let Universe into {name} to go on.",
         removeKey: "Remove the key, use my GitHub sign-in",
         removingKey: "Removing…",
         removeFailed: "Couldn't remove the key just now. Try again.",
@@ -1806,6 +1839,17 @@ const chat: BaseTranslation = {
             askJustOne: "To end just one, tap the bar and Cancel it there, or tell {name}.",
             keepThem: "Keep them",
             stopAll: "Stop all {count}",
+            // Stop on its way, and when it could not be confirmed (#2252): the person always sees what is happening and how to check again
+            stopping: "Stopping…",
+            stoppingLine: "{name}'s computer is stopping. This can take a moment.",
+            checking: "Checking…",
+            stopUnsureTitle: "Couldn't confirm it stopped",
+            stopUnsureLine:
+                "{name}'s computer didn't answer, so it may still be working. Check again, or stop it again.",
+            stopGoingTitle: "It's still running",
+            stopGoingLine: "The stop didn't go through. Check again, or stop it again.",
+            checkAgain: "Check again",
+            stopAgain: "Stop again",
             // When Orbit says no to a tap on one job
             refusedTakenOver: "You have the screen right now. Hand it back first.",
             refusedEnding: "That job is already ending.",
@@ -2750,6 +2794,8 @@ const chat: BaseTranslation = {
         updated: "Your page was updated",
         live: "Your page is live",
         anyoneSees: "Anyone with the link sees it now.",
+        // Read only by screen readers between the title and the line (a language that ends a sentence otherwise, e.g. "。", sets its own)
+        receiptStop: ". ",
         history: "Version history",
         tagPublished: "Published",
         tagCurrent: "Current",

@@ -411,12 +411,97 @@ describe('MatrixDmBridge', () => {
             throw new Error('Orbit down');
         });
         deps.reply.mockResolvedValueOnce({ text: 'Here it is.', media: [song, lost], mediaSent });
+        vi.spyOn(bridge as any, 'prepareMedia').mockResolvedValue({ mxc: 'mxc://x/y', mimeType: 'audio/mpeg', filename: 'song.mp3', size: 1, data: Buffer.from('s') });
         vi.spyOn(bridge as any, 'sendMedia').mockImplementation(async (_bot: unknown, _room: unknown, item: any) => {
             if (item === lost) throw new Error('too big');
         });
         await bridge.onEvent(message('make me a song'));
         expect(mediaSent).toHaveBeenCalledTimes(1);
         expect(mediaSent).toHaveBeenCalledWith(song);
+    });
+
+    describe('files of one reply are one send, shown as one gallery', () => {
+        async function sendFiles(urls: string[]) {
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            const { ourFetch } = await import('../services/OurAddresses');
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('pic'), contentType: 'image/png' });
+            await bridge.onEvent(invite());
+            const media = urls.map((url) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 }));
+            deps.reply.mockResolvedValueOnce({ text: '', media });
+            await bridge.onEvent(message('show me'));
+            return (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+        }
+
+        it('tags every file of a reply of several with the same send and how many there are', async () => {
+            const sent = await sendFiles(['https://files.test/a.png', 'https://files.test/b.png', 'https://files.test/c.png']);
+            expect(sent).toHaveLength(3);
+            const ids = new Set(sent.map((content: any) => content['universe.send_group']));
+            expect(ids.size).toBe(1);
+            expect([...ids][0]).toMatch(/^brick-/);
+            expect(sent.map((content: any) => content['universe.send_total'])).toEqual([3, 3, 3]);
+        });
+
+        it('counts only the files that are ready: one that cannot be fetched is not waited for, and one left alone is not a gallery', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockImplementation((async (url: string) => {
+                if (url.includes('bad')) throw new Error('gone');
+                return { data: Buffer.from('pic'), contentType: 'image/png' };
+            }) as never);
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/bad.png'), item('https://files.test/c.png')] });
+            await bridge.onEvent(message('show me'));
+            const two = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(two.map((content: any) => content['universe.send_total'])).toEqual([2, 2]);
+            (client.sendMessage as any).mockClear();
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/bad.png'), item('https://files.test/a.png')] });
+            await bridge.onEvent(message('again'));
+            const one = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(one).toHaveLength(1);
+            expect(one[0]).not.toHaveProperty('universe.send_group');
+        });
+
+        it('makes no copy on our uploader of a file whose message was not sent (CodeRabbit on #2237)', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('pic'), contentType: 'image/png' } as never);
+            const upload = vi.fn(async () => 'https://uploader.test/upload-file/a.png');
+            deps.uploadAttachment = upload;
+            (client.sendMessage as any).mockRejectedValue(new Error('matrix said no'));
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/b.png')] });
+            await bridge.onEvent(message('show me'));
+            expect(upload).not.toHaveBeenCalled();
+            (client.sendMessage as any).mockReset();
+        });
+
+        it('holds only so many bytes for a gallery: a file past the budget goes on its own, untagged, after the others', async () => {
+            const { ourFetch } = await import('../services/OurAddresses');
+            const { FileParser } = await import('../services/FileParser');
+            vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
+            vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.alloc(30 * 1024 * 1024), contentType: 'image/png' } as never);
+            await bridge.onEvent(invite());
+            const item = (url: string) => ({ url, mediaType: 'image', mimeType: 'image/png', createdAt: 0, retryCount: 0 });
+            deps.reply.mockResolvedValueOnce({ text: '', media: [item('https://files.test/a.png'), item('https://files.test/b.png'), item('https://files.test/c.png')] });
+            await bridge.onEvent(message('show me'));
+            const sent = (client.sendMessage as any).mock.calls.map((call: any[]) => call[2]).filter((content: any) => content.msgtype === 'm.image');
+            expect(sent).toHaveLength(3);
+            expect(sent.map((content: any) => content['universe.send_total'])).toEqual([2, 2, undefined]);
+            expect(sent[2]).not.toHaveProperty('universe.send_group');
+            // The file past the budget was read twice but uploaded to Matrix once
+            expect(client.uploadMedia).toHaveBeenCalledTimes(3);
+        });
+
+        it('tags nothing on a reply of one file', async () => {
+            const [one] = await sendFiles(['https://files.test/a.png']);
+            expect(one).not.toHaveProperty('universe.send_group');
+            expect(one).not.toHaveProperty('universe.send_total');
+        });
     });
 
     describe('the copy of a sent file on our uploader (#1572)', () => {
@@ -941,6 +1026,7 @@ describe('MatrixDmBridge', () => {
             const delivery = vi.fn();
             deps.reply.mockImplementationOnce(async () => {
                 // Someone else joins while the reply is being made
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
                 await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
                 return { text: 'Not right now.', media: [], toolSignIn, toolSignInDelivery: delivery };
             });
@@ -3276,6 +3362,161 @@ describe('MatrixDmBridge', () => {
         deps.reply.mockResolvedValueOnce(null);
         await bridge.onEvent(message('hello?'));
         expect(noteStates()).toEqual(['trouble']);
+    });
+
+    describe('a Brick on its owner\'s own key that could not answer (key-refused message)', () => {
+        const refusedCards = () =>
+            client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((content: any) => content?.['universe.key_refused']);
+        const failure = (over: Record<string, unknown> = {}) => ({
+            reason: 'model_refused',
+            provider: 'OpenAI',
+            model: 'gpt-6.2-sol',
+            askerIsOwner: true,
+            noticeNow: false,
+            ...over,
+        });
+
+        it("sends the owner one card with the reason and the way out, in place of the plain note", async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            await bridge.onEvent(message('hello?'));
+            const cards = refusedCards();
+            expect(cards).toHaveLength(1);
+            expect(cards[0]['universe.key_refused']).toEqual({ kind: 'reply', reason: 'model_refused', provider: 'OpenAI', model: 'gpt-6.2-sol', wayOut: true });
+            expect(cards[0].msgtype).toBe('m.notice');
+            // The old advice to send it again is not said
+            expect(JSON.stringify(cards[0])).not.toContain('Send it again in a minute');
+            // Only the one card went: no second plain note beside it
+            expect(client.sendMessage.mock.calls).toHaveLength(1);
+        });
+
+        it('a busy provider or a cut-off reply has the reason but no buttons', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ reason: 'busy' }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()[0]['universe.key_refused']).toMatchObject({ reason: 'busy', wayOut: false });
+        });
+
+        it('gives anyone but the owner the plain note, with no reason and no buttons', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ askerIsOwner: false }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('sends the plain note, not the card, when a third person joined while the reply was made', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockImplementationOnce(async () => {
+                // Someone else joins while the reply is being made
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', state_key: '@carol:matrix.test', content: { membership: 'join' } } as any);
+                return { text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('sends the plain note when the homeserver already has a third person in the room, even though their join is still waiting in line behind this message', async () => {
+            await bridge.onEvent(invite());
+            // The bot's own list still says two: the join event is queued behind the message being handled. The homeserver knows better.
+            deps.reply.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return { text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('sends the plain note when the members cannot be looked at just now', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockRejectedValueOnce(new Error('synapse busy'));
+                return { text: '', media: [], failed: true, keyFailure: failure() };
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(0);
+            expect(noteStates()).toEqual(['trouble']);
+        });
+
+        it('asks for the members again right before the notice, which is a second send: a third person who joined after the card gets no notice, and it stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            deps.reply.mockImplementationOnce(async () => ({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) }));
+            // Two members when the card is checked; a third joins as the card goes, so by the time the notice would go there are three
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(noticeSent).not.toHaveBeenCalled();
+            // It lets the notice go, so the next refusal is asked to send it again
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not start the notice when the hold on it is no longer this send\'s (it lapsed and another took it), and renews the hold as it goes', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            // Held when the card goes, taken by another when the notice would go
+            const noticeHeld = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed, noticeHeld }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeHeld).toHaveBeenCalledTimes(2);
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(noticeSent).not.toHaveBeenCalled();
+        });
+
+        it('counts a send that gave no event id (held back, the room being cleared) as not delivered, for the card and for the notice', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            // The card goes; the notice is held back and comes back with nothing
+            client.sendMessage.mockResolvedValueOnce('$card').mockResolvedValueOnce(undefined as any);
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+            // The card itself held back: no notice, and still owed
+            client.sendMessage.mockReset();
+            client.sendMessage.mockResolvedValueOnce(undefined as any).mockResolvedValue('$ok');
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(2);
+        });
+
+        it('marks the notice as told only when it reached the chat, so a failed one stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            // The card goes, the notice right under it does not
+            client.sendMessage.mockResolvedValueOnce('$card').mockRejectedValueOnce(new Error('Synapse is busy'));
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent }) });
+            await bridge.onEvent(message('hello?'));
+            expect(noticeSent).not.toHaveBeenCalled();
+            client.sendMessage.mockReset();
+            client.sendMessage.mockResolvedValue('$ok');
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(noticeSent).toHaveBeenCalledTimes(1);
+        });
+
+        it('tells the owner once more, right under it, when this was the third refusal in a row', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply', 'notice']);
+        });
+
+        it('does not send the notice when the card itself did not reach the chat', async () => {
+            await bridge.onEvent(invite());
+            client.sendMessage.mockRejectedValueOnce(new Error('Synapse is busy'));
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true }) });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().filter((content: any) => content['universe.key_refused'].kind === 'notice')).toHaveLength(0);
+        });
     });
 
     it('says it could not answer a picture it has nowhere to put, instead of going silent', async () => {

@@ -15,9 +15,9 @@ vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
-import { AdminApiService } from '../server/AdminApiService';
+import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
-import { REPORT_TOOL, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
+import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 
@@ -75,7 +75,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -168,6 +168,147 @@ describe('The send_to_universe_team tool', () => {
             await runReportTool({ kind, area: 'chat', effect: 'slowed' }, ctx);
             expect(sentOf(ctx)).toMatchObject({ operation: 'none', failure });
         }
+    });
+
+    describe('an App the Brick could not use (8 Dec: Linear connected, not switched on for the Brick, so no tool of it ran)', () => {
+        const LINEAR_CONNECTION = '7ed8b35e-1111-4222-8333-944455556666';
+        const app = (over: Partial<OfferableApp> = {}): OfferableApp => ({ key: 'linear', name: 'Linear', blurb: 'Issues', kind: 'listed', connectionId: LINEAR_CONNECTION, connected: true, usable: false, ...over });
+        const withApps = (apps: OfferableApp[] | Error, over: Partial<ReportToolContext> = {}) => {
+            const appsOfferableFor = vi.fn(async () => {
+                if (apps instanceof Error) throw apps;
+                return apps;
+            });
+            const ctx = context({ turn: newReportTurn('$event-2'), userId: 'uuid-alice', admin: { sendBrickReport: vi.fn(async () => kept()), appsOfferableFor } as never, ...over });
+            return Object.assign(ctx, { appsOfferableFor });
+        };
+        const aboutLinear = { kind: 'problem', area: 'chat', effect: 'stopped', app: 'linear' };
+
+        it('the note says "not allowed" and carries the App\'s catalog key and connection, nothing the model or the chat wrote', async () => {
+            const ctx = withApps([app()]);
+            await runReportTool({ ...aboutLinear, words: undefined, title: 'Linear says my key is bad', tried: 'asked for the Linear issue SHU-48' }, ctx);
+            expect(ctx.appsOfferableFor).toHaveBeenCalledWith(BRICK, 'uuid-alice');
+            const sent = sentOf(ctx);
+            expect(sent).toEqual({
+                botId: BRICK,
+                personKey: 'person:uuid-alice',
+                ref: expect.stringMatching(/^[0-9a-f]{64}$/),
+                kind: 'problem',
+                // The area is the App's, whatever the model picked
+                area: 'apps',
+                operation: 'app:linear',
+                appConnectionId: LINEAR_CONNECTION,
+                failure: 'not_allowed',
+                retried: false,
+                effect: 'stopped',
+                context: { ownKey: false },
+            });
+            expect(JSON.stringify(sent)).not.toMatch(/key is bad|SHU-48|asked for/i);
+        });
+
+        it('connected but not working is signed out; never connected is "can\'t do it yet"', async () => {
+            const signedOut = withApps([app({ connected: false })]);
+            await runReportTool(aboutLinear, signedOut);
+            expect(sentOf(signedOut)).toMatchObject({ operation: 'app:linear', failure: 'signed_out' });
+            const none = withApps([app({ connected: false, connectionId: null })]);
+            await runReportTool({ ...aboutLinear, kind: 'cant_do' }, none);
+            const sent = sentOf(none);
+            expect(sent).toMatchObject({ operation: 'app:linear', failure: 'missing_ability' });
+            expect(sent).not.toHaveProperty('appConnectionId');
+        });
+
+        it('only an App on Brick\'s own list that it cannot use: a made-up key, an App it may use, or no list name nothing', async () => {
+            for (const apps of [[app()], [app({ usable: true })], new Error('Orbit said no')]) {
+                const ctx = withApps(apps);
+                await runReportTool({ ...aboutLinear, app: apps instanceof Error ? 'linear' : apps === undefined ? '' : 'some-made-up-key' }, ctx);
+                expect(sentOf(ctx)).toMatchObject({ operation: 'none', failure: 'failed', area: 'chat' });
+            }
+            const usable = withApps([app({ usable: true })]);
+            await runReportTool(aboutLinear, usable);
+            expect(sentOf(usable)).toMatchObject({ operation: 'none', failure: 'failed' });
+            const unreachable = withApps(new Error('Orbit said no'));
+            await runReportTool(aboutLinear, unreachable);
+            expect(sentOf(unreachable)).toMatchObject({ operation: 'none', failure: 'failed' });
+            // Never asked without an App named, or without the person to ask for
+            const unnamed = withApps([app()]);
+            await runReportTool({ kind: 'problem', area: 'apps', effect: 'stopped' }, unnamed);
+            expect(unnamed.appsOfferableFor).not.toHaveBeenCalled();
+            const nobody = withApps([app()], { userId: undefined });
+            await runReportTool(aboutLinear, nobody);
+            expect(nobody.appsOfferableFor).not.toHaveBeenCalled();
+        });
+
+        it('a step the note names wins; an App named beside a step that merely failed last is the App\'s note', async () => {
+            const named = withApps([app()], { turn: ranTurn() });
+            await runReportTool({ ...aboutLinear, step: 'read_page' }, named);
+            expect(sentOf(named)).toMatchObject({ operation: 'read_page', failure: 'failed' });
+            expect(named.appsOfferableFor).not.toHaveBeenCalled();
+            const beside = withApps([app()], { turn: ranTurn() });
+            await runReportTool(aboutLinear, beside);
+            expect(sentOf(beside)).toMatchObject({ operation: 'app:linear', failure: 'not_allowed' });
+        });
+
+        it('ideas, friction and repeated alerts are never about an App; two Apps\' notes are two notes', async () => {
+            const idea = withApps([app()]);
+            await runReportTool({ ...aboutLinear, kind: 'idea', effect: 'idea' }, idea);
+            expect(sentOf(idea)).toMatchObject({ operation: 'none', failure: 'idea' });
+            const repeated = withApps([app()]);
+            await runReportTool({ ...aboutLinear, reason: 'repeated_alert' }, repeated);
+            expect(sentOf(repeated)).toMatchObject({ failure: 'repeated', area: 'tasks' });
+            const both = withApps([app(), app({ key: 'notion', name: 'Notion', connectionId: null, connected: false })]);
+            await runReportTool(aboutLinear, both);
+            await runReportTool({ ...aboutLinear, app: 'notion' }, both);
+            expect(both.admin.sendBrickReport).toHaveBeenCalledTimes(2);
+            expect(sentOf(both, 0).ref).not.toBe(sentOf(both, 1).ref);
+        });
+
+        it('one answer per App for the whole reply: a lookup that fails first never gives a second note when it works later (CodeRabbit)', async () => {
+            let calls = 0;
+            const appsOfferableFor = vi.fn(async () => {
+                calls += 1;
+                if (calls === 1) throw new Error('Orbit said no');
+                return [app()];
+            });
+            const ctx = context({ turn: newReportTurn('$event-2'), userId: 'uuid-alice', admin: { sendBrickReport: vi.fn(async () => kept()), appsOfferableFor } as never });
+            const first = await runReportTool(aboutLinear, ctx);
+            expect(first.sent).toBe(true);
+            // Asked again in the same reply (with words this time): the same note, not a second one, and Orbit is not asked again
+            const again = await runReportTool({ ...aboutLinear, words: 'Linear would not let it in' }, ctx);
+            expect(appsOfferableFor).toHaveBeenCalledTimes(1);
+            expect(ctx.admin.sendBrickReport).not.toHaveBeenCalledWith(expect.objectContaining({ operation: 'app:linear' }));
+            expect(ctx.admin.sendBrickReport.mock.calls.filter((call) => !('draftWords' in (call[0] as object)))).toHaveLength(1);
+            expect(again).toBeDefined();
+        });
+
+        it('two calls side by side share one lookup, and another App is asked about on its own (CodeRabbit)', async () => {
+            let release: () => void = () => undefined;
+            const wait = new Promise<void>((resolve) => (release = resolve));
+            const appsOfferableFor = vi.fn(async () => {
+                await wait;
+                return [app(), app({ key: 'notion', name: 'Notion', connectionId: null, connected: false })];
+            });
+            const ctx = context({ turn: newReportTurn('$event-2'), userId: 'uuid-alice', admin: { sendBrickReport: vi.fn(async () => kept()), appsOfferableFor } as never });
+            const sides = Promise.all([runReportTool(aboutLinear, ctx), runReportTool({ ...aboutLinear, app: ' Linear ' }, ctx), runReportTool({ ...aboutLinear, app: 'notion' }, ctx)]);
+            release();
+            await sides;
+            // Linear once (the second call's key is the same App), Notion on its own
+            expect(appsOfferableFor).toHaveBeenCalledTimes(2);
+            expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
+            expect(ctx.admin.sendBrickReport.mock.calls.map((call) => (call[0] as { operation: string }).operation).sort()).toEqual(['app:linear', 'app:notion']);
+        });
+
+        it('says so in the tool\'s own words, and the key can be told by case', () => {
+            const text = JSON.stringify(reportToolDefinition());
+            expect(text).toContain('"app"');
+            expect(text).toContain('Apps');
+            expect(aboutAnApp(' LINEAR ', [app()])).toMatchObject({ operation: 'app:linear', failure: 'not_allowed' });
+            expect(aboutAnApp(undefined, [app()])).toBeUndefined();
+            expect(aboutAnApp('linear', [app({ key: 'Odd Key!' })])).toBeUndefined();
+            // GitHub and ready-made Apps go by their key too, with the connection: Orbit names them from its own lists
+            expect(aboutAnApp('github', [app({ key: 'github', name: 'GitHub' })])).toMatchObject({ operation: 'app:github', appConnectionId: LINEAR_CONNECTION, failure: 'not_allowed' });
+            expect(aboutAnApp('notion', [app({ key: 'notion', kind: 'readyMade' })])).toMatchObject({ operation: 'app:notion', appConnectionId: LINEAR_CONNECTION });
+            // A key that is not shaped like an App key is just "an App", with the connection
+            expect(aboutAnApp('Odd Key!', [app({ key: 'Odd Key!' })])).toMatchObject({ operation: 'app', appConnectionId: LINEAR_CONNECTION });
+        });
     });
 
     it('an App that writes its failure as text, with no error flag, failed; text that worked did not', () => {

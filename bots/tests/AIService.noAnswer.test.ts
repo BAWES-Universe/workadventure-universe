@@ -207,8 +207,10 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         await run();
 
         expect(warnings()).toEqual([
-            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (400)",
+            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (400) (kind not recognised; fields: max_tokens)",
         ]);
+        // The span and PostHog keep the status alone
+        expect(mockParentSpan.setStatus).toHaveBeenCalledWith({ code: 2, message: "the provider failed (400)" });
         expect(mockCaptureAiTrace.mock.calls[0][0].error).toBe("the provider failed (400)");
     });
 
@@ -218,7 +220,7 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         await run();
 
         expect(warnings()).toEqual([
-            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502)",
+            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502) (kind not recognised)",
         ]);
         expect(mockParentSpan.setStatus).toHaveBeenCalledWith({ code: 2, message: expect.stringContaining("502") });
         // The tool call's own call went fine; the call after it carries the error
@@ -232,7 +234,7 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         await run();
 
         expect(warnings()).toEqual([
-            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502)",
+            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502) (kind not recognised)",
         ]);
     });
 
@@ -241,7 +243,7 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         await run();
 
         expect(warnings()).toEqual([
-            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502)",
+            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502) (kind not recognised; fields: stream)",
         ]);
     });
 
@@ -271,13 +273,14 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         expect(warnings()[0]).toContain("no words and no tool call: it reached the longest reply");
     });
 
-    it("leaves the provider's words out of the line, private or not", async () => {
+    it("says why in fixed words only, never the provider's sentence, private or not", async () => {
         mockGenerateStream.mockImplementationOnce(providerErrorStream);
         await run("build me an artifact with music", true);
 
         expect(warnings()).toEqual([
-            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (400)",
+            "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (400) (kind not recognised; fields: max_tokens)",
         ]);
+        expect(warnings().join(" ")).not.toContain("too large");
         expect(mockParentSpan.setStatus).toHaveBeenCalledWith({ code: 2, message: expect.not.stringContaining("max_tokens") });
         expect(mockCaptureAiTrace).not.toHaveBeenCalled();
         expect(mockCaptureAiGeneration).not.toHaveBeenCalled();

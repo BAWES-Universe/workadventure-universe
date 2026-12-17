@@ -71,6 +71,8 @@ export interface CallOutcome {
     status?: number;
     /** What the provider said, already short and without logins (providerErrorText). */
     errorText?: string;
+    /** Why the provider refused, in fixed words only (refusalReason), read from the whole error before errorText was cut. */
+    refusal?: string;
 }
 
 export class UsageLedger {

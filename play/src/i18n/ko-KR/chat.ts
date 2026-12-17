@@ -169,6 +169,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "되돌려 보내기",
     delete: "삭제",
     messageDeleted: "메시지가 삭제되었습니다",
+    deleting: "삭제 중…",
+    deletingFiles: "삭제 중… {done}/{total}",
+    deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteRetry: "다시 시도",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",
@@ -888,6 +893,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "{name}을(를) 바꿀 수 있는 새 키를 만들거나, 키를 지우고 GitHub 로그인을 사용하세요.",
         lineKeyUnreadable:
             "Universe가 {name}에 저장된 키를 더 이상 읽을 수 없어요. 새 키를 만들거나, 지우고 GitHub 로그인을 사용하세요.",
+        titleForkSignIn: "{name} 복사에는 GitHub 로그인이 필요해요",
+        lineForkSignIn:
+            "내 복사본은 키가 아니라 항상 GitHub 로그인으로 만들어져요. 계속하려면 Universe가 {name}에 들어올 수 있게 해 주세요.",
         removeKey: "키 지우고 내 GitHub 로그인 사용",
         removingKey: "지우는 중…",
         removeFailed: "지금은 키를 지울 수 없어요. 다시 시도하세요.",
