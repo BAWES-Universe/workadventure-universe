@@ -1,35 +1,40 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import type { ChatMessage } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import { DESKTOP_QUICK_REACTIONS, areAllPhotos } from "./MessageActions/messageActions";
     import {
         availableActions,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
         saveMessageFiles,
     } from "./MessageActions/availableActions";
     import MessageMoreMenu from "./MessageActions/MessageMoreMenu.svelte";
-    import { IconArrowBackUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
+    import { IconArrowBackUp, IconArrowForwardUp, IconDots, IconDownload, IconMoodPlus } from "@wa-icons";
 
     /** The bar shown over a message on hover or keyboard focus: quick reactions, React, Reply and More. */
     export let message: ChatMessage;
     export let messageRef: HTMLDivElement | undefined;
     /** True while the "More" menu or the emoji picker is open, so the bar stays visible. */
     export let open = false;
+    /** Forward's arrow is in the bar. When the bar has no room for it, Forward is the first row of "More". */
+    export let forwardInBar = true;
 
     const actions = availableActions(message);
 
     let moreButton: HTMLButtonElement;
+    let forwardButton: HTMLButtonElement | undefined;
     let closeMore: (() => void) | undefined;
     let closePicker: (() => void) | undefined;
 
     $: files = $actions.files;
+    $: forwardInMore = $actions.forward && !forwardInBar;
     $: hasMore =
+        forwardInMore ||
         $actions.copyText !== undefined ||
-        $actions.sendTo !== undefined ||
         $actions.pin !== undefined ||
         $actions.edit ||
         $actions.delete;
@@ -42,6 +47,28 @@
         : $LL.chat.messageActions.saveFile();
     $: open = closeMore !== undefined || closePicker !== undefined;
 
+    // An open "More" menu was made with what the bar showed then: when Forward moves between the bar and the menu, it is closed, and opens again with the right rows
+    let forwardWasInMore = forwardInMore;
+    $: if (forwardInMore !== forwardWasInMore) {
+        forwardWasInMore = forwardInMore;
+        closeMoreKeepingFocus();
+    }
+
+    /** Closes the More menu; when the keyboard focus was in it, the More button gets it, so keyboard users keep their place */
+    function closeMoreKeepingFocus() {
+        if (!closeMore) return;
+        const focused = document.activeElement;
+        const focusWasInMenu = focused instanceof Element && focused.closest(".more-menu") !== null;
+        closeMore();
+        if (!focusWasInMenu) return;
+        // After the bar is drawn again: More when it is still there, else Forward, which has just taken its place
+        void tick().then(() => {
+            // Svelte sets a button that is gone to null
+            const survivor: HTMLElement | null | undefined = moreButton ?? forwardButton;
+            survivor?.focus({ preventScroll: true });
+        });
+    }
+
     function toggleMore() {
         if (closeMore) {
             closeMore();
@@ -52,6 +79,7 @@
             MessageMoreMenu,
             {
                 message,
+                withForward: forwardInMore,
                 trigger: moreButton,
                 onClose: () => closeMore?.(),
             },
@@ -112,6 +140,18 @@
             data-testid="replyToMessageButton"
         >
             <IconArrowBackUp font-size={18} />
+        </button>
+    {/if}
+    {#if $actions.forward && forwardInBar}
+        <button
+            bind:this={forwardButton}
+            class="bar-button"
+            title={$LL.chat.forward.action()}
+            aria-label={$LL.chat.forward.action()}
+            on:click={() => forwardMessage(message)}
+            data-testid="forwardMessageButton"
+        >
+            <IconArrowForwardUp font-size={18} />
         </button>
     {/if}
     {#if files.length > 0}

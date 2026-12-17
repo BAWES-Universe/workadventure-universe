@@ -9,8 +9,10 @@ import { showFloatingUi } from "../../../../Utils/svelte-floatingui-show";
 import LazyEmote from "../../../../Components/EmoteMenu/LazyEmote.svelte";
 import { pinActionOf, type PinAction } from "../Details/Pins";
 import { openSendTo } from "../../../../Artifacts/sendToStore";
-import { fileFromAddress } from "../../../../Artifacts/sendTo";
-import { getCopyableText, getSaveableFiles, sendableFile, type SaveableFile } from "./messageActions";
+import { fileFromAddress } from "../../../../Artifacts/fileFromAddress";
+import { forwardMaterialOf } from "../../../Forward/forward";
+import { openForward } from "../../../Forward/forwardStore";
+import { getCopyableText, getSaveableFiles, type SaveableFile } from "./messageActions";
 import { saveFiles } from "./saveFiles";
 
 export interface AvailableActions {
@@ -18,8 +20,8 @@ export interface AvailableActions {
     reply: boolean;
     copyText: string | undefined;
     files: SaveableFile[];
-    /** The one file of a file card, which "Send to…" can pass on to another chat. */
-    sendTo: SaveableFile | undefined;
+    /** Forward: the message goes on to up to five chats, as the person's own message marked "Forwarded". */
+    forward: boolean;
     edit: boolean;
     delete: boolean;
     /** Pin or Unpin, for someone who may pin in this chat. */
@@ -35,8 +37,9 @@ export function availableActions(message: ChatMessage): Readable<AvailableAction
             reply: $canReply,
             copyText: getCopyableText(message.type, $content),
             files: getSaveableFiles(message.type, $content),
-            sendTo: sendableFile(message.type, $content),
-            edit: message.isMyMessage && message.type === "text",
+            forward: message.forwardable === true && forwardMaterialOf(message, $content) !== undefined,
+            // A forwarded message is not edited: its words are a copy, and the note is the person's own
+            edit: message.isMyMessage && message.type === "text" && $content.forwarded === undefined,
             delete: $canDelete,
             pin: $pin,
         })
@@ -48,13 +51,19 @@ export function sendFileTo(file: SaveableFile): void {
     openSendTo({ fileName: file.name, makeFile: () => fileFromAddress(file.url, file.name) });
 }
 
+/** Opens the Forward sheet for a message: its words and files are copied when Send is pressed. */
+export function forwardMessage(message: ChatMessage): void {
+    const material = forwardMaterialOf(message, get(message.content));
+    if (material) openForward({ material });
+}
+
 export function hasAnyAction(actions: AvailableActions): boolean {
     return (
         actions.react ||
         actions.reply ||
         actions.copyText !== undefined ||
         actions.files.length > 0 ||
-        actions.sendTo !== undefined ||
+        actions.forward ||
         actions.edit ||
         actions.delete ||
         actions.pin !== undefined

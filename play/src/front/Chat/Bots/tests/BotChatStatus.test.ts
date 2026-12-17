@@ -18,6 +18,38 @@ describe("botIdFromChatId", () => {
         expect(botIdFromChatId("@robot_1:matrix.bawes.net")).toBeUndefined();
         expect(botIdFromChatId(undefined)).toBeUndefined();
     });
+
+    it("takes a bot ID only on the game's own Matrix server", () => {
+        expect(botIdFromChatId(BOT_CHAT_ID, "matrix.bawes.net")).toBe(BOT);
+        expect(botIdFromChatId(BOT_CHAT_ID, "Matrix.Bawes.Net")).toBe(BOT);
+        // A federated server can name a user bot_..., but it is never one of ours
+        expect(botIdFromChatId(`@bot_${BOT}:external.example`, "matrix.bawes.net")).toBeUndefined();
+        expect(botIdFromChatId(`@bot_${BOT}:matrix.bawes.net.evil.example`, "matrix.bawes.net")).toBeUndefined();
+        expect(botIdFromChatId(`@bot_${BOT}:matrix.bawes.net:8448`, "matrix.bawes.net")).toBeUndefined();
+        // A game page with no Matrix server set takes nobody for a bot
+        expect(botIdFromChatId(BOT_CHAT_ID, null)).toBeUndefined();
+    });
+
+    it("reads the server from the page's settings", () => {
+        const page = window as unknown as { env?: { MATRIX_DOMAIN?: string } };
+        const before = page.env;
+        try {
+            page.env = { MATRIX_DOMAIN: "matrix.bawes.net" };
+            expect(botIdFromChatId(BOT_CHAT_ID)).toBe(BOT);
+            expect(botIdFromChatId(`@bot_${BOT}:external.example`)).toBeUndefined();
+            expect(
+                readBotStatusNote(`@bot_${BOT}:external.example`, {
+                    msgtype: "m.notice",
+                    body: "x",
+                    "universe.bot_status": { state: "resting", title: "Resting", text: "x" },
+                })
+            ).toBeUndefined();
+            page.env = {};
+            expect(botIdFromChatId(BOT_CHAT_ID)).toBeUndefined();
+        } finally {
+            page.env = before;
+        }
+    });
 });
 
 describe("readBotStatusNote", () => {
