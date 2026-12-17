@@ -803,7 +803,8 @@ export interface ComputerControlJob {
     stepTotal: number | null;
     /** What a waiting job needs from the person: `details`, `signin`, `upload`, `pay`, `submit`, `answer`. */
     waitingFor: string | null;
-    /** `person` while they hold the screen. */
+    /** Orbit confirms a finished takeover separately from a pending control transition. */
+    screenHeldByPerson?: boolean;
     control: 'brick' | 'person';
     /** The job has been paused before (Orbit's `pausedBefore`, or a pause count above 0): a job put back in line after it ran is `queued` with `queuedFor` `turn` and has this set. */
     pausedBefore: boolean;
@@ -853,6 +854,7 @@ export function controlJobOf(value: unknown): ComputerControlJob | null {
         stepDone: countOrNull(value.stepDone),
         stepTotal: countOrNull(value.stepTotal),
         waitingFor: textOrNull(value.waitingFor),
+        ...(typeof value.screenHeldByPerson === 'boolean' ? { screenHeldByPerson: value.screenHeldByPerson } : {}),
         control: value.control === 'person' ? 'person' : 'brick',
         pausedBefore: value.pausedBefore === true || (countOrNull(value.pauses) ?? 0) > 0,
         ...(typeof value.askedAt === 'string' && Number.isFinite(Date.parse(value.askedAt)) ? { askedAt: Date.parse(value.askedAt) } : typeof value.askedAt === 'number' && Number.isFinite(value.askedAt) && value.askedAt > 0 ? { askedAt: value.askedAt } : {}),
