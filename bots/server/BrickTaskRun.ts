@@ -85,15 +85,15 @@ export function taskToolDefinitions(): ToolDefinition[] {
                                 properties: {
                                     source: { type: 'string', description: 'Which source, one lowercase word ("gmail", "stripe").' },
                                     ref: { type: 'string', description: "The source's own id for the thing, exactly as it was given." },
-                                    state: { type: 'string', description: 'What it is now, one lowercase word ("failed", "paid", "new").' },
+                                    state: { type: 'string', description: 'What it is now, one lowercase word ("failed", "paid", "new"). Always give it: a thing already in the list in the same state is a repeat only when you name that same state.' },
                                 },
-                                required: ['source', 'ref'],
+                                required: ['source', 'ref', 'state'],
                             },
                         },
                         held: {
                             type: 'array',
                             description: 'Things you found and left out because the list of what they were already told has the same id in the same state. Same shape as raised.',
-                            items: { type: 'object', properties: { source: { type: 'string' }, ref: { type: 'string' }, state: { type: 'string' } }, required: ['source', 'ref'] },
+                            items: { type: 'object', properties: { source: { type: 'string' }, ref: { type: 'string' }, state: { type: 'string' } }, required: ['source', 'ref', 'state'] },
                         },
                         complete: { type: 'boolean', description: 'true only when you looked at everything this check is about: every source read, none refused or cut short.' },
                     },

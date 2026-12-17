@@ -149,6 +149,10 @@ describe('what the model is told', () => {
         const finish = taskToolDefinitions().find((tool) => tool.function.name === FINISH_CHECK_TOOL)!;
         const props = (finish.function.parameters as { properties: Record<string, unknown> }).properties;
         expect(Object.keys(props)).toEqual(expect.arrayContaining(['raised', 'held', 'complete']));
+        // a state is always named, so a thing is judged a repeat on what the person was told and what it is now
+        for (const field of ['raised', 'held']) {
+            expect((props[field] as { items: { required: string[] } }).items.required).toEqual(['source', 'ref', 'state']);
+        }
         expect(checkpointLines(point(told('inv_00042', 'failed')), () => 'on Monday').join('\n')).not.toMatch(/Postline|subject/i);
     });
 
@@ -216,6 +220,11 @@ describe('a check that was told it already said it stays quiet', () => {
     it('a goal is silent about repeats too', async () => {
         const outcome = await modelEnds(tell([failed('inv_00042')], { status_line: 'Waiting on the bank' }), checkpoint, 'goal');
         expect(outcome).toMatchObject({ result: { kind: 'nothing_new', progress: { statusLine: 'Waiting on the bank' } } });
+    });
+
+    it('does not take a thing named without a state for a repeat of one told as failed: it is told as what it now is', async () => {
+        const outcome = await modelEnds(tell([{ source: 'billing', ref: 'inv_00042' }]), checkpoint);
+        expect(outcome).toMatchObject({ result: { kind: 'tell' } });
     });
 
     it('drops an id the run never saw, and a message that named one is never taken for only repeats', async () => {
