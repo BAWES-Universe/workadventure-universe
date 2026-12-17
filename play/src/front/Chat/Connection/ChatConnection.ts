@@ -255,7 +255,7 @@ export interface ChatMessage {
     artifact?: ArtifactCard;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
-    /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
+    /** Set on a Brick's fixed "what I can do" answer (#1995): until the person writes on, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
@@ -274,13 +274,13 @@ export interface ChatMessage {
     sending?: Readable<boolean>;
     /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
     deleteState?: Readable<DeleteState | undefined>;
-    /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): while it is the newest message
+    /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): until the person writes on
      * it is a card above the message box, afterwards its question stays in the chat. */
     brickOffer?: BrickOffer;
-    /** Set on a Brick's offer to connect an App (#2001): while it is the newest message it is a card above the message box. */
+    /** Set on a Brick's offer to connect an App (#2001): until the person writes on it is a card above the message box. */
     appOffer?: AppOffer;
     /**
-     * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
+     * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): until the person writes on it is a
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string };
