@@ -127,7 +127,7 @@ import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
-import { replyProblem, refusalReason } from './replyProblem';
+import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
@@ -141,9 +141,16 @@ import {
     formatArtifactResult,
     isArtifactTool,
     READ_ARTIFACT_TOOL,
+    CHANGE_ARTIFACT_TOOL,
     LIST_ARTIFACTS_TOOL,
     writesArtifact,
-    ARTIFACT_CUT_OFF_MESSAGE,
+    artifactCutOffResult,
+    cutOffRetryMessage,
+    fileCutOffRetryMessage,
+    NO_FILE_SENT_LINE,
+    STILL_CUT_OFF_BOTH_SAID,
+    STILL_CUT_OFF_FILE_SAID,
+    STILL_CUT_OFF_SAID,
     NOTHING_SAVED_LINE,
     claimsArtifactSaved,
     nothingSavedRetryMessage,
@@ -159,6 +166,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
@@ -206,12 +214,73 @@ export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
 const PERSON_BACK_WAIT_MS = 1500;
 
+/**
+ * A write that was cut off at the reply's length limit and has no save that makes up for it yet: which kind it was, and what it was about, as far as the
+ * half-written call said (the artifact's id for a change, the title or name for a make). A save of something else does not make up for it.
+ */
+interface OwedWrite {
+    tool: 'make' | 'change' | 'file';
+    id?: string;
+    name?: string;
+}
+
+const owedName = (value: unknown): string | undefined => {
+    const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase() : '';
+    return text || undefined;
+};
+
+/** What a cut-off call was about, from its (mended) arguments. */
+function owedOf(tool: OwedWrite['tool'], args: Record<string, unknown>): OwedWrite {
+    const id = tool === 'change' ? owedName(args.id) : undefined;
+    return { tool, ...(id ? { id } : {}), ...(owedName(args.title ?? args.name) ? { name: owedName(args.title ?? args.name) } : {}) };
+}
+
+/**
+ * Whether a save that went through makes up for a cut-off write: the same kind, and the same thing. A change is made up for only by a save of that
+ * artifact (its own id, or the copy Orbit made of it); a make or a file by one with the same title or name, or a name that holds the other's (building
+ * it again in parts may shorten or lengthen the title). Where either side never said what it was about, nothing tells them apart and it counts.
+ */
+function madeUpFor(owed: OwedWrite, saved: { tool: OwedWrite['tool']; ids: string[]; names: string[] }): boolean {
+    if (owed.tool !== saved.tool) return false;
+    if (owed.id) return saved.ids.includes(owed.id);
+    if (!owed.name || saved.names.length === 0) return true;
+    return saved.names.some((name) => name.includes(owed.name as string) || (owed.name as string).includes(name));
+}
+
+/** Which cut-off writes a turn ended with nothing to show for: an artifact, a file, or both. */
+function cutOffs(turn: TurnFacts): { artifact: boolean; file: boolean } {
+    return {
+        artifact: !!turn.artifactTools && (turn.artifactOwed?.length ?? 0) > 0,
+        file: !!turn.fileTools && (turn.fileOwed?.length ?? 0) > 0,
+    };
+}
+
+/** What `heldWhenCutOff` found: the words that ended the turn were dropped, and which cut-off writes (an artifact, a file, or both) left nothing. */
+interface CutOffOutcome {
+    dropped: boolean;
+    artifact?: boolean;
+    file?: boolean;
+    /** The writes still owed when the words were dropped, handed to the second try. */
+    artifactOwed?: OwedWrite[];
+    fileOwed?: OwedWrite[];
+}
+
 /** What one turn did, for the "Say when nothing was saved" check (Orbit #666). */
 interface TurnFacts {
     /** The bot could make or change artifacts in this turn. */
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
     artifactSaved: boolean;
+    /** The makes and changes cut off at the reply's length limit in this turn that no save has made up for (a hard fact from the provider, not the reply's wording). */
+    artifactOwed?: OwedWrite[];
+    /** A make or a change was newly saved in this turn (one answered from what was kept is not new). */
+    artifactFresh?: boolean;
+    /** The bot could make files (make_file) in this turn, and a file was made and sent, or one was cut off at the reply's length limit. */
+    fileTools?: boolean;
+    fileMade?: boolean;
+    fileOwed?: OwedWrite[];
+    /** A file was newly made in this turn (one answered from what was kept is not new). */
+    fileFresh?: boolean;
     /** The switch is on for this bot. */
     guard: boolean;
     /**
@@ -246,6 +315,8 @@ interface TurnOptions {
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
+    /** This answer is the system writing the same reply again after dropping its words (a write was cut off): the computer jobs the first answer named are still this reply's to tell. */
+    keepJobs?: boolean;
 }
 
 /**
@@ -1426,7 +1497,10 @@ export class AIService {
         let said = '';
         let done: AIStreamChunk | null = null;
         const first = watch && usage ? { ...shared, rules: [...(shared?.rules ?? []), privateAnswerRule(name)], usage } : shared;
-        for await (const chunk of this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal)) {
+        // A make or change cut off at the reply's length limit, with nothing saved: the words that end the turn are held back (see `heldWhenCutOff`)
+        const cutOff: CutOffOutcome = { dropped: false };
+        const answers = this.heldForGroup(attempt(message, isRetry, turn, first), turn, abortSignal);
+        for await (const chunk of isRetry ? answers : this.heldWhenCutOff(answers, turn, cutOff, abortSignal)) {
             // Callers stop at the first done: it is held until the reply is known to be honest
             if (chunk.done) {
                 done = chunk;
@@ -1480,6 +1554,61 @@ export class AIService {
         }
         // An ordinary reply: the next answer that goes to this person alone is said so again
         if (hearing && personSaid && !isRetry) this.privateAnswers.answered(botId, hearing.spaceName, playerId, false);
+        // The reply that ended the turn was held back and dropped: it could only have been a success story for a file that was never saved
+        // (the provider said it was cut off), so the person never reads it. One try in parts, and a plain line if that is not saved either.
+        if (cutOff.dropped && !abortSignal?.aborted && !done.metadata?.error) {
+            const wrote = { artifact: cutOff.artifact ?? false, file: cutOff.file ?? false };
+            console.warn(`[AIService] Bot ${botId} wrote ${wrote.artifact && wrote.file ? 'an artifact and a file' : wrote.file ? 'a file' : 'an artifact'} that was cut off and nothing came of it; making it again in parts once, whatever the reply said`);
+            hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
+            // The writes that were cut off are still owed: the second try's words are held until a NEW save makes up for each of them, so a "made it" that
+            // comes with no save is never read (a result replayed from an earlier call does not count as one)
+            const retried: TurnFacts = {
+                artifactTools: false,
+                artifactSaved: false,
+                guard: false,
+                fileDerived: turn.fileDerived,
+                artifactOwed: wrote.artifact ? [...(cutOff.artifactOwed ?? [])] : [],
+                fileOwed: wrote.file ? [...(cutOff.fileOwed ?? [])] : [],
+            };
+            // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
+            const again: CutOffOutcome = { dropped: false };
+            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
+            for await (const chunk of secondTry) {
+                if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
+                if (chunk.done) {
+                    // Whatever the second try said, the person is told in one fixed line when it saved nothing either
+                    // Each write that was cut off and is still missing gets its fixed line
+                    const stillCut = cutOffs(retried);
+                    // A write that first became cut off in the second try counts on its own, whether or not the first try had one; one the first try left
+                    // undone and the second never made up for (no tool offered, none called) counts too
+                    const missing = {
+                        artifact: stillCut.artifact || (wrote.artifact && !retried.artifactFresh),
+                        file: stillCut.file || (wrote.file && !retried.fileFresh),
+                    };
+                    const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
+                    if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
+                        const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
+                        yield { content: again.dropped ? `${sentence}\n\n${lines}` : `\n\n${lines}`, done: false };
+                    }
+                    hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+                    // The second try's provider failed, but the first answer had already made something that waits to go with this reply (a file, a card, a computer job's line):
+                    // that is delivered, and only the fixed line says what is missing. Without it the whole reply would fail and lose them (the person asks again; the next message clears them).
+                    const waiting = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                    const earned = (waiting?.pendingMedia?.length ?? 0) > 0 || (waiting?.pendingArtifacts?.length ?? 0) > 0 || (waiting?.computerConfirmations?.size ?? 0) > 0;
+                    if (chunk.metadata?.error && !abortSignal?.aborted && earned) {
+                        console.warn(`[AIService] Bot ${botId} could not write the second try; what the first answer made is delivered with the fixed line`);
+                        if (lines) yield { content: `\n\n${lines}`, done: false };
+                        yield { ...chunk, metadata: { ...chunk.metadata, error: false } };
+                        return;
+                    }
+                }
+                yield chunk;
+                if (chunk.done) return;
+            }
+            // The second try ended without a done: nothing more is held
+            hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+            return;
+        }
         if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || !claimsArtifactSaved(said)) {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield done;
@@ -1497,6 +1626,47 @@ export class AIService {
             yield chunk;
             if (chunk.done) return;
         }
+    }
+
+    /**
+     * With "Say when nothing was saved" on, a turn in which a make or change was cut off at the reply's length limit and none was saved
+     * afterwards (the provider said so: a hard fact, not the reply's wording) must not end in the model's words: they would be a success
+     * story for a card that never came. The words that arrive from then on are held. A later tool round (`reset`) makes them narration, so
+     * they go out as they were; a save in the same turn (the model built it in parts itself) lets them out too. At the end of the turn with
+     * nothing saved they are dropped and `dropped` is set, for the caller to try once more. Words said before the cut-off call are already out.
+     */
+    private async *heldWhenCutOff(chunks: AsyncIterable<AIStreamChunk>, turn: TurnFacts, outcome: CutOffOutcome, abortSignal?: AbortSignal): AsyncGenerator<AIStreamChunk> {
+        const held: AIStreamChunk[] = [];
+        const holding = () => {
+            const now = cutOffs(turn);
+            return now.artifact || now.file;
+        };
+        const release = function* (): Generator<AIStreamChunk> {
+            while (held.length) yield held.shift() as AIStreamChunk;
+        };
+        for await (const chunk of chunks) {
+            if (chunk.done) {
+                if (holding() && !chunk.metadata?.error && !abortSignal?.aborted) {
+                    // What the reply said is dropped: the caller makes the second try
+                    held.length = 0;
+                    outcome.dropped = true;
+                    Object.assign(outcome, cutOffs(turn), { artifactOwed: [...(turn.artifactOwed ?? [])], fileOwed: [...(turn.fileOwed ?? [])] });
+                } else yield* release();
+                yield chunk;
+                continue;
+            }
+            // A new call starting (steps) or a later round (reset) means the held words were narration, said ahead of the work
+            if (chunk.reset || chunk.toolSteps?.length || !holding()) yield* release();
+            if (chunk.content && !chunk.reset && holding()) {
+                held.push(chunk);
+                // Whatever else the chunk carries (usage, steps) goes on at once without its words
+                const { content: _words, ...rest } = chunk;
+                if (Object.entries(rest).some(([key, value]) => key !== 'done' && value !== undefined)) yield { ...rest, content: '' } as AIStreamChunk;
+                continue;
+            }
+            yield chunk;
+        }
+        yield* release();
     }
 
     /**
@@ -1742,8 +1912,12 @@ export class AIService {
         if (playerId !== undefined) {
             const chat = this.conversationMemory?.getMemory(botId, playerId);
             if (chat) {
-                chat.computerConfirmations?.drop();
-                chat.computerConfirmations = new ConfirmationQueue();
+                const older = chat.computerConfirmations;
+                const fresh = new ConfirmationQueue();
+                // A reply the system writes again by itself (not one asked for again by a person) keeps what the first answer already did
+                if (options?.keepJobs && older) fresh.adopt(older);
+                older?.drop();
+                chat.computerConfirmations = fresh;
             }
         }
         // A new turn starts clean: an artifact call is only the same as an earlier one while that turn is asked again
@@ -1763,6 +1937,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const computerTurn = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2027,6 +2202,15 @@ export class AIService {
 
             // A Brick's own computer, in its owner's direct messages and only while it is on for them (game #2000)
             const computerOn = channel === 'dm' && botId && playerId !== undefined ? await this.computerOnFor(botId, playerId, adminApiService, true) : false;
+            // Keep the original turn, including its reply identity, across awaits and tool rounds.
+            computerTurn.computerOn = computerOn;
+            // Carry-on words refuse a fresh start only when there is a job to carry on, read just now by `computerOnFor`
+            const turnUser = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.userUuid : undefined;
+            settleCarryOn(computerTurn, turnUser ? this.computerOnCache.get(`${botId}|${turnUser}`) : undefined);
+            if (!computerOn) {
+                computerTurn.destination = false;
+                computerTurn.offer = undefined;
+            }
             // The owner, in their own Brick's direct messages (#2002): Orbit says whether this person may ask it to keep reminders
             const taskSettings = !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
 
@@ -2062,6 +2246,8 @@ export class AIService {
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
                     computerOn ? computerToolsNote() : '',
+                    computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
+                    computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
                     channel === 'dm' && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
@@ -2123,6 +2309,13 @@ export class AIService {
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
+            const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
+            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
+                for (let at = tools.length - 1; at >= 0; at--) {
+                    if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
+                }
+            }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
@@ -2154,6 +2347,7 @@ export class AIService {
                 : '';
             const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
+            if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
             // Generate stream with tools
             let tokensUsed = 0;
@@ -2416,14 +2610,14 @@ export class AIService {
                                 }
                             }
                         }
-                        const early = this.beginEarly(beganNow, begunCallIds, begunOpen, toolServerMap);
+                        const early = this.beginEarly(beganNow.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                         if (early.length) yield {content: '', done: false, toolSteps: early};
                     }
                     if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
 
                     // A call whose name is known has begun, though its arguments are still coming in (an artifact's whole
                     // page can take a minute): the steps line starts now instead of when they are complete.
-                    const begun = this.beginSteps(toolCallAccumulator, toolServerMap);
+                    const begun = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                     if (begun.length) yield {content: '', done: false, toolSteps: begun};
 
                     // If we have tool calls and chunk is done, execute them BEFORE yielding any content
@@ -2613,7 +2807,7 @@ export class AIService {
                         // Yield reset to clear any streamed pre-tool content from frontend
                         // before executing tools — the bubble will be finalized by the
                         // behavior with the accumulated pre-tool text.
-                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()), toolServerMap)};
+                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap)};
 
                         // Convert accumulated tool calls to array (arguments should now be complete)
                         pendingToolCalls = Array.from(toolCallAccumulator.values()).map(tc => ({
@@ -2677,11 +2871,22 @@ export class AIService {
                             // Tool calls from a reply that hit its length cap may hold half a file (the repair of broken JSON would still
                             // pass it): the first round reads the cap from this chunk, later rounds from the previous round's last chunk
                             const replyCutOff = !!(followUpIterations === 1 ? chunk.metadata?.truncated : lastFollowUpDoneChunk?.metadata?.truncated);
+                            // A file cut off at the length limit is saved nowhere: one line in the log and on the span says how much of the limit went on
+                            // thinking and how much on the file, so a cut-off is never invisible again. Never the file's text or the conversation.
+                            if (replyCutOff) {
+                                const cutOffMeta = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
+                                const cutOffWrites = pendingToolCalls.map((tc) => tc.name).filter((name) => writesArtifact(name) || name === MAKE_FILE_TOOL);
+                                if (cutOffWrites.length) {
+                                    const problem = cutOffWriteProblem({ outputTokens: cutOffMeta?.completionTokens ?? 0, reasoningTokens: cutOffMeta?.reasoningTokens ?? 0, maxTokens: config.maxTokens });
+                                    console.warn(`[AIService] Bot ${botId} ran out of room while writing ${cutOffWrites.join(', ')} on ${config.model} (${usageProviderId}): ${problem}`);
+                                    parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
+                                }
+                            }
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            });
+                            }, computerTurn);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -2710,16 +2915,46 @@ export class AIService {
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
                             const toolStepResults = toolResults
-                                .filter((tr) => showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
+                                .filter((tr) => canAnnounce(shownAs(tr)) && showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
                                 .map((tr) => {
-                                    const ended = { ...resultOf(tr.id, tr.result), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
+                                    const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
                                     if (channel !== 'dm' || forOthers || !toolServerMap.has(tr.name)) return ended;
                                     const shows = stepDetails(pendingToolCalls.find((call) => call.id === tr.id)?.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
                                     return shows ? { ...ended, shows } : ended;
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
-                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) turn.artifactSaved = true;
+                            if (turn) {
+                                // In the order the calls were made: a save makes up for a cut-off write only when it is a NEW save of the same kind and the same thing. One answered from
+                                // what was kept (a replay) is not new, and a save of another artifact or file is not that one
+                                const argsOf = (id: string): Record<string, unknown> => {
+                                    const raw = pendingToolCalls.find((call) => call.id === id)?.arguments;
+                                    return (typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw) ?? {};
+                                };
+                                for (const tr of toolResults) {
+                                    const isFile = tr.name === MAKE_FILE_TOOL;
+                                    if (!isFile && !writesArtifact(tr.name)) continue;
+                                    const tool: OwedWrite['tool'] = isFile ? 'file' : tr.name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make';
+                                    const args = argsOf(tr.id);
+                                    if (isFile ? typeof tr.result?.error !== 'string' : tr.result?.success === true) {
+                                        if (isFile) turn.fileMade = true;
+                                        else turn.artifactSaved = true;
+                                        if (tr.result?.replayed === true) continue;
+                                        if (isFile) turn.fileFresh = true;
+                                        else turn.artifactFresh = true;
+                                        const ids = [args.id, tr.result?.id, tr.result?.copiedFrom].flatMap((one) => (owedName(one) ? [owedName(one) as string] : []));
+                                        // Named as the call asked for it and as it was saved (Orbit may have tidied the title)
+                                        const names = [args.title, args.name, tr.result?.title, tr.result?.name].flatMap((one) => (owedName(one) ? [owedName(one) as string] : []));
+                                        const saved = { tool, ids, names };
+                                        if (isFile) turn.fileOwed = (turn.fileOwed ?? []).filter((owed) => !madeUpFor(owed, saved));
+                                        else turn.artifactOwed = (turn.artifactOwed ?? []).filter((owed) => !madeUpFor(owed, saved));
+                                    } else if (tr.result?.cutOff === true) {
+                                        // A write cut off after an earlier save in the same turn still left that write undone
+                                        if (isFile) turn.fileOwed = [...(turn.fileOwed ?? []), owedOf(tool, args)];
+                                        else turn.artifactOwed = [...(turn.artifactOwed ?? []), owedOf(tool, args)];
+                                    }
+                                }
+                            }
 
                             // Collect URLs that were already sent by explicit send_* tool calls
                             // so autoSendMedia doesn't re-send them via parent tool results.
@@ -2902,11 +3137,11 @@ export class AIService {
                                                 }
                                             }
                                         }
-                                        const earlyNext = this.beginEarly(beganNext, begunCallIds, begunOpen, toolServerMap);
+                                        const earlyNext = this.beginEarly(beganNext.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                                         if (earlyNext.length) yield {content: '', done: false, toolSteps: earlyNext};
                                     }
                                     if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
-                                    const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap);
+                                    const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                                     if (begunNext.length) yield {content: '', done: false, toolSteps: begunNext};
                                     if (resultChunk.done) {
                                         streamCompleted = true;
@@ -3020,7 +3255,7 @@ export class AIService {
                                 // Yield reset so the behavior creates a new bubble
                                 // for the next follow-up round's content, instead of
                                 // concatenating all rounds into the current bubble.
-                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls, toolServerMap)};
+                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap)};
                                 continue; // Back to while loop to execute new tool calls
                             }
                         }
@@ -3050,7 +3285,7 @@ export class AIService {
                             }
                             // The steps line already shows these calls: they never ran, so they end as not done (#1545)
                             const notRun = pendingToolCalls
-                                .filter((tc) => showsAsStep(tc.name, toolServerMap.has(tc.name)))
+                                .filter((tc) => canAnnounce(tc.name) && showsAsStep(tc.name, toolServerMap.has(tc.name)))
                                 .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the bot reached its step limit' }));
                             if (notRun.length) yield {content: '', done: false, toolStepResults: notRun};
                             toolCallAccumulator.clear();
@@ -4711,10 +4946,23 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             let retry = this.computerOnCache.get(key)?.retry ?? null;
             if (!retry && asksToTryAgain(said)) {
                 const fresh = await admin.computerState(botId, userId);
-                this.computerOnCache.set(key, { on: fresh.on, at: Date.now(), retry: fresh.retry });
+                this.computerOnCache.set(key, { ...fresh, at: Date.now() });
                 retry = fresh.on ? fresh.retry : null;
             }
             if (!retry || !offersTryAgain(retry, said, previousAt)) return '';
+            // The first turn after a report can be a question. Only an answer to that offer may stand for retry.
+            const request = computerRequest(memory);
+            if (request.readOnly) return '';
+            if (!request.retry) {
+                const previous = memory.conversationHistory.at(-2);
+                const latest = people.at(-1);
+                // A bare yes answers the offer only when it was SENT after the report: the room's queue can hand over a yes sent earlier and store it after the notice, so its own event time decides (as for the new-job
+                // card). With no event time the order cannot be told and nothing is carried on; the person is asked again. Orbit's and Matrix's clocks are two clocks (the same limit as the card's offers).
+                if (!request.assent || !latest || !['agent', 'error', 'pool'].includes(retry.how) ||
+                    retry.toldAt === null || latest.timestamp < retry.toldAt ||
+                    typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= retry.toldAt ||
+                    (previous && previous.timestamp >= retry.toldAt) || memory.computerControls?.asks.size) return '';
+            }
             memory.computerRetry = { id: retry.id, title: retry.title };
             return tryAgainNote(retry);
         } catch {
@@ -4944,7 +5192,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // The message this control was asked in: every control of it goes to Orbit under an id made from that message, so one sent again is done once
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
-            ...(admin.computerState ? { endedLately: async () => (await admin.computerState(where.botId!, userId)).jobs?.ended ?? null } : {}),
+            ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
         });
         // What the bar says has changed: read it fresh next time
         this.computerOnCache.delete(`${where.botId}|${userId}`);
@@ -5321,7 +5569,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Property order does not matter, row order does: the same request written in another order is the same file
         const once = createHash('sha256').update(stableJson(args)).digest('hex');
         const earlier = memory?.filesMade?.get(once);
-        if (earlier) return earlier;
+        // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
+        if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
             upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
             send: async (file, url) => {
@@ -5674,14 +5923,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const earlier = repeatKey ? memory?.artifactCalls?.get(repeatKey) : undefined;
         if (earlier) {
             // The write is done and kept; only its card may still be owed (nobody was shown it, or the bubble closed): the retry places it, it never saves again
+            // It is marked as a replay: it is not a new save, so it never makes up for a write that was cut off earlier in the turn
             const owed = unshownCards.get(earlier);
-            if (!owed) return earlier;
-            if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME };
+            if (!owed) return { ...earlier, replayed: true };
+            if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME, replayed: true };
             if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
-                return { ...earlier, notShown: ARTIFACT_NOT_PLACED };
+                return { ...earlier, notShown: ARTIFACT_NOT_PLACED, replayed: true };
             }
             unshownCards.delete(earlier);
-            return earlier;
+            return { ...earlier, replayed: true };
         }
 
         const limits = this.limitsFor(botId);
@@ -5770,7 +6020,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         /** This reply's notes to the Universe team: the steps it ran so far and its reference. */
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
-        reportSources?: StepSources
+        reportSources?: StepSources,
+        computerTurn?: ComputerRequest
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -5815,6 +6066,32 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                let acceptedTask: string | undefined;
+                if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
+                    (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
+                    const memory = this.conversationMemory?.getMemory(botId!, playerId);
+                    const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+                    const known = this.computerOnCache?.get(`${botId}|${memory?.userUuid}`);
+                    const request = computerTurn ?? computerRequest(memory, '', known?.on === true);
+                    if (!computerTurn) settleCarryOn(request, known);
+                    // “Start a new job?”: the start is not made while their words are no clear order for one and a job of theirs is on record. A fixed line and a card ask; nothing is lined up or paid
+                    // until they tap or type a yes. Asked once in a turn, however often the model calls.
+                    const asked = memory ? askBeforeNewJob(request, toolCall.name, args ?? {}) : undefined;
+                    if (asked && memory && !(request.reply && request.reply !== memory.computerConfirmations)) {
+                        if (!memory.pendingNewJob && memory.newJobAskedLine === undefined) {
+                            memory.newJobAskedLine = asked.line ?? '';
+                            if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
+                            if (asked.line) memory.computerConfirmations?.say(asked.line);
+                            const note = !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
+                            return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
+                        }
+                        return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
+                    }
+                    const note = blockedComputerCall(request, toolCall.name, args ?? {}, memory);
+                    // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
+                    acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
+                    if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
+                }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isUsageTool(toolCall.name) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
@@ -6103,7 +6380,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case 'read_artifact':
                     case 'list_artifacts':
                         if (replyCutOff && writesArtifact(toolCall.name)) {
-                            result = { error: ARTIFACT_CUT_OFF_MESSAGE };
+                            result = artifactCutOffResult();
                             break;
                         }
                         result = await this.runArtifactToolCall(
@@ -6117,7 +6394,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // A reply cut off at its length cap can end inside the file's text, and the cut arguments are mended before they are read: a file
                         // that may be cut short is never sent as complete
                         if (replyCutOff) {
-                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE };
+                            result = { error: MAKE_FILE_CUT_OFF_MESSAGE, cutOff: true };
                             break;
                         }
                         result = await this.runMakeFileToolCall(
@@ -6236,8 +6513,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
                     case COMPUTER_TOOL:
                         showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
+                        // A yes is scoped to the task Brick actually offered. No model-added instructions, files or retry.
+                        // …but the App-first check still needs the routing fields (`app`, `app_steps`, `app_cannot`): without them an offer that an App could do would never get past it
                         result = await this.runComputerToolCall(
-                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            acceptedTask ? acceptedOfferArgs(acceptedTask, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments) :
+                                typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
                         );
                         break;
@@ -7502,9 +7782,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      */
     private beginSteps(
         calls: Map<string, { id: string; name: string; arguments: string; announced?: boolean }>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, { title?: string; serverName?: string }>,
+        canAnnounce: (name: string) => boolean = () => true
     ): ToolStep[] {
-        const fresh = Array.from(calls.values()).filter((call) => call.name && !call.announced);
+        const fresh = Array.from(calls.values()).filter((call) => call.name && !call.announced && canAnnounce(call.name));
         for (const call of fresh) call.announced = true;
         return this.stepsOf(fresh, toolServerMap);
     }

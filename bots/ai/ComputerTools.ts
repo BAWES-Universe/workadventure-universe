@@ -115,6 +115,22 @@ export class ConfirmationQueue {
         return this.starts++;
     }
 
+    /**
+     * The jobs and control lines a reply that is being written again by the system itself (its words were dropped, not its work) had already named are carried into this queue:
+     * the first answer's job was really started, so the reply that is delivered must still tell the person of it, and confirms it only once it is delivered. The older queue is
+     * left empty. The ordinal goes on from where it stopped, so a start of the second answer never takes the key of one already made.
+     */
+    adopt(older: ConfirmationQueue): void {
+        if (older === this || this.closed || this.dropped) return;
+        for (const [key, item] of older.items) if (!this.items.has(key)) this.items.set(key, item);
+        older.items.clear();
+        this.said.push(...older.said);
+        older.said = [];
+        this.after.push(...older.after);
+        older.after = [];
+        this.starts = Math.max(this.starts, older.starts);
+    }
+
     /** How many confirmations wait. */
     get size(): number {
         return this.items.size;
