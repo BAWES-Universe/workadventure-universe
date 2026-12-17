@@ -173,7 +173,9 @@ export interface BotPlayerMemory {
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
      */
-    pendingNewJob?: { title: string };
+    pendingNewJob?: { title: string; running?: string; ask?: boolean };
+    /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
+    newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /**
