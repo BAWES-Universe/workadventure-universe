@@ -17,7 +17,6 @@
  */
 
 import { fileNote, type FileKind } from '../services/ChatFiles';
-import { replyCardsEnabled } from './ReplyCards';
 import { BRICK_CLOSING_REMINDER, CARDS_RULE, BRICK_PERSONALITY_WRAPPER, BRICK_WORK_RULES, brickInRoomRules, brickNoRoomRules } from './brickRules';
 
 const PERSONALITY_WRAPPER = `\n\n**YOUR PERSONALITY:**
@@ -339,8 +338,8 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
     // takes precedence — these are guidelines for natural conversation.
     if (brick) {
         systemPrompt += BRICK_WORK_RULES;
-        // Only while cards are on (BOT_REPLY_CARDS_ENABLED), so a Brick is told nothing about a tool it was not given
-        if (channel === 'dm' && replyCardsEnabled()) systemPrompt += CARDS_RULE;
+        // Only where the tool is offered (a Brick's direct message), so a Brick is told nothing about a tool it was not given
+        if (channel === 'dm') systemPrompt += CARDS_RULE;
         systemPrompt += noRoom === true ? brickNoRoomRules(ROOM_CARD_MARK) : brickInRoomRules(ROOM_CARD_MARK);
     } else {
         systemPrompt += HUMAN_LIKE_RULES;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResponseProcessor } from '../../ai/ResponseProcessor';
+import * as ReplyCardsModule from '../../ai/ReplyCards';
 import {
     CARD_PICTURES_BUDGET_MS,
     addPictures,
@@ -13,7 +14,6 @@ import {
     storeWithin,
     OFFERED_CARD_KINDS,
     readPieces,
-    replyCardsEnabled,
     reportLine,
     runShowCards,
     showCardsDefinition,
@@ -52,12 +52,9 @@ const lamps = {
 };
 const pieces = (card: unknown = lamps) => ({ pieces: [{ text: 'Here are three lamps worth a look.' }, { card }, { text: ' Tell me which one you like.' }] });
 
-describe('the switch and the tool', () => {
-    it('is off unless the switch is exactly "true"', () => {
-        expect(replyCardsEnabled({})).toBe(false);
-        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: '1' })).toBe(false);
-        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: 'TRUE' })).toBe(false);
-        expect(replyCardsEnabled({ BOT_REPLY_CARDS_ENABLED: 'true' })).toBe(true);
+describe('the tool', () => {
+    it('has no switch: no environment value is read to offer it', () => {
+        expect(Object.keys(ReplyCardsModule)).not.toContain('replyCardsEnabled');
     });
 
     it('offers only the kinds the game can draw, and has no picture field anywhere', () => {
@@ -270,12 +267,10 @@ describe('cardsForReply', () => {
     const make = async () => (await runShowCards(pieces())).cards!;
 
     it('sends nothing for a turn that made no cards', () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         expect(cardsForReply(undefined, 'hello')).toEqual({});
     });
 
     it('sends the cards with the very words that were built', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const pending = await make();
         const sent = cardsForReply(pending, pending.body);
         expect(sent.cards?.blocks).toEqual(pending.blocks);
@@ -285,7 +280,6 @@ describe('cardsForReply', () => {
     });
 
     it('drops the cards, and so the key in them, when the secret hider changed the words: a card never carries what the words no longer say', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const withKey = {
             ...lamps,
             items: [
@@ -307,7 +301,6 @@ describe('cardsForReply', () => {
     });
 
     it('keeps the cards when words were added after them, as a last segment', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const pending = await make();
         const sent = cardsForReply(pending, `${pending.body}\n\nOne job is still running.`);
         const segments = sent.cards?.blocks.segments ?? [];
@@ -316,18 +309,17 @@ describe('cardsForReply', () => {
     });
 
     it('goes as words alone when the words changed anywhere but the end', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const pending = await make();
         expect(cardsForReply(pending, `Sorry. ${pending.body}`)).toEqual({ reason: 'text_changed' });
         expect(cardsForReply(pending, pending.body.slice(0, -3))).toEqual({ reason: 'text_changed' });
         expect(cardsForReply(pending, 'something else')).toEqual({ reason: 'text_changed' });
     });
 
-    it('goes as words alone when the switch is off now, even if it was on when the tool ran', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
+    it('goes as cards whatever the environment says: nothing in it can turn them off', async () => {
         const pending = await make();
         vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'false');
-        expect(cardsForReply(pending, pending.body)).toEqual({ reason: 'switch_off' });
+        expect(cardsForReply(pending, pending.body).cards).toBeDefined();
+        expect(cardsForReply(pending, pending.body).reason).toBeUndefined();
     });
 });
 
@@ -414,7 +406,6 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 
     it('with the cards standing aside, the check changes nothing of the cards and the cards go with the reply', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const cards = await make();
         const shield = shieldCards(cards, cards.body);
         expect(shield.text).not.toContain('RULES');
@@ -425,7 +416,6 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 
     it('still cleans the words around a card, and the cards go with the cleaned words', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const cards = await make();
         const shield = shieldCards(cards, cards.body);
         const dirty = shield.text.replace('Here are three lamps worth a look.', 'Here you go. (tool call: universe_show_cards) Look.');
@@ -437,7 +427,6 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 
     it('two replies with the same words around different cards do not look like a repeat', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const first = await make();
         const other = (
             await runShowCards(
@@ -466,7 +455,6 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 
     it('tells two cards apart by everything in them, the compare offer included, wherever the words around them touch', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const make2 = async (compare: boolean, glued: boolean) => {
             const card = {
                 kind: 'shortlist',
@@ -495,7 +483,6 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 
     it('moves the items to look pictures up for with their card when the checks take words away before it', async () => {
-        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'true');
         const two = {
             pieces: [
                 { text: 'Intro first. (tool call: universe_show_cards) Look.' },

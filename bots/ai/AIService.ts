@@ -43,7 +43,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
-import { SHOW_CARDS_TOOL, isShowCardsTool, replyCardsEnabled, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { SHOW_CARDS_TOOL, isShowCardsTool, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -4231,8 +4231,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
-        // Tool: answer with words and a card (reply cards). A Brick's direct messages only, and only while BOT_REPLY_CARDS_ENABLED=true.
-        if (channel === 'dm' && !botClient && replyCardsEnabled()) tools.push(showCardsDefinition());
+        // Tool: answer with words and a card (reply cards). A Brick's direct messages only.
+        if (channel === 'dm' && !botClient) tools.push(showCardsDefinition());
 
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
@@ -4289,7 +4289,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 );
                 // An Instant App's name is ours (`instant_app_<slug>`): when a tool server has a tool of that very name, the Instant App is the one
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
-                // The same for universe_show_cards when it is offered (it was added above only in a Brick's direct message with the switch on): this namespaced name is reserved
+                // The same for universe_show_cards when it is offered (it was added above only in a Brick's direct message): this namespaced name is reserved
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
