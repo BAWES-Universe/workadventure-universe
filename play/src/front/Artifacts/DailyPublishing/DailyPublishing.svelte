@@ -194,7 +194,7 @@
         </div>
     {/if}
     {#if error && tab !== "discover"}
-        <p role="alert">{words.failed} <button type="button" on:click={refresh}>{words.retry}</button></p>
+        <p role="alert">{words.failed} <button type="button" on:click={() => refresh()}>{words.retry}</button></p>
     {/if}
     {#if tab === "discover"}
         <slot name="discover" />
