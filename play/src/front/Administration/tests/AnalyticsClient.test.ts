@@ -16,6 +16,7 @@ vi.mock("../../Enum/EnvironmentVariable", () => ({
 }));
 
 import { analyticsClient } from "../AnalyticsClient";
+import { KEEP_OUT_OF_RECORDINGS } from "../AnalyticsPrivacy";
 
 /** The client sets PostHog up in a promise: let it settle. */
 const settled = () =>
@@ -52,6 +53,13 @@ describe("AnalyticsClient", () => {
         analyticsClient.identifyUser("orbit-id-1");
         await settled();
         expect(posthog.identify).not.toHaveBeenCalled();
+    });
+
+    it("keeps what sits under the keep-out class out of session recordings", async () => {
+        await settled();
+        const recording = posthog.init.mock.calls[0][1].session_recording;
+        expect(recording.blockClass).toBe(KEEP_OUT_OF_RECORDINGS);
+        expect(KEEP_OUT_OF_RECORDINGS).toBe("ph-no-capture");
     });
 
     it("starts a browser that an earlier version identified by email again as an anonymous one, before PostHog's first request", async () => {

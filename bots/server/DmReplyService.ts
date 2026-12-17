@@ -14,11 +14,13 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import type { PendingMedia } from '../memory/ConversationMemory';
+import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
+import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
@@ -166,8 +168,15 @@ export interface DmReply {
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
     failed?: boolean;
+    /**
+     * Why it failed on the person's own AI key, from a short fixed list, and whether to tell the owner (key-refused message). Only on a failed
+     * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
+     */
+    keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
+    newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -192,7 +201,7 @@ export interface DmReply {
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
-    newJob?: { title: string };
+    newJob?: { title: string; running?: string; ask?: boolean };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -653,6 +662,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            delete turnMemory.newJobAskedLine;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -771,13 +781,13 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true };
+            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
-            return { text: '', media: [], failed: true };
+            return { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
@@ -874,7 +884,11 @@ export class DmReplyService extends BaseBehavior {
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
-        const newJob = playerMemory?.pendingNewJob;
+        // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
+        // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
+        const pendingJob = playerMemory?.pendingNewJob;
+        const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
+        let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
@@ -913,12 +927,30 @@ export class DmReplyService extends BaseBehavior {
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
         };
+        // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
+        const silent = this.keyFailureField(botId, playerId);
+        // ...and one that is let go must not keep holding the notice it may have reserved
+        if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
             media,
-            keep,
+            newJobDelivered: () => {
+                if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
+            },
+            keep: (...args: Parameters<typeof keep>) => {
+                // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
+                const wasKept = kept;
+                keep(...args);
+                if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
+                    // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
+                    // the card was sent): the words alone are no offer
+                    if (newJob?.ask) askedLine = turnMemory?.conversationHistory.at(-1);
+                    else if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
+                }
+            },
             keepWarning,
             mediaSent,
+            ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
@@ -932,6 +964,12 @@ export class DmReplyService extends BaseBehavior {
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
+    }
+
+    /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */
+    private keyFailureField(botId: string, playerId: number): { keyFailure?: KeyFailure } {
+        const keyFailure = this.aiService?.takeKeyFailure?.(botId, playerId);
+        return keyFailure ? { keyFailure } : {};
     }
 
     /**

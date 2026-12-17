@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
@@ -91,7 +92,7 @@
         BRICK_NEW_JOB_CARD,
         BRICK_OFFER_CARD,
         BRICK_STARTERS_CARD,
-        NEW_JOB_START,
+        newJobTap,
         STARTER_APPS,
         STARTER_GOAL,
         STARTER_MAKE,
@@ -769,7 +770,13 @@
                 const job = shownNewJob?.newJobOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes
                 const tappedKey = brickCardKey;
-                if (!job || !tappedKey || tap.choices[0] !== NEW_JOB_START) return false;
+                const what = newJobTap(job, tap.choices[0]);
+                if (!job || !tappedKey || !what) return false;
+                if (what === "close") {
+                    // "Not now": nothing is sent and nothing starts; the card closes and the running job goes on
+                    closeBrickCard(tappedKey);
+                    return true;
+                }
                 // The person's own words, carrying the job's title: the Brick starts THAT job afresh, with a key of its own
                 await matrixRoom.sendNewJob($LL.chat.brick.newJobCard.start(), job);
                 closeBrickCard(tappedKey);
@@ -1795,6 +1802,12 @@
                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
+                        {:else if entry.message.keyRefused}
+                            <BotKeyRefusedCard
+                                keyRefused={entry.message.keyRefused}
+                                sentAt={entry.message.date ?? undefined}
+                                deleted={entry.message.isDeleted}
+                            />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
                         {:else}
@@ -1937,7 +1950,9 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={$LL.chat.brick.suggests({ name: ownBrick.name })}
+                            headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                                ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
+                                : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

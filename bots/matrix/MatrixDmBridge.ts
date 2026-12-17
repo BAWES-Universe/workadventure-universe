@@ -7,11 +7,13 @@ import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { BotConfiguration } from '../server/AdminApiService';
+import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
     detectLanguage,
+    keyRefusedContent,
     replyLimitContent,
     statusNoteContent,
     type BotAvailability,
@@ -739,6 +741,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private handledOrder: string[] = [];
     /** Waits between join attempts when the homeserver refuses or times out. */
     private joinRetryDelaysMs = [1000, 4000];
+    /** Waits between tries of the plain note that takes the place of a key-refused card that was taken back. */
+    private plainNoteRetryDelaysMs = [1000, 4000];
 
     constructor(
         private config: MatrixAppServiceConfig,
@@ -1949,15 +1953,70 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Returns whether the note reached the chat. */
-    private async sendNote(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config?: BotConfiguration | null): Promise<boolean> {
+    private async sendNote(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config?: BotConfiguration | null, txnId?: string): Promise<boolean> {
         const content = statusNoteContent(state, language, await this.botName(botId, config));
-        return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
+        return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content, txnId)).then(
             () => true,
             (error) => {
                 console.warn(`[MatrixDmBridge] Could not send a ${state} note in ${roomId}:`, error?.message ?? error);
                 return false;
             }
         );
+    }
+
+    /**
+     * The card that says why a Brick on its owner's own AI key could not answer, with the two buttons the owner presses (Pick another model, Use
+     * Universe AI for this Brick): nothing moves by itself. After the third refusal in a row the owner is also told once, right under it. Only the
+     * owner is sent this; anyone else in the chat gets the plain "Couldn't answer". Returns whether the card reached the chat.
+     *
+     * Matrix has no way to address an event to one person: a room-wide send is read by everyone who is in the room (and, with the room's history setting, by
+     * who joins later). The members were asked right before the card goes, but a join can still land between that answer and the homeserver accepting
+     * the card. So they are asked once more as soon as the card is in, and if the room is not the two any more the card is redacted (taken out for everyone,
+     * as far as the homeserver allows) and `plainNote` says the plain "Couldn't answer" in its place, as for anyone but the owner. That narrows the time the owner's provider,
+     * model and reason could be read by a third person to the join-to-redaction gap; it cannot close it, because Matrix offers no send that checks its audience.
+     */
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string, plainNote: (txnId?: string) => Promise<boolean>): Promise<boolean> {
+        const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
+        // A send counts only when the homeserver gave back an event id: a send held back (the Brick is being purged, or a room is being cleared) gives none
+        const send = (content: Record<string, unknown>, what: string): Promise<string | null> =>
+            this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
+                (eventId) => eventId || null,
+                (error) => {
+                    console.warn(`[MatrixDmBridge] Could not send the key-refused ${what} in ${roomId}:`, error?.message ?? error);
+                    return null;
+                }
+            );
+        // The hold on the notice is renewed as this goes on, and asked again right before the notice: a send whose hold lapsed and was taken by another does not go
+        if (failure.noticeNow) failure.noticeHeld?.();
+        const cardId = await send(keyRefusedContent({ kind: 'reply', ...card }), 'card');
+        const sent = !!cardId;
+        // Asked again now that the card is in: someone who joined while it was on its way could read it. Only a room that is looked at and found NOT to be the two
+        // takes it back; one that cannot be looked at just now keeps it, as the members were confirmed right before it went
+        if (cardId && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === false) {
+            await this.client.redactEvent(this.botUserId(botId), roomId, cardId, `key-refused-${cardId}`, 'Someone joined the chat').catch((error) => {
+                console.warn(`[MatrixDmBridge] Could not take back the key-refused card in ${roomId}:`, error?.message ?? error);
+            });
+            // The notice (when it was due) stays owed: it goes to the next refusal, if the room is theirs alone by then
+            if (failure.noticeNow) failure.noticeFailed?.();
+            // The card is gone and the plain note is all this person is left with, so a note that did not get out is tried again a few times. Every try uses ONE transaction
+            // id, so a send whose answer was lost and is sent again is one event in the room, not two. A homeserver that stays down through all of them leaves the same as any
+            // plain note that cannot be sent: the next message of the chat (the batch is let go) tries again. The card is never put back: what it said is not for this room now.
+            const txnId = `key-refused-plain-${cardId}`;
+            for (let attempt = 0; ; attempt++) {
+                if (await plainNote(txnId)) return true;
+                if (attempt >= this.plainNoteRetryDelaysMs.length) return false;
+                await new Promise((resolve) => setTimeout(resolve, this.plainNoteRetryDelaysMs[attempt]));
+            }
+        }
+        if (!failure.noticeNow) return sent;
+        // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
+        // (or cannot be looked at) gets none, which stays owed. Only a notice that reached the chat counts as told: one that did not stays owed to the next refusal
+        if (sent && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && (failure.noticeHeld?.() ?? true) && (await send(keyRefusedContent({ kind: 'notice', ...card }), 'notice'))) {
+            failure.noticeSent?.();
+        } else {
+            failure.noticeFailed?.();
+        }
+        return sent;
     }
 
     /** A note that repeats at most every few minutes per chat. Only a note that reached the chat starts the wait. */
@@ -2399,7 +2458,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             completedHeld = false;
             return !!taken;
         };
-        const couldNotAnswer = async (config?: BotConfiguration) => {
+        const couldNotAnswer = async (config?: BotConfiguration, failure?: KeyFailure) => {
             const attempts = attemptsOf(event) + 1;
             // A live send of several files that was put together here (its last file came) goes back in line like a message that waited, as long as nothing was paid for
             if ((catchUp || (!paidBegun && keptRecords.has(event))) && attempts < WAITING_MAX_ATTEMPTS) {
@@ -2408,9 +2467,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await this.rememberWaiting(botId, event, attempts, hooks?.arrived);
                 return;
             }
-            if (batch?.troubleSent) return;
+            if (batch?.troubleSent) {
+                failure?.noticeFailed?.();
+                return;
+            }
             if (batch) batch.troubleSent = true;
-            const sent = await this.sendNote(botId, event.room_id, 'trouble', language, config);
+            // The owner of a Brick on their own key is told why it could not answer, with the way out (key-refused message); anyone else gets the plain note
+            // ...and only while the room is still theirs alone, asked of the homeserver right before it goes in: what the bot was last told is not enough,
+            // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
+            const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
+            if (!forOwner) failure?.noticeFailed?.();
+            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, 'trouble', language, config, txnId);
+            const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender, plainNote) : await plainNote();
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
         };
@@ -2792,7 +2860,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // A failed call is logged where it failed; these two were not logged anywhere (#1498)
                 if (!reply) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: no AI service here`);
                 else if (!reply.failed) console.warn(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}: the answer was empty`);
-                await couldNotAnswer(config);
+                await couldNotAnswer(config, reply?.keyFailure);
                 // An empty answer does not take the manager's Reconnect card (or the GitHub card) with it
                 if (reply && !reply.failed) {
                     await sendSignIn();
@@ -2885,12 +2953,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only its title: the game draws the button from that
             const newJob = reply.text && alone() ? reply.newJob : undefined;
             if (newJob) {
-                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title } };
+                const content = { msgtype: 'm.text', body: newJob.title, [COMPUTER_NEW_JOB_OFFER_KEY]: { title: newJob.title, ...(newJob.ask ? { ask: true } : {}), ...(newJob.running ? { running: newJob.running } : {}) } };
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error));
+                    .then(
+                        (eventId) => {
+                            // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
+                            if (eventId) reply.newJobDelivered?.();
+                        },
+                        (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
+                    );
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;

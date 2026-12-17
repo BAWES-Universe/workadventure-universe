@@ -219,6 +219,12 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "Obre Els teus artefactes",
         },
     },
+    deleting: "S'està suprimint…",
+    deletingFiles: "S'està suprimint… {done} de {total}",
+    deleteFailed: "No s'ha pogut suprimir. Encara és al xat.",
+    deleteFailedFiles:
+        "No s'{{failed:ha|han}} pogut suprimir {failed} de {total} fitxers. Encara {{failed:és|són}} al xat.",
+    deleteRetry: "Torna-ho a provar",
     sendTo: {
         title: "Envia a…",
         titleTo: "Envia a {who}",

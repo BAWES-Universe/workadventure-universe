@@ -169,6 +169,11 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "되돌려 보내기",
     delete: "삭제",
     messageDeleted: "메시지가 삭제되었습니다",
+    deleting: "삭제 중…",
+    deletingFiles: "삭제 중… {done}/{total}",
+    deleteFailed: "삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteFailedFiles: "파일 {total}개 중 {failed}개를 삭제하지 못했습니다. 아직 채팅에 남아 있습니다.",
+    deleteRetry: "다시 시도",
     emoji: {
         icon: "이모티콘 선택 팝업을 열거나 닫는 아이콘",
         search: "이모티콘 검색...",

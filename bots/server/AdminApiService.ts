@@ -372,7 +372,7 @@ export interface BotConfiguration {
     // `deleted` (#1996): its owner deleted it and Undo can still give it back. It answers nobody and keeps its chat.
     // `visiting` (#2005): it walks beside this person (their game uuid) in the room `roomUrl`, and goes when they do.
     // `home` (#2005): it lives in the room `roomUrl`, put there by this person (their game uuid), and stays at its spot.
-    brick?: { ownerId: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
+    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
     userId?: string; // User who created the bot
     behaviorType: 'idle' | 'patrol' | 'social';
     behaviorConfig: Record<string, any>;
@@ -426,14 +426,14 @@ function companyOf(value: unknown): BrickCompany | undefined {
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
-function brickOf(data: unknown): { ownerId: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
+function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
     const brick = (data as { brick?: unknown } | null)?.brick;
     if (!brick || typeof brick !== 'object') return null;
-    const { ownerId, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
+    const { ownerId, ownerUuid, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
     if (typeof ownerId !== 'string' || !ownerId) return null;
     const company = companyOf(visiting);
     const lives = companyOf(home);
-    return { ownerId, isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -777,7 +777,8 @@ export interface ComputerControlJob {
     stepTotal: number | null;
     /** What a waiting job needs from the person: `details`, `signin`, `upload`, `pay`, `submit`, `answer`. */
     waitingFor: string | null;
-    /** `person` while they hold the screen. */
+    /** Orbit confirms a finished takeover separately from a pending control transition. */
+    screenHeldByPerson?: boolean;
     control: 'brick' | 'person';
     /** The job has been paused before (Orbit's `pausedBefore`, or a pause count above 0): a job put back in line after it ran is `queued` with `queuedFor` `turn` and has this set. */
     pausedBefore: boolean;
@@ -827,6 +828,7 @@ export function controlJobOf(value: unknown): ComputerControlJob | null {
         stepDone: countOrNull(value.stepDone),
         stepTotal: countOrNull(value.stepTotal),
         waitingFor: textOrNull(value.waitingFor),
+        ...(typeof value.screenHeldByPerson === 'boolean' ? { screenHeldByPerson: value.screenHeldByPerson } : {}),
         control: value.control === 'person' ? 'person' : 'brick',
         pausedBefore: value.pausedBefore === true || (countOrNull(value.pauses) ?? 0) > 0,
         ...(typeof value.askedAt === 'string' && Number.isFinite(Date.parse(value.askedAt)) ? { askedAt: Date.parse(value.askedAt) } : typeof value.askedAt === 'number' && Number.isFinite(value.askedAt) && value.askedAt > 0 ? { askedAt: value.askedAt } : {}),
@@ -1051,6 +1053,15 @@ export class AdminApiService {
     constructor(adminApiUrl?: string, adminApiToken?: string) {
         this.adminApiUrl = adminApiUrl || process.env.ADMIN_API_URL || '';
         this.adminApiToken = adminApiToken || process.env.ADMIN_API_TOKEN || '';
+    }
+
+    /**
+     * Orbit's addresses, whose share pages (`/a/<id>`) are artifacts read with the artifact reader: the one this bot server
+     * talks to (ADMIN_API_URL), and the one the game builds share links with (ADMIN_URL, the same variable the game's play
+     * service reads) when this server is given it and it differs, as when Orbit is reached on an inside address.
+     */
+    orbitUrls(env: Record<string, string | undefined> = process.env): string[] {
+        return [...new Set([this.adminApiUrl, env.ADMIN_URL ?? ''].filter((url) => url.trim() !== ''))];
     }
 
     /**

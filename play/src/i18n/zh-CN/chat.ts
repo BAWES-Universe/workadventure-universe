@@ -205,6 +205,11 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "打开你的工件",
         },
     },
+    deleting: "正在删除…",
+    deletingFiles: "正在删除… {done}/{total}",
+    deleteFailed: "无法删除，它仍在聊天中。",
+    deleteFailedFiles: "有 {failed}/{total} 个文件无法删除，它们仍在聊天中。",
+    deleteRetry: "重试",
     sendTo: {
         title: "发送给…",
         titleTo: "发送给 {who}",
