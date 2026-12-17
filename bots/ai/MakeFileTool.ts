@@ -108,6 +108,27 @@ export function makeFileToolDefinition(): { type: 'function'; function: { name: 
     };
 }
 
+/**
+ * What one tab of a spreadsheet file holds, counted from the sheet exactly as it was handed to the writer (never from what the model
+ * said it sent, and without reading the file again). A count that could not be established is left out, never guessed.
+ */
+export interface TabReceipt {
+    /** The tab's final name, after cleaning and making it unique. */
+    name: string;
+    /** Rows with at least one cell that holds something: text that is not empty, or a number (0 included). Empty rows and empty places do not count. */
+    rowsWithData?: number;
+    /** Cells with a real, clickable hyperlink stored on them. */
+    hyperlinkCells?: number;
+    /** Text cells that are only a web address (http or https) written as plain text. It is not a link: a cell can be counted here and in `hyperlinkCells`. */
+    webAddressTextCells?: number;
+}
+
+/** The writer's own counts for a spreadsheet file: not a check against anything the person gave, and never the address of anything. */
+export interface FileReceipt {
+    source: 'writer';
+    tabs: TabReceipt[];
+}
+
 /** A file ready to send. */
 export interface BuiltFile {
     name: string;
@@ -116,6 +137,8 @@ export interface BuiltFile {
     bytes: Buffer;
     /** Tabs of a spreadsheet file. */
     tabs?: number;
+    /** What each tab of a spreadsheet file holds, from the writer's final sheets. */
+    receipt?: FileReceipt;
 }
 
 export type BuildResult = { file: BuiltFile } | { error: { reason: 'invalid' | 'too_big'; message: string } };
@@ -236,7 +259,49 @@ function buildCsv(rows: Cell[][]): Buffer {
     return Buffer.from('﻿' + rows.map((row) => row.map(csvField).join(',')).join('\r\n') + '\r\n', 'utf8');
 }
 
-async function buildWorkbook(tabs: Array<{ name: string; rows: Cell[][] }>): Promise<Buffer> {
+/** A whole text cell that looks like only a web address, so a URL written inside a sentence is not one. */
+const WEB_ADDRESS_ONLY = /^https?:\/\/\S+$/i;
+
+/** A cell that is only a web address: the whole text, and one a URL parser reads with a host ("https://?" is not one). */
+function isWebAddressText(text: string): boolean {
+    const trimmed = text.trim();
+    if (!WEB_ADDRESS_ONLY.test(trimmed)) return false;
+    try {
+        const url = new URL(trimmed);
+        return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname !== '';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * One tab's counts, taken from the sheet object the writer is given (its cells as they will be written). A real hyperlink is a cell that
+ * carries `l`; a web address typed as text is counted apart, because it is not clickable. A count that cannot be established is left out.
+ */
+export function receiptOfSheet(XLSX: typeof XLSXTypes, name: string, sheet: XLSXTypes.WorkSheet): TabReceipt {
+    try {
+        const rows = new Set<number>();
+        let hyperlinks = 0;
+        let addresses = 0;
+        for (const key of Object.keys(sheet)) {
+            if (key.startsWith('!')) continue;
+            const cell = sheet[key] as XLSXTypes.CellObject | undefined;
+            if (!cell || typeof cell !== 'object') continue;
+            const { r } = XLSX.utils.decode_cell(key);
+            const hasText = cell.t === 's' && typeof cell.v === 'string' && cell.v !== '';
+            const hasNumber = cell.t === 'n' && typeof cell.v === 'number' && Number.isFinite(cell.v);
+            const hasLink = !!cell.l && typeof cell.l === 'object' && typeof cell.l.Target === 'string' && cell.l.Target !== '';
+            if (hasText || hasNumber || hasLink) rows.add(r);
+            if (hasLink) hyperlinks++;
+            if (hasText && isWebAddressText(cell.v as string)) addresses++;
+        }
+        return { name, rowsWithData: rows.size, hyperlinkCells: hyperlinks, webAddressTextCells: addresses };
+    } catch {
+        return { name };
+    }
+}
+
+async function buildWorkbook(tabs: Array<{ name: string; rows: Cell[][] }>): Promise<{ bytes: Buffer; receipt: FileReceipt }> {
     const XLSX = await loadXlsx();
     const book = XLSX.utils.book_new();
     for (const tab of tabs) {
@@ -259,7 +324,10 @@ async function buildWorkbook(tabs: Array<{ name: string; rows: Cell[][] }>): Pro
         sheet['!cols'] = Array.from({ length: width }, (_, c) => ({ wch: widths[c] ?? 8 }));
         XLSX.utils.book_append_sheet(book, sheet, tab.name);
     }
-    return Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx', compression: true }) as Uint8Array);
+    // The receipt is counted from the book that is written, by the names it holds, so what is told is what is in the file
+    const receipt: FileReceipt = { source: 'writer', tabs: book.SheetNames.map((name) => receiptOfSheet(XLSX, name, book.Sheets[name])) };
+    const bytes = Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx', compression: true }) as Uint8Array);
+    return { bytes, receipt };
 }
 
 /** An argument the model sent: one it left out, or sent as null for "none", was not sent. */
@@ -327,14 +395,15 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
         tabs.push({ name: names[i], rows: table.rows });
     }
     let bytes: Buffer;
+    let receipt: FileReceipt;
     try {
-        bytes = await buildWorkbook(tabs);
+        ({ bytes, receipt } = await buildWorkbook(tabs));
     } catch (error) {
         console.warn('[MakeFileTool] Could not build the spreadsheet:', error instanceof Error ? error.message : error);
         return invalid('The spreadsheet could not be built from those rows.');
     }
     if (bytes.length > MAX_MADE_FILE_BYTES) return tooBig('The spreadsheet is over the size of a chat file.');
-    return { file: { name, format, mimeType: MIME.xlsx, bytes, tabs: tabs.length } };
+    return { file: { name, format, mimeType: MIME.xlsx, bytes, tabs: tabs.length, receipt } };
 }
 
 /** What a tool needs to put the file in the chat: both steps are the bot server's own. */
@@ -378,16 +447,37 @@ export async function runMakeFile(args: Record<string, unknown>, context: MakeFi
         kind: FILE_WORDS[file.format],
         sizeBytes: file.bytes.length,
         ...(file.tabs !== undefined ? { tabs: file.tabs } : {}),
+        ...(file.receipt ? { receipt: file.receipt } : {}),
     };
+}
+
+/**
+ * The writer's counts as one line for the model: each tab by its final name. It says whose counts they are (the file writer's, from the
+ * sheets it wrote) and keeps the clickable links and the web addresses typed as text apart. A count that was not established is not named.
+ */
+export function receiptLine(receipt: unknown): string {
+    const tabs = (receipt as Partial<FileReceipt> | undefined)?.tabs;
+    if (!Array.isArray(tabs) || tabs.length === 0) return '';
+    const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    const parts = tabs.filter((tab) => tab && typeof tab === 'object').map((tab) => {
+        const facts: string[] = [];
+        if (typeof tab.rowsWithData === 'number') facts.push(tab.rowsWithData === 0 ? 'empty' : plural(tab.rowsWithData, 'row with data', 'rows with data'));
+        if (typeof tab.hyperlinkCells === 'number') facts.push(plural(tab.hyperlinkCells, 'clickable link cell', 'clickable link cells'));
+        if (typeof tab.webAddressTextCells === 'number') facts.push(plural(tab.webAddressTextCells, 'cell that is only a web address typed as text', 'cells that are only a web address typed as text'));
+        return `${JSON.stringify(String(tab.name))}: ${facts.length ? facts.join(', ') : 'no counts'}`;
+    });
+    return `File receipt (the file writer's counts of what it wrote, not a check against any original; text typed as an address is not a clickable link): ${parts.join('; ')}. Use it only to answer a question about the file; do not add it to your one-line answer.`;
 }
 
 /** The result as the model reads it. */
 export function formatMakeFileResult(result: Record<string, unknown>): string {
     if (typeof result.error === 'string') return `${MAKE_FILE_TOOL}: ${result.error}`;
     const tabs = typeof result.tabs === 'number' ? ` with ${result.tabs} ${result.tabs === 1 ? 'tab' : 'tabs'}` : '';
+    const receipt = receiptLine(result.receipt);
     return (
         `${MAKE_FILE_TOOL}: Made "${result.name}", a ${String(result.kind).replace(/^./, (c) => c.toLowerCase())}${tabs}, and sent it in this chat as a file card they can tap to open or download. ` +
         'Say in one short line what you made, naming it as a file with its type, like "a spreadsheet file (.xlsx)" or "a Markdown file (.md)". It is a file, not a Doc, an app or an artifact: never call it those. ' +
-        'Do NOT paste its text, an address or the id.'
+        'Do NOT paste its text, an address or the id.' +
+        (receipt ? ` ${receipt}` : '')
     );
 }

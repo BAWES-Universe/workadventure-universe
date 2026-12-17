@@ -186,11 +186,31 @@ describe("the line under the answer and what was sent", () => {
         expect(text()).toContain("Your words, not sent yet Links on my listings page do nothing when tapped.");
         expect(text()).toContain("This is exactly what would go with the note. Nothing else you wrote is sent.");
         expect(text()).toContain(
-            "Never sent on its own: your name, this chat’s words, links or files; your words go only if you press Send. The Universe team sees how many Bricks hit this, never whose."
+            "Sent: the kind of problem, which parts of Universe were involved, what was being done, what went wrong, whether it was tried again, and for an App its connection number. Not sent: your name, your messages, links or files; your words go only if you press Send. The Universe team sees how many Bricks hit this, never whose."
         );
         expect(game.addWords).not.toHaveBeenCalled();
         // What became of it is read from Orbit when it opens
         expect(game.status).toHaveBeenCalledWith("note-1", "key-1234567890abcdef");
+    });
+
+    it('a check that repeated an alert reads "Problem · Checks and goals" with the title "Repeated an alert", and says what is and is not sent (mock "tell once", frame 6)', async () => {
+        const [repeated] = readBrickReports(BRICK_SENDER, {
+            msgtype: "m.text",
+            body: "Sent.",
+            [BRICK_REPORTS_KEY]: [field({ area: "tasks", title: "Repeated an alert", retried: false, wordsDraft: "" })],
+        });
+        expect(repeated.area).toBe("tasks");
+        part = new BrickReportSheet({
+            target,
+            props: { isOpen: true, report: repeated, messageAt: NOW },
+            intro: false,
+        });
+        await settle();
+        expect(byId("brickReportKind")?.textContent?.trim()).toBe("Problem · Checks and goals");
+        expect(byId("brickReportTitle")?.textContent).toBe("Repeated an alert");
+        expect(text()).toContain(
+            "Sent: the kind of problem, which parts of Universe were involved, what was being done, what went wrong, whether it was tried again, and for an App its connection number. Not sent: your name, your messages, links or files;"
+        );
     });
 
     it("sends the person's words only when they press Send, exactly as shown", async () => {

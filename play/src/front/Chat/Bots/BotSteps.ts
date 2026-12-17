@@ -85,7 +85,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
             again: step.again === true,
             note: text(step.note) || undefined,
             kind: STEP_KINDS.includes(step.kind as string) ? (step.kind as BotStepKind) : undefined,
-            secs: seconds(step.secs),
+            secs: fromMs(step.ms) ?? seconds(step.secs),
             shows: lines(step.shows),
         });
     }
@@ -93,7 +93,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         state: field.state as BotSteps["state"],
         line,
         startedAt: typeof field.startedAt === "number" && Number.isFinite(field.startedAt) ? field.startedAt : 0,
-        took: seconds(field.took),
+        took: fromMs(field.tookMs) ?? seconds(field.took),
         steps,
     };
 }
@@ -158,6 +158,14 @@ export function tookWords(secs: number): string {
     if (secs < 10) return `${Math.round(secs * 10) / 10}s`;
     const whole = Math.round(secs);
     return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
+}
+
+/**
+ * Seconds from the whole milliseconds the bot server sends (`ms`, `tookMs`). Matrix refuses a number with a fraction in an
+ * event, so the bot server never sends seconds with tenths; lines sent before that carry `secs` and `took`, read as before.
+ */
+function fromMs(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? seconds(value / 1000) : undefined;
 }
 
 function seconds(value: unknown): number | undefined {

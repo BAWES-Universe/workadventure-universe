@@ -4,7 +4,8 @@ import { tick } from "svelte";
 import { get, readable, writable, type Writable } from "svelte/store";
 
 vi.hoisted(() => {
-    (window as unknown as { env: Record<string, unknown> }).env = {};
+    // Bots are on the game's own Matrix server
+    (window as unknown as { env: Record<string, unknown> }).env = { MATRIX_DOMAIN: "chat.test" };
 });
 
 const ME = "@me:chat.test";
@@ -162,6 +163,26 @@ describe("the Send to sheet", () => {
         link,
     });
 
+    it("names the document at the top, with who made it and where it stands, when it is told", async () => {
+        await show({
+            ...request(docLink("link", { followsLatest: true })),
+            about: {
+                title: "Launch notes",
+                line: "By Scout · Unpublished changes",
+                badge: { label: "DOC", color: "#0f766e" },
+            },
+        });
+        expect(q("sendToAbout")?.textContent).toContain("Launch notes");
+        expect(q("sendToAbout")?.textContent).toContain("By Scout · Unpublished changes");
+        view?.$destroy();
+        view = undefined;
+        closeSendTo();
+        document.body.innerHTML = "";
+        // A chat file has no such header
+        await show(request(undefined));
+        expect(q("sendToAbout")).toBeNull();
+    });
+
     it("says there is no one to send to when the person has no chats", async () => {
         await show(request(docLink("link")));
         expect(q("sendToEmpty")?.textContent).toContain("No one to send to yet. Add a friend or make a Brick first.");
@@ -195,12 +216,12 @@ describe("the Send to sheet", () => {
 
     it("sends nothing on a tap on a name: it asks what to send first", async () => {
         const laura = room("r2", "direct", "Laura", [ME, "@laura:chat.test"]);
-        await show(request(docLink("link")), { direct: [laura] });
+        await show(request(docLink("link", { followsLatest: true })), { direct: [laura] });
         rowFor("Laura")?.click();
         await settle();
         expect(laura.sendFileOrThrow).not.toHaveBeenCalled();
         expect(laura.sendMessageConfirmed).not.toHaveBeenCalled();
-        expect(q("sendToFile")?.textContent).toContain("Calendar notes.md · always opens for Laura");
+        expect(q("sendToFile")?.textContent).toContain("Calendar notes.md · exactly as you see it now");
     });
 
     it("cannot send a link of a document only you can open to a person, and offers the file", async () => {
@@ -230,7 +251,7 @@ describe("the Send to sheet", () => {
         expect(q("sendToList")?.textContent).toContain("Bricks");
         rowFor("Their Brick")?.click();
         await settle();
-        expect(q("sendToFile")?.textContent).toContain("always opens for Their Brick");
+        expect(q("sendToFile")?.textContent).toContain("exactly as you see it now");
         expect(q("sendToLinkLine")?.textContent).toContain("Only you can open this doc");
         expect(q("sendToLink")?.getAttribute("aria-disabled")).toBe("true");
     });
@@ -241,7 +262,7 @@ describe("the Send to sheet", () => {
         await show(request(docLink("me")), { direct: [nudge] });
         rowFor("Nudge Brick")?.click();
         await settle();
-        expect(q("sendToFile")?.textContent).toContain("Calendar notes.md · the Brick reads it from the chat");
+        expect(q("sendToFile")?.textContent).toContain("Calendar notes.md · exactly as you see it now");
         expect(q("sendToLinkLine")?.textContent).toBe("Works for your own Brick even when only you can open it");
         const link = q("sendToLink") as HTMLButtonElement;
         expect(link.getAttribute("aria-disabled")).toBe("false");
@@ -263,7 +284,7 @@ describe("the Send to sheet", () => {
         await show(request(docLink("me")), { groups: [group] });
         rowFor("Team room")?.click();
         await settle();
-        expect(q("sendToFile")?.textContent).toContain("always opens for everyone in this chat");
+        expect(q("sendToFile")?.textContent).toContain("exactly as you see it now");
         expect(q("sendToLinkLine")?.textContent).toContain("Only you can open this doc");
         expect(q("sendToLink")?.getAttribute("aria-disabled")).toBe("true");
     });
@@ -277,23 +298,33 @@ describe("the Send to sheet", () => {
                 "Only people in the chat it was made in can open it, so a link may not open for Laura.",
                 true,
             ],
-            [docLink("link"), "Opens in Universe. Shows the latest version.", true],
+            [docLink("link", { followsLatest: true }), "Opens in Universe. Shows every change right away.", true],
             [
                 docLink("link", { published }),
-                "Opens in Universe. Shows version 1, the one you published, not the latest.",
+                "Opens in Universe. Shows what you published. Your unpublished changes stay with you.",
                 true,
             ],
+            [docLink("public", { published, latest: 1 }), "Opens in Universe. Shows what you published.", true],
             [
-                docLink("public", { published, latest: 1 }),
-                "Opens in Universe. Shows version 1, the one you published.",
-                true,
+                docLink("link"),
+                "Not published yet, so a link would open for nobody else. Publish it in Share, or send the file.",
+                false,
             ],
             [
                 docLink("public"),
-                "Nothing is published yet, so a link would open for nobody else. Publish a version in Share, or send the file.",
+                "Not published yet, so a link would open for nobody else. Publish it in Share, or send the file.",
                 false,
             ],
-            [docLink("link", { owner: false }), "Opens in Universe. Shows what its owner shares by link.", true],
+            [
+                docLink("link", { owner: false, published: { version: 2, at: "2026-11-27T10:00:00.000Z" } }),
+                "Opens in Universe. Shows what its owner shares by link.",
+                true,
+            ],
+            [
+                docLink("link", { owner: false }),
+                "Not published yet, so a link would open for nobody else. Publish it in Share, or send the file.",
+                false,
+            ],
         ];
         for (const [link, line, usable] of cases) {
             await show(request(link), { direct: [laura] });
@@ -310,7 +341,7 @@ describe("the Send to sheet", () => {
 
     it("sends the file and the link together, names who got it, and closes", async () => {
         const laura = room("r2", "direct", "Laura", [ME, "@laura:chat.test"]);
-        await show(request(docLink("link")), { direct: [laura] });
+        await show(request(docLink("link", { followsLatest: true })), { direct: [laura] });
         rowFor("Laura")?.click();
         await settle();
         (q("sendToLink") as HTMLButtonElement).click();
@@ -335,7 +366,7 @@ describe("the Send to sheet", () => {
 
     it("cannot send with nothing chosen", async () => {
         const laura = room("r2", "direct", "Laura", [ME, "@laura:chat.test"]);
-        await show(request(docLink("link")), { direct: [laura] });
+        await show(request(docLink("link", { followsLatest: true })), { direct: [laura] });
         rowFor("Laura")?.click();
         await settle();
         (q("sendToFile") as HTMLButtonElement).click();
@@ -451,7 +482,7 @@ describe("the Send to sheet", () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const laura = room("r2", "direct", "Laura", [ME, "@laura:chat.test"]);
         laura.sendFileOrThrow.mockRejectedValueOnce(new Error("upload failed"));
-        await show(request(docLink("link")), { direct: [laura] });
+        await show(request(docLink("link", { followsLatest: true })), { direct: [laura] });
         rowFor("Laura")?.click();
         await settle();
         (q("sendToLink") as HTMLButtonElement).click();
@@ -470,7 +501,7 @@ describe("the Send to sheet", () => {
 
     it("gives Send the gradient main button and both buttons the 44px size", async () => {
         const laura = room("r2", "direct", "Laura", [ME, "@laura:chat.test"]);
-        await show(request(docLink("link")), { direct: [laura] });
+        await show(request(docLink("link", { followsLatest: true })), { direct: [laura] });
         rowFor("Laura")?.click();
         await settle();
         const send = q("sendToSend") as HTMLButtonElement;

@@ -19,7 +19,13 @@ class FakeRfb implements RfbConnection {
     background = "";
     disconnected = false;
     listeners: Record<string, Array<(event: Event) => void>> = {};
-    constructor(public target: HTMLElement, public url: string, public options?: { wsProtocols?: string[] }) {
+    url: string;
+    constructor(
+        public target: HTMLElement,
+        public channel: string | { url: string },
+        public options?: { wsProtocols?: string[] }
+    ) {
+        this.url = typeof channel === "string" ? channel : channel.url;
         FakeRfb.all.push(this);
     }
     addEventListener(type: string, listener: (event: Event) => void) {
@@ -212,6 +218,127 @@ describe("a Brick's screen connection", () => {
         expect(FakeRfb.all).toHaveLength(0);
         await runTimer();
         expect(FakeRfb.all).toHaveLength(1);
+    });
+
+    describe("when the page opens the socket itself", () => {
+        class FakeSocket {
+            static all: FakeSocket[] = [];
+            readyState = 1;
+            sent: string[] = [];
+            constructor(public url: string) {
+                FakeSocket.all.push(this);
+            }
+            send(data: string) {
+                this.sent.push(data);
+            }
+        }
+        beforeEach(() => {
+            FakeSocket.all = [];
+            deps.createSocket = (url) => new FakeSocket(url) as unknown as WebSocket & { send(data: string): void };
+            deps.ticket.mockImplementation((mode: ScreenMode) =>
+                Promise.resolve({ ticket: mode === "input" ? "in-1" : "watch-1" })
+            );
+        });
+
+        it("takes the keyboard on the open screen: a text message with the input ticket, view only off, and no new connection", async () => {
+            const session = createScreenSession(deps, target, (value) => live.push(value));
+            session.want("watch");
+            await flush();
+            FakeRfb.all[0].fire("connect");
+            expect(FakeRfb.all[0].channel).toBe(FakeSocket.all[0]);
+            session.want("input");
+            await flush();
+            expect(asked()).toEqual(["watch", "input"]);
+            expect(FakeRfb.all).toHaveLength(1);
+            expect(FakeRfb.all[0].disconnected).toBeFalsy();
+            expect(FakeSocket.all[0].sent).toEqual([JSON.stringify({ t: "input", ticket: "in-1" })]);
+            expect(FakeRfb.all[0]).toMatchObject({ viewOnly: false, focusOnClick: true });
+            expect(live.at(-1)).toBe(true);
+        });
+
+        it("gives the keyboard back on the same screen: view only on at once, and a text message so the bot server stops carrying input", async () => {
+            const session = createScreenSession(deps, target, () => undefined);
+            session.want("watch");
+            await flush();
+            FakeRfb.all[0].fire("connect");
+            session.want("input");
+            await flush();
+            session.want("watch");
+            await flush();
+            expect(FakeRfb.all).toHaveLength(1);
+            expect(FakeRfb.all[0]).toMatchObject({ viewOnly: true, focusOnClick: false });
+            expect(FakeSocket.all[0].sent.at(-1)).toBe(JSON.stringify({ t: "watch" }));
+            expect(asked()).toEqual(["watch", "input"]);
+        });
+
+        it("opens the screen again when the keyboard cannot be taken on it: no ticket, or a screen that is not up yet", async () => {
+            const session = createScreenSession(deps, target, () => undefined);
+            session.want("watch");
+            await flush();
+            // Not up yet: the screen opens again for input
+            session.want("input");
+            await flush();
+            expect(FakeRfb.all).toHaveLength(2);
+            expect(FakeRfb.all[0].disconnected).toBe(true);
+            expect(FakeRfb.all[1].viewOnly).toBe(false);
+            expect(FakeSocket.all[1].sent).toEqual([]);
+            // Up and watching, but the input ticket does not come: opened again
+            const other = createScreenSession(deps, target, () => undefined);
+            FakeRfb.all = [];
+            other.want("watch");
+            await flush();
+            FakeRfb.all[0].fire("connect");
+            deps.ticket.mockImplementation((mode: ScreenMode) =>
+                Promise.resolve(mode === "input" ? "failed" : { ticket: "watch-2" })
+            );
+            const inputAsksBefore = asked().filter((mode) => mode === "input").length;
+            other.want("input");
+            await flush();
+            expect(FakeRfb.all[0].disconnected).toBe(true);
+            // ...and it went to open again for input: the input ticket was asked a second time, and a try later is waiting
+            expect(asked().filter((mode) => mode === "input")).toHaveLength(inputAsksBefore + 2);
+            expect(timers.some((timer) => timer.live)).toBe(true);
+            // When the ticket does come, the screen opens by itself, for input, without anyone touching the page
+            deps.ticket.mockImplementation((mode: ScreenMode) =>
+                Promise.resolve({ ticket: mode === "input" ? "in-2" : "watch-3" })
+            );
+            await runTimer();
+            expect(FakeRfb.all).toHaveLength(2);
+            expect(FakeRfb.all[1].viewOnly).toBe(false);
+        });
+
+        it("drops a keyboard change that was waiting for its ticket when something newer was asked", async () => {
+            const session = createScreenSession(deps, target, () => undefined);
+            session.want("watch");
+            await flush();
+            FakeRfb.all[0].fire("connect");
+            let resolve: (value: { ticket: string }) => void = () => undefined;
+            deps.ticket.mockImplementationOnce(
+                () =>
+                    new Promise((done) => {
+                        resolve = done;
+                    })
+            );
+            session.want("input");
+            session.want("watch");
+            resolve({ ticket: "late" });
+            await flush();
+            expect(FakeSocket.all[0].sent.filter((text) => text.includes("input"))).toEqual([]);
+            expect(FakeRfb.all[0].viewOnly).toBe(true);
+        });
+
+        it("a screen opened for input that is handed back says so and opens again to watch", async () => {
+            const session = createScreenSession(deps, target, () => undefined);
+            session.want("input");
+            await flush();
+            FakeRfb.all[0].fire("connect");
+            session.want("watch");
+            await flush();
+            expect(FakeSocket.all[0].sent).toEqual([JSON.stringify({ t: "watch" })]);
+            expect(FakeRfb.all[0].disconnected).toBe(true);
+            expect(FakeRfb.all).toHaveLength(2);
+            expect(FakeRfb.all[1].viewOnly).toBe(true);
+        });
     });
 
     describe("when the page is hidden", () => {

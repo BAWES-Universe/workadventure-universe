@@ -39,6 +39,19 @@ describe('the summary of forgets that ended in different words (Sentry)', () => 
     });
 });
 
+describe('a step never shows part of a key, token or login code (mock "tell once", frame 1)', () => {
+    it("the tool's own words and the steps line are cleaned where the line is made", () => {
+        expect(describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"a song about the key re_XWcA8Yvo1234 and login code is 482913"}' }, 'Make a song').detail).toBe('a song about the key [hidden] and login code is [hidden]');
+        const steps = new ReplySteps();
+        // Even a detail that reached the line by a route that skipped the reader is cleaned when the field is made
+        steps.start([{ id: 'b', doing: 'Using a tool', done: 'Used a tool', detail: 'token: Zx81aQ92mLp0Rt5v', group: 'tool:x', kind: 'write' } as never]);
+        expect(JSON.stringify(steps.field())).not.toMatch(/Zx81aQ92|mLp0Rt5v/);
+        // Nothing of the token stays next to the mark: the detail is the word and the mark, exactly
+        expect(JSON.stringify(steps.field())).toContain('token: [hidden]');
+        expect(JSON.stringify(steps.field())).not.toMatch(/\[hidden\][A-Za-z0-9]/);
+    });
+});
+
 describe('ToolSteps', () => {
     it('tidies a tool name into words when its server gave no title', () => {
         expect(tidyName('generate_music')).toBe('Generate music');
@@ -255,30 +268,53 @@ describe('waiting, times and what a step did (#2061)', () => {
     it('gives each finished step its time, and the whole reply its time once it ends', () => {
         const steps = new ReplySteps(1000);
         steps.start([describeStep({ id: 'a', name: 'get_draft' })], 1000);
-        expect(steps.field().steps[0].secs).toBeUndefined();
-        expect(steps.field().took).toBeUndefined();
+        expect(steps.field().steps[0].ms).toBeUndefined();
+        expect(steps.field().tookMs).toBeUndefined();
         steps.finish([resultOf('a', { ok: true })], 2340);
-        expect(steps.field().steps[0].secs).toBe(1.3);
+        expect(steps.field().steps[0].ms).toBe(1340);
         steps.end(10_020);
-        expect(steps.field().took).toBe(9);
+        expect(steps.field().tookMs).toBe(9020);
     });
 
     it('times each call by when it settled, not by when the slowest one beside it did', () => {
         const steps = new ReplySteps(0);
         steps.start([describeStep({ id: 'a', name: 'get_draft' }), describeStep({ id: 'b', name: 'get_draft' })], 0);
         steps.finish([{ ...resultOf('a', { ok: true }), at: 200 }, { ...resultOf('b', { ok: true }), at: 30_000 }], 30_500);
-        expect(steps.field().steps.map((step) => step.secs)).toEqual([0.2, 30]);
+        expect(steps.field().steps.map((step) => step.ms)).toEqual([200, 30_000]);
     });
 
     it('times a step the answer or a failure ended before its result came', () => {
         const ended = new ReplySteps(0);
         ended.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         ended.end(4200);
-        expect(ended.field().steps[0]).toMatchObject({ state: 'done', secs: 4.2 });
+        expect(ended.field().steps[0]).toMatchObject({ state: 'done', ms: 4200 });
         const stopped = new ReplySteps(0);
         stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0);
         stopped.stop(7000);
-        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', secs: 7 });
+        expect(stopped.field().steps[0]).toMatchObject({ state: 'failed', ms: 7000 });
+    });
+
+    // Matrix refuses an event that carries a number with a fraction (canonical JSON, room version 6 and later) with a 400, so
+    // every edit after the first finished step was refused and the line kept spinning after the answer came
+    it('carries only whole numbers, so Matrix takes every update of the line', () => {
+        const fractions = (value: unknown, path = 'field'): string[] => {
+            if (typeof value === 'number') return Number.isInteger(value) ? [] : [`${path} = ${value}`];
+            if (Array.isArray(value)) return value.flatMap((item, i) => fractions(item, `${path}[${i}]`));
+            if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, inner]) => fractions(inner, `${path}.${key}`));
+            return [];
+        };
+        // Odd moments, as a real clock gives them: a call of 1.337 s, one cut at 2.0004 s, and an answer at 29 min 1.5 s
+        const steps = new ReplySteps(1_764_772_861_123.4);
+        steps.start([describeStep({ id: 'a', name: 'generate_music', arguments: '{"prompt":"boom-bap"}' }), describeStep({ id: 'b', name: 'get_draft' })], 1_764_772_861_123.4);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.finish([{ ...resultOf('a', { ok: true }), at: 1_764_772_862_460.7 }], 1_764_772_862_461);
+        expect(fractions(steps.field())).toEqual([]);
+        steps.end(1_764_774_602_623.9);
+        expect(fractions(steps.field())).toEqual([]);
+        const stopped = new ReplySteps(0.5);
+        stopped.start([describeStep({ id: 'a', name: 'get_draft' })], 0.5);
+        stopped.stop(2000.4);
+        expect(fractions(stopped.field())).toEqual([]);
     });
 
     it('lists what a call sent as plain lines, keeping an address but never a key, a token or data', () => {
@@ -294,6 +330,34 @@ describe('waiting, times and what a step did (#2061)', () => {
             { label: 'Link', text: 'https://x.test/p' },
             { label: 'Result', text: 'Draft updated' },
         ]);
+    });
+
+    it.each(['login_code', 'loginCode', 'verification_code', 'verificationCode', 'otp', 'OTP', 'totp_code', '2fa', '2fa_code', 'mfa_code', 'sms_code', 'recovery_code', 'one_time_code', 'security-code', 'pin', 'passcode', 'logincode', 'passCode', 'pass_code', 'pass-code'])(
+        'never shows an argument named for a login code (CodeRabbit on #2207): %s',
+        (key) => {
+            expect(stepDetails({ [key]: '482913', note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+            // also in a batch call's own arguments
+            const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { [key]: '482913', to: 'a@b.test' } }] }, undefined, false, 'Mail');
+            // the batch filter really ran (the other argument is shown), and the code is not
+            expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+            expect(JSON.stringify(batch ?? [])).not.toContain('482913');
+        }
+    );
+
+    it.each([['482913'], [482913], ['1234'], ['0123456789']])('never shows a bare "code" that holds only a login-code sized number (Opus on #2209): %s', (value) => {
+        expect(stepDetails({ code: value, note: 'fine' })).toEqual([{ label: 'Note', text: 'fine' }]);
+        const batch = stepDetails({ tools: [{ tool_slug: 'send_message', arguments: { code: value, to: 'a@b.test' } }] }, undefined, false, 'Mail');
+        expect(JSON.stringify(batch ?? [])).toContain('a@b.test');
+        expect(JSON.stringify(batch ?? [])).not.toContain(String(value));
+    });
+
+    it.each([['print(1)'], ['123'], ['12345678901'], ['abc123'], ['KW']])('still shows a bare "code" that is program code or too short or long to be a login code: %s', (value) => {
+        expect(stepDetails({ code: value })?.[0].text).toContain(value);
+    });
+
+    it.each([['postal_code', '11001'], ['country_code', 'KW'], ['status_code', '404'], ['promo_code', 'SPRING'], ['language_code', 'en'], ['zip', '90210']])('keeps an argument that only has "code" in its name visible: %s', (key, value) => {
+        const lines = stepDetails({ [key]: value });
+        expect(lines?.[0].text).toContain(value);
     });
 
     it('never shows JSON held in an argument, so a password under a key it cannot see stays hidden', () => {

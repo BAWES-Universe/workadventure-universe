@@ -227,3 +227,92 @@ describe('a transaction is answered as kept only once every event is admitted', 
         expect(handled).toEqual([]);
     });
 });
+
+// CodeRabbit on db226c08: a join queued behind a slow event of its room is known at once to a check of who is in the room (a card for one person alone)
+describe('the router tells the handler of each event as it is taken in, before it waits behind its room', () => {
+    it('a join behind a slow message of the same room is seen at once, and still handled in its order', async () => {
+        const steps: string[] = [];
+        let finish: () => void = () => undefined;
+        const join: MatrixEvent = { type: 'm.room.member', room_id: '!room:matrix.test', sender: '@carol:matrix.test', state_key: '@carol:matrix.test', event_id: '$join', content: { membership: 'join' } };
+        const router = createMatrixAppServiceRouter(
+            config,
+            {
+                onEvent: async (one) => {
+                    steps.push(`handled ${one.event_id}`);
+                    if (one.event_id === '$slow') await new Promise<void>((resolve) => (finish = resolve));
+                },
+                userExists: async () => true,
+                seen: (one) => {
+                    steps.push(`seen ${one.event_id}`);
+                    // A handler that throws here never stops the event being handled
+                    if (one.event_id === '$join') throw new Error('not for the router');
+                },
+            },
+            {}
+        );
+        const app = express();
+        app.use(router);
+        const server = await new Promise<import('node:http').Server>((resolve) => {
+            const one = app.listen(0, () => resolve(one));
+        });
+        try {
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const put = (txn: string, events: MatrixEvent[]) =>
+                fetch(`${base}/_matrix/app/v1/transactions/${txn}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' }, body: JSON.stringify({ events }) });
+            expect((await put('t1', [event('$slow')])).status).toBe(200);
+            expect((await put('t2', [join])).status).toBe(200);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            // The join is seen while the slow message still holds the room, and not handled yet
+            expect(steps).toEqual(['seen $slow', 'handled $slow', 'seen $join']);
+            finish();
+            await router.settle(2000);
+            expect(steps).toEqual(['seen $slow', 'handled $slow', 'seen $join', 'handled $join']);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    });
+});
+
+// Opus L1 on d7fd6b5d: an event the handler was told of with `seen` that this server will not handle is forgotten, so nothing of it is kept waiting
+describe('the router tells the handler of an event it saw but will not handle here', () => {
+    it('an entry that is no longer this server\'s at its turn (gone) is forgotten and never handled', async () => {
+        const steps: string[] = [];
+        const join: MatrixEvent = { type: 'm.room.member', room_id: '!room:matrix.test', sender: '@carol:matrix.test', state_key: '@carol:matrix.test', event_id: '$join', content: { membership: 'join' } };
+        const entry: InboxEntry = {
+            done: async () => undefined,
+            release: async () => 'again',
+            admit: async () => undefined,
+            undo: async () => 'undone',
+            paid: async () => undefined,
+            turn: async () => 'gone',
+        };
+        const inbox: EventInbox = { owner: 'one', take: async () => entry, recover: async () => [] as unknown as Recovered };
+        const router = createMatrixAppServiceRouter(
+            config,
+            {
+                onEvent: async (one) => void steps.push(`handled ${one.event_id}`),
+                userExists: async () => true,
+                seen: (one) => void steps.push(`seen ${one.event_id}`),
+                forget: (one) => {
+                    steps.push(`forgot ${one.event_id}`);
+                    throw new Error('never in the way');
+                },
+            },
+            { inbox }
+        );
+        const app = express();
+        app.use(router);
+        const server = await new Promise<import('node:http').Server>((resolve) => {
+            const one = app.listen(0, () => resolve(one));
+        });
+        try {
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const res = await fetch(`${base}/_matrix/app/v1/transactions/t9`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer hs-secret' }, body: JSON.stringify({ events: [join] }) });
+            expect(res.status).toBe(200);
+            await router.settle(2000);
+            expect(steps).toEqual(['seen $join', 'forgot $join']);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    });
+});

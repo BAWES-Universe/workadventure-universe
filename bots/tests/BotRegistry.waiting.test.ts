@@ -343,6 +343,14 @@ describe('while Redis reconnects (the connection is open but not ready)', () => 
             expect(await registry.parkedDmBots()).toEqual([]);
         });
 
+        it('a send name longer than what is kept is the same send as its kept (cut) name, when it is taken', async () => {
+            const registry = registryWith(fakeRedis(async () => undefined));
+            const long = `send-${'z'.repeat(150)}`;
+            // A record keeps the name cut to 100 characters
+            await registry.parkSendDm('b1', '!r', record(long.slice(0, 100)));
+            expect(await registry.takeSendDm('b1', '!r', long, '@a:x', 'parked')).toBe(record(long.slice(0, 100)));
+        });
+
         it('takes from the resting messages with the same step, and leaves the parked ones', async () => {
             const registry = registryWith(fakeRedis(async () => undefined));
             await registry.rememberWaitingDm('b1', '!r', record('g1'));

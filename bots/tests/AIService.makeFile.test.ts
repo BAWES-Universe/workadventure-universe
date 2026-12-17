@@ -85,7 +85,7 @@ describe('make_file in AIService', () => {
         expect(client.markStored).toHaveBeenCalledWith(LINK);
         // The person who asked (7) gets it, with the file's name and type, so it is on their list of files
         expect(client.sendFile).toHaveBeenCalledWith('bubble-1', LINK, 'Calendar notes.xlsx', 7, XLSX_MIME, 7);
-        expect(result.result).toEqual({ success: true, name: 'Calendar notes.xlsx', kind: 'Spreadsheet file (.xlsx)', sizeBytes: expect.any(Number), tabs: 2 });
+        expect(result.result).toEqual({ success: true, name: 'Calendar notes.xlsx', kind: 'Spreadsheet file (.xlsx)', sizeBytes: expect.any(Number), tabs: 2, receipt: { source: 'writer', tabs: expect.any(Array) } });
         expect(JSON.stringify(result.result)).not.toContain('https://');
         expect(ai['formatToolResult'](result as never, 'bot1')).toMatch(/a spreadsheet file \(\.xlsx\) with 2 tabs[\s\S]*not a Doc, an app or an artifact/);
         // How it was made goes on the list with the file

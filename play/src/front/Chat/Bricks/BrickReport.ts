@@ -20,6 +20,7 @@ export const REPORT_AREAS = [
     "memory",
     "files",
     "credit",
+    "tasks",
     "other",
 ] as const;
 export type ReportArea = (typeof REPORT_AREAS)[number];

@@ -4,6 +4,7 @@ import type { Emoji } from "../Stores/Utils/emojiSchema";
 import {
     isEmailIdentity,
     isSafeAnalyticsId,
+    KEEP_OUT_OF_RECORDINGS,
     keepPrivate,
     maskedNetworkRequest,
     maskedReplayAddress,
@@ -45,6 +46,8 @@ class AnalyticsClient {
                         // Replays show every input and every piece of text as asterisks, and no request bodies.
                         maskAllInputs: true,
                         maskTextSelector: "*",
+                        // What sits under this class is not recorded at all (the computer screen of a Brick), whatever the project's settings say
+                        blockClass: KEEP_OUT_OF_RECORDINGS,
                         maskCapturedNetworkRequestFn: (request) => maskedNetworkRequest(request),
                         // The page address in a replay (it carries chat room ids in its hash)
                         maskNetworkRequestFn: (request) => maskedReplayAddress(request),

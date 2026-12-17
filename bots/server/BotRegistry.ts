@@ -8,6 +8,7 @@
 import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
+import { sendGroupOf } from '../matrix/SendGroup';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
 const SHUTDOWN_WAIT_MS = 3_000;
@@ -17,7 +18,7 @@ const BRICK_CHANGED_CHANNEL = 'bots:brick-changed';
 
 /** Where the files of a send that was answered with what had come are noted: for ONE bot, chat, person and send, so another chat that happens to use the same send name is never touched. */
 function answeredKey(botId: string, roomId: string, sender: string, group: string): string {
-    return `bots:matrix:dm-send-answered:${botId}:${roomId}:${sender}:${group.slice(0, 100)}`;
+    return `bots:matrix:dm-send-answered:${botId}:${roomId}:${sender}:${sendGroupOf(group) ?? ''}`;
 }
 /**
  * Whether the connection can take a command now. `isOpen` stays true while node-redis reconnects, and a command sent then waits
@@ -588,7 +589,7 @@ export class BotRegistry {
                 "redis.call('SADD', KEYS[3], unpack(ids)) redis.call('EXPIRE', KEYS[3], 86400) end return v",
             {
                 keys: [`${prefix}:${botId}`, prefix, answeredKey(botId, roomId, sender, group)],
-                arguments: [roomId, group, sender, botId, markAnswered ? '1' : '0', expectedParkedAt === undefined ? '' : String(expectedParkedAt)],
+                arguments: [roomId, sendGroupOf(group) ?? group, sender, botId, markAnswered ? '1' : '0', expectedParkedAt === undefined ? '' : String(expectedParkedAt)],
             }
         );
         return typeof taken === 'string' ? taken : null;
@@ -614,7 +615,7 @@ export class BotRegistry {
                 "redis.call('HSET', key, ARGV[1], ARGV[6]) redis.call('EXPIRE', key, 86400) redis.call('SADD', list, ARGV[4]) return 1",
             {
                 keys: [`bots:matrix:dm-parked:${botId}`, `bots:matrix:dm-waiting:${botId}`, 'bots:matrix:dm-parked', 'bots:matrix:dm-waiting'],
-                arguments: [roomId, group, sender, botId, to, message, expectedParked, expectedWaiting],
+                arguments: [roomId, sendGroupOf(group) ?? group, sender, botId, to, message, expectedParked, expectedWaiting],
             }
         );
         return Number(result) === 1;

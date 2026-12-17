@@ -66,6 +66,24 @@ const heldNotice = (over: Partial<HeldNotice> = {}): HeldNotice => ({
 });
 
 describe('how a check ends', () => {
+    it('what a check says and keeps never holds part of a key, token or login code, even one cut at the length limit (mock "tell once", frame 1)', () => {
+        const told = readFinish({ result: 'tell_them', message: 'Postline: your key pl_7Hq2Xk9… was found public and revoked. Your bank: login code 482913 was asked for.' }, 'schedule');
+        expect(told).toMatchObject({ ok: true, result: { kind: 'tell', message: 'Postline: your key [hidden] was found public and revoked. Your bank: login code [hidden] was asked for.' } });
+        const goal = readFinish(
+            { result: 'reached', message: 'Done.', evidence: 'The mail says token: Zx81aQ92mLp0Rt5v was issued', status_line: 'key re_XWcA8Yvo1234 is live', steps: [{ text: 'Rotate re_XWcA8Yvo1234', state: 'done' }], waiting_for: 'password: hunter2x' },
+            'goal'
+        );
+        expect(JSON.stringify(goal)).not.toMatch(/pl_7Hq2|Zx81aQ92|re_XWcA|hunter2x|482913/);
+        // A key that straddles the length limit is hidden whole, not cut into a showing half
+        const straddle = readFinish({ result: 'tell_them', message: `${'a '.repeat(595)}key re_XWcA8Yvo1234abcdefghij and more` }, 'watch');
+        expect(straddle.ok && straddle.result.kind === 'tell' ? straddle.result.message : '').not.toMatch(/re_XW|re_/);
+    });
+
+    it('the rules of a check say never to show part of a key or code', () => {
+        const prompt = taskPrompt({ kind: 'schedule', words: 'my inbox', condition: null, outcome: null, steps: [], statusLine: null, timeZone: 'Asia/Kuwait', late: false, fresh: false, dueAt: '2026-12-06T10:00:00Z' } as never, { name: 'Email', instructions: '' }, new Date('2026-12-06T10:00:00Z'));
+        expect(prompt).toContain('Never show any part of a key, token, password or login code you read');
+    });
+
     it('reads each result for the kind of run it is, and tells the model what to fix', () => {
         expect(readFinish({ result: 'nothing_new' }, 'watch')).toMatchObject({ ok: true, result: { kind: 'nothing_new' } });
         // A briefing is always delivered, also when empty
@@ -544,6 +562,28 @@ describe('the model of a check', () => {
         return { runner, ai, readPage };
     }
 
+    it('a model that said it cannot use tools inside a successful stream is turned down for good, like the same refusal as a 400', async () => {
+        for (const refusal of ['model cannot use tools', 'model cannot use tools; fields: tools']) {
+            const { runner } = modelWith(async () => ({ ended: 'failed', error: 'The model did not answer', refusal }));
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+        }
+        const { runner: chat } = modelWith(async () => ({ ended: 'failed', error: 'no', status: 400, refusal: 'model cannot use tools' }));
+        expect(await chat.run(run(), async () => true)).toEqual({ kind: 'failed', error: 'The AI this Brick thinks with turned this check down' });
+    });
+
+    it('any other failure inside a stream, with no status, stays a retry and never counts against the task', async () => {
+        for (const ended of [
+            { ended: 'failed', error: 'The model did not answer' },
+            { ended: 'failed', error: 'x', refusal: 'busy or rate limited' },
+            { ended: 'failed', error: 'x', refusal: 'tools not supported' },
+            { ended: 'failed', error: 'x', refusal: 'needs the Responses API' },
+            { ended: 'failed', error: 'x', refusal: 'a request field is refused; fields: tools' },
+        ]) {
+            const { runner } = modelWith(async () => ended);
+            expect(await runner.run(run(), async () => true)).toEqual({ kind: 'unsure' });
+        }
+    });
+
     it('gives the model its own context and the run’s id, runs its tools, and reads how it ended', async () => {
         const { runner, ai, readPage } = modelWith(async (opts) => {
             expect(await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' })).toContain('KWD 86');
@@ -764,6 +804,15 @@ describe('each model call of a run is on the books, one row each, under the run�
         const twice = service([[{ content: 'Nothing new.', done: false }, done(50)], [{ content: 'Still nothing.', done: false }, done(50)], [{ content: 'x', done: false }, done(50)]]);
         expect(await twice.ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).toEqual({ ended: 'no_tool' });
         expect(twice.asked).toHaveLength(2);
+    });
+
+    it('says which refusal the provider reported when a stream failed without a status', async () => {
+        const { ai } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', refusal: 'model cannot use tools', tokensUsed: 0 } }]]);
+        const ended = await ai.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' });
+        expect(ended).toMatchObject({ ended: 'failed', refusal: 'model cannot use tools' });
+        expect(ended).not.toHaveProperty('status');
+        const { ai: plain } = service([[{ content: '', done: true, metadata: { error: true, errorText: 'no', tokensUsed: 0 } }]]);
+        expect(await plain.runBrickTask({ ...base, permit: async () => true, runTool: async () => '{}' })).not.toHaveProperty('refusal');
     });
 
     it('says which status the provider answered with when a call failed', async () => {

@@ -71,3 +71,29 @@ describe('MatrixAppServiceClient.getRecentMessages', () => {
         expect((failure as Error).message).toBe('502');
     });
 });
+
+describe('MatrixAppServiceClient.sendMessage hides credentials', () => {
+    beforeEach(() => {
+        http.put.mockReset();
+        http.put.mockResolvedValue({ data: { event_id: '$sent' } });
+    });
+
+    it('no part of a key, token or login code leaves in what a bot says (mock "tell once", frame 1)', async () => {
+        await client.sendMessage(USER, ROOM, { msgtype: 'm.text', body: 'Postline: a key starting pl_7Hq2Xk9… was revoked. Login code 482913.', 'universe.own_initiative': true }, 'txn1');
+        const sent = http.put.mock.calls[0][1] as Record<string, unknown>;
+        expect(sent.body).toBe('Postline: a key starting [hidden] was revoked. Login code [hidden].');
+        // The rest of the content, and the transaction, are as given
+        expect(sent['universe.own_initiative']).toBe(true);
+        expect(http.put.mock.calls[0][0]).toContain('/send/m.room.message/txn1');
+    });
+
+    it('a notice and sendText are cleaned the same way; a message with nothing to hide goes unchanged', async () => {
+        await client.sendMessage(USER, ROOM, { msgtype: 'm.notice', body: 'Used the key re_XWcA8Yvo1234' });
+        expect((http.put.mock.calls[0][1] as { body: string }).body).toBe('Used the key [hidden]');
+        await client.sendText(USER, ROOM, 'password: hunter2x');
+        expect((http.put.mock.calls[1][1] as { body: string }).body).toBe('password: [hidden]');
+        const plain = { msgtype: 'm.text', body: 'Design review at 1:00 PM.' };
+        await client.sendMessage(USER, ROOM, plain);
+        expect(http.put.mock.calls[2][1]).toBe(plain);
+    });
+});

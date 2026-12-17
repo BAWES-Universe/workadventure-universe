@@ -45,6 +45,9 @@ import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
+import { linkOfStore } from '../services/ChatFiles';
+import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
 import { uploadAttachment } from '../matrix/uploadAttachment';
@@ -53,6 +56,9 @@ import type { BotAvailability } from '../matrix/BotStatusNotes';
 import type { Router } from 'express';
 import * as path from 'path';
 import * as Sentry from '@sentry/node';
+import { LoadMeter } from '../services/filereading/LoadMeter';
+import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
+import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
@@ -174,6 +180,7 @@ const questions = new QuestionCards({
     cards: cardSurface,
     nearby: nearbyAsks,
     waitMinutes: async (botId) => (await orbitActions.cardSettings(botId)).cardWaitMinutes,
+    onlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     // The bot goes on with the pick in the background: the tap that brought it is not held until the job is done
     picked: async ({ botId, roomId, person, nearby, text }) => {
         if (nearby) {
@@ -189,15 +196,28 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    gate: aiService.gate,
+    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
+    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
     tools: {
-        find: (botId, toolName, serverId) => aiService.findToolEntry(botId, toolName, serverId),
+        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            // The tap on "Start on the computer": the job starts from the arguments the card was saved with
+            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
+            // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
+            if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_OFF_TOOL) {
+                return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
+                    const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
+                    if (!first) return { error: 'That could not be asked.' };
+                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
+                    return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
+                });
+            }
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
     },
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
+    roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
@@ -205,6 +225,11 @@ const approvals = new ToolApprovals({
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    // GitHub said no to a call the owner approved: their card, where the card that asked was
+    gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
+        if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
+        if (person.matrixUserId) await matrixBridge?.sendGitHubAccess(botId, roomId, person.matrixUserId, card);
+    },
 });
 aiService.useApprovals(approvals);
 aiService.useNearbyAsks(nearbyAsks);
@@ -269,7 +294,12 @@ function startComputers(): void {
     const relayUrl = relayUrlFromEnv();
     // The host only: never a path, a token or anything after it
     console.log(`[BotServer] Computer model address for machines: ${relayUrl ? new URL(relayUrl).host : 'none (a job will end with a clear line)'}`);
-    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay) });
+    computerRunner = createComputerRunner({ orbit: runnerOrbitFor(adminApiService), relayUrl, refusals: computerRefusals, relayProbe: (relay) => probeRelay(relay), fileLink: async (store) => {
+            const link = await linkOfStore(store);
+            // Orbit copies over https only: say which kind of store gave a plain http link (never the link itself, it carries its key)
+            if (link && !/^https:\/\//i.test(link)) console.warn(`[BotServer] A chat file's link for a computer is not https (store kind: ${'url' in store ? 'kept link' : 'bucket'}); Orbit will refuse it.`);
+            return link;
+        } });
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
@@ -298,6 +328,7 @@ async function setupMatrix(): Promise<void> {
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
+        appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
@@ -453,6 +484,7 @@ async function shutdown(signal: string) {
         stopMovementAnalysis();
 
         voiceLoadWatch?.stop();
+        fileReadingWatch?.stop();
         
         // Stop API server
         // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
@@ -487,6 +519,10 @@ async function start() {
         console.log(`[BotServer] Server ID: ${BOT_SERVER_ID}`);
         console.log(`[BotServer] Admin API URL: ${ADMIN_API_URL || 'Not configured'}`);
         console.log(`[BotServer] Redis: ${REDIS_HOST}:${REDIS_PORT} (DB ${REDIS_DB_NUMBER})`);
+
+        // The load meter runs from the start, so there is a record of how long the thread is held up before and after any file is read
+        const loadMeter = LoadMeter.shared();
+        startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
@@ -548,6 +584,24 @@ async function start() {
 
 // How full the voice worker is (#1751). Only where a voice worker is set up: a server without one has nothing to read.
 let voiceLoadWatch: VoiceLoadWatch | null = null;
+
+/** What file reading tells the operators: a log line for each read that failed, Sentry events for a crash or a long hold-up of the thread, and metrics on a timer. Counts and bands only. */
+let fileReadingWatch: FileReadingWatch | null = null;
+function startFileReadingWatch(meter: LoadMeter): void {
+    const tags = { area: 'file-reading', bot_server: BOT_SERVER_ID };
+    fileReadingWatch = new FileReadingWatch({
+        meter,
+        pool: () => ParserPool.shared(),
+        sink: {
+            log: (message) => console.warn(message),
+            warn: (message, details) => Sentry.captureMessage(message, { level: 'warning', tags, extra: details }),
+            count: (name, value, attributes) => Sentry.metrics.count(name, value, { attributes: { ...attributes, bot_server: BOT_SERVER_ID } }),
+            gauge: (name, value, unit) => Sentry.metrics.gauge(name, value, { unit, attributes: { bot_server: BOT_SERVER_ID } }),
+        },
+    });
+    ParserPool.shared().config.onFailure = (failure) => fileReadingWatch?.failure(failure);
+    fileReadingWatch.start();
+}
 
 function startVoiceLoadWatch(): void {
     if (!process.env.VOICE_WORKER_URL) return;
