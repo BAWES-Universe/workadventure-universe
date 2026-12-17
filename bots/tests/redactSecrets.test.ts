@@ -1122,6 +1122,9 @@ describe('redactSecrets: what is glued to a header, and quoted assignments (Opus
                     const text = `${head}${secret.slice(0, cut)}${tail}`;
                     const out = redactSecrets(text);
                     for (const fragment of fragments) if (secret.slice(0, cut).includes(fragment)) expect(out, text).not.toContain(fragment);
+                    // (the secret's first character stands nowhere else in the text: a cut of one or two characters holds none of the fragments, and its value must be gone all the same)
+                    expect(`${head}${tail}`).not.toContain(secret[0]);
+                    expect(out, text).not.toContain(secret[0]);
                 }
             }
         }
@@ -1204,4 +1207,19 @@ describe('jwtRanges: a payload and signature left behind a cut key (Opus on #224
         expect(jwtRanges(whole)).toEqual([[whole.indexOf('eyJ'), whole.length]]);
         expect(jwtRanges('file.eyJ.txt and a.b.c.d')).toEqual([]);
     });
+});
+
+describe('redactSecrets: a flag that begins no header after many empty quotes is read once (CodeRabbit on #2210, 17 Dec)', () => {
+    it('empty quotes joined by line continuations in front of `-H:` or a bare `-H` are read in linear time, and a real header after them is still hidden', () => {
+        for (const flag of ['-H:', '-H', '-H;']) {
+            for (const size of [20_000, 40_000]) {
+                const text = `curl ${'""\\\n'.repeat(size)}${flag} done`;
+                const started = Date.now();
+                redactSecrets(text);
+                expect(Date.now() - started, `${flag} x ${size}`).toBeLessThan(3000);
+            }
+        }
+        const real = `curl ${'""\\\n'.repeat(2000)}-H "X-Api-Key: zq7hunterTWO" https://example.test done`;
+        expect(redactSecrets(real)).not.toContain('zq7hunterTWO');
+    }, 60_000);
 });

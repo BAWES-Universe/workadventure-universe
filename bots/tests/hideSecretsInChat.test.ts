@@ -226,8 +226,11 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             for (let cut = 1; cut <= secret.length; cut++) {
                 for (const tail of ['', '" n', "' n", ' https://example.test done']) {
                     const text = `${head}${secret.slice(0, cut)}${tail}`;
+                    // (the secret's first character stands nowhere else in the text: a cut of one or two characters holds none of the fragments, and its value must be gone all the same)
+                    expect(`${head}${tail}`).not.toContain(secret[0]);
                     for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 4), streamedAt(text, 1000)]) {
                         for (const fragment of fragments) if (secret.slice(0, cut).includes(fragment)) expect(out, text).not.toContain(fragment);
+                        expect(out, text).not.toContain(secret[0]);
                     }
                 }
             }
@@ -2266,4 +2269,60 @@ describe('CodeRabbit on #2210, review of 9 Dec (7c4abcca4): blank runs at a cut,
             }
         }
     });
+});
+
+describe('CodeRabbit on #2210 (review of 17 Dec): link queries, codes after a header, bare header blanks at a cut, default headers in a long text', () => {
+    const streamedAt = (text: string, size: number): string => {
+        const hider = new StreamHider();
+        let shown = '';
+        for (let i = 0; i < text.length; i += size) shown += hider.push(text.slice(i, i + size));
+        return shown + hider.finish();
+    };
+
+    it('an @ in the query or the fragment of a link with no login is no login, and a login with a colon is still hidden', () => {
+        for (const text of ['open https://host.test?email=a@b.test now', 'open https://host.test#frag@x now', 'see https://example.test?next=a@b.test&x=1 ok']) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 5), streamedAt(text, 1000)]) expect(out, text).toBe(text);
+        }
+        // (a login with a colon, or a link with a login and no query, goes on being hidden: when in doubt)
+        for (const text of ['open https://host.test:8080?email=a@b.test now', 'open https://user:pw1234@host.test/x now', 'open https://token9876@host.test/x now']) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 5)]) expect(out, text).not.toMatch(/8080|pw1234|token9876|email=a/);
+        }
+    });
+
+    it('a code whose label ends the value of a custom header is hidden with the header: the label is the code label of the words after the quote', () => {
+        for (const label of ['your verification code:', 'your verification code is', 'security code:', 'Backup codes:']) {
+            const code = label.startsWith('Backup') ? '4k8d-9fh2 7m2q-5zx1' : '482913';
+            const text = `curl -H "X-T: ${label}" ${code} done`;
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 1000)]) {
+                expect(out, text).not.toMatch(/482913|4k8d|7m2q/);
+                expect(out.endsWith(' done'), text).toBe(true);
+            }
+        }
+    });
+
+    it('a bare header whose blanks after the colon are cut by the 32,000-character piece keeps its value hidden', () => {
+        // (the header begins the text, so the cut is not moved back to it: the piece ends in the blanks after the colon, and the next one is read with the label)
+        for (const lead of ['-H X-T:', 'curl -H X-T:', '-H "Accept: x" -H X-T:', 'curl --header X-Auth:']) {
+            for (const gap of [31_990, 32_000, 32_010, 40_000, 70_000]) {
+                const text = `${lead}${' '.repeat(gap)}zq7hunterTWO done`;
+                const out = hideSecrets(text);
+                expect(out, `${lead} + ${gap} blanks`).not.toMatch(/zq7|hunter|TWO/);
+                expect(out.endsWith(' done'), `${lead} + ${gap} blanks`).toBe(true);
+            }
+        }
+    }, 60_000);
+
+    it('a default header in a long text is no header to hold or to carry: its value and the words after it stay, and a stream shows them while it goes on', () => {
+        const values = 'text/html,application/xhtml+xml,'.repeat(40);
+        const filler = 'word '.repeat(6000);
+        for (let pad = 1850; pad <= 2000; pad += 7) {
+            const text = `${filler}${'a'.repeat(pad)} curl -H "Accept: ${values}" https://example.test/health ok`;
+            expect(hideSecrets(text), `pad ${pad}`).toBe(text);
+        }
+        // an Accept value that is never closed holds nothing back: what comes after it is shown as it comes
+        const hider = new StreamHider();
+        const shown = ['curl -H "Accept: text/plain', ' and then a long stretch of plain words that carry nothing at all. '.repeat(30)].map((piece) => hider.push(piece)).join('');
+        expect(shown).toContain('plain words that carry nothing');
+        hider.finish();
+    }, 60_000);
 });

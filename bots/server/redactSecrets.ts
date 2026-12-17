@@ -613,7 +613,10 @@ function headerSpans(text: string): Span[] {
             from = i;
         } else if (rest === '') {
             // The flag alone: the next word is its value
-            if (!/\s/.test(logical[word.end] ?? '')) continue;
+            if (!/\s/.test(logical[word.end] ?? '')) {
+                i = Math.max(i, word.first - 1);
+                continue;
+            }
             from = word.end;
             while (from < logical.length && /\s/.test(logical[from])) from++;
         } else if (written && (rest[0] === '=' || /^[^:]+:/.test(rest) || /^\$?['"]/.test(logical.slice(flagEnd, flagEnd + 2)))) {
@@ -621,11 +624,19 @@ function headerSpans(text: string): Span[] {
         } else if (!written && /^[^:]+:/.test(rest)) {
             from = i;
         } else {
+            // (a flag that begins no header: a word that begins inside the empty quotes in front of it reads the same, so none of them is read again)
+            i = Math.max(i, word.first - 1);
             continue;
         }
-        if (from >= logical.length) continue;
+        if (from >= logical.length) {
+            i = Math.max(i, word.first - 1);
+            continue;
+        }
         let wordEnd = endOfShellWord(logical, from, at, shared);
-        if (wordEnd <= from) continue;
+        if (wordEnd <= from) {
+            i = Math.max(i, word.first - 1);
+            continue;
+        }
         if (cluster || (!word.ended && rest === '' && /^(?:\$?""|\$?'')*$/.test(logical.slice(word.end, wordEnd)))) {
             // the `H` may stand past what was read: the next word may be its value
             let next = wordEnd;

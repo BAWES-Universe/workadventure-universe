@@ -195,8 +195,12 @@ const SECRET_QUERY =
     /([?&;#](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|key|secret|client_secret|sig|signature|password|passwd|pwd|auth|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&\s#"'<>)]+/gi;
 const LONG_CODE_QUERY = /([?&;#]code=)[A-Za-z0-9._~%-]{20,}/gi;
 
-/** A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. A scheme begins after anything that is not a letter or a digit (an underscore in front of `https://` is no reason to leave the login showing). */
-const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/@'"]{1,200}@/g;
+/**
+ * A URL with a login in it: `https://user:pass@host`, `https://token@host`. The scheme and the login are bounded. A scheme begins after anything that is not a letter or a digit (an underscore in front of
+ * `https://` is no reason to leave the login showing). A login with no colon ends at a `?` or a `#` (`https://host.test?email=a@b.test` is a link with a query, not a login: the same as redactSecrets reads it);
+ * one with a colon runs on (`user:pa?ss@host`, `host:8080?x@y`: a port-like login is hidden, when in doubt).
+ */
+const URL_LOGIN = /(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)(?=[^\s/@'"]{1,200}@)(?:[^\s/@'"?#:]*:[^\s/@'"]*|[^\s/@'"?#:]+)@/g;
 
 /**
  * A header given to a command: `curl -H "X-Api-Key: …"`, `--header 'X-Token: …'`, `-HX-Key:…`, `"-H" "X-T: …"`, `-H “X-T: …”`. The name stays, the value goes, whatever the name is (a custom header is a key as often
@@ -228,8 +232,8 @@ const HEADER_QUOTED: Array<[RegExp, string]> = [
 ];
 /** A header whose name is not quoted: `-H X-T: value`, `-H X-T:'value'`; its value is the whole shell word that follows (see shellWordEnd). Groups: the text before the value, the name. */
 const HEADER_BARE_START = new RegExp(`(${HEADER_FLAG_TEXT}([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)(?=\\S)`, 'gu');
-/** The start of a header value, to find one that has been opened and not closed. Group 1: the quote of a value in a quote that holds the name too (none for a bare name, whose value is a shell word). */
-const HEADER_OPEN = new RegExp(`${HEADER_FLAG_CORE}(?:(\\$?["'“‘])[ \\t]{0,40}${HEADER_NAME_TEXT}[ \\t]{0,2}:[ \\t]{0,3}|\\$?[A-Za-z0-9_.-]{1,64}[ \\t]{0,2}:[ \\t]*)`, 'gu');
+/** The start of a header value, to find one that has been opened and not closed. Group 1: the quote of a value in a quote that holds the name too (none for a bare name, whose value is a shell word). Groups 2 and 3: the name in the quote, and a bare name. */
+const HEADER_OPEN = new RegExp(`${HEADER_FLAG_CORE}(?:(\\$?["'“‘])[ \\t]{0,40}(${HEADER_NAME_TEXT})[ \\t]{0,2}:[ \\t]{0,3}|\\$?([A-Za-z0-9_.-]{1,64})[ \\t]{0,2}:[ \\t]*)`, 'gu');
 const HEADER_CLOSE: Record<string, string> = { '"': '"', "'": "'", '“': '”', '‘': '’' };
 const HARMLESS_HEADER = /^\s*(?:accept(?:-[a-z]+)*|content-type|content-length|user-agent|cache-control|host|origin|referer|connection|range|if-[a-z-]+|x-requested-with)\s*$/i;
 /** A private key block, to its end; or to the end of the text when it was cut before the end. */
@@ -762,6 +766,8 @@ class HeaderValueWatch {
         if (this.phase === 'value') return this.label + (this.escaped ? '\\' : '');
         if (this.phase !== 'tail') return '';
         if (this.tailQuote) return `-H a:${this.tailQuote}${this.tailEscaped ? '\\' : ''}`;
+        // (the text ended in the blanks between the name's colon and its value: no value has begun, so none is put there: the next piece begins with the rest of the blanks, or with the value)
+        if (this.leading) return '-H a: ';
         return `-H a:x${text.slice(this.tailAt)}`;
     }
 
@@ -805,6 +811,11 @@ class HeaderValueWatch {
                 return -1;
             }
             const opened = found.index + found[0].length;
+            // A header every request carries by default is no value to hold or to carry (the passes leave it as it is): the search goes on after its name, and what it holds is read for credentials of its own
+            if (HARMLESS_HEADER.test(found[2] ?? found[3] ?? '')) {
+                this.searchFrom = Math.max(opened, this.searchFrom + 1);
+                continue;
+            }
             this.openAt = found.index;
             this.label = found[0];
             if (found[1] !== undefined) {
@@ -1147,6 +1158,9 @@ function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
+    // The codes are read on the text as it came, before a header takes its value away: a label that ends a header's value (`-H "X-T: your verification code:" 482913`) is the label of the code after its quote, and
+    // goes with the value. (Read again at the end, as before: the passes between may have changed what the words next to a code are.)
+    out = hideLoginCodes(out);
     for (const [pattern, close] of HEADER_QUOTED) out = applySpans(out, extendOverPasswords(out, quotedHeaderSpans(out, pattern, close)));
     out = applySpans(out, extendOverPasswords(out, bareHeaderSpans(out)));
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
@@ -1179,6 +1193,12 @@ function hidePiece(text: string): string {
     out = applySpans(out, passwordSpans(out).map(([from, to]): [number, number] => [from, to]));
     out = replaceAll(out, KEY_ENDS, (g) => g[1], (g) => /\d/.test(g[2]) && /[A-Za-z]/.test(g[2]) && isCredentialRun(g[2]));
     out = replaceAll(out, AFTER_CREDENTIAL_WORD, (g) => g[1], (g) => isCredentialRun(g[2]));
+    return hideLoginCodes(out);
+}
+
+/** The codes a text gives (a login code, a backup or recovery code list, a PIN) with each hidden: by the words that name them. */
+function hideLoginCodes(text: string): string {
+    let out = text;
     out = replaceAll(out, CODE_LIST, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_WORD, (g) => g[1]);
     out = replaceAll(out, CODE_AFTER_BARE, (g) => g[1]);
