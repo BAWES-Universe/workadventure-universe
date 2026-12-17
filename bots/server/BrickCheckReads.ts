@@ -4,7 +4,7 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string>; pages: Set<string> };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string>; pages: Set<string>; complete: boolean };
 const PAGE_ARG = /page|cursor|token|offset|continu|after|next|start/i;
 
 /** The values the arguments of a read gave to a paging argument (page, cursor, token…): only those can follow a page token. */
@@ -98,8 +98,10 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], states: new Map(), pages: pagesOf(args) };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], states: new Map(), pages: pagesOf(args), complete: false };
         const status = inspect(text, read);
+        // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
+        read.complete = status === 'ok' && read.next.length === 0;
         this.size += text.length + read.lookup.length;
         if (status !== 'ok') this.broken = true;
         if (this.size > SEEN_MAX) this.broken = true;
@@ -168,7 +170,7 @@ export class CheckReads {
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
             // A later read that names the thing AND asks about receipts or payment status: an invoice lookup of any other kind shows no later receipt
-            return first >= 0 && !same.slice(first + 1).some((read) => read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 && RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' ')));
+            return first >= 0 && !same.slice(first + 1).some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 && RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' ')));
         });
     }
 }
