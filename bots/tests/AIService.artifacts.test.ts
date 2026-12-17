@@ -189,7 +189,8 @@ describe('artifact tools in AIService', () => {
         const call = () => ai['executeToolCalls']([make], undefined, orbit as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
         const [first] = await call();
         const [again] = await call();
-        expect(again.result).toEqual(first.result);
+        // Marked as a replay: it is not a new save
+        expect(again.result).toEqual({ ...(first.result as object), replayed: true });
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
         expect(memory.pendingArtifacts).toHaveLength(1);
 

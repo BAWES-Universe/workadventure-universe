@@ -1518,7 +1518,18 @@ export class AIService {
             const wrote = { artifact: cutOff.artifact ?? false, file: cutOff.file ?? false };
             console.warn(`[AIService] Bot ${botId} wrote ${wrote.artifact && wrote.file ? 'an artifact and a file' : wrote.file ? 'a file' : 'an artifact'} that was cut off and nothing came of it; making it again in parts once, whatever the reply said`);
             hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
-            const retried: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
+            // The writes that were cut off are still owed: the second try's words are held until a NEW save makes up for each of them, so a "made it" that
+            // comes with no save is never read (a result replayed from an earlier call does not count as one)
+            const retried: TurnFacts = {
+                artifactTools: false,
+                artifactSaved: false,
+                guard: false,
+                fileDerived: turn.fileDerived,
+                artifactCutOff: wrote.artifact,
+                artifactSavedSinceCutOff: false,
+                fileCutOff: wrote.file,
+                fileMadeSinceCutOff: false,
+            };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
             const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
@@ -1528,7 +1539,12 @@ export class AIService {
                     // Whatever the second try said, the person is told in one fixed line when it saved nothing either
                     // Each write that was cut off and is still missing gets its fixed line
                     const stillCut = cutOffs(retried);
-                    const missing = { artifact: wrote.artifact && (stillCut.artifact || !retried.artifactSaved), file: wrote.file && (stillCut.file || !retried.fileMade) };
+                    // A write that first became cut off in the second try counts on its own, whether or not the first try had one; one the first try left
+                    // undone and the second never made up for (no tool offered, none called) counts too
+                    const missing = {
+                        artifact: stillCut.artifact || (wrote.artifact && !retried.artifactSavedSinceCutOff),
+                        file: stillCut.file || (wrote.file && !retried.fileMadeSinceCutOff),
+                    };
                     if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
                         const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
                         const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
@@ -2837,7 +2853,8 @@ export class AIService {
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) {
                                 turn.artifactSaved = true;
-                                turn.artifactSavedSinceCutOff = true;
+                                // Only a new save makes up for a write cut off earlier: the same write asked for again and answered from what was kept is not one
+                                if (toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true && tr.result?.replayed !== true)) turn.artifactSavedSinceCutOff = true;
                             }
                             // A write cut off after an earlier save in the same turn still left that write undone: only a save after it makes up for it
                             if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) {
@@ -2847,7 +2864,7 @@ export class AIService {
                             // A file is made when the tool answers without an error; one cut off at the length limit was never sent
                             if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string')) {
                                 turn.fileMade = true;
-                                turn.fileMadeSinceCutOff = true;
+                                if (toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string' && tr.result?.replayed !== true)) turn.fileMadeSinceCutOff = true;
                             }
                             if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && tr.result?.cutOff === true)) {
                                 turn.fileCutOff = true;
@@ -5449,7 +5466,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Property order does not matter, row order does: the same request written in another order is the same file
         const once = createHash('sha256').update(stableJson(args)).digest('hex');
         const earlier = memory?.filesMade?.get(once);
-        if (earlier) return earlier;
+        // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
+        if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
             upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
             send: async (file, url) => {
@@ -5802,14 +5820,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const earlier = repeatKey ? memory?.artifactCalls?.get(repeatKey) : undefined;
         if (earlier) {
             // The write is done and kept; only its card may still be owed (nobody was shown it, or the bubble closed): the retry places it, it never saves again
+            // It is marked as a replay: it is not a new save, so it never makes up for a write that was cut off earlier in the turn
             const owed = unshownCards.get(earlier);
-            if (!owed) return earlier;
-            if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME };
+            if (!owed) return { ...earlier, replayed: true };
+            if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME, replayed: true };
             if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
-                return { ...earlier, notShown: ARTIFACT_NOT_PLACED };
+                return { ...earlier, notShown: ARTIFACT_NOT_PLACED, replayed: true };
             }
             unshownCards.delete(earlier);
-            return earlier;
+            return { ...earlier, replayed: true };
         }
 
         const limits = this.limitsFor(botId);

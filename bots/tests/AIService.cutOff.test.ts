@@ -177,7 +177,9 @@ describe("AIService – a make cut off at the length limit is never reported as 
             .mockImplementationOnce(says("I couldn't make the Autonode page: it was too long to finish."));
         const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
         expect(said(chunks)).not.toContain("is in this chat");
-        expect(said(chunks)).toBe("I couldn't make the Autonode page: it was too long to finish.\n\nNo new version was saved.");
+        // The second try's own words are held until it saves: with nothing saved only the fixed sentence and line are read
+        expect(said(chunks)).not.toContain("too long to finish");
+        expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
         expect(admin.makeArtifact).not.toHaveBeenCalled();
         expect(mockGenerateStream).toHaveBeenCalledTimes(3);
         expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
@@ -239,7 +241,7 @@ describe("AIService – a make cut off at the length limit is never reported as 
             .mockImplementationOnce(says("I could not add the night sky."));
         const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
         expect(said(chunks)).not.toContain("Added the night sky");
-        expect(said(chunks)).toBe("I could not add the night sky.\n\nNo new version was saved.");
+        expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
     });
 
     it("holds the same way whatever the bot's length-guard setting says (no switch on it)", async () => {
@@ -327,7 +329,7 @@ describe("AIService – a make cut off at the length limit is never reported as 
             const { admin, memory } = buildMocks();
             mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE)).mockImplementationOnce(says("I couldn't make that file."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
-            expect(said(chunks)).toBe("I couldn't make that file.\n\nNo file was sent.");
+            expect(said(chunks)).toBe("I couldn't finish the file: it was too long for one reply, even in smaller files.\n\nNo file was sent.");
         });
 
         it("lets the words out when the Brick makes a smaller file itself in the same turn", async () => {
@@ -369,7 +371,7 @@ describe("AIService – a make cut off at the length limit is never reported as 
                 .mockImplementationOnce(makesSmall)
                 .mockImplementationOnce(says("Made the page; the file did not fit."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
-            expect(said(chunks)).toBe("Made the page; the file did not fit.\n\nNo file was sent.");
+            expect(said(chunks)).toBe("I couldn't finish the file: it was too long for one reply, even in smaller files.\n\nNo file was sent.");
         });
 
         it("holds the same way whatever the bot's length-guard setting says (no switch on it)", async () => {
@@ -377,6 +379,123 @@ describe("AIService – a make cut off at the length limit is never reported as 
             mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE)).mockImplementationOnce(says("I couldn't make that file."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
             expect(said(chunks)).not.toContain(FILE_LIE);
+            expect(said(chunks)).toContain("No file was sent.");
+        });
+    });
+
+    describe("the second try's words and the writes it newly cuts off (CodeRabbit on #2211)", () => {
+        const stable = (memory: any) => {
+            const kept = { userUuid: "test-uuid", dmRoomId: "!dm:matrix.test" };
+            memory.getMemory = vi.fn(() => kept);
+        };
+        async function* changesCutOff() {
+            yield { content: "", done: false, toolCalls: [{ id: "change_cut", name: "change_artifact", arguments: JSON.stringify({ id: "art-1", content: "<h1>half" }) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+        }
+
+        it("never reads a success claim the second try makes without saving: only the fixed sentence and line", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(says("Made it! The page is ready, open the card."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).not.toContain("Made it");
+            expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
+            expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+        });
+
+        it("a file cut off in the first try, a second try that claims it was sent and sends nothing: only the fixed sentence and line", async () => {
+            const { admin, memory } = buildMocks();
+            const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+            async function* fileCutOff() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            mockGenerateStream.mockImplementationOnce(fileCutOff).mockImplementationOnce(says("Done.")).mockImplementationOnce(says("Your notes file is ready, tap the card."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).not.toContain("is ready");
+            expect(said(chunks)).toBe("I couldn't finish the file: it was too long for one reply, even in smaller files.\n\nNo file was sent.");
+        });
+
+        it("a file that first gets cut off in the second try gets its fixed line, though the first try only cut off an artifact", async () => {
+            const { admin, memory } = buildMocks();
+            const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+            async function* fileCutOff() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            mockGenerateStream
+                .mockImplementationOnce(makesCutOff)
+                .mockImplementationOnce(says(LIE))
+                .mockImplementationOnce(makesSmall)
+                .mockImplementationOnce(fileCutOff)
+                .mockImplementationOnce(says("Both are ready."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).not.toContain("Both are ready");
+            expect(said(chunks)).toBe("I couldn't finish the file: it was too long for one reply, even in smaller files.\n\nNo file was sent.");
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        });
+
+        it("an artifact that first gets cut off in the second try gets its fixed line, though the first try only cut off a file", async () => {
+            const { admin, memory } = buildMocks();
+            const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+            const SMALL_FILE = JSON.stringify({ name: "Notes", format: "md", content: "# Notes\n\nShort." });
+            async function* fileCutOff() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            async function* fileSmall() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_small", name: "make_file", arguments: SMALL_FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            }
+            mockGenerateStream
+                .mockImplementationOnce(fileCutOff)
+                .mockImplementationOnce(says("Done."))
+                .mockImplementationOnce(fileSmall)
+                .mockImplementationOnce(makesCutOff)
+                .mockImplementationOnce(says("Both are ready."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).not.toContain("Both are ready");
+            expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
+            expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
+        });
+
+        it("asking for an artifact that was already saved again does not make up for a change cut off after it", async () => {
+            const { admin, memory } = buildMocks({ ...LIMITS, steps: 5 });
+            stable(memory);
+            mockGenerateStream
+                .mockImplementationOnce(makesSmall)
+                .mockImplementationOnce(changesCutOff)
+                .mockImplementationOnce(makesSmall)
+                .mockImplementationOnce(says("Added the night sky too, open the card."))
+                .mockImplementationOnce(says("Sorry, I could not."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+            expect(said(chunks)).not.toContain("night sky");
+            expect(said(chunks)).toContain("No new version was saved.");
+        });
+
+        it("asking for a file that was already sent again does not make up for a file cut off after it", async () => {
+            const { admin, memory } = buildMocks({ ...LIMITS, steps: 5 });
+            stable(memory);
+            const SMALL_FILE = JSON.stringify({ name: "Notes", format: "md", content: "# Notes\n\nShort." });
+            const OTHER_FILE = JSON.stringify({ name: "Other", format: "md", content: "# half a file" });
+            const call = (id: string, args: string) =>
+                async function* () {
+                    yield { content: "", done: false, toolCalls: [{ id, name: "make_file", arguments: args }] };
+                    yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+                };
+            async function* otherCutOff() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: OTHER_FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            mockGenerateStream
+                .mockImplementationOnce(call("f1", SMALL_FILE))
+                .mockImplementationOnce(otherCutOff)
+                .mockImplementationOnce(call("f3", SMALL_FILE))
+                .mockImplementationOnce(says("Both files are ready, tap the cards."))
+                .mockImplementationOnce(says("Sorry, I could not."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
+            expect(said(chunks)).not.toContain("Both files are ready");
             expect(said(chunks)).toContain("No file was sent.");
         });
     });
