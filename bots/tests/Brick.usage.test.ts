@@ -4,7 +4,7 @@ import { CONTROL_WORDS } from '../ai/ComputerControlWords';
 import { InstantOffers, newInstantTask, runInstantTool } from '../ai/InstantTools';
 import { jobLine } from '../ai/JobStatusLine';
 import {
-    ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, askForReport, finishUsageReply,
+    ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, askForReport, finishUsageReply, instantCreditUsedUp,
     readAsk, readFacts, runUsageTool, usageReportLine, usageToolDefinitions, type AskAnswer, type CostFacts,
 } from '../ai/UsageTools';
 import type { ComputerReport } from '../server/ComputerReports';
@@ -112,7 +112,7 @@ describe('a private, figure-free handoff', () => {
         expect(admin.usageCostFacts).toHaveBeenCalledExactlyOnceWith(botId, owner);
         expect(words).toContain(expected);
         expect(words).toContain('your own AI key');
-        expect(words).toContain('computer time or Instant Apps credit');
+        expect(words).toContain('computer time or Instant Apps credit runs out in this chat');
         expect(words).not.toMatch(/\d|haven't paid|paid nothing/);
         if (field !== 'purchase') expect(words).not.toContain('purchased credit');
     });
@@ -135,7 +135,7 @@ describe('only a confirmed request reaches the chat', () => {
         const { input, admin, notes } = turn();
         const result = await finishUsageReply({ ...input, lines: [line] });
         expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
-        expect(result.words).toBe('');
+        expect(result.words).toBe('The model response.');
         expect(result.lines[0]).toMatch(/used up, so I asked the Universe team for more\. Your job carries on when they add some\./);
         expect(notes).toEqual([{ kind: 'asked', category: 'computer', at: expect.any(Number) }]);
     });
@@ -188,8 +188,9 @@ describe('only a confirmed request reaches the chat', () => {
         const admin = service();
         admin.askForUsage.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ status: 'unreadable' });
         const first = turn(admin);
-        const retry = await finishUsageReply({ ...first.input, lines: [waiting], words: 'I asked' });
-        expect(retry.words).toBe(USAGE_RETRY);
+        const retry = await finishUsageReply({ ...first.input, lines: [waiting] });
+        expect(retry.words).toBe(`The model response. ${USAGE_RETRY}`);
+        expect(USAGE_RETRY).toContain('when we next chat');
         expect(first.notes).toHaveLength(0);
         await finishUsageReply({ ...turn(admin).input, botId: 'different' });
         await finishUsageReply({ ...turn(admin).input, person: { uuid: 'other', isGuest: false }, brick: { ownerUuid: 'other' } });
@@ -236,6 +237,68 @@ describe('only a confirmed request reaches the chat', () => {
         } else expect(admin.askForUsage).not.toHaveBeenCalled();
     });
 
+    it('keeps the model’s answer to another question when a job line or an Instant refusal is added', async () => {
+        const answer = 'Paris is the capital of France.';
+        const { input, admin } = turn();
+        const computer = await finishUsageReply({ ...input, words: answer, question: 'What is the capital of France?', lines: [waiting] });
+        expect(computer.words).toBe(answer);
+        expect(computer.lines[0]).toContain('so I asked the Universe team for more.');
+        admin.askForUsage.mockResolvedValue({ status: 'not_used_up' });
+        const unused = turn(admin);
+        const quiet = await finishUsageReply({ ...unused.input, words: answer, lines: [waiting] });
+        expect(quiet).toEqual({ words: answer, lines: [waiting] });
+        const refusal = turn();
+        const task = newInstantTask();
+        instantCreditUsedUp(task.key);
+        const instant = await finishUsageReply({ ...refusal.input, words: answer, instant: { tasks: [task] } });
+        expect(instant.words).toBe(`${answer} Your Instant Apps credit doesn't cover this. Nothing ran. I asked the Universe team for more Instant Apps credit.`);
+    });
+
+    it('clears the model’s words only when the model called ask_for_more itself', async () => {
+        const { input, context } = turn();
+        await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'computer' }, context);
+        const reply = await finishUsageReply({ ...input, words: 'Sure, I asked them and they agreed.', lines: [] });
+        expect(reply.words).toBe('I asked the Universe team for more computer time.');
+    });
+
+    it.each(['not_used_up', 'not_owner'] as const)('adds no %s line on the automatic computer and Instant Apps paths', async status => {
+        const admin = service();
+        admin.askForUsage.mockResolvedValue({ status });
+        const computer = await finishUsageReply({ ...turn(admin).input, lines: [waiting] });
+        expect(computer).toEqual({ words: 'The model response.', lines: [waiting] });
+        const task = newInstantTask();
+        instantCreditUsedUp(task.key);
+        const instant = await finishUsageReply({ ...turn(admin).input, instant: { tasks: [task] } });
+        expect(instant.words).toBe("The model response. Your Instant Apps credit doesn't cover this. Nothing ran.");
+        expect(admin.askForUsage).toHaveBeenCalledTimes(2);
+    });
+
+    it('tells the model the Usage link, not the result, when the ask tool finds another owner', async () => {
+        const { context, admin } = turn();
+        admin.askForUsage.mockResolvedValue({ status: 'not_owner' });
+        expect(await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'computer' }, context)).toEqual({ error: USAGE_LINK });
+        admin.askForUsage.mockResolvedValue({ status: 'not_used_up' });
+        expect(await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'apps' }, context)).toMatchObject({ status: 'not_used_up' });
+    });
+
+    it('stays quiet when a research standing finds the request already made, unless the owner asked', async () => {
+        const admin = {
+            ...service(), appsOfferableFor: vi.fn().mockResolvedValue([]),
+            instantTools: vi.fn().mockResolvedValue({ ready: true, tools: [], research: { state: 'used_up' } }),
+        };
+        admin.askForUsage.mockResolvedValue({ ...asked, created: false });
+        await new InstantOffers().listingFor(admin, botId, owner);
+        const quiet = turn(admin);
+        expect(await finishUsageReply(quiet.input)).toEqual({ words: 'The model response.', lines: [] });
+        expect(quiet.notes).toEqual([]);
+        await new InstantOffers().listingFor(admin, botId, owner);
+        const asking = turn(admin);
+        await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'apps' }, asking.context);
+        const said = await finishUsageReply(asking.input);
+        expect(said.words).toBe('The Universe team already has your request.');
+        expect(asking.notes).toEqual([{ kind: 'asked', category: 'apps', at: expect.any(Number) }]);
+    });
+
     it('checks the real recipient on asynchronous reports, never a spending rule, visitor or guest', async () => {
         const admin = service();
         const report = { kind: 'month', matrixUserId: '@sample:chat.test', botId } as ComputerReport;
@@ -252,5 +315,14 @@ describe('only a confirmed request reaches the chat', () => {
         expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
         expect(usageReportLine(report)).toContain('I asked');
         expect(usageReportLine({ ...report })).toBe('');
+    });
+
+    it.each(['not_owner', 'not_used_up'] as const)('adds nothing to an asynchronous report when the answer is %s', async status => {
+        const admin = service();
+        admin.askForUsage.mockResolvedValue({ status });
+        const report = { kind: 'month', matrixUserId: '@sample:chat.test', botId } as ComputerReport;
+        await askForReport(admin, report);
+        expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
+        expect(usageReportLine(report)).toBe('');
     });
 });

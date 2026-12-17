@@ -10,7 +10,7 @@ export const SHOW_USAGE_TOOL = 'show_usage';
 export const ASK_FOR_MORE_TOOL = 'ask_for_more';
 export const USAGE_LINK = 'Your Usage page shows it: [Usage](#usage).';
 export const USAGE_LINE = "Here's where you are.";
-export const USAGE_RETRY = "I couldn't reach the Universe team just now, I'll try again.";
+export const USAGE_RETRY = "I couldn't reach the Universe team just now, I'll try again when we next chat.";
 export type UsageCategory = 'apps' | 'computer';
 export type AskAnswer = { status: 'asked'; created: boolean; askedAt: string } | { status: 'not_owner' | 'not_used_up' | 'unreadable' };
 export type CostFacts = { status: 'ok'; starting: boolean; extra: boolean; billing: boolean; purchase: boolean } | { status: 'unreadable' | 'not_owner' };
@@ -68,7 +68,7 @@ function costLine(facts: CostFacts): string {
         facts.extra ? 'The Universe team added extra usage for you.' : '',
     ].filter(Boolean);
     const first = evidence.join(' ') || "I don't see a purchase on your account.";
-    return first + " Universe AI usage fills up again. A Brick on your own AI key doesn't use it. If your computer time or Instant Apps credit runs out, I'll ask the Universe team for more.";
+    return first + " Universe AI usage fills up again. A Brick on your own AI key doesn't use it. If your computer time or Instant Apps credit runs out in this chat, I'll ask the Universe team for more.";
 }
 
 type Outcome = { answer: AskAnswer; line: string };
@@ -244,7 +244,8 @@ export async function finishUsageReply(input: Reply): Promise<{ words: string; l
     if (!turn.asks.size) return { words, lines };
     const rest = new Set<string>();
     let output = lines;
-    if (manual.size || computer || apps) words = '';
+    // Only an ask the model made itself clears its words (it must not claim the result). The automatic paths keep the answer and add the fixed lines.
+    if (manual.size) words = '';
     if (apps) rest.add("Your Instant Apps credit doesn't cover this. Nothing ran.");
     for (const [category, result] of turn.asks) {
         const { answer, line } = await result;
