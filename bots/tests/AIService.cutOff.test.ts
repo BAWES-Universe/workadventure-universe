@@ -205,7 +205,7 @@ describe("AIService – a make cut off at the length limit is never reported as 
     it("lets held words out before the step of the next call, which proves they were narration", async () => {
         const { admin, memory } = buildMocks();
         const service = new AIService(memory, admin, "http://admin.local");
-        const turn = { artifactTools: true, artifactSaved: false, artifactCutOff: true, guard: true };
+        const turn = { artifactTools: true, artifactSaved: false, artifactOwed: [{ tool: "make" as const }], guard: true };
         async function* stream() {
             yield { content: "Trying again in parts.", done: false };
             yield { content: "", done: false, toolSteps: [{ id: "next", doing: "Making an artifact" }] };
@@ -497,6 +497,127 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
             expect(said(chunks)).not.toContain("Both files are ready");
             expect(said(chunks)).toContain("No file was sent.");
+        });
+    });
+
+    describe("what a later save makes up for, and what a failed second try keeps (CodeRabbit's architecture notes on #2211)", () => {
+        const stable = (memory: any) => {
+            const kept: any = { userUuid: "test-uuid", dmRoomId: "!dm:matrix.test" };
+            memory.getMemory = vi.fn(() => kept);
+            return kept;
+        };
+        const CALC = JSON.stringify({ title: "Calculator", kind: "app", content: "<h1>calc</h1>" });
+        const AUTONODE_PAGE = JSON.stringify({ title: "Autonode page", kind: "app", content: "<h1>in parts</h1>" });
+        async function* makesCalculator() {
+            yield { content: "", done: false, toolCalls: [{ id: "call_calc", name: "make_artifact", arguments: CALC }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        }
+        async function* makesAutonodePage() {
+            yield { content: "", done: false, toolCalls: [{ id: "call_page", name: "make_artifact", arguments: AUTONODE_PAGE }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        }
+        async function* changesCutOff() {
+            yield { content: "", done: false, toolCalls: [{ id: "change_cut", name: "change_artifact", arguments: JSON.stringify({ id: "art-1", content: "<h1>half" }) }] };
+            yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+        }
+        const failed = async function* () {
+            yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 1, error: true } };
+        };
+
+        it("a save of another artifact does not make up for a make that was cut off", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(makesCalculator).mockImplementationOnce(says("The Autonode page is ready, open the card.")).mockImplementationOnce(says("Sorry."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+            expect(said(chunks)).not.toContain("Autonode page is ready");
+            expect(said(chunks)).toContain("No new version was saved.");
+        });
+
+        it("a make of the same page under a slightly different title does make up for it", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(makesAutonodePage).mockImplementationOnce(says("The Autonode page is ready, open the card."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).toBe("The Autonode page is ready, open the card.");
+            expect(mockGenerateStream).toHaveBeenCalledTimes(3);
+        });
+
+        it("a new make does not make up for a change that was cut off", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(changesCutOff).mockImplementationOnce(makesCalculator).mockImplementationOnce(says("Added the night sky, open the card.")).mockImplementationOnce(says("Sorry."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(said(chunks)).not.toContain("night sky");
+            expect(said(chunks)).toContain("No new version was saved.");
+        });
+
+        it("a file made under another name does not make up for a file that was cut off", async () => {
+            const { admin, memory } = buildMocks();
+            const FILE = JSON.stringify({ name: "Notes", format: "md", content: "# half a file" });
+            const OTHER = JSON.stringify({ name: "Budget", format: "md", content: "# Budget\n\nShort." });
+            async function* notesCutOff() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_cut", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 16000, completionTokens: 16000, reasoningTokens: 100, latency: 10, error: false, truncated: true, finishReason: "length" } };
+            }
+            async function* makesBudget() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_budget", name: "make_file", arguments: OTHER }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            }
+            mockGenerateStream.mockImplementationOnce(notesCutOff).mockImplementationOnce(makesBudget).mockImplementationOnce(says("Your notes file is ready, tap the card.")).mockImplementationOnce(says("Sorry."));
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
+            expect(said(chunks)).not.toContain("notes file is ready");
+            expect(said(chunks)).toContain("No file was sent.");
+        });
+
+        it("the second try's provider failing still delivers the file the first answer made, with the fixed line for the write that was cut off", async () => {
+            const { admin, memory } = buildMocks();
+            const kept = stable(memory);
+            const FILE = JSON.stringify({ name: "Budget", format: "md", content: "# Budget\n\nShort." });
+            async function* makesBudgetFile() {
+                yield { content: "", done: false, toolCalls: [{ id: "file_budget", name: "make_file", arguments: FILE }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            }
+            // The file is made in one round and waits in the reply's list of media, as it does in a direct message; a later round's page is cut off
+            mockGenerateStream.mockImplementationOnce(makesBudgetFile).mockImplementationOnce(makesCutOff).mockImplementationOnce(says("All done.")).mockImplementationOnce(failed);
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(chunks.some((chunk) => chunk.metadata?.error)).toBe(false);
+            expect(said(chunks)).toContain("No new version was saved.");
+            expect(said(chunks)).not.toContain("All done.");
+            // Not marked as failed, so the reply goes out with its file
+            expect(kept.pendingMedia?.length ?? 0).toBe(1);
+        });
+
+        it("the second try's provider failing with nothing made still fails the reply, so the person can ask again", async () => {
+            const { admin, memory } = buildMocks();
+            mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(failed);
+            const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(chunks[chunks.length - 1].metadata?.error).toBe(true);
+            expect(said(chunks)).not.toContain("No new version was saved.");
+        });
+
+        it("a computer job the first answer started stays in the reply that is delivered, and is confirmed only once it is", async () => {
+            const { admin, memory } = buildMocks();
+            const kept = stable(memory);
+            const sent = vi.fn(async () => {});
+            let sizeSeenBySecondTry = -1;
+            mockGenerateStream
+                .mockImplementationOnce(async function* () {
+                    // The first answer started a job: its confirmation waits in this answer's queue
+                    kept.computerConfirmations.add("job-1", sent, { state: "started", title: "Report" });
+                    yield* makesCutOff();
+                })
+                .mockImplementationOnce(says(LIE))
+                .mockImplementationOnce(async function* () {
+                    sizeSeenBySecondTry = kept.computerConfirmations.size;
+                    yield* says("Sorry.")();
+                });
+            await reply(new AIService(memory, admin, "http://admin.local"));
+            expect(sizeSeenBySecondTry).toBe(1);
+            expect(kept.computerConfirmations.notes()).toEqual([{ state: "started", title: "Report" }]);
+            // Nothing is confirmed ahead of delivery
+            expect(sent).not.toHaveBeenCalled();
+            expect(kept.computerConfirmations.tell()).toHaveLength(1);
+            await kept.computerConfirmations.deliver("$event");
+            expect(sent).toHaveBeenCalledTimes(1);
         });
     });
 

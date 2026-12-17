@@ -141,6 +141,7 @@ import {
     formatArtifactResult,
     isArtifactTool,
     READ_ARTIFACT_TOOL,
+    CHANGE_ARTIFACT_TOOL,
     LIST_ARTIFACTS_TOOL,
     writesArtifact,
     artifactCutOffResult,
@@ -210,11 +211,44 @@ export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
 const PERSON_BACK_WAIT_MS = 1500;
 
+/**
+ * A write that was cut off at the reply's length limit and has no save that makes up for it yet: which kind it was, and what it was about, as far as the
+ * half-written call said (the artifact's id for a change, the title or name for a make). A save of something else does not make up for it.
+ */
+interface OwedWrite {
+    tool: 'make' | 'change' | 'file';
+    id?: string;
+    name?: string;
+}
+
+const owedName = (value: unknown): string | undefined => {
+    const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase() : '';
+    return text || undefined;
+};
+
+/** What a cut-off call was about, from its (mended) arguments. */
+function owedOf(tool: OwedWrite['tool'], args: Record<string, unknown>): OwedWrite {
+    const id = tool === 'change' ? owedName(args.id) : undefined;
+    return { tool, ...(id ? { id } : {}), ...(owedName(args.title ?? args.name) ? { name: owedName(args.title ?? args.name) } : {}) };
+}
+
+/**
+ * Whether a save that went through makes up for a cut-off write: the same kind, and the same thing. A change is made up for only by a save of that
+ * artifact (its own id, or the copy Orbit made of it); a make or a file by one with the same title or name, or a name that holds the other's (building
+ * it again in parts may shorten or lengthen the title). Where either side never said what it was about, nothing tells them apart and it counts.
+ */
+function madeUpFor(owed: OwedWrite, saved: { tool: OwedWrite['tool']; ids: string[]; names: string[] }): boolean {
+    if (owed.tool !== saved.tool) return false;
+    if (owed.id) return saved.ids.includes(owed.id);
+    if (!owed.name || saved.names.length === 0) return true;
+    return saved.names.some((name) => name.includes(owed.name as string) || (owed.name as string).includes(name));
+}
+
 /** Which cut-off writes a turn ended with nothing to show for: an artifact, a file, or both. */
 function cutOffs(turn: TurnFacts): { artifact: boolean; file: boolean } {
     return {
-        artifact: !!turn.artifactTools && turn.artifactCutOff === true && !turn.artifactSavedSinceCutOff,
-        file: !!turn.fileTools && turn.fileCutOff === true && !turn.fileMadeSinceCutOff,
+        artifact: !!turn.artifactTools && (turn.artifactOwed?.length ?? 0) > 0,
+        file: !!turn.fileTools && (turn.fileOwed?.length ?? 0) > 0,
     };
 }
 
@@ -223,6 +257,9 @@ interface CutOffOutcome {
     dropped: boolean;
     artifact?: boolean;
     file?: boolean;
+    /** The writes still owed when the words were dropped, handed to the second try. */
+    artifactOwed?: OwedWrite[];
+    fileOwed?: OwedWrite[];
 }
 
 /** What one turn did, for the "Say when nothing was saved" check (Orbit #666). */
@@ -231,16 +268,16 @@ interface TurnFacts {
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
     artifactSaved: boolean;
-    /** A make or a change was cut off at the reply's length limit in this turn (a hard fact from the provider, not the reply's wording). */
-    artifactCutOff?: boolean;
-    /** A make or a change was saved after the last cut-off one: an earlier save in the turn does not make a later cut-off one right. */
-    artifactSavedSinceCutOff?: boolean;
+    /** The makes and changes cut off at the reply's length limit in this turn that no save has made up for (a hard fact from the provider, not the reply's wording). */
+    artifactOwed?: OwedWrite[];
+    /** A make or a change was newly saved in this turn (one answered from what was kept is not new). */
+    artifactFresh?: boolean;
     /** The bot could make files (make_file) in this turn, and a file was made and sent, or one was cut off at the reply's length limit. */
     fileTools?: boolean;
     fileMade?: boolean;
-    fileCutOff?: boolean;
-    /** A file was made after the last cut-off one. */
-    fileMadeSinceCutOff?: boolean;
+    fileOwed?: OwedWrite[];
+    /** A file was newly made in this turn (one answered from what was kept is not new). */
+    fileFresh?: boolean;
     /** The switch is on for this bot. */
     guard: boolean;
     /**
@@ -275,6 +312,8 @@ interface TurnOptions {
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
+    /** This answer is the system writing the same reply again after dropping its words (a write was cut off): the computer jobs the first answer named are still this reply's to tell. */
+    keepJobs?: boolean;
 }
 
 /**
@@ -1525,14 +1564,12 @@ export class AIService {
                 artifactSaved: false,
                 guard: false,
                 fileDerived: turn.fileDerived,
-                artifactCutOff: wrote.artifact,
-                artifactSavedSinceCutOff: false,
-                fileCutOff: wrote.file,
-                fileMadeSinceCutOff: false,
+                artifactOwed: wrote.artifact ? [...(cutOff.artifactOwed ?? [])] : [],
+                fileOwed: wrote.file ? [...(cutOff.fileOwed ?? [])] : [],
             };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried), retried, abortSignal), retried, again, abortSignal);
+            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -1542,15 +1579,25 @@ export class AIService {
                     // A write that first became cut off in the second try counts on its own, whether or not the first try had one; one the first try left
                     // undone and the second never made up for (no tool offered, none called) counts too
                     const missing = {
-                        artifact: stillCut.artifact || (wrote.artifact && !retried.artifactSavedSinceCutOff),
-                        file: stillCut.file || (wrote.file && !retried.fileMadeSinceCutOff),
+                        artifact: stillCut.artifact || (wrote.artifact && !retried.artifactFresh),
+                        file: stillCut.file || (wrote.file && !retried.fileFresh),
                     };
+                    const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
                     if ((missing.artifact || missing.file) && !chunk.metadata?.error && !abortSignal?.aborted) {
-                        const lines = [missing.artifact ? NOTHING_SAVED_LINE : '', missing.file ? NO_FILE_SENT_LINE : ''].filter(Boolean).join(' ');
                         const sentence = missing.artifact && missing.file ? STILL_CUT_OFF_BOTH_SAID : missing.file ? STILL_CUT_OFF_FILE_SAID : STILL_CUT_OFF_SAID;
                         yield { content: again.dropped ? `${sentence}\n\n${lines}` : `\n\n${lines}`, done: false };
                     }
                     hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
+                    // The second try's provider failed, but the first answer had already made something that waits to go with this reply (a file, a card, a computer job's line):
+                    // that is delivered, and only the fixed line says what is missing. Without it the whole reply would fail and lose them (the person asks again; the next message clears them).
+                    const waiting = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                    const earned = (waiting?.pendingMedia?.length ?? 0) > 0 || (waiting?.pendingArtifacts?.length ?? 0) > 0 || (waiting?.computerConfirmations?.size ?? 0) > 0;
+                    if (chunk.metadata?.error && !abortSignal?.aborted && earned) {
+                        console.warn(`[AIService] Bot ${botId} could not write the second try; what the first answer made is delivered with the fixed line`);
+                        if (lines) yield { content: `\n\n${lines}`, done: false };
+                        yield { ...chunk, metadata: { ...chunk.metadata, error: false } };
+                        return;
+                    }
                 }
                 yield chunk;
                 if (chunk.done) return;
@@ -1600,7 +1647,7 @@ export class AIService {
                     // What the reply said is dropped: the caller makes the second try
                     held.length = 0;
                     outcome.dropped = true;
-                    Object.assign(outcome, cutOffs(turn));
+                    Object.assign(outcome, cutOffs(turn), { artifactOwed: [...(turn.artifactOwed ?? [])], fileOwed: [...(turn.fileOwed ?? [])] });
                 } else yield* release();
                 yield chunk;
                 continue;
@@ -1862,8 +1909,12 @@ export class AIService {
         if (playerId !== undefined) {
             const chat = this.conversationMemory?.getMemory(botId, playerId);
             if (chat) {
-                chat.computerConfirmations?.drop();
-                chat.computerConfirmations = new ConfirmationQueue();
+                const older = chat.computerConfirmations;
+                const fresh = new ConfirmationQueue();
+                // A reply the system writes again by itself (not one asked for again by a person) keeps what the first answer already did
+                if (options?.keepJobs && older) fresh.adopt(older);
+                older?.drop();
+                chat.computerConfirmations = fresh;
             }
         }
         // A new turn starts clean: an artifact call is only the same as an earlier one while that turn is asked again
@@ -2851,24 +2902,36 @@ export class AIService {
                                     return shows ? { ...ended, shows } : ended;
                                 });
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
-                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true)) {
-                                turn.artifactSaved = true;
-                                // Only a new save makes up for a write cut off earlier: the same write asked for again and answered from what was kept is not one
-                                if (toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.success === true && tr.result?.replayed !== true)) turn.artifactSavedSinceCutOff = true;
-                            }
-                            // A write cut off after an earlier save in the same turn still left that write undone: only a save after it makes up for it
-                            if (turn && toolResults.some((tr) => writesArtifact(tr.name) && tr.result?.cutOff === true)) {
-                                turn.artifactCutOff = true;
-                                turn.artifactSavedSinceCutOff = false;
-                            }
-                            // A file is made when the tool answers without an error; one cut off at the length limit was never sent
-                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string')) {
-                                turn.fileMade = true;
-                                if (toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && typeof tr.result?.error !== 'string' && tr.result?.replayed !== true)) turn.fileMadeSinceCutOff = true;
-                            }
-                            if (turn && toolResults.some((tr) => tr.name === MAKE_FILE_TOOL && tr.result?.cutOff === true)) {
-                                turn.fileCutOff = true;
-                                turn.fileMadeSinceCutOff = false;
+                            if (turn) {
+                                // In the order the calls were made: a save makes up for a cut-off write only when it is a NEW save of the same kind and the same thing. One answered from
+                                // what was kept (a replay) is not new, and a save of another artifact or file is not that one
+                                const argsOf = (id: string): Record<string, unknown> => {
+                                    const raw = pendingToolCalls.find((call) => call.id === id)?.arguments;
+                                    return (typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw) ?? {};
+                                };
+                                for (const tr of toolResults) {
+                                    const isFile = tr.name === MAKE_FILE_TOOL;
+                                    if (!isFile && !writesArtifact(tr.name)) continue;
+                                    const tool: OwedWrite['tool'] = isFile ? 'file' : tr.name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make';
+                                    const args = argsOf(tr.id);
+                                    if (isFile ? typeof tr.result?.error !== 'string' : tr.result?.success === true) {
+                                        if (isFile) turn.fileMade = true;
+                                        else turn.artifactSaved = true;
+                                        if (tr.result?.replayed === true) continue;
+                                        if (isFile) turn.fileFresh = true;
+                                        else turn.artifactFresh = true;
+                                        const ids = [args.id, tr.result?.id, tr.result?.copiedFrom].flatMap((one) => (owedName(one) ? [owedName(one) as string] : []));
+                                        // Named as the call asked for it and as it was saved (Orbit may have tidied the title)
+                                        const names = [args.title, args.name, tr.result?.title, tr.result?.name].flatMap((one) => (owedName(one) ? [owedName(one) as string] : []));
+                                        const saved = { tool, ids, names };
+                                        if (isFile) turn.fileOwed = (turn.fileOwed ?? []).filter((owed) => !madeUpFor(owed, saved));
+                                        else turn.artifactOwed = (turn.artifactOwed ?? []).filter((owed) => !madeUpFor(owed, saved));
+                                    } else if (tr.result?.cutOff === true) {
+                                        // A write cut off after an earlier save in the same turn still left that write undone
+                                        if (isFile) turn.fileOwed = [...(turn.fileOwed ?? []), owedOf(tool, args)];
+                                        else turn.artifactOwed = [...(turn.artifactOwed ?? []), owedOf(tool, args)];
+                                    }
+                                }
                             }
 
                             // Collect URLs that were already sent by explicit send_* tool calls
