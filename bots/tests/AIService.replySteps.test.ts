@@ -237,6 +237,37 @@ describe('AIService – a reply keeps its own steps', () => {
         expect(offered).toContain('tell_computer_job');
     });
 
+    // Opus on e6f25a17 (I1, M3): a stop that waits for the job's end, and a message that only asks, are not offered the tools that would act on them
+    it.each([
+        ['Pause it if the upload is complete', ['use_computer', 'pause_computer_job', 'cancel_computer_job', 'stop_computer'], true],
+        ['Did you manage to book it?', ['use_computer', 'tell_computer_job'], false],
+        // (and when the dispatch is asked, it refuses every one of them: see ComputerReadOnly.test.ts)
+        ['Stop it if it is still running', [], false],
+    ])('a chat turn of "%s" offers no tool that would act on it', async (message, withheld, tellStays) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        const live = { title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null };
+        admin.computerState = vi.fn().mockResolvedValue({ on: true, read: true, retry: null, jobs: { live: [live], ended: [] } });
+        admin.startComputerJob = vi.fn();
+        admin.controlComputerJobs = vi.fn().mockResolvedValue({ ok: true, view: { job: live, queued: [], on: true } });
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        answersWith(says('Done.'));
+        await reply(service, message);
+        const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+        for (const name of withheld) expect(offered, name).not.toContain(name);
+        if (tellStays) expect(offered).toContain('tell_computer_job');
+        if (message.startsWith('Stop it if')) expect(offered).toContain('stop_computer');
+    });
+
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {
         const { admin, memory } = buildMocks();
         answersWith(calls('call_a', 'Let me look.', 'Find my spot first.'), calls('call_b', '', 'Check again.'), says('I am by the door.'));

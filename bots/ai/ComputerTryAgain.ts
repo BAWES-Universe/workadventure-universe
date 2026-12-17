@@ -211,6 +211,12 @@ const explanations = [
     /^(?:(?:صلحت|حليت) (?:المشكلة|المشكله|كلمة المرور)|دخلت|سجلت الدخول|انحلت المشكلة)(?: الحين| الان)?$/,
 ];
 
+/** A condition on the job that has not happened yet (“if the upload is complete”, “when it finishes”, “after this step”): what a stop, pause or cancel is held back for. Conditions on how it is NOW (“if it is still running”, “if it is charging my card”) are not held back. */
+export const FUTURE_COMPLETION = / (?:complete|completed|completes|done|finish|finishes|finished|uploaded|upload is|ready|ends|ended|this step|that step|the next step|خلص|تخلص|يخلص|خلصت|اكتمل|يكتمل|تكتمل|انتهي|ينتهي|تنتهي|جاهز|جاهزه) /;
+// A clause that only gives the reason for a stop, pause or cancel just said (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”, “Pause it, if it is running”)
+const STOPPING = /^(?:stop|pause|cancel|hold|[ات]?وقف(?:ه|ها)?|ايقاف|الغ|[ات]لغي?(?:ها|ه)?|علقها|علق)(?: |$)/;
+const REASON_CLAUSE = /^(?:because|since|cause|otherwise|or else|after all|as it|as they|if|when|لان|لانه|لانها|عشان|علشان|اذا|لو)(?: |$)/;
+
 export function retryCommand(said: string): boolean {
     if (retryDescription.test(said)) return false;
     const request = said.replace(courtesy, '').replace(/مره (ثاني[هة]|اخري)$/, 'مرة $1').replace(/مرة ثانيه$/, 'مرة ثانية');
@@ -240,6 +246,11 @@ export function finalCommand(text: string): string {
             continue;
         }
         const lead = words.replace(/^(?:(?:(?:log ?in|sign ?in|logged in|signed in|سجل دخول|سجل الدخول|سجلت دخول|سجلت الدخول|ادخل) (?:and then|and|then|و|ثم)|also|and|then|yes|ok|okay|fine|alright|all right|sure|let s|let us|actually|wait|sorry|hmm|oh|اي|ايوه|ايوا|نعم|يلا|تمام|طيب|خلاص|زين|اوكي|اكيد|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
+        // The explanation of a stop, pause or cancel that stands in front of it: it stays an order to act now (a condition on the job's FUTURE end is kept with the order: “Stop it, if the upload is complete”)
+        if (!question && clauses.length && REASON_CLAUSE.test(words) && STOPPING.test(plainWords(clauses.at(-1)!).trim())) {
+            if (!FUTURE_COMPLETION.test(' ' + words + ' ') && !/^after(?! all)/.test(words)) continue;
+            return `${plainWords(clauses.at(-1)!).trim()} ${words}`;
+        }
         // A bare "retry?" or a question about an action gives no consent.
         if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
             !/^(?:(?:stop|pause|cancel) (?:it|the job)|have another go)$/.test(lead)) return '';

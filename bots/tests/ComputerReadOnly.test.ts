@@ -69,6 +69,27 @@ describe('a failed attempt, an occupied computer and queued work (#2249)', () =>
         expect(admin.controlComputerJobs.mock.calls.map(([, , ask]) => ask.action)).toEqual([]);
     });
 
+    // Opus on e6f25a17 (M2, L1): a condition on how the job is NOW is an order to act now; only a condition on its future end is held back
+    it.each([
+        ['Stop it if it’s still running', 'stop_computer'], ['Stop it now if it’s still going', 'stop_computer'], ['Stop it if you haven’t already', 'stop_computer'],
+        ['Stop it when you get a chance', 'stop_computer'], ['Stop it once you see this', 'stop_computer'], ['Stop it if it’s about to pay', 'stop_computer'],
+        ['Stop it if it’s charging my card', 'stop_computer'], ['Stop it if it’s booking the wrong hotel', 'stop_computer'], ['Stop it if that’s okay with you', 'stop_computer'],
+        ['Cancel it if it costs money', 'cancel_computer_job'], ['Cancel it if it hasn’t started', 'cancel_computer_job'], ['الغها اذا ما بدت', 'cancel_computer_job'],
+        ['Pause it if it’s running', 'pause_computer_job'], ['Pause it whenever', 'pause_computer_job'], ['وقفها اذا لسا شغالة', 'stop_computer'], ['وقفها لو لسا شغالة', 'stop_computer'],
+        ['Stop! If it pays I lose money', 'stop_computer'], ['Stop. If it pays I lose money', 'stop_computer'], ['Stop it, after all it’s the wrong hotel', 'stop_computer'],
+        ['Pause it, if it is running', 'pause_computer_job'],
+    ])('“%s” is an order to act now', (message, name) => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBe(name);
+    });
+
+    it.each(['Stop it after this step', 'Stop it, if the upload is complete', 'Pause it. If the upload is complete', 'Cancel it when it finishes'])('“%s” is held back and asks', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
+    });
+
     it.each(['Pause it', 'Pause it if you can', 'Stop it now', 'Pause it for now', 'Pause it until I sign in'])('%s still pauses or stops at once', message => {
         const request = computerRequest(undefined, message);
         expect(request.conditionalControl).toBe(false);
@@ -276,6 +297,14 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         'وين وصلنا؟ لا تبحث عن رحلات', 'ليش فشل؟ «عيدها»', 'وين وصلنا؟ ابحث عن حالة المهمة',
         'Can you tell me whether the report is ready?', 'Could you check if the report is done?', 'Do you know if it finished?',
         'Let me know if the upload is complete', 'Can you see whether the job is running?', 'Tell me whether the report is ready',
+        // Opus on e6f25a17 (M3): any message that only asks, in whatever words, is no start, stop or message to a job while there is work on record
+        'Let me know if the hotel got booked', 'I wonder whether you booked it', 'Any idea if the report is ready?', 'Wondering if the booking went through',
+        'Just checking whether the booking is done', 'Quick question: did the booking go through?', 'Curious whether the job worked', 'Could you find out whether the booking worked?',
+        'Check if the hotel was booked', 'Please confirm the booking went through', 'Confirm whether the booking is done', 'Has the booking gone through yet?', 'So did it book?',
+        'And the booking?', 'The booking went through right?', 'The report is ready, right?', 'I assume the booking is done?', 'Did you manage to book it?',
+        'Were you able to book the hotel?', 'Was the hotel booked?', 'Booking done?', 'Report ready?', 'Can I see the report?', 'Can you show me the report?',
+        'Show me what it found', 'What did it find?', 'How did the booking go?', 'Is the booking done and the report ready?',
+        'قولي اذا الحجز تم', 'شوف اذا تم الحجز', 'طمني على الحجز', 'الحجز تم؟', 'التقرير جاهز؟', 'هل قدرت تحجز؟', 'ابي اعرف اذا خلص التقرير', 'ممكن تشوف اذا خلص التقرير؟',
     ])('no authority to mutate from %s', async message => {
         const { run, admin } = await script(message);
         for (const call of calls) await run(call);
@@ -304,6 +333,24 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
     });
+
+    it('a message that only asks is ordinary when there is no work on record to ask about', async () => {
+        const { run, admin } = await script('What is the best way to book a hotel in Dubai?', toldAt - 1, 'error', true, '', 'dm', true);
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'Look up how to book a hotel in Dubai' } });
+        expect(row.result.outcome).not.toBe('not_sent');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    // A polite order or an order in front of a question is still an order (the structural rule asks only about messages that ask and nothing else)
+    it.each(['Can you plan a trip to Dubai?', 'Can you book a hotel in Dubai?', 'Please plan a trip to Dubai', 'Check the hotel availability for Friday', 'Book the hotel. Is it done?', 'تقدر تحجز لي فندق؟',
+        'See if you can book the hotel', 'Find out if you can book a hotel for Friday and book it', 'Check if the hotel has rooms and book one'])(
+        '“%s” is an order for new work', async message => {
+            expect(computerRequest(undefined, message).askWords).toBe(false);
+            const { run, admin } = await script(message);
+            await run({ name: 'use_computer', arguments: { job: message } });
+            expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        }
+    );
 
     it.each([
         ['yes', 'Want me to start a new job to get the Lagoon links?', 'get the Lagoon links'],
@@ -781,6 +828,23 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
         const [row] = await run({ name: 'use_computer', arguments: { job: message } });
         expect(row.result.outcome).not.toBe('not_sent');
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    // Opus on e6f25a17 (M1): a refusal of a new job is no order for one. Each of these keeps the carry-on refusal: no fresh paid start
+    it.each([
+        'Continue the booking, not a new job', 'Continue the booking instead of a new job', 'Continue the old one, not a new job', 'Don’t make a new job, continue the booking',
+        'No new job, just continue the booking', 'Resume the booking rather than a new task', 'Continue the booking. No need for a new job', 'Continue the booking, I don’t want a new task',
+        'Finish what you started, not another job', 'Continue the booking in the same job, not a new job', 'Keep going with the booking, no new task please', 'Continue it, a new job would cost twice',
+        'Resume the booking, another job is not needed', 'Do not start a new job, continue the booking', 'Continue the booking, never a new job', 'Continue the booking without a new job',
+        'كمل الحجز مو مهمة جديدة', 'كمل الحجز بدون مهمة جديدة', 'لا تسوي مهمة جديدة، كمل الحجز', 'ما ابي مهمة جديدة كمل الحجز', 'كمل الحجز، لا تبدا مهمة جديدة',
+    ])('“%s” refuses a fresh paid start: it asks for no new job', async message => {
+        const request = computerRequest(undefined, message);
+        // (a message that says “do not start” is read-only; the others carry the failed job on)
+        expect(request.carryWords || request.readOnly).toBe(true);
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
     it('the same words without “new” still refuse, and the note offers a new job', async () => {

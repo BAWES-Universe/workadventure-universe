@@ -1,11 +1,22 @@
-import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn } from './ComputerTryAgain';
+import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, FUTURE_COMPLETION } from './ComputerTryAgain';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 
 export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, ask whether to try it again, or offer to start a new job.';
-// The person's own words for “not the old job”: a new or another job or task, “start a new one”, “forget the old one”
-const NEW_JOB = / (?:(?:a |another |one more )?new (?:computer )?(?:job|task)|another (?:computer )?(?:job|task)|start (?:a )?new one|forget (?:the|that) old (?:one|job|task)|مهم[ةه] جديد[ةه]|شغل[ةه]? جديد[ةه]?|مهم[ةه] ثاني[ةه]|انسي (?:المهم[ةه] )?القديم[ةه]?) /;
+// The person's own words for “not the old job”: an ORDER for a new job (“start a new job”, “as a new task”, “forget the old one”, ابدأ مهمة جديدة), never a mention of one. “Continue it, not a new job”,
+// “No new job, just continue”, “a new job would cost twice” and كمل الحجز مو مهمة جديدة are the opposite of an order, so only these imperative forms count, and not after a refusal.
+const NEW_JOB = / (?:(?:start|make|open|create|begin|launch|kick off|set up|do|run|give me) (?:me )?(?:a |an |one more )?(?:new|another) (?:computer )?(?:job|task)|as (?:a |an )?new (?:computer )?(?:job|task)|start (?:a )?new one|forget (?:the|that) old (?:one|job|task)|(?:ابدا|سو|سوي|اعمل|افتح|شغل|ابغي|ابي|اريد) (?:لي )?(?:مهم[ةه]|شغل[ةه]?) (?:جديد[ةه]?|ثاني[ةه])|انسي (?:المهم[ةه] )?القديم[ةه]?) /g;
+const REFUSAL = / (?:not|no|never|without|don t|dont|do not|didn t|won t|instead of|rather than|need for|cancel|مو|مش|لا|ما|بدون|غير|بلا) /;
+
+function asksForNewJob(words: string): boolean {
+    const text = ' ' + words + ' ';
+    for (const found of text.matchAll(NEW_JOB)) {
+        const before = text.slice(0, found.index).trim().split(/\s+/).slice(-6).join(' ');
+        if (!REFUSAL.test(' ' + before + ' ')) return true;
+    }
+    return false;
+}
 
 export const CONDITIONAL_NOTE = 'They asked to stop, pause or cancel only if something holds. Nothing was stopped, paused or cancelled. Read the job with computer_jobs, say what it shows, and ask whether to do it now.';
 export const READ_ONLY_NOTE =
@@ -27,11 +38,15 @@ const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تما
 
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
-// “Pause it if the upload is complete” is a condition on the job, not an order to pause now. Only the person's courtesy (“if you can”) leaves the order immediate.
-const conditionalInterrupt = / (?:if|when|once|after|unless|whenever|اذا|لما|عندما|بعد ما|لو(?! سمحت)) (?!ما خلص|(?:you can|you could|possible|that s ok|that s okay|that s fine|ممكن|تقدر) ?$)/;
+// “Pause it if the upload is complete” is a condition on the job's end, not an order to pause now. Only that is held back: a condition on how the job is NOW (“Stop it if it is still running”,
+// “…if it is charging my card”, “…when you get a chance”) is an order to act now, and the person's courtesy (“if you can”) leaves the order immediate too.
+const conditionWord = / (?:if|when|once|after|unless|whenever|اذا|لما|عندما|بعد ما|بعد|لو(?! سمحت)) (?!ما خلص|(?:you can|you could|possible|that s ok|that s okay|that s fine|ممكن|تقدر) ?$)/;
+function conditionalInterrupt(text: string): boolean {
+    return conditionWord.test(text) && (/ (?:after|بعد ما|بعد) /.test(text) || FUTURE_COMPLETION.test(text));
+}
 
 function interrupt(command: string): string | undefined {
-    return conditionalInterrupt.test(' ' + command + ' ') ? undefined : interruptVerb(command);
+    return conditionalInterrupt(' ' + command + ' ') ? undefined : interruptVerb(command);
 }
 
 function interruptVerb(command: string): string | undefined {
@@ -88,6 +103,28 @@ function browserDestination(words: string): boolean {
         || / (?:في|علي|داخل) (?:المتصفح|متصفحي|متصفحك|التبويب|تبويب (?!جديد )\S+) /.test(words);
 }
 
+// A message that only ASKS (every sentence is a question or a request to be told, none an order for work) is about the work on record, never a start, a stop or a message to a job. A start needs an explicit order.
+const INFO_OPENER = /^(?:tell me|let me know|i wonder|wondering|i was wondering|just checking|just wondering|curious|any idea|do you know|i d like to know|i want to know|quick question|whether|if|what|how|where|when|why|which|who|did|does|do you|were|was|is|are|has|have|had|can i|may i|am i|will it|would it|show me what|show me the (?:report|result|results|status|progress|booking|file|files)|هل|متي|ليش|كيف|وين|شنو|ايش|وش|طمني|قولي|قول لي|ابي اعرف|ابغي اعرف|اريد ان اعرف)(?: |$)/;
+// “Check the hotel's availability” is work; “Check if the hotel was booked” asks
+const INFO_CHECK = /^(?:please |just )?(?:check|see|find out|confirm|شوف|تشوف|ورني|تتاكد|تاكد|ممكن تشوف|تقدر تشوف) (?:.* )?(?:if|whether|that|was|is|were|went|got|has|have|been|done|ready|finished|complete|completed|booked|worked|failed|تم|خلص|جاهز|اذا)(?: |$)/;
+
+function askedOnly(message: string): boolean {
+    const sentences = message.split(/(?<=[.!?؟])\s+|\n+/).map((one) => one.trim()).filter(Boolean);
+    return sentences.length > 0 && sentences.every((sentence) => {
+        const words = plainWords(sentence).trim().replace(/^(?:(?:and|so|also|ok|okay|hey|hi|please|just(?! checking| wondering)|then|و) )+/, '');
+        if (!words) return false;
+        const polite = /^(?:(?:can|could|would|will) you|ممكن|تقدر|هل تقدر|هل يمكنك|هل تستطيع)(?: please)? (.*)$/.exec(words);
+        const rest = polite ? polite[1]! : words;
+        // “Can you plan a trip?” is a request; “Can you tell me whether…?” asks
+        if (polite && !INFO_OPENER.test(rest + ' ') && !INFO_CHECK.test(rest + ' ')) return false;
+        // “Find out if the payment went through” asks, though find is also a work verb; “See if you can book it” or “Check if the hotel has rooms and book one” orders
+        const asksToKnow = INFO_CHECK.test(rest + ' ') && !/ (?:and|then|also) (?:book|buy|order|pay|send|search|find|fetch|get|make|create|write|submit|fill|reserve|download|upload|open|start|احجز|ابحث|دور)/.test(' ' + rest + ' ')
+            && !/ (?:if|whether|اذا) (?:you|انت) (?:can|could|are able|تقدر)/.test(' ' + rest + ' ');
+        if (asksForWork(rest) && !asksToKnow) return false;
+        return asksToKnow || INFO_OPENER.test(rest + ' ') || /[?؟]["”']?$/.test(sentence);
+    });
+}
+
 export function statusOnly(message: string, command = finalCommand(message)): boolean {
     const words = plainWords(message);
     const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |do you know |let me know |i want to know |i d like to know |i wonder |tell me |check |see |find out |give me |show me |the |an? |لو سمحت )+/, '');
@@ -139,10 +176,10 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
     // “Pause it if the upload is complete”: the person has not said to stop now. No stop, pause or cancel runs on that sentence; the job is read and they are asked.
-    const conditionalControl = !fresh && !control && !!interruptVerb(command) && conditionalInterrupt.test(' ' + command + ' ');
+    const conditionalControl = !fresh && !control && !!interruptVerb(command) && conditionalInterrupt(' ' + command + ' ');
     // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
     // ...unless the person says it is a NEW job (“Start a new job to book a hotel and continue to checkout”): that is the explicit word for a fresh start, and it leaves the old job alone
-    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ') && !NEW_JOB.test(' ' + words + ' ');
+    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ') && !asksForNewJob(words);
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
         computerOn, control, conditionalControl, offer, requestedArtifact,
@@ -150,6 +187,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         readOnly,
         // The words only: whether there is something to carry on is settled once the person's jobs are read (`settleCarryOn`); until then it is assumed, the safe side
         carryWords, carriesOn: carryWords,
+        // Only questions: read-only once the person's jobs are read and there is work on record to ask about (`settleCarryOn`)
+        askWords: !fresh && !readOnly && !control && !retryCommand(command) && askedOnly(message),
         decline: !fresh && /^(?:no|nope|no thanks|no thank you|no need|not now|لا|لا شكرا|مو الحين)$/.test(words),
         rejected,
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
@@ -172,6 +211,8 @@ export function settleCarryOn(
     const known = state?.read === true && state.jobs != null;
     // A job that ended and did not finish is one to carry on too, whether or not Orbit names it for a retry: whether an object follows “continue” must not decide it
     const unfinished = known && (state!.jobs!.ended ?? []).some((job) => (job as { status?: unknown } | null)?.status !== 'done');
+    // A question about the work on record (any job live, ended or named for a retry, or the jobs could not be read) is never a start, a stop or a message to a job; with no job on record it is an ordinary message
+    if (request.askWords && (!known || !!state!.retry || state!.jobs!.live.length > 0 || (state!.jobs!.ended ?? []).length > 0)) request.readOnly = true;
     request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
 }
 
