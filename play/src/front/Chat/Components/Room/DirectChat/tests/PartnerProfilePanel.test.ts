@@ -3,7 +3,8 @@ import { tick } from "svelte";
 import { readable, writable } from "svelte/store";
 
 vi.hoisted(() => {
-    (window as unknown as { env: Record<string, unknown> }).env = {};
+    // Bots are on the game's own Matrix server
+    (window as unknown as { env: Record<string, unknown> }).env = { MATRIX_DOMAIN: "chat.example.com" };
 });
 
 // Who the person's own Bricks are, and what the panel opens from here

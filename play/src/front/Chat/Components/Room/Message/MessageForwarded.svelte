@@ -1,0 +1,55 @@
+<script lang="ts">
+    import { readable } from "svelte/store";
+    import type { Readable } from "svelte/store";
+    import type { ChatMessageContent } from "../../../Connection/ChatConnection";
+    import LL from "../../../../../i18n/i18n-svelte";
+    import MessageText from "./MessageText.svelte";
+    import { IconArrowForwardUp } from "@wa-icons";
+
+    /**
+     * What marks a forwarded message. `label`: the small "Forwarded" line above its content. `body`: the forwarded words in a
+     * darker block, then the note the person wrote with it. The original writer is not named: only that it was forwarded.
+     */
+    export let forwarded: { note: string; words: string };
+    export let part: "label" | "body";
+
+    function textOf(body: string): Readable<ChatMessageContent> {
+        return readable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+    }
+
+    $: words = textOf(forwarded.words);
+    $: note = textOf(forwarded.note);
+</script>
+
+{#if part === "label"}
+    <div class="fwd-label" data-testid="forwardedLabel">
+        <IconArrowForwardUp font-size="14" aria-hidden="true" />
+        <span>{$LL.chat.forward.label()}</span>
+    </div>
+{:else}
+    {#if forwarded.words.trim() !== ""}
+        <div class="fwd-words" data-testid="forwardedWords"><MessageText content={words} hasDepth={false} /></div>
+    {/if}
+    {#if forwarded.note.trim() !== ""}
+        <div data-testid="forwardedNote"><MessageText content={note} hasDepth={false} /></div>
+    {/if}
+{/if}
+
+<style>
+    .fwd-label {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 8px 0;
+        font-size: 12px;
+        font-style: italic;
+        color: rgba(255, 255, 255, 0.7);
+    }
+    /* The copy: a darker block inside the bubble */
+    .fwd-words {
+        margin: 4px 6px;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.22);
+        overflow-wrap: anywhere;
+    }
+</style>
