@@ -149,6 +149,29 @@ it('does not take a partial empty receipt search for a lookup that found no late
     await model.run(run(), async () => true);
 });
 
+it('does not take a receipt search that handed out a next page for one that found no later receipt', async () => {
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [bill] };
+    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string; pageToken?: string }, source: (id: string) => void) => {
+        source(old.source);
+        if (args.first) return answer;
+        // An empty first page with a token to the next one: the receipt may be on the page nobody read
+        return args.pageToken ? '{"items":[]}' : '{"items":[],"nextPageToken":"page-2"}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            // Following the token with a whole answer settles it
+            await runTool('inbox', { search: 'receipt ' + bill.ref, pageToken: 'page-2' });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
+});
+
 it('never takes a repeat for the whole news while a named thing was rejected or dropped', () => {
     const rejected = { ...old, ref: 'New invoice' };
     const mixed = { result: 'tell_them', message: 'There is something new in the inbox.', raised: [old, rejected], complete: true };
