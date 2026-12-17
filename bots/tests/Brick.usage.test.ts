@@ -4,7 +4,7 @@ import { CONTROL_WORDS } from '../ai/ComputerControlWords';
 import { InstantOffers, newInstantTask, runInstantTool } from '../ai/InstantTools';
 import { jobLine } from '../ai/JobStatusLine';
 import {
-    ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, askForReport, finishUsageReply, instantCreditUsedUp,
+    ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, USAGE_SHOWN, askForReport, finishUsageReply, instantCreditUsedUp, observeResearch,
     readAsk, readFacts, runUsageTool, usageReportLine, usageToolDefinitions, type AskAnswer, type CostFacts,
 } from '../ai/UsageTools';
 import type { ComputerReport } from '../server/ComputerReports';
@@ -136,7 +136,10 @@ describe('only a confirmed request reaches the chat', () => {
         const result = await finishUsageReply({ ...input, lines: [line] });
         expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
         expect(result.words).toBe('The model response.');
-        expect(result.lines[0]).toMatch(/used up, so I asked the Universe team for more\. Your job carries on when they add some\./);
+        expect(result.lines[0]).toMatch(/used up, so I asked the Universe team for more\./);
+        // Only a job that has not started is said to carry on by itself: a paused one may need the person's word first
+        if (/waiting/.test(line)) expect(result.lines[0]).toContain('Your job carries on when they add some.');
+        else expect(result.lines[0]).not.toMatch(/carries on|resume/);
         expect(notes).toEqual([{ kind: 'asked', category: 'computer', at: expect.any(Number) }]);
     });
 
@@ -251,7 +254,7 @@ describe('only a confirmed request reaches the chat', () => {
         const task = newInstantTask();
         instantCreditUsedUp(task.key);
         const instant = await finishUsageReply({ ...refusal.input, words: answer, instant: { tasks: [task] } });
-        expect(instant.words).toBe(`${answer} Your Instant Apps credit doesn't cover this. Nothing ran. I asked the Universe team for more Instant Apps credit.`);
+        expect(instant.words).toBe(`${answer} Your Instant Apps credit doesn't cover this. The action that ran out of credit did not run. I asked the Universe team for more Instant Apps credit.`);
     });
 
     it('clears the model’s words only when the model called ask_for_more itself', async () => {
@@ -269,7 +272,7 @@ describe('only a confirmed request reaches the chat', () => {
         const task = newInstantTask();
         instantCreditUsedUp(task.key);
         const instant = await finishUsageReply({ ...turn(admin).input, instant: { tasks: [task] } });
-        expect(instant.words).toBe("The model response. Your Instant Apps credit doesn't cover this. Nothing ran.");
+        expect(instant.words).toBe("The model response. Your Instant Apps credit doesn't cover this. The action that ran out of credit did not run.");
         expect(admin.askForUsage).toHaveBeenCalledTimes(2);
     });
 
@@ -299,6 +302,48 @@ describe('only a confirmed request reaches the chat', () => {
         expect(asking.notes).toEqual([{ kind: 'asked', category: 'apps', at: expect.any(Number) }]);
     });
 
+    it('keeps the verified cost answer when the owner also asks for more, and adds the result after it', async () => {
+        const { input, context, admin } = turn();
+        admin.usageCostFacts.mockResolvedValue({ ...facts, purchase: true });
+        await runUsageTool(SHOW_USAGE_TOOL, { cost: true }, context);
+        await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'computer' }, context);
+        const reply = await finishUsageReply({ ...input, words: 'Yes, they said yes.', question: 'What did I pay? Ask for more computer time.', bricks: input.bricks });
+        expect(reply.words).toContain('You have purchased credit on record.');
+        expect(reply.words).toContain('I asked the Universe team for more computer time.');
+        expect(reply.words).not.toContain('Yes, they said yes.');
+    });
+
+    it('gives the history a neutral line for a payments answer, never the facts, and still keeps what was asked', async () => {
+        const { input, context, admin } = turn();
+        admin.usageCostFacts.mockResolvedValue({ ...facts, purchase: true, billing: true, starting: true, extra: true });
+        await runUsageTool(SHOW_USAGE_TOOL, { cost: true }, context);
+        await runUsageTool(ASK_FOR_MORE_TOOL, { category: 'apps' }, context);
+        const reply = await finishUsageReply({ ...input, question: 'What does this cost?' });
+        expect(reply.words).toContain('purchased credit');
+        expect(reply.kept).toBe(`${USAGE_SHOWN} I asked the Universe team for more Instant Apps credit.`);
+        const plain = await finishUsageReply({ ...turn(admin).input, question: 'What does this cost?' });
+        expect(plain.kept).toBe(USAGE_SHOWN);
+        const unreadable = turn();
+        unreadable.admin.usageCostFacts.mockRejectedValue(new Error('offline'));
+        expect((await finishUsageReply({ ...unreadable.input, question: 'What does this cost?' })).kept).toBeUndefined();
+        expect((await finishUsageReply({ ...turn().input, question: 'How much have I used?' })).kept).toBeUndefined();
+    });
+
+    it('says a research request is already made when it is the retry of one that did not get through', async () => {
+        const admin = service();
+        admin.askForUsage.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ...asked, created: false });
+        observeResearch(admin, botId, owner, true);
+        const first = await finishUsageReply(turn(admin).input);
+        expect(first.words).toBe(`The model response. ${USAGE_RETRY}`);
+        observeResearch(admin, botId, owner, true);
+        const second = turn(admin);
+        expect((await finishUsageReply(second.input)).words).toBe('The model response. The Universe team already has your request.');
+        expect(second.notes).toEqual([{ kind: 'asked', category: 'apps', at: expect.any(Number) }]);
+        // Once confirmed, a fresh research signal that finds it open is quiet again
+        observeResearch(admin, botId, owner, true);
+        expect((await finishUsageReply(turn(admin).input)).words).toBe('The model response.');
+    });
+
     it('checks the real recipient on asynchronous reports, never a spending rule, visitor or guest', async () => {
         const admin = service();
         const report = { kind: 'month', matrixUserId: '@sample:chat.test', botId } as ComputerReport;
@@ -315,6 +360,22 @@ describe('only a confirmed request reaches the chat', () => {
         expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
         expect(usageReportLine(report)).toContain('I asked');
         expect(usageReportLine({ ...report })).toBe('');
+    });
+
+    it('waits a round for the report when the recipient cannot be checked just now, and never when access is refused', async () => {
+        const report = { kind: 'paused', pausedWhy: 'allowance', matrixUserId: '@sample:chat.test', botId } as ComputerReport;
+        const admin = service();
+        admin.checkDmAccess.mockResolvedValueOnce({ allowed: false, reason: 'admin_api_error', user: null });
+        expect(await askForReport(admin, report)).toBe('later');
+        admin.checkDmAccess.mockRejectedValueOnce(new Error('offline'));
+        expect(await askForReport(admin, report)).toBe('later');
+        expect(admin.askForUsage).not.toHaveBeenCalled();
+        admin.checkDmAccess.mockResolvedValueOnce({ allowed: false, reason: 'not_allowed', user: null });
+        expect(await askForReport(admin, report)).toBe('done');
+        expect(admin.askForUsage).not.toHaveBeenCalled();
+        expect(await askForReport(admin, report)).toBe('done');
+        expect(admin.askForUsage).toHaveBeenCalledExactlyOnceWith(botId, owner, 'computer');
+        expect(await askForReport(admin, { ...report, kind: 'done' } as ComputerReport)).toBe('done');
     });
 
     it.each(['not_owner', 'not_used_up'] as const)('adds nothing to an asynchronous report when the answer is %s', async status => {

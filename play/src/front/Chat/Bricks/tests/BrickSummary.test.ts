@@ -91,6 +91,43 @@ describe("the owner's private Brick summary", () => {
         expect(seen).toEqual([1, 0, 1, 0, 1, 0]);
     });
 
+    it("counts only members who are still here: a third member who left no longer hides the card, one who joined or is invited does", () => {
+        const third = member(other);
+        const room = [member(me), member(bot), third];
+        const entries = [message("one")];
+        const slots = brickSummarySlots(true, me, room, mine, entries);
+        const seen: number[] = [];
+        const stop = slots.subscribe((s) => seen.push(s.size));
+        third.membership.set("leave");
+        third.membership.set("invite");
+        third.membership.set("join");
+        third.membership.set("ban");
+        stop();
+        expect(seen).toEqual([0, 1, 0, 0, 1]);
+        const gone = { id: other, membership: writable("leave") };
+        expect(get(brickSummarySlots(true, me, [member(me), member(bot), gone], mine, entries)).get("one")).toMatchObject({
+            usage: at,
+        });
+    });
+
+    it("refreshes the Usage read for the newest Usage card too, and once for older markers of either kind", () => {
+        const asked = { msgtype: "m.text", "universe.brick_asked": { at, category: "apps" } };
+        const pair = [member(me), member(bot)];
+        const usages = get(brickSummarySlots(true, me, pair, mine, [message("old"), message("new")]));
+        expect(usages.get("new")?.refresh).toBe(true);
+        expect(usages.get("old")?.refresh).toBe(false);
+        const mixed = get(brickSummarySlots(true, me, pair, mine, [message("ask", asked), message("old"), message("new")]));
+        expect([...mixed.entries()].map(([id, slot]) => [id, slot.refresh])).toEqual([
+            ["new", true],
+            ["old", false],
+        ]);
+        const newerAsk = get(brickSummarySlots(true, me, pair, mine, [message("old"), message("ask", asked)]));
+        expect([...newerAsk.entries()].map(([id, slot]) => [id, slot.refresh])).toEqual([
+            ["ask", true],
+            ["old", false],
+        ]);
+    });
+
     it("refreshes once for the latest valid ask, never for a guess or a made-up category", () => {
         const asked = (category: string) => ({ msgtype: "m.text", "universe.brick_asked": { at, category } });
         const entries = [message("a", asked("apps")), message("b", asked("computer")), message("c", asked("ai"))];

@@ -3,6 +3,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import { AdminApiService } from '../server/AdminApiService';
 import { ComputerReports, type ComputerSpeaker, type ComputerSpoke } from '../server/ComputerReports';
+import { askForReport } from '../ai/UsageTools';
 
 /**
  * End to end, from the bot server's real HTTP calls to the words in the chat and back, for what is said about a job the person's month or a spending
@@ -153,6 +154,7 @@ function chat() {
     const reports = new ComputerReports(
         {
             reports: () => service.computerReports(),
+            askForMore: (report) => askForReport(service, report),
             keepTold: (report) => service.keepComputerReportTold(report),
             keepUndeliverable: (report, why) => service.keepComputerReportUndeliverable(report, why),
             keepFileDelivered: async () => true,

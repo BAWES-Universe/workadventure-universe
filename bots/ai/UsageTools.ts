@@ -10,8 +10,12 @@ export const SHOW_USAGE_TOOL = 'show_usage';
 export const ASK_FOR_MORE_TOOL = 'ask_for_more';
 export const USAGE_LINK = 'Your Usage page shows it: [Usage](#usage).';
 export const USAGE_LINE = "Here's where you are.";
+/** What the history keeps of an answer about payments: the person saw the facts, the model never does. */
+export const USAGE_SHOWN = 'I showed your Usage information.';
 export const USAGE_RETRY = "I couldn't reach the Universe team just now, I'll try again when we next chat.";
 export type UsageCategory = 'apps' | 'computer';
+/** The two built-in tool names. A tool server's tool of the same name is the server's wherever these are not offered. */
+export const isUsageTool = (name: string): boolean => name === SHOW_USAGE_TOOL || name === ASK_FOR_MORE_TOOL;
 export type AskAnswer = { status: 'asked'; created: boolean; askedAt: string } | { status: 'not_owner' | 'not_used_up' | 'unreadable' };
 export type CostFacts = { status: 'ok'; starting: boolean; extra: boolean; billing: boolean; purchase: boolean } | { status: 'unreadable' | 'not_owner' };
 type UsageAdmin = Pick<AdminApiService, 'askForUsage' | 'usageCostFacts'>;
@@ -199,20 +203,28 @@ type Reply = {
 };
 
 // Only the two fixed status lines from the confirmation queue, never model output or arbitrary job titles.
-function allowance(line: string): boolean {
+function isLine(line: string, variant: { plain: string; titled: (title: string) => string }): boolean {
     const title = line.match(/^“[^“”]*”/)?.[0];
-    return [JOB_STATUS_WORDS.queued.allowance, CONTROL_WORDS.stillPausedAllowance].some(
-        variant => line === variant.plain || (!!title && line === variant.titled(title))
-    );
+    return line === variant.plain || (!!title && line === variant.titled(title));
+}
+/** A job that has not started: it starts by itself once there is time. */
+const waitingForTime = (line: string) => isLine(line, JOB_STATUS_WORDS.queued.allowance);
+/** A job that was paused: whether it carries on by itself depends on who held the screen, so nothing is promised about it. */
+const pausedForTime = (line: string) => isLine(line, CONTROL_WORDS.stillPausedAllowance);
+function allowance(line: string): boolean {
+    return waitingForTime(line) || pausedForTime(line);
 }
 
 const asksUsage = /^(?:(?:what(?:'s| is)|show(?: me)?|check) my (?:usage|balance)|how much (?:have I used|do I have left|usage (?:do I have left|is left))|when does my usage reset|كم (?:باقي لي|استهلكت|استخدامي))[?.!؟ ]*$/iu;
 const asksCost = /^(?:what does (?:this|universe|my brick) cost|how much does (?:this|universe|my brick) cost|كم (?:تكلفة بريك|يكلفني هذا))(?:[?.!؟ ]+(?:I didn['’]t pay(?: anything)?)?)?[?.!؟ ]*$/iu;
 
 /** The owner and room are checked again at handoff. Never infer the result of an ask from what the model wrote. */
-export async function finishUsageReply(input: Reply): Promise<{ words: string; lines: string[] }> {
+export async function finishUsageReply(input: Reply): Promise<{ words: string; lines: string[]; kept?: string }> {
     const { admin, brick, botId, person, roomId, bricks, lines } = input;
     let words = input.words;
+    // The chat's own verified words (never the model's), and the neutral line the history keeps in place of billing facts
+    let fixed = false;
+    let history: string | undefined;
     const question = input.question.trim();
     const cost = asksCost.test(question);
     const explicit = cost || asksUsage.test(question);
@@ -232,25 +244,36 @@ export async function finishUsageReply(input: Reply): Promise<{ words: string; l
             return { words: USAGE_LINK, lines };
         }
         words = costLine(facts);
-    } else if (bricks.some(n => n.kind === 'usage')) words = USAGE_LINE;
+        fixed = true;
+        // What the person was told about their payments is for this message only: the history keeps that Usage was shown, never the facts
+        if (facts.status === 'ok') history = USAGE_SHOWN;
+    } else if (bricks.some(n => n.kind === 'usage')) {
+        words = USAGE_LINE;
+        fixed = true;
+    }
     const manual = new Set(turn.asks.keys());
     const computer = lines.some(allowance);
     const research = researchByService.get(admin)?.delete(keyOf(botId, owner, 'apps'));
     const apps = input.instant?.tasks.map(task => outOfCredit.delete(task.key)).some(Boolean) === true;
+    // An ask that is a retry of one that did not get through is told in full when it does: it is never the quiet research skip below
+    const retried = new Set<UsageCategory>();
     for (const category of ['apps', 'computer'] as const) {
         const retry = retryByService.get(admin)?.has(keyOf(botId, owner, category));
+        if (retry) retried.add(category);
         if (retry || (category === 'apps' ? (apps || research) : computer)) requestIn(turn, admin, botId, owner, category);
     }
-    if (!turn.asks.size) return { words, lines };
+    if (!turn.asks.size) return { words, lines, ...(history ? { kept: history } : {}) };
     const rest = new Set<string>();
     let output = lines;
-    // Only an ask the model made itself clears its words (it must not claim the result). The automatic paths keep the answer and add the fixed lines.
-    if (manual.size) words = '';
-    if (apps) rest.add("Your Instant Apps credit doesn't cover this. Nothing ran.");
+    // Only an ask the model made itself clears the model's words (it must not claim the result). The chat's own verified words stay, and the
+    // automatic paths keep the answer and add the fixed lines.
+    if (manual.size && !fixed) words = '';
+    // A task can hold several actions: only the one that ran out of credit is said not to have run
+    if (apps) rest.add("Your Instant Apps credit doesn't cover this. The action that ran out of credit did not run.");
     for (const [category, result] of turn.asks) {
         const { answer, line } = await result;
         if (answer.status === 'asked') {
-            if (category === 'apps' && research && !apps && !manual.has(category) && !answer.created) continue;
+            if (category === 'apps' && research && !apps && !manual.has(category) && !retried.has(category) && !answer.created) continue;
             bricks.push({ kind: 'asked', at: Date.now(), category });
             if (category === 'computer' && computer) {
                 let said = false;
@@ -258,14 +281,19 @@ export async function finishUsageReply(input: Reply): Promise<{ words: string; l
                     if (said || !allowance(text)) return text;
                     said = true;
                     const requestLine = answer.created ? text.replace(/\.$/, ', so I asked the Universe team for more.') : text + ' ' + line;
-                    return requestLine + ' Your job carries on when they add some.';
+                    // Only a job that has not started carries on by itself. A paused one may need the person's word first, so nothing is promised
+                    return waitingForTime(text) ? requestLine + ' Your job carries on when they add some.' : requestLine;
                 });
                 continue;
             }
         }
         if (line && (manual.has(category) || answer.status === 'asked' || answer.status === 'unreadable')) rest.add(line);
     }
-    return { words: [words, ...rest].filter(Boolean).join(' ') || (output.length ? '' : USAGE_LINK), lines: output };
+    return {
+        words: [words, ...rest].filter(Boolean).join(' ') || (output.length ? '' : USAGE_LINK),
+        lines: output,
+        ...(history ? { kept: [history, ...rest].join(' ') } : {}),
+    };
 }
 
 const reportResults = new WeakMap<ComputerReport, string>();
@@ -273,13 +301,23 @@ export function usageReportLine(report: ComputerReport): string {
     return reportResults.get(report) ?? '';
 }
 
-/** Orbit sends job reports outside a model turn. Resolve the recipient using the same verified DM identity as a chat. */
-export async function askForReport(admin: UsageAdmin & Pick<AdminApiService, 'checkDmAccess'>, report: ComputerReport): Promise<void> {
-    if (report.kind !== 'month' && !(report.kind === 'paused' && report.pausedWhy === 'allowance')) return;
+/** Only the month running out, and a pause for the month's computer time, say anything about asking for more. */
+export const reportAsksForMore = (report: Pick<ComputerReport, 'kind' | 'pausedWhy'>): boolean =>
+    report.kind === 'month' || (report.kind === 'paused' && report.pausedWhy === 'allowance');
+
+/**
+ * Orbit sends job reports outside a model turn. Resolve the recipient using the same verified DM identity as a chat.
+ * `later`: the recipient could not be checked just now (Orbit did not answer), so nothing was asked and the report should wait for the next round.
+ * An access that Orbit says no to is final: nothing is asked and nothing is promised.
+ */
+export async function askForReport(admin: UsageAdmin & Pick<AdminApiService, 'checkDmAccess'>, report: ComputerReport): Promise<'done' | 'later'> {
+    if (!reportAsksForMore(report)) return 'done';
     const recipient = report.matrixUserId;
-    if (!recipient) return;
+    if (!recipient) return 'done';
     const access = await admin.checkDmAccess(report.botId, recipient).catch(() => null);
-    if (!access?.allowed || !access.user || access.user.isGuest || !access.user.uuid) return;
+    if (!access || access.reason === 'admin_api_error') return 'later';
+    if (!access.allowed || !access.user || access.user.isGuest || !access.user.uuid) return 'done';
     const { answer, line } = await request(admin, report.botId, access.user.uuid, 'computer');
     if (line && (answer.status === 'asked' || answer.status === 'unreadable')) reportResults.set(report, ' ' + line);
+    return 'done';
 }
