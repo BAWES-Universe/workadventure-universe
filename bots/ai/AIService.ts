@@ -169,6 +169,7 @@ import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
 import { ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, runUsageTool, usageToolDefinitions } from './UsageTools';
+import { SHOW_JOBS_TOOL, jobsToolDefinitions, showJobs } from './BrickJobs';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -4251,6 +4252,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
         if (channel === 'dm' && botId && this.appToolsOn(botId, botClient, adminApiService)) {
             tools.push(...usageToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+            if (computerOn) tools.push(...jobsToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
         }
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
@@ -6228,7 +6230,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case SHOW_JOBS_TOOL:
+                        result = showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService));
+                        break;
                     case COMPUTER_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runComputerToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
@@ -6236,6 +6242,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
 
                     case OFFER_FILE_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runOfferFileCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
@@ -6246,6 +6253,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case CANCEL_JOB_TOOL:
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 

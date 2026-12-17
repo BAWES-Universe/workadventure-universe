@@ -201,7 +201,10 @@ export class MatrixAppServiceClient {
         // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
         // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
         const before = secretsHiddenCount();
-        const safe = hideSecretsInContent(content);
+        // Orbit's computer-report.ts assigns the stable computer-told: transaction id. A status
+        // delivered without a chat turn still needs the same live card. Never inspect the person's text.
+        const jobReport = txnId.startsWith('computer-told:') && content.msgtype === 'm.text' && content['net.bawes.universe.alone'] === true;
+        const safe = hideSecretsInContent(jobReport ? { ...content, 'universe.brick_jobs': { at: Date.now() } } : content);
         if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
             `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,

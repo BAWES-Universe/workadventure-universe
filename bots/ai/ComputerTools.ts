@@ -67,6 +67,7 @@ export function computerToolsNote(): string {
         'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
         OFFER_FILE_NOTE,
         computerControlNote(),
+        'When they ask about working side by side, call show_jobs. You can chat, use Apps, read pages and files, and keep scheduled reminders, briefings and goal checks going while a computer job runs. Only one writing job runs at a time. Name a waiting job only if your notes or computer_jobs confirm it. Finish with "Say if it\'s more urgent and I\'ll move it up." When they say a job is more urgent, use computer_job_first and confirm only a successful move. Call show_jobs whenever you mention jobs from notes. Never add the first-job explanation yourself.',
     ].join('\n');
 }
 

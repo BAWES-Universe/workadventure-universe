@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { SummarySlot } from "./BrickSummary";
     import { refreshMyUsage } from "./UsageStore";
+    import BrickJobsCard from "./BrickJobsCard.svelte";
     import BrickUsageCard from "./BrickUsageCard.svelte";
 
     export let summary: SummarySlot;
@@ -15,4 +16,7 @@
 
 {#if summary.usage}
     <BrickUsageCard />
+{/if}
+{#if summary.jobs}
+    <BrickJobsCard brick={summary.brick} stamp={summary.jobs} live={summary.live} />
 {/if}
