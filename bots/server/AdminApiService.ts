@@ -14,6 +14,7 @@ import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
+import { askForReport, readAsk, readFacts, type AskAnswer, type CostFacts, type UsageCategory } from '../ai/UsageTools';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
@@ -1547,6 +1548,25 @@ export class AdminApiService {
         });
     }
 
+    /** Brick service responses are reduced to a closed vocabulary. Never fetch a member's usage figures here. */
+    async askForUsage(botId: string, personId: string, category: UsageCategory): Promise<AskAnswer> {
+        try {
+            const response = await this.brickCall<unknown>('post', `api/bricks/${encodeURIComponent(botId)}/usage/ask-for-more`, { personId, category });
+            return readAsk(response.data);
+        } catch {
+            return { status: 'unreadable' };
+        }
+    }
+
+    async usageCostFacts(botId: string, personId: string): Promise<CostFacts> {
+        try {
+            const response = await this.brickCall<unknown>('post', `api/bricks/${encodeURIComponent(botId)}/usage/facts`, { personId });
+            return readFacts(response.data);
+        } catch {
+            return { status: 'unreadable' };
+        }
+    }
+
     /**
      * A person asks their Brick for another Brick (#1996). Orbit makes it only for the owner of the Brick that asks
      * (`userId` is their game uuid), and answers the one they already have when its name is taken. Throws when Orbit
@@ -1923,7 +1943,9 @@ export class AdminApiService {
         // kinds only to a game that names it (an older game is untouched while Orbit is deployed first)
         const response = await this.brickCall<{ reports?: unknown }>('get', 'api/computer/jobs/reports', undefined, { accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
         const reports = Array.isArray(response.data?.reports) ? response.data.reports : [];
-        return reports.map(computerReportOf).filter((report): report is ComputerReport => report !== null);
+        const due = reports.map(computerReportOf).filter((report): report is ComputerReport => report !== null);
+        await Promise.all(due.map((report) => askForReport(this, report)));
+        return due;
     }
 
     /** That a report was said, or can never be: Orbit does not offer it again. False when Orbit did not take it (it is offered again and said as the same message). Never throws. */

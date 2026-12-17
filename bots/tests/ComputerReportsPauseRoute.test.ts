@@ -36,12 +36,20 @@ let server: http.Server;
 let service: AdminApiService;
 let tellings: Telling[] = [];
 let asked: string[] = [];
+let usageRequests: unknown[] = [];
 let confirms: Array<{ status: number; body: unknown }> = [];
 const savedToken = process.env.BOT_SERVICE_TOKEN;
 
 function orbitRoute(request: http.IncomingMessage, text: string): { status: number; body: unknown } {
     if (request.headers.authorization !== 'Bearer bot-token') return { status: 401, body: { error: 'Unauthorized' } };
     const url = new URL(request.url ?? '/', 'http://orbit.test');
+    if (request.method === 'POST' && url.pathname === '/api/bots/brick-1/access') {
+        return { status: 200, body: { allowed: true, person: { uuid: 'person-a', name: null } } };
+    }
+    if (request.method === 'POST' && url.pathname === '/api/bricks/brick-1/usage/ask-for-more') {
+        usageRequests.push(JSON.parse(text));
+        return { status: 200, body: { status: 'asked', created: true, askedAt: '2026-12-17T08:00:00Z' } };
+    }
     if (url.pathname !== '/api/computer/jobs/reports') return { status: 404, body: { error: 'Not found' } };
     if (request.method === 'GET') {
         asked.push(url.searchParams.get('accepts') ?? '');
@@ -105,7 +113,7 @@ beforeAll(async () => {
         request.on('data', (chunk) => (text += chunk));
         request.on('end', () => {
             const said = orbitRoute(request, text);
-            if (request.method === 'POST') confirms.push({ status: said.status, body: text ? JSON.parse(text) : undefined });
+            if (request.method === 'POST' && request.url === '/api/computer/jobs/reports') confirms.push({ status: said.status, body: text ? JSON.parse(text) : undefined });
             response.statusCode = said.status;
             response.setHeader('content-type', 'application/json');
             response.end(JSON.stringify(said.body));
@@ -119,6 +127,7 @@ beforeEach(() => {
     process.env.BOT_SERVICE_TOKEN = 'bot-token';
     tellings = [];
     asked = [];
+    usageRequests = [];
     confirms = [];
 });
 
@@ -168,6 +177,7 @@ async function oneRound(telling: Omit<Telling, 'told'>): Promise<string> {
     // Told: Orbit no longer offers it, so nothing is said twice
     expect(await reports.tick()).toBe(0);
     expect(said).toHaveLength(1);
+    expect(usageRequests).toEqual(telling.why === 'allowance' ? [{ personId: 'person-a', category: 'computer' }] : []);
     return said[0].text;
 }
 
@@ -188,7 +198,7 @@ describe('what Brick says about a job Orbit paused by itself, end to end against
 
     it('paused for the month: the usual line, once, confirmed by its number', async () => {
         expect(await oneRound({ jobId: 'job-1', kind: 'paused', seq: 1, why: 'allowance' })).toBe(
-            "I paused “Visa form”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself."
+            "I paused “Visa form”: this month's computer time is used up. Nothing is lost. I asked the Universe team for more computer time. Your job carries on when more time is available."
         );
     });
 
@@ -198,7 +208,7 @@ describe('what Brick says about a job Orbit paused by itself, end to end against
 
     it('paused for the month while the person held the screen: the held-screen line, once, confirmed by its number', async () => {
         expect(await oneRound({ jobId: 'job-1', kind: 'paused', seq: 2, why: 'allowance', heldScreen: true })).toBe(
-            "I had to take the screen back and pause “Visa form”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on."
+            "I had to take the screen back and pause “Visa form”: this month's computer time is used up. The job and its files are kept. I asked the Universe team for more computer time. I'll ask you before I carry on."
         );
     });
 

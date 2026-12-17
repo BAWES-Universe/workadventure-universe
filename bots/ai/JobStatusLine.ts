@@ -33,8 +33,8 @@ export const JOB_STATUS_WORDS = {
     } as Line,
     queued: {
         allowance: {
-            titled: (title) => `${title} is waiting and hasn't started yet: this month's computer time is used up. Tap Ask for more in [Usage](#usage) and it starts by itself once more is added.`,
-            plain: "Your job is waiting and hasn't started yet: this month's computer time is used up. Tap Ask for more in [Usage](#usage) and it starts by itself once more is added.",
+            titled: (title) => `${title} is waiting and hasn't started yet: this month's computer time is used up.`,
+            plain: "Your job is waiting and hasn't started yet: this month's computer time is used up.",
         } as Line,
         turn: {
             titled: (title) => `${title} is next in line and hasn't started yet. It starts by itself when the current job ends.`,

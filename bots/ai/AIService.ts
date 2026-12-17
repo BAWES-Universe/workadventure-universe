@@ -168,6 +168,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
+import { ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, runUsageTool, usageToolDefinitions } from './UsageTools';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -4248,6 +4249,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
+        if (channel === 'dm' && botId && this.appToolsOn(botId, botClient, adminApiService)) {
+            tools.push(...usageToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+        }
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
 
@@ -6176,6 +6180,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             { botId, playerId }
                         );
                         break;
+
+                    case SHOW_USAGE_TOOL:
+                    case ASK_FOR_MORE_TOOL: {
+                        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        result = await runUsageTool(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments, {
+                            admin: adminApiService ?? this.adminApiService, botId, memory, ownerUuid: botId && this.brickOwnerUuids?.get(botId),
+                            direct: channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService),
+                        });
+                        break;
+                    }
 
                     case OFFER_APP_TOOL:
                         result = await this.runAppToolCall(
