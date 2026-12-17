@@ -19,6 +19,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { checkSpeaker } from '../matrix/CheckSpeaker';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -395,13 +396,7 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        checkSpeaker(bridge),
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({

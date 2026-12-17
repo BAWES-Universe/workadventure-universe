@@ -13,6 +13,7 @@
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import CheckMessageItems from "../../Bricks/CheckMessageItems.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
@@ -378,6 +379,9 @@
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
+                    {/if}
+                    {#if message.check && !isMyMessage && !isQuotedMessage && replyDepth === 0 && !$content.forwarded}
+                        <CheckMessageItems check={message.check} eventId={id} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />

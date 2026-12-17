@@ -28,6 +28,7 @@ import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
+import { readBotCheck, type BotCheck } from "../../Bots/BotCheck";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
@@ -204,6 +205,7 @@ export class MatrixChatMessage implements ChatMessage {
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
+    check: BotCheck | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
@@ -256,6 +258,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
+        this.check = cards.check;
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
@@ -497,6 +500,7 @@ export class MatrixChatMessage implements ChatMessage {
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
+            check: readBotCheck(sender, content, this.isDirect),
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
@@ -543,6 +547,7 @@ export class MatrixChatMessage implements ChatMessage {
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
+            check: this.check,
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,

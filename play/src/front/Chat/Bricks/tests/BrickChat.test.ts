@@ -73,7 +73,14 @@ vi.mock("../BrickLookPicture", async () => {
 import type { ChatConnectionInterface } from "../../Connection/ChatConnection";
 import type { BrickCard } from "../Brick";
 import { PendingBrickChatRoom } from "../PendingBrickChat";
-import { bricksWithoutChat, directChatWith, openBrickChat, openingBrickChats, unopenedBricksOf } from "../BrickChat";
+import {
+    bricksWithoutChat,
+    directChatWith,
+    loadedBrickChat,
+    openBrickChat,
+    openingBrickChats,
+    unopenedBricksOf,
+} from "../BrickChat";
 
 const signedIn = game.signedIn as Writable<boolean>;
 const selected = game.selected as Writable<unknown>;
@@ -140,6 +147,17 @@ const brick = (id: string, name: string): BrickCard => ({
 
 /** Lets the coalesced look run. */
 const settle = () => Promise.resolve();
+
+it("looks up a check's names only in the existing direct chat, without opening one", async () => {
+    const room = { type: "direct" };
+    const getDirectRoomFor = vi.fn().mockReturnValueOnce(room).mockReturnValueOnce({ type: "multiple" });
+    game.connection = { getDirectRoomFor };
+    expect(await loadedBrickChat(BRICK)).toBe(room);
+    expect(getDirectRoomFor).toHaveBeenCalledWith(chatIdOf(BRICK));
+    expect(await loadedBrickChat(BRICK)).toBeUndefined();
+    expect(game.openDirectChatRoom).not.toHaveBeenCalled();
+    expect(game.askDirectChat).not.toHaveBeenCalled();
+});
 
 describe("the direct chat this device has with someone", () => {
     it("is none until a chat with them is listed, and is found once it is", async () => {
