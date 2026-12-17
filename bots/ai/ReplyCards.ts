@@ -8,8 +8,8 @@
  * update of the same message (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
  * question card does: its words are the whole reply, so there is no second model call.
  *
- * Always on, with no switch: when the feature is released it is released. A game that cannot draw the cards (an older game) shows the body,
- * which says everything.
+ * There is no switch: a Brick offers the tool in its direct messages. A game that does not draw cards yet (an older app) shows the
+ * body, which says everything.
  */
 import {
     MAX_CARDS_PER_REPLY,

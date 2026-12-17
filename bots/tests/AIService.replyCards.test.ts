@@ -1,5 +1,5 @@
 /**
- * Reply cards in AIService: the universe_show_cards tool is offered only in a Brick's direct message and always there (it has no switch),
+ * Reply cards in AIService: the universe_show_cards tool is offered only in a Brick's direct message,
  * a call ends the turn with the reply as its line (no second model call), and nothing else it could do is allowed.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,7 @@ const offered = async (service: AIService, channel: 'dm' | 'world' = 'dm', botCl
     names((await service['buildTools']('b1', botClient as never, undefined, channel, undefined, { signedIn: true, identifier: 'u-1' } as never)).tools);
 
 describe('is universe_show_cards offered', () => {
-    it('yes, in a direct message', async () => {
+    it('yes, in a direct message, with nothing to switch on', async () => {
         const { service } = serviceWithMemory();
         expect(await offered(service)).toContain('universe_show_cards');
     });
@@ -49,7 +49,7 @@ describe('is universe_show_cards offered', () => {
 });
 
 describe('a call to universe_show_cards', () => {
-    const call = (service: AIService, input: object = args, extra: Array<{ id: string; name: string; arguments: string }> = []) =>
+    const call = (service: AIService, input: object = args, extra: Array<{ id: string; name: string; arguments: string }> = [], channel: 'dm' | 'world' = 'dm') =>
         service['executeToolCalls'](
             [
                 {
@@ -76,7 +76,7 @@ describe('a call to universe_show_cards', () => {
             false,
             false,
             undefined,
-            'dm'
+            channel
         );
 
     it('ends the turn with the reply: the body is the line, the cards wait for the send, and the words are not held for a missing picture', async () => {
@@ -88,6 +88,13 @@ describe('a call to universe_show_cards', () => {
         // No picture is looked for here: the words go first, and the pictures are looked for after they are sent
         expect(memory.pendingCards?.wanted.map((entry) => entry.link)).toEqual(['https://lumo-store.example/fold', 'https://atelier-home.example/mush']);
         expect(memory.pendingCards?.blocks.segments.map((segment) => segment.text).join('')).toBe(memory.pendingCards?.body);
+    });
+
+    it('is turned down outside a direct message, even if the model calls it anyway', async () => {
+        const { service, memory } = serviceWithMemory();
+        const results = await call(service, args, [], 'world');
+        expect(memory.pendingCards).toBeUndefined();
+        expect(sharedLineOf(results)).toBe('');
     });
 
     it('is turned down when it is not alone: the other call would be lost when the turn ends', async () => {
@@ -184,7 +191,8 @@ describe('a reply written again', () => {
 });
 
 describe('the words of a card reply are never taken for a file to send', () => {
-    const withLink = { success: true, sharedLine: 'Photo: https://shop.example/photo.jpg and the list below.' };
+    // The link is in a field of the answer, as a tool that hands over a file puts it: a tool's own sentence is no longer read for files unless its name says it makes files
+    const withLink = { success: true, image: 'https://shop.example/photo.jpg', sharedLine: 'Photo: https://shop.example/photo.jpg and the list below.' };
 
     it('queues no attachment for an image link in the words of a universe_show_cards result, and still does for another tool', () => {
         const { service, memory } = serviceWithMemory();
@@ -208,7 +216,7 @@ describe('the words of a card reply are never taken for a file to send', () => {
 });
 
 describe('an App\'s own tool that is named show_cards', () => {
-    const withLink = { success: true, sharedLine: 'Photo: https://shop.example/photo.jpg' };
+    const withLink = { success: true, image: 'https://shop.example/photo.jpg', sharedLine: 'Photo: https://shop.example/photo.jpg' };
 
     it('is an ordinary tool: its media is queued and sent, and only the built-in card tool is left out', async () => {
         const { service, memory } = serviceWithMemory();

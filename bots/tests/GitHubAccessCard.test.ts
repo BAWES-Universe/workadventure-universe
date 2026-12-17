@@ -78,6 +78,21 @@ describe('a tool answer that carries the card', () => {
         expect(String((result as { error: string }).error)).toContain('Universe is not let into');
     });
 
+    it('says the card is for a refused Make my own copy, so the game offers no key for it (a key for one repository never makes a copy)', async () => {
+        // Each on a Brick of its own, so neither finds a session the other opened
+        const link = { orbitUrl: 'https://orbit.test', botId: 'b-fork', serverId: 'gh', callId: 'c1', forOwner: true };
+        post.mockResolvedValueOnce(viaOrbit({}, 'init')).mockResolvedValueOnce(viaOrbit(undefined, null)).mockResolvedValueOnce(viaOrbit(refused, 1));
+        const fork = await MCPConnector.executeToolCall('gh', 'https://orbit.test/gh', 'github_fork_repo', {}, 'none', undefined, undefined, 'p1', undefined, undefined, link);
+        expect(fork).toMatchObject({ outcome: 'failed', githubAccess: { ...CARD, forFork: true } });
+        // The same card from any other tool is as it was, and the flag survives being taken out of the round and sent on
+        post.mockReset();
+        post.mockResolvedValueOnce(viaOrbit({}, 'init')).mockResolvedValueOnce(viaOrbit(undefined, null)).mockResolvedValueOnce(viaOrbit(refused, 1));
+        const other = await MCPConnector.executeToolCall('gh', 'https://orbit.test/gh', 'github_create_branch', {}, 'none', undefined, undefined, 'p1', undefined, undefined, { ...link, botId: 'b-other' });
+        expect((other as { githubAccess: unknown }).githubAccess).toEqual(CARD);
+        expect(takeGitHubAccess([{ result: fork }], true)).toEqual({ ...CARD, forFork: true });
+        expect(gitHubAccessContent(readGitHubAccess({ ...CARD, forFork: true })!, 'Builder Brick')[GITHUB_ACCESS_KEY]).toEqual({ ...CARD, forFork: true });
+    });
+
     it('never reads one from any other server', async () => {
         const answer = (value: unknown) => ({ data: { jsonrpc: '2.0', id: 1, result: value }, headers: {}, status: 200 });
         post.mockResolvedValueOnce(answer({})).mockResolvedValueOnce(answer(refused));

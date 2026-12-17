@@ -77,6 +77,51 @@ describe("the note to the Universe team in a Brick's replies", () => {
         expect(JSON.stringify(sendBrickReport.mock.calls)).not.toContain("listings");
     });
 
+    it("asks Orbit which Apps the Brick may use (to name the App a note is about) only for a signed-in person in their own Brick's chat, never for a guest (8 Dec)", async () => {
+        const run = async (isGuest: boolean) => {
+            const service = openToolGate(new AIService(null!, null!, ""));
+            (service as unknown as { conversationMemory: unknown }).conversationMemory = {
+                getMemory: () => ({ userUuid: "uuid-alice", isGuest, playerName: "Alice", conversationHistory: [], pendingBricks: [] }),
+            };
+            service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+            const appsOfferableFor = vi.fn(async () => [{ key: "linear", name: "Linear", blurb: "", kind: "listed", connectionId: null, connected: true, usable: false }]);
+            const sendBrickReport = vi.fn(async () => ({
+                sent: true,
+                id: "n1",
+                takeBackKey: "k1",
+                note: { kind: "problem", area: "apps", effect: "stopped", title: "Not allowed: Linear App", operation: "app:linear", failure: "not_allowed", retried: false },
+            }));
+            const admin = { isConfigured: () => true, sendBrickReport, appsOfferableFor };
+            await service["executeToolCalls"](
+                [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
+                undefined, admin as never, new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+            );
+            return { appsOfferableFor, sendBrickReport };
+        };
+        const owner = await run(false);
+        expect(owner.appsOfferableFor).toHaveBeenCalledWith("b1", "uuid-alice");
+        expect(owner.sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ operation: "app:linear", failure: "not_allowed", area: "apps" }));
+        // Someone who is not the owner of a Brick that stands in a room is never asked for the owner's Apps either
+        const strangerService = openToolGate(new AIService(null!, null!, ""));
+        (strangerService as unknown as { conversationMemory: unknown }).conversationMemory = {
+            getMemory: () => ({ userUuid: "uuid-bob", isGuest: false, playerName: "Bob", conversationHistory: [], pendingBricks: [] }),
+        };
+        strangerService.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        strangerService.noteRoomBrick("b1", { ownerUuid: "uuid-alice", ownerName: "Alice", roomUrl: "https://play.example/_/a/b.json" });
+        const strangerApps = vi.fn(async () => []);
+        const strangerSend = vi.fn(async () => ({ sent: false, reason: "refused" }));
+        await strangerService["executeToolCalls"](
+            [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
+            undefined, { isConfigured: () => true, sendBrickReport: strangerSend, appsOfferableFor: strangerApps } as never,
+            new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+        );
+        expect(strangerApps).not.toHaveBeenCalled();
+        expect(strangerSend).toHaveBeenCalled();
+        const guest = await run(true);
+        expect(guest.appsOfferableFor).not.toHaveBeenCalled();
+        expect(guest.sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ operation: "none", failure: "failed" }));
+    });
+
     it("a note in the same round as the step it is about waits for that step, and the step is recorded once", async () => {
         const service = openToolGate(new AIService(null!, null!, ""));
         (service as unknown as { conversationMemory: unknown }).conversationMemory = {

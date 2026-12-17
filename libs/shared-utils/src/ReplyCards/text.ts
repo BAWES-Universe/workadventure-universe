@@ -84,8 +84,8 @@ const CHARACTER_REFERENCE =
 const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
 
 /**
- * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, an older
- * game that cannot draw the cards): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
+ * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, an app that
+ * does not draw cards yet): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
  * One pass over the text, no backtracking, so no input makes it slow. It is also run on a card's WHOLE plain text (fields joined by
  * " · " and lines), because markup can be split across two fields that are each harmless alone.
  */
@@ -182,13 +182,8 @@ export function byteLength(text: string): number {
     return encoder.encode(text).length;
 }
 
-/**
- * What a chat turns into a link, in any spelling a person's browser reads as one (checked on the NFKC form, so full-width and
- * compatibility characters count as what they look like): a scheme separator, "www.", a punycode label ("xn--"), a host name followed
- * by a path or a port ("tracker.com/p.png", "tracker.co.uk:443"). A bare shop name ("amazon.com") is words and stays.
- */
-const WEB_ADDRESS =
-    /:\/\/|\bwww[.\u3002]|\bxn--|(?:[\p{L}\p{N}-]+[.\u3002])+\p{L}{2,}(?::\d{1,5}(?![\p{L}\p{N}])|\/)/iu;
+/** A scheme separator or a "www." start anywhere in words (any scheme, any case): what a chat turns into a link */
+const WEB_ADDRESS = /:\/\/|\bwww\./i;
 
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
@@ -200,7 +195,7 @@ export function readText(value: unknown, maxChars: number): string {
     }
     if (FORBIDDEN.test(value) || INVISIBLE.test(value) || looksLikeMarkup(value)) throw new CardRejected("bad_text");
     // A web address belongs in `link` only: words a tap later sends as the person's own message must never carry one
-    if (WEB_ADDRESS.test(value.normalize("NFKC"))) throw new CardRejected("bad_text");
+    if (WEB_ADDRESS.test(value)) throw new CardRejected("bad_text");
     if (graphemeLength(value) > maxChars) throw new CardRejected("too_long");
     return value;
 }

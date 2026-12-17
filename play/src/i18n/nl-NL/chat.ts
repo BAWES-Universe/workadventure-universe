@@ -135,6 +135,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Terugsturen",
     delete: "Verwijderen",
     messageDeleted: "Bericht verwijderd",
+    deleting: "Verwijderen…",
+    deletingFiles: "Verwijderen… {done} van {total}",
+    deleteFailed: "Verwijderen mislukt. Het staat nog in de chat.",
+    deleteFailedFiles:
+        "{failed} van {total} bestanden {{failed:kon|konden}} niet worden verwijderd. {{failed:Het staat|Ze staan}} nog in de chat.",
+    deleteRetry: "Opnieuw proberen",
     emoji: {
         icon: "Icoon om het emoji-selectiepopup te openen of te sluiten",
         search: "Zoek emoji's...",
@@ -659,6 +665,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Maak een nieuwe sleutel die {name} kan wijzigen, of verwijder hem om je GitHub-aanmelding te gebruiken.",
         lineKeyUnreadable:
             "Universe kan de sleutel voor {name} niet meer lezen. Maak een nieuwe, of verwijder hem om je GitHub-aanmelding te gebruiken.",
+        titleForkSignIn: "{name} kopiëren heeft je GitHub-aanmelding nodig",
+        lineForkSignIn:
+            "Je eigen kopie maak je altijd met je GitHub-aanmelding, nooit met een sleutel. Laat Universe binnen in {name} om door te gaan.",
         removeKey: "Sleutel verwijderen, mijn GitHub-aanmelding gebruiken",
         removingKey: "Verwijderen…",
         removeFailed: "Kon de sleutel nu niet verwijderen. Probeer het opnieuw.",

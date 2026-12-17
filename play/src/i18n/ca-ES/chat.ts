@@ -219,6 +219,12 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "Obre Els teus artefactes",
         },
     },
+    deleting: "S'està suprimint…",
+    deletingFiles: "S'està suprimint… {done} de {total}",
+    deleteFailed: "No s'ha pogut suprimir. Encara és al xat.",
+    deleteFailedFiles:
+        "No s'{{failed:ha|han}} pogut suprimir {failed} de {total} fitxers. Encara {{failed:és|són}} al xat.",
+    deleteRetry: "Torna-ho a provar",
     sendTo: {
         title: "Envia a…",
         titleTo: "Envia a {who}",
@@ -423,6 +429,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una clau nova que pugui canviar {name}, o treu-la per fer servir el teu inici de sessió de GitHub.",
         lineKeyUnreadable:
             "Universe ja no pot llegir la clau desada per a {name}. Crea'n una de nova, o treu-la per fer servir el teu inici de sessió de GitHub.",
+        titleForkSignIn: "Copiar {name} necessita el teu inici de sessió de GitHub",
+        lineForkSignIn:
+            "Fer la teva pròpia còpia sempre fa servir el teu inici de sessió de GitHub, mai una clau. Deixa entrar Universe a {name} per continuar.",
         removeKey: "Treure la clau, fer servir el meu inici de sessió de GitHub",
         removingKey: "Traient…",
         removeFailed: "No s'ha pogut treure la clau ara. Torna-ho a provar.",

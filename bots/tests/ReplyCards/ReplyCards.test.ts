@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResponseProcessor } from '../../ai/ResponseProcessor';
+import * as ReplyCardsModule from '../../ai/ReplyCards';
 import {
     CARD_PICTURES_BUDGET_MS,
     addPictures,
@@ -52,6 +53,10 @@ const lamps = {
 const pieces = (card: unknown = lamps) => ({ pieces: [{ text: 'Here are three lamps worth a look.' }, { card }, { text: ' Tell me which one you like.' }] });
 
 describe('the tool', () => {
+    it('has no switch: no environment value is read to offer it', () => {
+        expect(Object.keys(ReplyCardsModule)).not.toContain('replyCardsEnabled');
+    });
+
     it('offers only the kinds the game can draw, and has no picture field anywhere', () => {
         const definition = showCardsDefinition();
         expect(definition.function.name).toBe(SHOW_CARDS_TOOL);
@@ -308,6 +313,13 @@ describe('cardsForReply', () => {
         expect(cardsForReply(pending, `Sorry. ${pending.body}`)).toEqual({ reason: 'text_changed' });
         expect(cardsForReply(pending, pending.body.slice(0, -3))).toEqual({ reason: 'text_changed' });
         expect(cardsForReply(pending, 'something else')).toEqual({ reason: 'text_changed' });
+    });
+
+    it('goes as cards whatever the environment says: nothing in it can turn them off', async () => {
+        const pending = await make();
+        vi.stubEnv('BOT_REPLY_CARDS_ENABLED', 'false');
+        expect(cardsForReply(pending, pending.body).cards).toBeDefined();
+        expect(cardsForReply(pending, pending.body).reason).toBeUndefined();
     });
 });
 

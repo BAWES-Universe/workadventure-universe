@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
 import { runShowCards, shieldCards } from '../ai/ReplyCards';
-import type { CardPictureFinder } from '../services/CardPictures';
 
 const rulesCard = {
     kind: 'shortlist',
@@ -13,7 +12,6 @@ const rulesCard = {
         { title: 'GUIDELINES for Go', link: 'https://books.example/go' },
     ],
 };
-const finder = { findAll: vi.fn(async () => [{ miss: 'no_link' as const }, { miss: 'no_link' as const }]) } as unknown as CardPictureFinder;
 
 class TestBehavior extends BaseBehavior {
     constructor(replacement: string) {
@@ -54,7 +52,7 @@ class TestBehavior extends BaseBehavior {
 
 describe('a replacement attempt with cards of its own', () => {
     it('keeps its cards through the answer checks when it is shielded, and loses them when it is not', async () => {
-        const made = (await runShowCards({ pieces: [{ text: 'Another try.' }, { card: rulesCard }] }, finder)).cards!;
+        const made = (await runShowCards({ pieces: [{ text: 'Another try.' }, { card: rulesCard }] })).cards!;
         const kept: { pending?: unknown } = {};
 
         // without the shield the check cuts the multi-line reply to its first line (a title says RULES)

@@ -27,9 +27,9 @@ The technical rules below are guidelines for HOW to respond (formatting, tool us
 export type PromptChannel = 'world' | 'dm';
 
 /** Media rule for bots in a bubble on the map, where send_* tools show media inline. */
-const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When an MCP tool returns a media URL, use these tools to display it inline rather than sending a raw text URL.';
+const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When one of your own tools returns a media URL, use these tools to display it inline rather than sending a raw text URL. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not yours to post: say what is in them in words.';
 /** Media rule for direct messages: the bot server sends media from tools as attachments after the reply. */
-const DM_MEDIA_RULE = '- Images, audio, video and files that your tools return are attached to your reply automatically. Never paste their URLs into your answer.';
+const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words.';
 
 /** Location and navigation rules for bots in a bubble on the map. */
 const WORLD_PLACE_RULES = `**LOCATION & SPACE QUESTIONS (Answer naturally, like a person would):**
@@ -338,7 +338,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
     // takes precedence — these are guidelines for natural conversation.
     if (brick) {
         systemPrompt += BRICK_WORK_RULES;
-        // Only in a direct message: that is the only place the tool is given
+        // Only where the tool is offered (a Brick's direct message), so a Brick is told nothing about a tool it was not given
         if (channel === 'dm') systemPrompt += CARDS_RULE;
         systemPrompt += noRoom === true ? brickNoRoomRules(ROOM_CARD_MARK) : brickInRoomRules(ROOM_CARD_MARK);
     } else {

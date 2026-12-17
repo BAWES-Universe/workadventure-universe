@@ -156,6 +156,12 @@ const chat: DeepPartial<Translation["chat"]> = {
     sendBack: "Enviar de volta",
     delete: "Excluir",
     messageDeleted: "Mensagem excluída",
+    deleting: "Excluindo…",
+    deletingFiles: "Excluindo… {done} de {total}",
+    deleteFailed: "Não foi possível excluir. Ainda está na conversa.",
+    deleteFailedFiles:
+        "Não foi possível excluir {failed} de {total} arquivos. {{failed:Ele ainda está|Eles ainda estão}} na conversa.",
+    deleteRetry: "Tentar de novo",
     emoji: {
         icon: "Ícone para abrir ou fechar popup de emoji selecionado",
         search: "Procurar emojis...",
@@ -878,6 +884,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineKeyRefused: "Crie uma chave nova que possa alterar {name}, ou remova-a para usar seu login do GitHub.",
         lineKeyUnreadable:
             "O Universe não consegue mais ler a chave salva para {name}. Crie uma nova, ou remova-a para usar seu login do GitHub.",
+        titleForkSignIn: "Copiar {name} precisa do seu login do GitHub",
+        lineForkSignIn:
+            "Fazer sua própria cópia sempre usa seu login do GitHub, nunca uma chave. Deixe o Universe entrar em {name} para continuar.",
         removeKey: "Remover a chave, usar meu login do GitHub",
         removingKey: "Removendo…",
         removeFailed: "Não foi possível remover a chave agora. Tente de novo.",

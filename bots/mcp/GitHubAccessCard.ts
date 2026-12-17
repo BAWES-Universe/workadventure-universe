@@ -13,6 +13,8 @@ import { batchCalls } from './AppBatch';
 
 export const GITHUB_ACCESS_META = 'universe/github_access';
 export const GITHUB_ACCESS_KEY = 'universe.github_access';
+/** Orbit's tool that makes the person's own copy (fork) of a repository */
+export const GITHUB_FORK_TOOL = 'github_fork_repo';
 
 export type GitHubAccessCase = 'not_let_in' | 'read_only' | 'key_refused';
 
@@ -25,6 +27,11 @@ export interface GitHubAccessCard {
     yours: boolean;
     /** Universe is on the account already, without this repository ticked */
     partly: boolean;
+    /**
+     * The card is for a refused Make my own copy (github_fork_repo). That always runs with the person's GitHub sign-in, never with a key saved
+     * for one repository, so the game does not offer a key on this card. Set by this server from the tool that was refused.
+     */
+    forFork?: boolean;
 }
 
 /** An App batch action that is GitHub's (its slug starts GITHUB_). */
@@ -73,7 +80,10 @@ export function nextGitHubCardRevision(now: number = Date.now()): number {
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const CASES: readonly string[] = ['not_let_in', 'read_only', 'key_refused'];
 
-/** The card as Orbit sent it, or null when it is not one. */
+/**
+ * The card as it comes (Orbit's, or one this server already marked), or null when it is not one. `forFork` is kept when it says true: Orbit's own card
+ * has no such field, so it is set here (MCPConnector) and must survive being read again on its way to the game.
+ */
 export function readGitHubAccess(value: unknown): GitHubAccessCard | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const raw = value as Record<string, unknown>;
@@ -87,6 +97,7 @@ export function readGitHubAccess(value: unknown): GitHubAccessCard | null {
         case: raw.case as GitHubAccessCase,
         yours: raw.yours === true,
         partly: raw.partly === true,
+        ...(raw.forFork === true ? { forFork: true } : {}),
     };
 }
 
