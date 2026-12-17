@@ -144,6 +144,44 @@ describe('a receipt waiting in the shared store', () => {
     });
 });
 
+describe('a receipt store that fails', () => {
+    function brokenStore(over: Partial<EvidenceRedis>) {
+        const { redis } = fakeRedis();
+        return new RedisReceipts(() => ({ ...redis, ...over }), { warn: vi.fn() });
+    }
+
+    it('never lets a run that cannot read the store start the model or say the message', async () => {
+        const store = brokenStore({ hGetAll: async () => { throw new Error('down'); } });
+        const task = run();
+        const orbit = api([true]);
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const model = vi.fn(async (): Promise<TaskOutcome> => tell);
+        const say = vi.fn(async () => ({ ok: true as const, eventId: '$second' }));
+        const runner = new BrickRunner(orbit, { say }, { warn: vi.fn() }, { run: model }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(model).not.toHaveBeenCalled();
+        expect(say).not.toHaveBeenCalled();
+        expect(orbit.report).not.toHaveBeenCalled();
+    });
+
+    it('puts a receipt the store could not keep again on a later round', async () => {
+        const { redis, hashes } = fakeRedis();
+        let down = true;
+        const store = new RedisReceipts(() => ({ ...redis, hSet: async (key: string, field: string, value: string) => { if (down) throw new Error('down'); return redis.hSet(key, field, value); } }), { warn: vi.fn() });
+        const task = run();
+        const orbit = api([false]);
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const runner = new BrickRunner(orbit, { say: vi.fn(async () => ({ ok: true as const, eventId: '$first' })) }, { warn: vi.fn() }, { run: async () => tell }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(false);
+        down = false;
+        await runner.tick();
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(true);
+    });
+});
+
 describe('the receipts of goal questions, offered again each round', () => {
     function askerWithReceipts(count: number, kept: boolean[]) {
         const { redis } = fakeRedis();
@@ -230,8 +268,10 @@ describe('the receipt store', () => {
         const broken = new RedisReceipts(() => ({ ...fakeRedis().redis, hSet: async () => { throw new Error('down'); }, hGetAll: async () => { throw new Error('down'); }, hDel: async () => { throw new Error('down'); } }), { warn });
         await broken.put('occ-1', { eventId: '$e', kept: { outcome: 'spoke', result: 'x' } });
         await broken.delete('occ-1');
-        expect(await broken.get('occ-1')).toBeNull();
-        expect(warn).toHaveBeenCalledTimes(2);
+        // A store that cannot be read is never "nothing waits"
+        await expect(broken.get('occ-1')).rejects.toThrow('down');
+        expect(await broken.put('occ-1', { eventId: '$e', kept: { outcome: 'spoke', result: 'x' } })).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(3);
     });
 
     it('refuses a record that is not a receipt', () => {
@@ -267,6 +307,9 @@ describe('what a later read must ask to count as a receipt lookup', () => {
         odd.add(JSON.stringify({ items: [{ id: 'payment_1001' }] }), 'billing', { query: 'unpaid' });
         odd.add(JSON.stringify({ item: { id: 'payment_1001' } }), 'billing', { query: 'payment_1001' });
         expect(odd.needsReceiptLookup(payment)).toBe(true);
+        // "unpaid" is not "paid": another invoice search stays another invoice search
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'unpaid invoice inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(true);
         reads.add(JSON.stringify({ payments: [] }), 'billing', { query: 'payment status of inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(false);
     });
@@ -279,6 +322,13 @@ describe('a page that says there is more', () => {
         expect(reads.incomplete).toBe(true);
         reads.add(JSON.stringify({ invoices: [{ id: 'inv_00043' }] }), 'billing', { query: 'unpaid', pageToken: 'page-two' });
         expect(reads.incomplete).toBe(false);
+        // A token's value used for something else is not following the page
+        const other = new CheckReads();
+        other.add(JSON.stringify({ invoices: [], nextPageToken: 'page-two' }), 'billing', {});
+        other.add(JSON.stringify({ invoices: [] }), 'billing', { query: 'page-two' });
+        expect(other.incomplete).toBe(true);
+        other.add(JSON.stringify({ invoices: [] }), 'billing', { cursor: 'page-two' });
+        expect(other.incomplete).toBe(false);
         const none = new CheckReads();
         none.add(JSON.stringify({ invoices: [], hasMore: true }), 'billing', {});
         none.add(JSON.stringify({ invoices: [] }), 'billing', { pageToken: 'nothing' });

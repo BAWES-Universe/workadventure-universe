@@ -23,7 +23,9 @@ export interface PendingReceipt {
 }
 
 export interface ReceiptStore {
-    put(runId: string, receipt: PendingReceipt): Promise<void>;
+    /** False when the store could not keep it (it then waits in this server's memory, and is put again each round). */
+    put(runId: string, receipt: PendingReceipt): Promise<boolean>;
+    /** Null only when nothing waits (or there is no store). A store that could not be read THROWS: that is never "nothing waits". */
     get(runId: string): Promise<PendingReceipt | null>;
     delete(runId: string): Promise<void>;
     /** Some of what waits (the store decides which), so a server that did not make them settles them too. */
@@ -50,24 +52,27 @@ export function receiptOf(raw: unknown): PendingReceipt | null {
 export class RedisReceipts implements ReceiptStore {
     constructor(private readonly redis: () => EvidenceRedis | null, private readonly log: Pick<Console, 'warn'> = console) {}
 
-    async put(runId: string, receipt: PendingReceipt): Promise<void> {
+    async put(runId: string, receipt: PendingReceipt): Promise<boolean> {
         const redis = this.redis();
-        if (!redis) return;
+        if (!redis) return true;
         try {
             const key = RECEIPT_PREFIX + runId;
             await redis.hSet(key, 'v', JSON.stringify(receipt));
             await redis.expire(key, RECEIPT_TTL_SECONDS);
+            return true;
         } catch (error) {
             this.log.warn('[BrickReceipts] Could not keep a receipt waiting:', error instanceof Error ? error.message : error);
+            return false;
         }
     }
 
     async get(runId: string): Promise<PendingReceipt | null> {
         const redis = this.redis();
         if (!redis) return null;
+        const row = await redis.hGetAll(RECEIPT_PREFIX + runId);
+        if (!row.v) return null;
         try {
-            const row = await redis.hGetAll(RECEIPT_PREFIX + runId);
-            return row.v ? receiptOf(JSON.parse(row.v)) : null;
+            return receiptOf(JSON.parse(row.v));
         } catch {
             return null;
         }
@@ -95,7 +100,7 @@ export class RedisReceipts implements ReceiptStore {
                 for (const key of page.keys) {
                     if (found.length >= limit) return found;
                     const runId = key.slice(RECEIPT_PREFIX.length);
-                    const receipt = await this.get(runId);
+                    const receipt = await this.get(runId).catch(() => null);
                     if (receipt) found.push([runId, receipt]);
                 }
             } while (cursor !== 0);

@@ -4,10 +4,21 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string> };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string>; pages: Set<string> };
+const PAGE_ARG = /page|cursor|token|offset|continu|after|next|start/i;
+
+/** The values the arguments of a read gave to a paging argument (page, cursor, token…): only those can follow a page token. */
+function pagesOf(args: unknown, depth = 0, found = new Set<string>(), paging = false): Set<string> {
+    if (typeof args === 'string' || typeof args === 'number') {
+        if (paging) found.add(String(args));
+    } else if (args && typeof args === 'object' && depth < 3) {
+        for (const [key, value] of Object.entries(args as Record<string, unknown>)) pagesOf(value, depth + 1, found, paging || PAGE_ARG.test(key));
+    }
+    return found;
+}
 const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a lookup for a later receipt asks about (the reference itself taken out first, so an id that holds a word proves nothing). */
-const RECEIPT_WORDS = /receipt|payment|paid|settle|refund|revers|charge|transaction|status|فاتورة|إيصال|دفع|سداد/i;
+const RECEIPT_WORDS = /(?<![\p{L}\p{N}])(?:receipt|payment|paid|settle|refund|revers|charge|transaction|status|إيصال|دفع|سداد)/iu;
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
@@ -87,7 +98,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], states: new Map() };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], states: new Map(), pages: pagesOf(args) };
         const status = inspect(text, read);
         this.size += text.length + read.lookup.length;
         if (status !== 'ok') this.broken = true;
@@ -96,7 +107,7 @@ export class CheckReads {
         if (status !== 'failed') {
             for (const key of [...this.continuing]) {
                 const [from, token] = key.split('\u0000');
-                if (from === (read.source ?? '') && read.lookup.includes(JSON.stringify(token))) this.continuing.delete(key);
+                if (from === (read.source ?? '') && read.pages.has(token)) this.continuing.delete(key);
             }
             for (const token of read.next) this.continuing.add(`${read.source ?? ''}\u0000${token}`);
         }

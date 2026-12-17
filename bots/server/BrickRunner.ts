@@ -339,6 +339,8 @@ export class BrickRunner {
      * UNREPORTED_MAX, the oldest dropped first); the same record also waits in the shared store, which any server reads before it asks a model.
      */
     private readonly receipts = new Map<string, PendingReceipt>();
+    /** Receipts the shared store could not keep: put again each round, so a restart after the store is back still finds them. */
+    private readonly unstored = new Set<string>();
     private readonly modelRuns = new Set<Promise<void>>();
     private activeModelRuns = 0;
     private readonly waitingForSlot: Array<() => void> = [];
@@ -544,7 +546,16 @@ export class BrickRunner {
             return;
         }
         // Said already, and Orbit did not keep what it carried: only that is offered again. No model, no second message.
-        const waiting = this.receipts.get(run.runId) ?? (await this.store?.get(run.runId)) ?? undefined;
+        let waiting: PendingReceipt | undefined = this.receipts.get(run.runId);
+        if (!waiting) {
+            try {
+                waiting = (await this.store?.get(run.runId)) ?? undefined;
+            } catch (error) {
+                // A store that cannot be read says nothing: another server may have said it, so nothing is said or run now, and the run is handed out again
+                this.log.warn(`[BrickRunner] Could not look for a waiting receipt of run ${run.runId}; it is tried again:`, error instanceof Error ? error.message : error);
+                return;
+            }
+        }
         if (waiting && !waiting.asked) {
             if (!(await this.api.keepDelivered(run.runId, waiting.eventId, waiting.kept))) return;
             await this.dropReceipt(run.runId);
@@ -660,11 +671,13 @@ export class BrickRunner {
         this.receipts.delete(runId);
         this.receipts.set(runId, receipt);
         if (this.receipts.size > UNREPORTED_MAX) this.receipts.delete(this.receipts.keys().next().value!);
-        await this.store?.put(runId, receipt);
+        if (this.store && !(await this.store.put(runId, receipt))) this.unstored.add(runId);
+        else this.unstored.delete(runId);
     }
 
     private async dropReceipt(runId: string): Promise<void> {
         this.receipts.delete(runId);
+        this.unstored.delete(runId);
         await this.store?.delete(runId);
     }
 
@@ -673,6 +686,11 @@ export class BrickRunner {
      * (RECEIPTS_PER_TICK, the ones that waited longest first, after the reminders were said), also the ones another server left in the shared store.
      */
     private async retryReceipts(): Promise<void> {
+        for (const runId of [...this.unstored].slice(0, RECEIPTS_PER_TICK)) {
+            const receipt = this.receipts.get(runId);
+            if (!receipt) this.unstored.delete(runId);
+            else if (await this.store?.put(runId, receipt)) this.unstored.delete(runId);
+        }
         for (const [runId, receipt] of (await this.store?.some(RECEIPTS_PER_TICK * 5)) ?? []) {
             if (receipt.asked && !this.receipts.has(runId)) this.receipts.set(runId, receipt);
         }
