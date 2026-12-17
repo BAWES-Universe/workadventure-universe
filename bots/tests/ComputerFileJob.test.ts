@@ -654,8 +654,8 @@ describe('through the approval machinery', () => {
                 cards: {
                     send: async () => {
                         sends += 1;
-                        // the first send is the card itself, the second is its change to the result
-                        if (sends >= 2) {
+                        // the first send is the card itself, the second its change to the person's pick (while the job starts), the third its change to the result
+                        if (sends >= 3) {
                             if (!cardWorks) throw new Error('chat is down');
                             order.push('card shows the result');
                         }
@@ -683,13 +683,13 @@ describe('through the approval machinery', () => {
 
     it('counts a card as shown only when the chat gives back an event id; when only the edit fails the result goes in as a new notice (CodeRabbit round 9)', async () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        // what the 2nd send (the change to the result) does, and what the 3rd (a new notice) does
+        // what the 3rd send (the change to the result) does, and what the 4th (a new notice) does; the 2nd is the change to the person's pick
         const cases: Array<{ name: string; second: 'ok' | 'throw' | 'noid'; third: 'ok' | 'throw' | 'noid'; confirmed: boolean; sends: number }> = [
-            { name: 'edit takes', second: 'ok', third: 'ok', confirmed: true, sends: 2 },
-            { name: 'edit gives back no id, new notice takes', second: 'noid', third: 'ok', confirmed: true, sends: 3 },
-            { name: 'edit fails, new notice takes', second: 'throw', third: 'ok', confirmed: true, sends: 3 },
-            { name: 'edit fails, new notice fails', second: 'throw', third: 'throw', confirmed: false, sends: 3 },
-            { name: 'edit fails, new notice gives back no id', second: 'throw', third: 'noid', confirmed: false, sends: 3 },
+            { name: 'edit takes', second: 'ok', third: 'ok', confirmed: true, sends: 3 },
+            { name: 'edit gives back no id, new notice takes', second: 'noid', third: 'ok', confirmed: true, sends: 4 },
+            { name: 'edit fails, new notice takes', second: 'throw', third: 'ok', confirmed: true, sends: 4 },
+            { name: 'edit fails, new notice fails', second: 'throw', third: 'throw', confirmed: false, sends: 4 },
+            { name: 'edit fails, new notice gives back no id', second: 'throw', third: 'noid', confirmed: false, sends: 4 },
         ];
         for (const one of cases) {
             const orbit = new FakeOrbit();
@@ -700,8 +700,8 @@ describe('through the approval machinery', () => {
                 cards: {
                     send: (async () => {
                         sends += 1;
-                        if (sends === 1) return '$card1';
-                        const how = sends === 2 ? one.second : one.third;
+                        if (sends <= 2) return `$card${sends}`;
+                        const how = sends === 3 ? one.second : one.third;
                         if (how === 'throw') throw new Error('chat is down');
                         return how === 'noid' ? undefined : `$card${sends}`;
                     }) as never,
@@ -790,7 +790,9 @@ describe('through the approval machinery', () => {
         expect(s.sent).toHaveLength(1);
         await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
         await settle();
-        expect(s.sent).toHaveLength(1);
+        // the person's pick went in while the chat was still only theirs, before the start; the result did not
+        expect(s.sent).toHaveLength(2);
+        expect(JSON.stringify(s.sent[1])).not.toContain('It started on the computer');
         expect(order).toEqual([]);
     });
     it('shows the card to a person the Brick\'s own tool asked for (no chat id on them), checked by the person the chat was made for, and tells the follow-up nothing once someone joined (Opus round 11)', async () => {
@@ -832,7 +834,8 @@ describe('through the approval machinery', () => {
         // the tap comes from the person in the chat (with their chat id); the job starts; someone joins meanwhile
         await s.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
         await settle();
-        expect(s.sent).toHaveLength(1);
+        // only the person's pick, put in before the job started
+        expect(s.sent).toHaveLength(2);
         expect(told).toEqual([]);
         // while the chat stays only theirs the card shows the result and the follow-up goes as before
         const told2: unknown[] = [];
@@ -840,7 +843,7 @@ describe('through the approval machinery', () => {
         await t.approvals.propose(input);
         await t.approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } as never });
         await settle();
-        expect(t.sent).toHaveLength(2);
+        expect(t.sent).toHaveLength(3);
         expect(told2).toHaveLength(1);
         // told as the outcome of a file card, so the chat holds its reply to the room check right before it is sent
         expect(told2[0]).toMatchObject({ namesFile: true });
