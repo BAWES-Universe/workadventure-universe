@@ -1,12 +1,13 @@
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
-import type { Writable } from "svelte/store";
+import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
@@ -29,7 +30,14 @@ import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifac
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
-import type { ChatMessage, ChatMessageContent, ChatMessageType, ChatUser, SharedFileInfo } from "../ChatConnection";
+import type {
+    ChatMessage,
+    ChatMessageContent,
+    ChatMessageType,
+    ChatUser,
+    DeleteState,
+    SharedFileInfo,
+} from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { chatUserFactory } from "./MatrixChatUser";
@@ -38,6 +46,7 @@ import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
+import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
 /** My reaction with one emoji: what the last click asked for, and the event that is on the server now. */
 interface MyReaction {
@@ -50,16 +59,71 @@ interface MyReaction {
 /** Clicks closer together than this count as one burst: only where the burst ends is sent. */
 const REACTION_BURST_MS = 300;
 
-/** A Matrix reply's plain body can start with the quoted lines ("> <@name> text"), then a blank line, then the reply. */
-const REPLY_FALLBACK_START = /^> (?:\* )?<[^>\n]+>/;
+/**
+ * A Matrix reply's plain body can start with the quoted lines ("> <@name:server> text", or "> * <@name:server> waves" for an emote), then a blank line,
+ * then the reply. Only a user id counts: a reply whose own words start with "> <div>" has no quote in front of it.
+ */
+const REPLY_FALLBACK_START = /^> (?:\* )?<@[^>\s]+>/;
 
-function withoutReplyFallback(body: unknown): string | undefined {
+/**
+ * The reply's words when the quoted message is loaded: its own lines are known, so the quote is cut off exactly
+ * ("> <name> first line", then "> " in front of each further line), whatever the name says and whatever the reply's own
+ * words start with. Nothing when the quote is not found in this exact shape.
+ */
+function withoutLoadedQuote(body: string, quotedBody: unknown): string | undefined {
+    if (typeof quotedBody !== "string") return undefined;
+    const quoted = quotedBody.split("\n");
+    const lines = body.split("\n");
+    if (lines.length < quoted.length) return undefined;
+    const head = /^> (?:\* )?<[^>\n]*> /.exec(lines[0]);
+    if (!head || lines[0].slice(head[0].length) !== quoted[0]) return undefined;
+    for (let i = 1; i < quoted.length; i++) {
+        if (lines[i] !== `> ${quoted[i]}` && !(quoted[i] === "" && lines[i] === ">")) return undefined;
+    }
+    const first = quoted.length;
+    // The quote ends at a blank line or at the end of the body: else it is longer than this message's text (it was edited) and is not cut here
+    if (first < lines.length && lines[first] !== "") return undefined;
+    return lines.slice(first + 1).join("\n");
+}
+
+/**
+ * Whether a quote that fits only the text before an edit may be of another text than the two we know (the edited text has
+ * another number of lines, so the target was changed in between) and what is left of the reply still starts like quoted text (a "> " line, or blank lines a client left inside the
+ * quote). Then the lines are most likely the quote's own, and the quote is cut as a block instead.
+ */
+function quoteMayGoOn(rest: string, originalBody: string, currentBody: unknown): boolean {
+    if (typeof currentBody !== "string") return false;
+    if (currentBody.split("\n").length === originalBody.split("\n").length) return false;
+    return rest.startsWith(">") || rest.startsWith("\n");
+}
+
+/**
+ * @param quotedBodies the quoted message's text as it reads now, then (when it was edited) its text before the edit
+ */
+function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): string | undefined {
     if (typeof body !== "string") return undefined;
+    for (const [index, quotedBody] of quotedBodies.entries()) {
+        if (index > 0 && quotedBody === quotedBodies[0]) continue;
+        const exact = withoutLoadedQuote(body, quotedBody);
+        // The text before an edit can fit only the start of a longer quote (the quote is of a text between two edits, or has the edited text's lines)
+        if (exact !== undefined && !(index > 0 && quoteMayGoOn(exact, quotedBody as string, quotedBodies[0])))
+            return exact;
+    }
     // Only a body that starts like a quote has one: a caption that merely starts with ">" is the sender's own text.
     if (!REPLY_FALLBACK_START.test(body)) return body;
     const lines = body.split("\n");
     let first = 0;
-    while (first < lines.length && lines[first].startsWith(">")) first++;
+    // Every quoted line, and the blank lines a client leaves between two quoted blocks (the spec prefixes each line, not every client does)
+    for (;;) {
+        while (first < lines.length && lines[first].startsWith(">")) first++;
+        let next = first;
+        while (next < lines.length && lines[next] === "") next++;
+        if (next > first && next < lines.length && lines[next].startsWith(">")) {
+            first = next;
+            continue;
+        }
+        break;
+    }
     if (lines[first] === "") first++;
     return lines.slice(first).join("\n");
 }
@@ -126,6 +190,8 @@ export class MatrixChatMessage implements ChatMessage {
     quotedMessage: ChatMessage | undefined;
     type: ChatMessageType;
     isDeleted: Writable<boolean>;
+    /** "Deleting…" while a delete of this message is on its way, "Couldn't delete" (with Try again) when it did not go through. */
+    readonly deleteState: Readable<DeleteState | undefined>;
     isModified: Writable<boolean>;
     reactions: MapStore<string, MatrixChatMessageReaction>;
     relations: MatrixChatRelation | undefined;
@@ -134,6 +200,7 @@ export class MatrixChatMessage implements ChatMessage {
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
+    keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
@@ -188,6 +255,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
         this.replyLimit = cards.replyLimit;
+        this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
@@ -209,6 +277,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
+        this.deleteState = deleteStateOf(this.id);
         this.isModified = writable(this.getIsModified());
         this.reactions = new MapStore<string, MatrixChatMessageReaction>();
 
@@ -427,6 +496,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
@@ -472,6 +542,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
             replyLimit: this.replyLimit,
+            keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
@@ -584,8 +655,11 @@ export class MatrixChatMessage implements ChatMessage {
         }
         if (relation) {
             if (relation["m.replace"]) {
+                const edited = relation["m.replace"].content?.["m.new_content"]?.body;
                 return {
-                    body: relation["m.replace"].content?.["m.new_content"]?.body,
+                    body: edited,
+                    // An edited reply: the quote is not part of its new words (the spec leaves it out of `m.new_content`, but not every client does)
+                    plainBody: this.event.replyEventId ? this.withoutQuote(edited) : undefined,
                     url: undefined,
                     urls: undefined,
                     // A file whose words were edited is still the file it was: its name is the original's
@@ -605,9 +679,9 @@ export class MatrixChatMessage implements ChatMessage {
                 body:
                     this.type === "text"
                         ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
-                        : withoutReplyFallback(content.body) ?? "",
+                        : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
-                plainBody: this.type === "text" ? withoutReplyFallback(content.body) : undefined,
+                plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
                 url: undefined,
                 urls: undefined,
                 // A picture sent as a reply still tells its body from its name.
@@ -620,7 +694,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (this.type !== "text") {
             return {
                 // A reply picture whose app sends no HTML form still has the quoted lines in its plain text.
-                body: withoutReplyFallback(content.body) ?? "",
+                body: this.withoutQuote(content.body) ?? "",
                 // Set by loadMediaUrl once the file is fetched.
                 url: undefined,
                 urls: undefined,
@@ -635,6 +709,8 @@ export class MatrixChatMessage implements ChatMessage {
             // The fixed answer is the same sentence for everyone: shown in this person's language, like the ideas under
             // it. The words it was sent with stand in while no language is loaded.
             body: (this.brickIdeas && get(LL).chat.brick.ideasLine()) || content.body,
+            // A reply whose quoted message is not loaded, or that has no HTML form, still has the earlier sender's quoted lines in its plain text: Forward sends on only the reply's own words
+            plainBody: this.event.replyEventId ? this.withoutQuote(content.body) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
@@ -672,7 +748,7 @@ export class MatrixChatMessage implements ChatMessage {
     private getMediaFileName(content: IContent): string | undefined {
         if (typeof content.filename === "string") return content.filename;
         // The body is shown without the quoted lines of a reply, so the name is read from it the same way.
-        return withoutReplyFallback(content.body);
+        return this.withoutQuote(content.body);
     }
 
     public initReactions() {
@@ -704,6 +780,17 @@ export class MatrixChatMessage implements ChatMessage {
     /** From its first reaction on, the message follows Matrix's own count of them, removals included. */
     public followReactions() {
         if (this.relations === undefined) this.initReactions();
+    }
+
+    /**
+     * A reply's words without the quote some apps put in front of them. When the quoted message is loaded its own lines
+     * are cut off exactly; when it is not, only a quote that starts with a user id is recognised.
+     */
+    private withoutQuote(body: unknown): string | undefined {
+        const replyEventId = this.event.replyEventId;
+        const target = replyEventId ? this.room.findEventById(replyEventId) : undefined;
+        // Other apps quote the words as they read now (edited), a reply sent before the edit quotes the first ones
+        return withoutReplyFallback(body, [target?.getContent()?.body, target?.getOriginalContent()?.body]);
     }
 
     private getQuotedMessage() {
@@ -772,24 +859,73 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     remove() {
-        // A gallery is deleted whole: every file of the send goes, not only the first
-        const ids = this.groupMembers ? get(this.groupMembers).map((member) => member.id) : [this.id];
+        // One delete at a time: a second tap while it is on its way would send every deletion again
+        if (currentDeleteState(this.id)?.kind === "deleting") return;
+        // A gallery is deleted whole: every file of the send goes, not only the first. The first file is sent last: the chat server's
+        // queue gives up on all that wait behind a deletion it gave up on, so when some do not go, the first file is among them, and the
+        // files that stayed come back inside the gallery, under one line (not each alone beside a deleted tile).
+        const ids = this.groupMembers
+            ? [...get(this.groupMembers).filter((member) => member !== this), this].map((member) => member.id)
+            : [this.id];
         if (this.groupMembers) this.deletedByThisSession = true;
-        for (const id of ids) {
-            this.room.client.redactEvent(this.room.roomId, id).catch((error) => {
-                console.error(error);
+        this.deleteAll(ids).catch((error) => console.error(error));
+    }
+
+    /**
+     * Sends the deletion of each message and says how it goes: "Deleting…" (a gallery counts the files that went) until the chat
+     * server has answered for all of them. A deletion the server refused, or that never reached it, is taken back at once (see
+     * `cancelUnsentRedaction`) and the message comes back with "Couldn't delete" and Try again.
+     */
+    private async deleteAll(ids: string[]): Promise<void> {
+        const total = ids.length;
+        const failedIds = new Set<string>();
+        let done = 0;
+        // A new try starts clean: a line left by an earlier try is not shown beside the new one
+        for (const id of ids) setDeleteState(id, undefined);
+        setDeleteState(this.id, { kind: "deleting", done, total });
+        // Every deletion is sent now, in the order of the files (the chat server takes them one after another)
+        await Promise.all(
+            ids.map(async (id) => {
                 try {
-                    this.cancelUnsentRedaction(id);
-                } catch (cancelError) {
-                    console.error(cancelError);
+                    await this.room.client.redactEvent(this.room.roomId, id);
+                    done++;
+                    setDeleteState(this.id, { kind: "deleting", done, total });
+                } catch (error) {
+                    console.error(error);
+                    failedIds.add(id);
+                    try {
+                        this.cancelUnsentRedaction(id);
+                    } catch (cancelError) {
+                        console.error(cancelError);
+                    }
                 }
-            });
+            })
+        );
+        if (failedIds.size === 0) {
+            setDeleteState(this.id, undefined);
+            return;
+        }
+        this.giveUpDeleting(failedIds, total);
+    }
+
+    /**
+     * The deletion of some files did not go through (each was taken back from the SDK's queue as it failed, see `cancelUnsentRedaction`).
+     * The failed line is on the gallery when its first file is one of them (the others come back inside it); otherwise the first file
+     * is gone, and each file that is back stands alone with its own line.
+     */
+    private giveUpDeleting(failedIds: ReadonlySet<string>, total: number) {
+        if (failedIds.has(this.id)) {
+            setDeleteState(this.id, { kind: "failed", failed: failedIds.size, total });
+        } else {
+            setDeleteState(this.id, undefined);
+            for (const id of failedIds) setDeleteState(id, { kind: "failed", failed: 1, total: 1 });
         }
     }
 
     /**
      * A refused deletion stays queued as "not sent" and the message stays shown as deleted. Cancelling it makes the SDK show the message
-     * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted.
+     * again (the room is told by `RedactionCancelled`), as the files whose deletion went through stay deleted. It is done at once, for each
+     * file as it fails: a deletion left in the queue would also hold back everything the person sends after it.
      */
     private cancelUnsentRedaction(messageId: string) {
         // A copy: cancelling takes the event out of the list being read
@@ -892,6 +1028,8 @@ export class MatrixChatMessage implements ChatMessage {
     public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
+            // A live edit of a reply: Forward sends on its own words, as it does after a reload
+            plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
             url: undefined,
             urls: undefined,
             filename: undefined,
@@ -919,6 +1057,9 @@ export class MatrixChatMessage implements ChatMessage {
 
     public markAsRemoved() {
         this.isDeleted.set(true);
+        // The deletion went through after all (the chat server took it though the app said it could not, or someone else deleted this too):
+        // there is nothing left to try again. A deletion on its way keeps its "Deleting…".
+        if (currentDeleteState(this.id)?.kind === "failed") setDeleteState(this.id, undefined);
         // A removed card is no longer asking anything, so it leaves the waiting list at once
         this.ask.set(undefined);
     }

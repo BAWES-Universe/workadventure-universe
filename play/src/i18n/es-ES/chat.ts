@@ -219,6 +219,12 @@ const chat: DeepPartial<Translation["chat"]> = {
             opensArtifacts: "Abre Tus artefactos",
         },
     },
+    deleting: "Eliminando…",
+    deletingFiles: "Eliminando… {done} de {total}",
+    deleteFailed: "No se pudo eliminar. Sigue en el chat.",
+    deleteFailedFiles:
+        "No se {{failed:pudo|pudieron}} eliminar {failed} de {total} archivos. {{failed:Sigue|Siguen}} en el chat.",
+    deleteRetry: "Intentar de nuevo",
     sendTo: {
         title: "Enviar a…",
         titleTo: "Enviar a {who}",
@@ -422,6 +428,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             "Crea una clave nueva que pueda cambiar {name}, o quítala para usar tu inicio de sesión de GitHub.",
         lineKeyUnreadable:
             "Universe ya no puede leer la clave guardada para {name}. Crea una nueva, o quítala para usar tu inicio de sesión de GitHub.",
+        titleForkSignIn: "Copiar {name} necesita tu inicio de sesión de GitHub",
+        lineForkSignIn:
+            "Hacer tu propia copia siempre usa tu inicio de sesión de GitHub, nunca una clave. Deja entrar a Universe en {name} para continuar.",
         removeKey: "Quitar la clave, usar mi inicio de sesión de GitHub",
         removingKey: "Quitando…",
         removeFailed: "No se pudo quitar la clave ahora. Inténtalo de nuevo.",

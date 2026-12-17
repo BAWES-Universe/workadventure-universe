@@ -288,3 +288,9 @@ export function maskedNetworkRequest<T extends { name?: string }>(request: T): T
 export function maskedReplayAddress<T extends { url?: string }>(request: T): T {
     return { ...request, url: request.url === undefined ? request.url : withoutQueryOrHash(request.url) };
 }
+
+/**
+ * The class that keeps what sits under it out of session recordings: the recorder replaces the box with an empty one of the same size, whatever is
+ * inside (a canvas, a picture, a copy of one). The computer screen of a Brick carries it, and the recorder is told the same name.
+ */
+export const KEEP_OUT_OF_RECORDINGS = "ph-no-capture";

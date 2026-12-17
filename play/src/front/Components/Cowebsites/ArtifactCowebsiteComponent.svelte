@@ -1453,12 +1453,12 @@
         </div>
     {:else if showReceipt}
         <div class="old-note" role="status" data-testid="artifactReceipt">
-            <span
+            <span class="receipt-msg" data-testid="artifactReceiptMessage"
                 ><span class="ok"
                     ><IconCheck font-size="18" />
                     {receipt === "live" ? $LL.chat.artifacts.live() : $LL.chat.artifacts.updated()}</span
-                >
-                · {$LL.chat.artifacts.anyoneSees()}</span
+                ><span class="receipt-stop" data-testid="artifactReceiptStop">{$LL.chat.artifacts.receiptStop()}</span
+                ><span class="receipt-body">{$LL.chat.artifacts.anyoneSees()}</span></span
             >
             {#if link}
                 <span class="old-actions">
@@ -2497,6 +2497,27 @@
     .old-note > span:first-child {
         flex: 1;
         min-width: 180px;
+    }
+    /* The published/updated receipt: tick + title and the line under them share one centred row (no loose "·"
+       baseline-aligned against the inline-flex tick), so the text sits level with the Link copied button. */
+    .old-note > span.receipt-msg {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 10px;
+        line-height: 1.3;
+    }
+    /* Only for screen readers: the full stop that keeps the title and the line from reading as one run-on */
+    .receipt-msg .receipt-stop {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
     }
     .old-note .receipt-fail {
         flex-basis: 100%;

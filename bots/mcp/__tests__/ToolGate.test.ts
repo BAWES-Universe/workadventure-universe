@@ -441,6 +441,17 @@ describe('a GitHub change that may touch a workflow (Change workflow files, cons
         expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
     });
 
+    it('marks an asking call whose check Orbit could not finish; a call that runs right away, or a finished check, is as it was', async () => {
+        const asks = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: false, unchecked: true }).gate.decide(commit());
+        expect(asks).toEqual({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 7, fingerprint: 'row-w', workflowUnchecked: true });
+        expect((asks as { coversWorkflows?: boolean }).coversWorkflows).toBeUndefined();
+        // Right away shows no card, and the run checks again (Orbit asks for its card then)
+        expect(await gateWith(github(), { ask: false, unchecked: true }).gate.decide(commit())).toMatchObject({ kind: 'run' });
+        // Absent (an older Orbit, or the check finished) is the normal path
+        const done = await gateWith(github({ ...SETTINGS, changesThings: 'asksFirst' }), { ask: false }).gate.decide(commit());
+        expect((done as { workflowUnchecked?: boolean }).workflowUnchecked).toBeUndefined();
+    });
+
     it('refuses with Orbit’s words when nothing may run, and lets nothing through when Orbit can’t say', async () => {
         expect(await gateWith(github(), { ask: false, stop: 'Changing workflow files is off for Builder in GitHub. Nothing was changed.' }).gate.decide(commit())).toEqual({
             kind: 'refuse',

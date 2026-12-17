@@ -48,6 +48,8 @@ export type GateDecision =
            * line, its tap is that OK too, and it is never remembered ("allow more").
            */
           coversWorkflows?: boolean;
+          /** Orbit could not finish checking the call for a workflow: the card says so (the call checks again, and asks again if it changes one). */
+          workflowUnchecked?: boolean;
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
@@ -270,7 +272,7 @@ export class ToolGate {
         if (found === 'not_github' || found === 'not_allowed') return decision;
         if (found === null) return refusal('cannot_check', CANNOT_CHECK_TOOL_LINE);
         if (found.stop) return refusal('off', found.stop);
-        if (!found.ask) return decision;
+        if (!found.ask) return found.unchecked && decision.kind === 'ask' ? { ...decision, workflowUnchecked: true } : decision;
         return {
             kind: 'ask',
             heading: decision.heading ?? 'changesThings',

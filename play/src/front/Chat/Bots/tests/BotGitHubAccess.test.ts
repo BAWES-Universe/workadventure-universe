@@ -9,6 +9,7 @@ import {
     gitHubCardProgress,
     gitHubCardView,
     isGitHubAccessClosed,
+    offersKey,
     offersOwnCopy,
     refusedKeyOf,
     sayOnce,
@@ -412,3 +413,35 @@ describe("a card that gives the dock away", () => {
 });
 
 const CARD_CASE = { case: "not_let_in" as const };
+
+describe("the key offer", () => {
+    it("is made where a key can be the way in: the sign-in refused, the saved key refused, or GitHub not asked", () => {
+        expect(offersKey({}, look("not_let_in"), "offer")).toBe(true);
+        expect(offersKey({}, look("key"), "key_refused")).toBe(true);
+        expect(offersKey({}, look("unknown"), "unknown")).toBe(true);
+    });
+
+    it("is not made while waiting, read-only, checking or once it is in, or with no key page from Orbit", () => {
+        expect(offersKey({}, look("waiting"), "waiting")).toBe(false);
+        expect(offersKey({}, look("read_only"), "read_only")).toBe(false);
+        expect(offersKey({}, undefined, "checking")).toBe(false);
+        expect(offersKey({}, look("in"), "in")).toBe(false);
+        expect(offersKey({}, { ...look("not_let_in"), keyPageUrl: undefined }, "offer")).toBe(false);
+    });
+
+    it("is never made for a refused Make my own copy: it runs on the sign-in only, so a key for one repository does not help", () => {
+        const card = parseBotGitHubAccess({ ...CARD, forFork: true }, BOT, "Nora")!;
+        expect(card.forFork).toBe(true);
+        expect(offersKey(card, look("not_let_in"), "offer")).toBe(false);
+        expect(offersKey(card, look("unknown"), "unknown")).toBe(false);
+        // The same refusal on another tool still offers it
+        const plain = parseBotGitHubAccess(CARD, BOT, "Nora")!;
+        expect(plain.forFork).toBeUndefined();
+        expect(offersKey(plain, look("not_let_in"), "offer")).toBe(true);
+    });
+
+    it("is said only by a real true, nothing else", () => {
+        expect(parseBotGitHubAccess({ ...CARD, forFork: "yes" }, BOT, "Nora")!.forFork).toBeUndefined();
+        expect(parseNearbyGitHubAccess(JSON.stringify({ ...CARD, forFork: true }), BOT, "Nora")!.forFork).toBe(true);
+    });
+});
