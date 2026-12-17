@@ -211,11 +211,29 @@ const explanations = [
     /^(?:(?:صلحت|حليت) (?:المشكلة|المشكله|كلمة المرور)|دخلت|سجلت الدخول|انحلت المشكلة)(?: الحين| الان)?$/,
 ];
 
-/** A condition on the job that has not happened yet (“if the upload is complete”, “when it finishes”, “after this step”): what a stop, pause or cancel is held back for. Conditions on how it is NOW (“if it is still running”, “if it is charging my card”) are not held back. */
-export const FUTURE_COMPLETION = / (?:complete|completed|completes|done|finish|finishes|finished|uploaded|upload is|ready|ends|ended|this step|that step|the next step|خلص|تخلص|يخلص|خلصت|اكتمل|يكتمل|تكتمل|انتهي|ينتهي|تنتهي|جاهز|جاهزه) /;
-// A clause that only gives the reason for a stop, pause or cancel just said (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”, “Pause it, if it is running”)
-const STOPPING = /^(?:stop|pause|cancel|hold|[ات]?وقف(?:ه|ها)?|ايقاف|الغ|[ات]لغي?(?:ها|ه)?|علقها|علق)(?: |$)/;
-const REASON_CLAUSE = /^(?:because|since|cause|otherwise|or else|after all|as it|as they|if|when|لان|لانه|لانها|عشان|علشان|اذا|لو)(?: |$)/;
+/**
+ * A condition on the job that has not happened yet (“if the upload is complete”, “when it finishes”, “after this step”, “when it reaches checkout”, “if it asks for my card”): what a stop, pause or
+ * cancel is held back for. A condition on how the job is NOW (“if it is still running”, “if it hasn't finished”, “if it is almost done”, “if it is charging my card”) acts at once, and so does a REASON
+ * for the order (“because if it finishes I lose money”).
+ */
+const FUTURE_COMPLETION = / (?:complete|completed|completes|done|finish|finishes|finished|uploaded|uploading|upload|upload is|ready|ends|ended|this step|that step|the next step|خلص|تخلص|يخلص|خلصت|اكتمل|يكتمل|تكتمل|انتهي|ينتهي|تنتهي|جاهز|جاهزه) /;
+const FUTURE_EVENT = / (?:reach|reaches|reached|get to|gets to|got to|goes through|go through|went through|finds|found|nothing is found|asks for|ask for|asked for|price is|price goes|is over|goes over|over \d+|as soon as|checkout|payment page|books it|books|توصل|توصل|وصلت|لقت|تلقي|يلقي|لقي|صفحة الدفع|يطلب|تطلب|طلبت) /;
+// Negated or present-tense uses of a completion word say how the job is now, not when it ends
+const NOT_COMPLETION = / (?:(?:hasn t|hasnt|haven t|isn t|aren t|wasn t|not|never|no|ما|مو|مش|لسا ما|لسا)(?: \S+){0,2} (?:finished|finish|done|complete|completed|ready|خلصت|خلص|تخلص|جاهز|جاهزه|اكتمل)|almost (?:done|finished|complete|ready)|nearly (?:done|finished|complete|ready)|ready to \S+|done anything|done reading|done with this|done enough|(?:you|i) (?:read|see|finish reading) this|after you read(?: this)?) /g;
+const REASON_WORDS = / (?:because|since|cause|otherwise|عشان|علشان|لان|لانه|لانها|لاني) /;
+const CONSEQUENCE = / (?:i lose|i ll lose|i will lose|i ll be charged|i will be charged|i get charged|it will charge|it ll charge|will charge me|charge me|charges me|charged me|lose money|losing money|خسر|بخسر|بتدفع|راح تدفع|بيخصم|بتخصم|تخصم|بدفع|راح ادفع) /;
+const CONDITION_WORD = / (?:if|when|once|after|as soon as|whenever|اذا|لما|عندما|بعد ما|بعد|لو(?! سمحت)) (?!ما خلص|(?:you can|you could|possible|that s ok|that s okay|that s fine|ممكن|تقدر) ?$)/;
+/** Is this stop, pause or cancel held back for a condition on the job's future (never for a reason or for how it is now)? `text` is plain words padded with spaces. */
+export function heldCondition(text: string): boolean {
+    if (!CONDITION_WORD.test(text) || REASON_WORDS.test(text) || CONSEQUENCE.test(text)) return false;
+    const left = text.replace(NOT_COMPLETION, ' ');
+    return FUTURE_COMPLETION.test(left) || FUTURE_EVENT.test(left);
+}
+// The words that open a stop, pause or cancel; the clause after one that only gives its reason or a condition (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”)
+export const STOPPING = /^(?:stop|pause|cancel|hold|[ات]?وقف(?:ه|ها)?|ايقاف|الغ|[ات]لغي?(?:ها|ه)?|علقها|علق)(?: |$)/;
+const REASON_START = /^(?:because|since|cause|otherwise|or else|after all|as it|as they|لان|لانه|لانها|لاني|عشان|علشان)(?: |$)/;
+const CONDITION_START = /^(?:if|when|once|after|whenever|اذا|لو|لما|عندما|بعد)(?: |$)/;
+const NEGATION_WORDS = / (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /;
 
 export function retryCommand(said: string): boolean {
     if (retryDescription.test(said)) return false;
@@ -233,7 +251,10 @@ export function finalCommand(text: string): string {
         // “never mind” takes back everything before it (“Stop it. Never mind” stops nothing); it is no negation of what follows
         .replace(/^[\s\S]*\bnever mind\b[,.!]?\s*/i, '')
         .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');
-    if (/ (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /.test(plainWords(input))) return '';
+    // A stop, pause or cancel can be followed by a condition or a reason that has a “not” in it (“Stop it if it hasn't finished”): only the order itself is checked for a refusal
+    const everything = plainWords(input);
+    const orderOnly = STOPPING.test(everything.trim()) ? everything.split(/ (?:if|when|once|unless|after|whenever|because|since|اذا|لو|لما|لان\p{L}*|عشان|علشان) /u)[0] + ' ' : everything;
+    if (NEGATION_WORDS.test(orderOnly)) return '';
     const clauses = input.match(/[^.!?؟،,;؛\n]+[?؟]*/g)?.filter(part => part.trim()) ?? [];
     let explained = false;
     while (clauses.length) {
@@ -246,15 +267,21 @@ export function finalCommand(text: string): string {
             continue;
         }
         const lead = words.replace(/^(?:(?:(?:log ?in|sign ?in|logged in|signed in|سجل دخول|سجل الدخول|سجلت دخول|سجلت الدخول|ادخل) (?:and then|and|then|و|ثم)|also|and|then|yes|ok|okay|fine|alright|all right|sure|let s|let us|actually|wait|sorry|hmm|oh|اي|ايوه|ايوا|نعم|يلا|تمام|طيب|خلاص|زين|اوكي|اكيد|بعد|ايضا|وكمان|وبعد|اصلا|لحظة|استنى) )+/, '');
-        // The explanation of a stop, pause or cancel that stands in front of it: it stays an order to act now (a condition on the job's FUTURE end is kept with the order: “Stop it, if the upload is complete”)
-        if (!question && clauses.length && REASON_CLAUSE.test(words) && STOPPING.test(plainWords(clauses.at(-1)!).trim())) {
-            if (!FUTURE_COMPLETION.test(' ' + words + ' ') && !/^after(?! all)/.test(words)) continue;
-            return `${plainWords(clauses.at(-1)!).trim()} ${words}`;
+        // The clause after a stop, pause or cancel: a REASON for it (because…, “if it finishes I lose money”, a separate sentence after the order) never holds it back; a condition on the job's future end
+        // in the same sentence does (“Stop it, if the upload is complete”); a condition on how it is now (“…if it is running”) leaves the order immediate
+        if (!question && clauses.length && STOPPING.test(plainWords(clauses.at(-1)!).trim())) {
+            const before = plainWords(clauses.at(-1)!).trim();
+            const separate = /[.!]\s*$/.test(input.slice(0, input.lastIndexOf(part)).trimEnd());
+            if (REASON_START.test(words) || CONSEQUENCE.test(' ' + words + ' ') || (separate && CONDITION_START.test(words))) continue;
+            if (CONDITION_START.test(words)) {
+                if (heldCondition(` ${before} ${words} `)) return `${before} ${words}`;
+                continue;
+            }
         }
         // A bare "retry?" or a question about an action gives no consent.
         if (question && !requestPrefix.test(lead) && !courtesy.test(lead) &&
             !/^(?:(?:stop|pause|cancel) (?:it|the job)|have another go)$/.test(lead)) return '';
-        if (/ (?:or|او|unless|instead of) /.test(' ' + lead + ' ')) return '';
+        if (/ (?:or|او|instead of) /.test(' ' + lead + ' ') || (!STOPPING.test(lead) && / unless /.test(' ' + lead + ' '))) return '';
         const command = lead.replace(requestPrefix, '').replace(/^(?:i said|قلت لك|قلتلك) (?=stop|cancel|pause|وقف|الغ)/, '')
             .replace(/^تعيدها(?= |$)/, 'عيدها').replace(/^تكمل(?= |$)/, 'كمل').replace(/^تحاول /, 'حاول ').replace(/^تجرب /, 'جرب ')
             .replace(/^(?:اعادة|تعيد) المحاولة(?= |$)/, 'عيدها');

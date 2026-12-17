@@ -26,7 +26,7 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
-async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3) {
+async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3, stateOverride?: Record<string, unknown>) {
     const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
     rememberComputerOffer(line, room, toldAt + 1);
     const memory = { userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [
@@ -36,12 +36,12 @@ async function script(message: string, previousAt = toldAt - 1, how = 'error', o
     ] };
     const admin = {
         isConfigured: () => true,
-        computerState: vi.fn().mockResolvedValue(nothingThere
+        computerState: vi.fn().mockResolvedValue(stateOverride ?? (nothingThere
             ? { on, read: true, retry: null, jobs: { live: [], ended: [] } }
             : {
                 on, read: true, retry: { id: old, title: 'Preview', how, toldAt },
                 jobs: { live: [job, queued], ended: [{ id: old, title: 'Preview', status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] },
-            }),
+            })),
         startComputerJob: vi.fn().mockResolvedValue({ ok: true, job: { id: 'new', status: 'running' }, continued: true }),
         controlComputerJobs: vi.fn().mockResolvedValue({ ok: true, view: { job, queued: [queued], on: true } }),
     };
@@ -77,14 +77,14 @@ describe('a failed attempt, an occupied computer and queued work (#2249)', () =>
         ['Cancel it if it costs money', 'cancel_computer_job'], ['Cancel it if it hasn’t started', 'cancel_computer_job'], ['الغها اذا ما بدت', 'cancel_computer_job'],
         ['Pause it if it’s running', 'pause_computer_job'], ['Pause it whenever', 'pause_computer_job'], ['وقفها اذا لسا شغالة', 'stop_computer'], ['وقفها لو لسا شغالة', 'stop_computer'],
         ['Stop! If it pays I lose money', 'stop_computer'], ['Stop. If it pays I lose money', 'stop_computer'], ['Stop it, after all it’s the wrong hotel', 'stop_computer'],
-        ['Pause it, if it is running', 'pause_computer_job'],
+        ['Pause it, if it is running', 'pause_computer_job'], ['Pause it. If the upload is complete', 'pause_computer_job'],
     ])('“%s” is an order to act now', (message, name) => {
         const request = computerRequest(undefined, message);
         expect(request.conditionalControl).toBe(false);
         expect(request.control).toBe(name);
     });
 
-    it.each(['Stop it after this step', 'Stop it, if the upload is complete', 'Pause it. If the upload is complete', 'Cancel it when it finishes'])('“%s” is held back and asks', message => {
+    it.each(['Stop it after this step', 'Stop it, if the upload is complete', 'Cancel it when it finishes'])('“%s” is held back and asks', message => {
         const request = computerRequest(undefined, message);
         expect(request.conditionalControl).toBe(true);
         expect(request.control).toBeUndefined();
@@ -340,6 +340,88 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(row.result.outcome).not.toBe('not_sent');
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
     });
+
+    // Opus delta #11. M1: only an ORDER that opens its sentence counts as asking for a new job (no refusal, condition, question, quote or plan in front of it, at any distance)
+    it.each([
+        'I don’t want you to go and start a new job, continue the booking', 'I do not think you should go ahead and start a new job; continue the booking',
+        'Never in a million years would I want you to start a new job; continue the booking', 'There is really no reason at all for you to start a new job, continue the booking',
+        'I didn’t ask you to go off and start a new job, continue the booking', 'Continue the booking, as a new task is too expensive', 'Continue the booking. Should I start a new job?',
+        'Continue the booking. If it fails, start a new job', 'Continue the booking, then I’ll start a new job myself', 'The site has a button "Start a new task", ignore it and continue the booking',
+        'Continue the booking and make a new task in my to-do app', 'Continue the booking; give me a new task list after', 'Continue the booking, run another task step if needed',
+        'Resume the booking, forget the old one’s errors', 'كمل الحجز وبعدين سو لي مهمة جديدة للرحلة', 'Continue the booking and start a new job later',
+    ])('“%s” is no order for a new job: a fresh paid start is refused', async message => {
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Start a new job and continue the booking', 'Start another task and finish the booking', 'ابدا مهمة جديدة وكمل الحجز', 'Continue the booking as a new task', 'Please start a new job, then continue the booking'])(
+        '“%s” is an order for a new job: it starts one', async message => {
+            const { run, admin } = await script(message);
+            await run({ name: 'use_computer', arguments: { job: message } });
+            expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        }
+    );
+
+    // M2 and L1: a REASON for the order never holds it; a condition that is negated, or about how the job is now, never holds it; a condition on what it will do next does
+    it.each([
+        'Stop it, if it completes the payment I lose money', 'Stop it. Because if it finishes I lose money', 'Cancel it! If it’s done I’ll be charged', 'Stop it, because when it finishes it will charge me',
+        'وقفها! لو خلصت بيخصم من بطاقتي', 'وقفها لانها اذا خلصت بتدفع', 'الغها عشان لو خلصت راح تدفع',
+        'Stop it if it’s ready to pay', 'Stop it if it hasn’t finished', 'Stop it if it’s almost done', 'Stop it if it’s done anything wrong', 'Pause it when you’re done reading this',
+        'Stop it after you read this', 'وقفها لو لسا ما خلصت', 'وقفها اذا لسا ما خلصت', 'Cancel it if it’s not finished yet', 'Stop it if it is not done yet', 'Stop it unless it’s done', 'Cancel it unless it’s finished',
+        'Stop it! It’s almost done and it’s the wrong one', 'Stop it. After it pays it’s too late', 'Stop now, after the last time it charged me twice', 'Stop it, it’s done enough', 'Stop it now, it is ready', 'Stop it, I’m done',
+    ])('“%s” stops, pauses or cancels at once', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toMatch(/^(?:stop_computer|pause_computer_job|cancel_computer_job)$/);
+    });
+
+    it.each([
+        'Stop it when it reaches checkout', 'Cancel it once the booking goes through', 'Pause it when it gets to the payment page', 'Stop it as soon as it books', 'Stop it if it finds a hotel',
+        'Cancel it if nothing is found', 'Stop it if the price is over 200', 'Stop it if it asks for my card', 'وقفها لما توصل صفحة الدفع', 'وقفها اذا لقت فندق',
+    ])('“%s” is held back and asks', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
+    });
+
+    // M3 (A): a bare verb with a question mark, and a status remark with no question mark, ask: no start, stop, pause or message to a job
+    it.each([
+        'Find anything?', 'Search done?', 'Download finished?', 'Send the report yet?', 'Search results?', 'Book the hotel?', 'Booking done', 'Report ready', 'The booking went through',
+        'I assume the booking is done', 'And the booking', 'So the booking went through then', 'Booking status', 'الحجز تم', 'التقرير جاهز',
+    ])('“%s” only asks about the work on record', async message => {
+        for (const stateOverride of [undefined, { on: true, read: false }]) {
+            const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, stateOverride);
+            for (const call of calls) await run(call);
+            expect(admin.startComputerJob, JSON.stringify(stateOverride)).not.toHaveBeenCalled();
+            expect(admin.controlComputerJobs, JSON.stringify(stateOverride)).not.toHaveBeenCalled();
+        }
+    });
+
+    // ...and a question that asks for NEW facts is about the work on record only when a job is live, or it names that work
+    const finished = { on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'done-1', title: 'Preview', status: 'done', endedAt: toldAt, endedBy: 'done', files: [] }] } };
+    it.each(['What’s the cheapest flight to Dubai?', 'Which hotel is cheapest in Dubai?', 'How much is the Hilton on Friday?', 'Is the Hilton available on Friday?', 'What are the carry on rules for Emirates?'])(
+        '“%s” is an ordinary question when only a finished job is on record', async message => {
+            const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
+            await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+            expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        }
+    );
+
+    it.each(['Is the report ready?', 'How did the preview go?', 'Did it find anything?'])('“%s” asks about the finished job on record: nothing starts', async message => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
+        await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Did it book? If not, book it', 'Did it book? Book it if not', 'Find out whether the booking worked and book a table', 'هل حجزت؟ اذا لا احجز', 'Check if the hotel was booked, and book it if not'])(
+        '“%s” holds an order behind its question: it starts', async message => {
+            const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
+            await run({ name: 'use_computer', arguments: { job: message } });
+            expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        }
+    );
 
     // A polite order or an order in front of a question is still an order (the structural rule asks only about messages that ask and nothing else)
     it.each(['Can you plan a trip to Dubai?', 'Can you book a hotel in Dubai?', 'Please plan a trip to Dubai', 'Check the hotel availability for Friday', 'Book the hotel. Is it done?', 'تقدر تحجز لي فندق؟',
