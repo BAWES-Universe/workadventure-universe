@@ -46,7 +46,29 @@ describe("Connect GitHub on the app page (#2041)", () => {
             installUrl: "https://github.com/apps/bawes-universe/installations/new",
             ownKeyPage: "https://github.com/settings/tokens/new?scopes=repo",
             known: true,
+            repoKeys: [],
         });
+    });
+
+    it("lists the keys for one repository each, never anything else about them", () => {
+        const read = parseGitHubWhere(
+            where({
+                repoKeys: [
+                    {
+                        repo: "bawes-universe/universe-ux",
+                        login: "BAWES",
+                        savedAt: "2026-12-09T10:00:00.000Z",
+                        key: "x",
+                    },
+                    { repo: "not a repo", login: "BAWES" },
+                    { repo: "bawes/site", login: 5 },
+                ],
+            })
+        );
+        expect(read?.repoKeys).toEqual([
+            { repo: "bawes-universe/universe-ux", login: "BAWES" },
+            { repo: "bawes/site", login: null },
+        ]);
     });
 
     it("opens only GitHub's own pages: anything else makes it not GitHub's block, and a bad place is left out", () => {

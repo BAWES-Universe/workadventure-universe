@@ -138,14 +138,17 @@ describe("Send to in a document's Download list", () => {
         view.$destroy();
     });
 
-    it("is offered to someone who is not the owner only when the document opens by its link", async () => {
-        for (const [openScope, offered] of [
-            ["link", true],
-            ["public", true],
-            ["chat", false],
-            ["me", false],
+    it("is offered to someone who is not the owner only when the document opens by its link, and something is published", async () => {
+        const published = { version: 2, at: "2026-11-27T10:00:00.000Z" };
+        for (const [openScope, offered, published_] of [
+            ["link", true, published],
+            ["public", true, published],
+            // Nothing published: a link sent from here would open for nobody
+            ["link", false, null],
+            ["chat", false, published],
+            ["me", false, null],
         ] as const) {
-            const { target, view } = await open(WITH_TABLE, { owner: false, openScope });
+            const { target, view } = await open(WITH_TABLE, { owner: false, openScope, published: published_ });
             byId(target, "artifactDownload")?.click();
             await settle();
             expect(byId(target, "artifactSendTo") !== null, `${openScope}`).toBe(offered);

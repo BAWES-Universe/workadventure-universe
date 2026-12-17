@@ -31,6 +31,10 @@ export interface ArtifactViewer {
 
 const VersionView = z.object({
     number: z.number(),
+    // The title the artifact had when this version was made (Publish round 2); an Orbit that does not say it yet counts as none
+    title: z.string().nullable().optional(),
+    // The last time this version was published, for "Was published <time>"; none if it never was
+    publishedAt: z.string().nullable().optional(),
     summary: z.string().nullable(),
     askedByName: z.string().nullable(),
     sizeBytes: z.number(),
@@ -67,6 +71,10 @@ const ArtifactView = z.object({
         .object({ version: z.number(), at: z.string(), available: z.boolean().optional() })
         .nullable()
         .optional(),
+    // An older page whose link shows every change right away (Publish round 2); an Orbit that does not say it yet has none
+    followsLatest: z.boolean().optional(),
+    // When it last changed, for "Edited <time>" and "Published <time>" in the window's header
+    updatedAt: z.string().optional(),
 });
 
 const Rights = z.object({
@@ -265,6 +273,14 @@ export class ArtifactsService {
      */
     publish(id: string, version: number | undefined, viewer: ArtifactViewer): Promise<SharedArtifact> {
         return this.call(`/api/artifacts/${encodeURIComponent(id)}/publish`, { viewer, version }, Shared);
+    }
+
+    /**
+     * The owner takes the page back from everyone who has its link (Publish round 2): visitors, those who have it open too, are
+     * told it is not there at their next look. The answer is the artifact as it now is.
+     */
+    unpublish(id: string, viewer: ArtifactViewer): Promise<SharedArtifact> {
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/unpublish`, { viewer }, Shared);
     }
 
     /**
