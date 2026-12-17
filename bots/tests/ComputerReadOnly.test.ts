@@ -1637,3 +1637,120 @@ describe('an order for a new job stays clear only when what follows is courtesy,
         expect(off.askFirst).toBe(false);
     });
 });
+
+// Review rule R3 (paid starts): the test looks at the QUEUE and the CHARGES themselves, not at the words that led to them. The ledger below is what the computer's start does on the other side: a start key makes one job and one
+// charge, the same key again returns that job and charges nothing more (Orbit's contract, `startKey`). Invalid or stale consent, a taken-back order, a status question and someone else's reply create no job and no charge;
+// a clear order, or a valid yes for the exact task offered, create one; the same request again leaves one.
+describe('paid starts leave the right records in the queue and the charges (review rule R3)', () => {
+    const asLedger = (admin: { startComputerJob: ReturnType<typeof vi.fn> }) => {
+        const jobs = new Map<string, { id: string; title: string }>();
+        const charges: string[] = [];
+        admin.startComputerJob.mockImplementation(async (_brick: string, _user: string, args: { title: string; startKey: string }) => {
+            let made = jobs.get(args.startKey);
+            if (!made) {
+                made = { id: `job-${jobs.size + 1}`, title: args.title };
+                jobs.set(args.startKey, made);
+                charges.push(made.id);
+            }
+            return { ok: true, job: { id: made.id, status: 'running' }, continued: false };
+        });
+        return { jobs, charges };
+    };
+    const hilton = { name: 'use_computer', arguments: { job: 'Book the Hilton', details: 'two adults' } };
+    const card = '“Preview” is still running.';
+
+    it.each([
+        ['a yes sent before the card', 'yes', toldAt - 5_000, 'dm'],
+        ['a yes with no event time', 'yes', null, 'dm'],
+        ['a yes sent in another room', 'yes', toldAt + 3, 'elsewhere'],
+        ['a yes at the very moment of the card', 'yes', toldAt + 1, 'dm'],
+        ['a Not now', 'Not now', toldAt + 3, 'dm'],
+        ['a No', 'no', toldAt + 3, 'dm'],
+    ])('%s: no job and no charge', async (_what, words, eventTs, room) => {
+        const { admin, run, memory } = await script(words, toldAt - 1, 'error', true, card, room, false, eventTs, undefined, 'Book the Hilton');
+        const ledger = asLedger(admin);
+        await run(hilton);
+        expect(ledger.jobs.size).toBe(0);
+        expect(ledger.charges).toHaveLength(0);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(memory.pendingNewJob === undefined || memory.pendingNewJob.ask === true).toBe(true);
+    });
+
+    it.each([
+        'Start a new job to book the Hilton. Scrap that.', 'Start a new job to book the Hilton. Changed my mind.', 'Start a new job to book the Hilton. Then use the old one.',
+        'ابدا مهمة جديدة تحجز الهيلتون. خلها', 'Start a new job to book the Hilton. 🙅', 'Also book me the Hilton', 'Hilton for Friday please',
+    ])('“%s” with a job running: no job and no charge, the card asks', async message => {
+        const { admin, run, memory } = await script(message);
+        const ledger = asLedger(admin);
+        await run(hilton);
+        expect(ledger.jobs.size).toBe(0);
+        expect(ledger.charges).toHaveLength(0);
+        expect(memory.pendingNewJob).toMatchObject({ ask: true, title: 'Book the Hilton' });
+    });
+
+    it('a new-job ending that is taken back (“Book the Hilton as a new job. Nvm”) makes no job and no charge either: it is a mention of a new job, which keeps the old refusal and no card', async () => {
+        const { admin, run } = await script('Book the Hilton as a new job. Nvm');
+        const ledger = asLedger(admin);
+        await run(hilton);
+        expect(ledger.jobs.size).toBe(0);
+        expect(ledger.charges).toHaveLength(0);
+    });
+
+    it.each(['Where are we?', 'وين وصلنا؟', 'What happened?', 'شنو صار؟'])('“%s” gets the status only: no job and no charge', async message => {
+        const { admin, run } = await script(message);
+        const ledger = asLedger(admin);
+        const [row] = await run(hilton);
+        expect(row.result.note).toBe(READ_ONLY);
+        expect(ledger.jobs.size).toBe(0);
+        expect(ledger.charges).toHaveLength(0);
+    });
+
+    it('someone else’s reply (a turn that is over) creates no job and no charge', async () => {
+        const { run, admin, memory } = await script('Start a new job: book the Hilton');
+        const ledger = asLedger(admin);
+        const m = memory as { computerConfirmations?: unknown };
+        m.computerConfirmations = { say: () => undefined };
+        const turn = computerRequest(memory as never, '', true);
+        settleCarryOn(turn, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        m.computerConfirmations = { say: () => undefined };
+        const [row] = await run(hilton, turn);
+        expect(row.result.note).toBe('That reply is over. No action was taken.');
+        expect(ledger.jobs.size).toBe(0);
+        expect(ledger.charges).toHaveLength(0);
+    });
+
+    it.each(['Start a new job to book the Hilton', 'Start a new job: book the Hilton, thanks', 'ابدا مهمة جديدة: احجز الهيلتون'])('“%s” (a clear order) makes one job and one charge, and the same request again makes no second', async message => {
+        const { admin, run, memory } = await script(message);
+        (memory as { dmEventId?: string }).dmEventId = '$event-1';
+        const ledger = asLedger(admin);
+        await run(hilton);
+        expect(ledger.jobs.size).toBe(1);
+        expect(ledger.charges).toHaveLength(1);
+        // the same message delivered again (the reply is retried): the same start key, the same job
+        await run(hilton);
+        expect(ledger.jobs.size).toBe(1);
+        expect(ledger.charges).toHaveLength(1);
+        const keys = admin.startComputerJob.mock.calls.map((call) => call[2].startKey);
+        expect(new Set(keys).size).toBe(1);
+    });
+
+    it('a valid yes for the exact task offered makes one job and one charge, with the card’s task whatever the model asks, and the same yes again makes no second', async () => {
+        const { admin, run, memory } = await script('yes', toldAt - 1, 'error', true, card, 'dm', false, toldAt + 3, undefined, 'Book the Hilton');
+        (memory as { dmEventId?: string }).dmEventId = '$event-2';
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Something else entirely', details: 'unrelated' } });
+        expect([...ledger.jobs.values()]).toEqual([{ id: 'job-1', title: 'Book the Hilton' }]);
+        expect(ledger.charges).toHaveLength(1);
+        await run({ name: 'use_computer', arguments: { job: 'Something else entirely', details: 'unrelated' } });
+        expect(ledger.jobs.size).toBe(1);
+        expect(ledger.charges).toHaveLength(1);
+    });
+
+    it('a start is never made for a different task than the card offered: the yes is for “Book the Hilton”, so “Cancel my flights” is no job', async () => {
+        const { admin, run } = await script('yes', toldAt - 1, 'error', true, card, 'dm', false, toldAt + 3, undefined, 'Book the Hilton');
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Cancel my flights' } });
+        expect([...ledger.jobs.values()].map((made) => made.title)).toEqual(['Book the Hilton']);
+        expect(ledger.charges).toHaveLength(1);
+    });
+});
