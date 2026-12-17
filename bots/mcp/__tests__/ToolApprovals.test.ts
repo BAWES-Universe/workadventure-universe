@@ -132,12 +132,13 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision } = {}): Setup {
+function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
     const outcomes: Outcome[] = [];
     let n = 0;
+    let calls = 0;
     const run = vi.fn(async () => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
     const decide = vi.fn(async (): Promise<GateDecision> => options.verdict ?? ASK);
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
@@ -146,6 +147,8 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
         cards: {
             send: async (_bot, _room, content) => {
                 if (options.sendFails) throw new Error('matrix down');
+                // A send that the chat is slow to take: it lands (is recorded) only once released, after the later ones
+                if (options.hold && calls++ === options.hold.call) await options.hold.until;
                 const eventId = `$card${n++}`;
                 sent.push({ content, eventId });
                 return eventId;
@@ -170,6 +173,147 @@ let s: Setup;
 beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     s = setup();
+});
+
+describe('a card that also asks about changing a GitHub workflow (consensus 9 Dec 2026)', () => {
+    const WORKFLOW = { ...ASK, coversWorkflows: true as const };
+    const LINE = { text: "This changes a GitHub Actions workflow. It can run with this repository's secrets." };
+
+    it('is one card with the added line last, saved as covering the workflow, and offers no "allow more"', async () => {
+        await s.approvals.propose(input({ decision: WORKFLOW }));
+        const saved = s.orbit.actions.get('act_1')!;
+        expect(saved).toMatchObject({ coversWorkflows: true, rememberScope: null });
+        const card = field(s.sent[0].content);
+        expect(card.lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, LINE]);
+        expect(JSON.stringify(s.sent[0].content)).not.toContain('allow more');
+    });
+
+    it('is never covered by an "allow more" given before, and never joins a waiting card that did not ask about the workflow', async () => {
+        s.orbit.grants.push({ id: 'g1', toolName: 'create_issue', fixed: { team: 'WEB' } });
+        expect(await s.approvals.remembered(input({ decision: WORKFLOW }))).toBe(false);
+        expect((await s.approvals.propose(input({ decision: WORKFLOW }))).kind).toBe('waiting');
+        expect(s.sent).toHaveLength(1);
+        // The same call without the workflow ask is another card
+        s.orbit.grants = [];
+        await s.approvals.propose(input());
+        expect(s.sent).toHaveLength(2);
+        expect(s.orbit.actions.get('act_2')!.coversWorkflows).toBeUndefined();
+    });
+
+    it('is saved under the Brick’s link the call goes through, and its tap runs on that same link with the claimed attempt as the call id (what Orbit binds the OK to)', async () => {
+        await s.approvals.propose(input({ decision: WORKFLOW }));
+        const saved = s.orbit.actions.get('act_1')!;
+        // connectionRef is the Brick's server row (bot_mcp_servers id): Orbit's link takes the OK only for the server the call is sent to
+        expect(saved.connectionRef).toBe(ENTRY.serverId);
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.find).toHaveBeenCalledWith('b1', 'create_issue', ENTRY.serverId);
+        const [, ranOn, , , , use] = s.run.mock.calls[0] as [string, ToolServerEntry, string, unknown, string, { callId: string }];
+        expect(ranOn.serverId).toBe(saved.connectionRef);
+        expect(use.callId).toBe('att_act_1');
+    });
+
+    it('says plainly on the card that the check did not finish, with the call asking as it did before and no workflow line', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        const card = field(s.sent[0].content);
+        expect(card.lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
+        expect(s.orbit.actions.get('act_1')!.coversWorkflows).toBeUndefined();
+        // A finished check (the field absent) leaves the card as it was
+        await s.approvals.propose(input({ decision: ASK, args: { ...ARGS, title: 'Other' } }));
+        expect(JSON.stringify(field(s.sent[1].content).lines)).not.toContain('finish checking');
+        const { withWorkflowLine } = await import('../ToolApprovals');
+        const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
+        expect(withWorkflowLine(many, false, true)[19]).toEqual({ text: UNCHECKED });
+        // A card that asks about the workflow has its own line, never both
+        expect(withWorkflowLine(many.slice(0, 2), true, true)).toEqual([...many.slice(0, 2), LINE]);
+    });
+
+    it('adds the line to a card that is already waiting when the same call asked again could not finish its check', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
+        await s.approvals.propose(input());
+        expect(JSON.stringify(field(s.sent[0].content).lines)).not.toContain('finish checking');
+        const second = await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(second.kind).toBe('waiting');
+        // Still one card (one tap can never run it twice), now edited to carry the line once
+        expect(s.orbit.actions.size).toBe(1);
+        expect(field(s.sent.at(-1)!.content).lines).toEqual([{ label: 'Team', text: 'WEB' }, { label: 'Title', text: 'Fix login' }, { text: UNCHECKED }]);
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(field(s.sent.at(-1)!.content).lines.filter((line: { text: string }) => line.text === UNCHECKED)).toHaveLength(1);
+    });
+
+    it('shows how the card ended even when the slow edit that adds the line lands after the tap settled it', async () => {
+        let release: () => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        await held.approvals.propose(input());
+        // The edit (send 1) is slow; the tap is answered and run meanwhile
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(held.run).toHaveBeenCalledTimes(1);
+        release();
+        expect((await edited).kind).toBe('waiting');
+        await settle();
+        const last = field(held.sent.at(-1)!.content);
+        // The last words the chat took show the result, not the question with its buttons again
+        expect(JSON.stringify(last)).toContain('Created WEB-12');
+        expect(last.answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        // A card that has been settled is never edited (the same call asked again is a new card)
+        const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
+        const edits = ofFirst();
+        await held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        expect(ofFirst()).toBe(edits);
+    });
+
+    it('does not draw the waiting card again when the slow edit returns while the tap is still running its tool; the end of the run draws it', async () => {
+        let release: () => void = () => undefined;
+        let finish: (value: unknown) => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        held.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await held.approvals.propose(input());
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(held.run).toHaveBeenCalledTimes(1);
+        const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
+        const before = ofFirst();
+        release();
+        await edited;
+        await settle();
+        // Only the released edit itself landed: no second send of the waiting view while the tool runs
+        expect(ofFirst()).toBe(before + 1);
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+    });
+
+    it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
+        await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        s.decide.mockResolvedValue({ ...ASK, coversWorkflows: true });
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+        expect(JSON.stringify(s.sent.at(-1)!.content)).toContain("which this card didn't ask about, so nothing was changed");
+        // A card that did ask about the workflow still runs
+        const asked = setup({ verdict: { ...ASK, coversWorkflows: true } });
+        await asked.approvals.propose(input({ decision: { ...ASK, coversWorkflows: true } }));
+        await asked.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(asked.run).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the line when the call’s own lines fill the card', async () => {
+        const { withWorkflowLine } = await import('../ToolApprovals');
+        const many = Array.from({ length: 25 }, (_, i) => ({ label: `F${i}`, text: 'x' }));
+        const lines = withWorkflowLine(many, true);
+        expect(lines).toHaveLength(20);
+        expect(lines[19]).toEqual(LINE);
+        expect(lines[18]).toEqual({ text: '…and 7 more details' });
+        expect(withWorkflowLine(many.slice(0, 3), false)).toEqual(many.slice(0, 3));
+    });
 });
 
 describe('showing the card', () => {
@@ -235,7 +379,7 @@ describe('Create (approve)', () => {
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         // The call's id is the attempt's and the heading the saved action's: what an App on a connection is checked with (#2001)
-        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings' });
+        expect(s.run).toHaveBeenCalledWith('b1', ENTRY, 'create_issue', ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function) });
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
@@ -554,6 +698,30 @@ describe('a card that waits, redrawn after a restart', () => {
         expect(field(restarted.sent.at(-1)!.content)).toMatchObject({ notReviewed: true, everyTime: true, title: 'Create issue' });
     });
 
+    it('keeps the line that the workflow check did not finish, and drops it once the gate says it finished or can not be asked', async () => {
+        const UNCHECKED = "Universe couldn't finish checking whether this changes a GitHub Actions workflow. If it does, Universe checks again before it goes ahead.";
+        const first = setup({ verdict: { ...ASK, workflowUnchecked: true } });
+        await first.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        const restarted = setup({ verdict: { ...ASK, workflowUnchecked: true } });
+        restarted.orbit.actions = first.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(field(restarted.sent.at(-1)!.content).lines).toEqual(expect.arrayContaining([{ text: UNCHECKED }]));
+        // The check finished by then: no line
+        const finished = setup({ verdict: ASK });
+        finished.orbit.actions = first.orbit.actions;
+        await finished.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(JSON.stringify(field(finished.sent.at(-1)!.content).lines)).not.toContain('finish checking');
+        // The gate can not be asked: the card shows as it did before
+        const down = setup();
+        down.orbit.actions = first.orbit.actions;
+        down.decide.mockRejectedValue(new Error('down'));
+        await down.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'moreTime' }));
+        await settle();
+        expect(JSON.stringify(field(down.sent.at(-1)!.content).lines)).not.toContain('finish checking');
+    });
+
     it('shows no warning for a checked tool, and none when the gate can not be asked', async () => {
         await s.approvals.propose(input());
         const restarted = setup();
@@ -809,7 +977,7 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         await settle();
         expect(t.find).toHaveBeenCalledWith('b1', 'GMAIL_ADD_LABEL_TO_EMAIL', 'g1');
         expect(t.decide).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'GMAIL_ADD_LABEL_TO_EMAIL', serverId: 'g1', appName: 'Gmail', args: LABEL_ARGS }));
-        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings' });
+        expect(t.run).toHaveBeenCalledWith('b1', LABEL_ENTRY, 'GMAIL_ADD_LABEL_TO_EMAIL', LABEL_ARGS, 'uuid-sara', { callId: 'att_act_1', heading: 'changesThings', afterCard: expect.any(Function) });
     });
 
     it('runs nothing when the action was turned off since the card was shown', async () => {

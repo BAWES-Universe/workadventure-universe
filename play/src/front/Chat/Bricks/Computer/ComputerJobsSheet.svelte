@@ -36,7 +36,12 @@
     let face: Face = start.face === "ask" ? { ...start, back: null } : start;
 
     const stopFollowing = followBrickComputer(brick.id);
-    onDestroy(stopFollowing);
+    // Set when this sheet goes away: an answer that comes after that tells the host (the Watch screen closes) but never closes a sheet again, which would take another one away
+    let gone = false;
+    onDestroy(() => {
+        gone = true;
+        stopFollowing();
+    });
 
     $: view = $brickComputers.get(brick.id);
     $: jobs = allJobs(view);
@@ -64,6 +69,7 @@
         if (ended) onEnded?.();
         // Opened straight at the question: it was the whole errand. Otherwise back to where it was asked from, unless that job is gone
         const back = face.back;
+        if (gone) return;
         if (!back) close();
         else face = back.face === "activity" && ended ? { face: "list" } : back;
     }

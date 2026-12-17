@@ -4,7 +4,8 @@ import { tick } from "svelte";
 import { get, readable, writable, type Writable } from "svelte/store";
 
 vi.hoisted(() => {
-    (window as unknown as { env: Record<string, unknown> }).env = {};
+    // Bots are on the game's own Matrix server
+    (window as unknown as { env: Record<string, unknown> }).env = { MATRIX_DOMAIN: "chat.test" };
 });
 
 const ME = "@me:chat.test";

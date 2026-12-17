@@ -2,8 +2,9 @@ import type { ChatRoom } from "../Chat/Connection/ChatConnection";
 import type { BrickCard } from "../Chat/Bricks/Brick";
 import { ownBrickInChat } from "../Chat/Bricks/Brick";
 import type { TranslationFunctions } from "../../i18n/i18n-types";
-import { sanitizeInlineMimeType } from "../Utils/InlineMimeType";
 import type { ArtifactOpenScope, ArtifactPublished } from "./ArtifactApi";
+
+export { fileFromAddress } from "./fileFromAddress";
 
 /**
  * "Send to…" (game #2160's follow-up): a document or a file in a chat goes to a friend, a chat or a Brick. Nothing in here
@@ -222,15 +223,4 @@ export async function sendParts(
     }
     /* eslint-enable no-await-in-loop */
     return result;
-}
-
-/**
- * A file made from a chat file's address, under the name it has: the same read Save does. Its type is kept only when it is a
- * passive one (a picture, song or video); a document type such as HTML goes on as a plain file.
- */
-export async function fileFromAddress(url: string, name: string): Promise<File> {
-    const response = await fetch(url, { mode: "cors", credentials: "omit" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const blob = await response.blob();
-    return new File([blob], name, { type: sanitizeInlineMimeType(blob.type) });
 }
