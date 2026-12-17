@@ -38,6 +38,9 @@ class TestableBehavior extends BaseBehavior {
     testFinishGeneration(senderId: number, aborted: boolean, expectedGen?: number): void {
         this.finishGeneration(senderId, aborted, expectedGen);
     }
+    testSafeGenerate(spaceName: string, senderId: number, message: string): Promise<'generated' | 'queued' | 'cancelled'> {
+        return this.safeGenerateResponse(spaceName, senderId, message, message, 'bot-1', async () => undefined);
+    }
     testFlushMessageQueue(senderId: number): void {
         this.flushMessageQueue(senderId);
     }
@@ -615,5 +618,18 @@ describe('the lines a person is answered at once name that person at every place
         const busy = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === BUSY_LINE);
         expect(busy).toBeTruthy();
         expect(playerOfReply(busy![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the acknowledgement of a change that is told before the new answer starts', async () => {
+        const { behavior, bot, playerOfReply } = await setup();
+        // A change of mind was acknowledged while the last answer ran: its words wait for the new answer to start
+        behavior.testStartGeneration(SENDER, SPACE);
+        behavior.testFinishGeneration(SENDER, false);
+        behavior.getState(SENDER).pendingUpdateMessage = 'Changing it.';
+        expect(await behavior.testSafeGenerate(SPACE, SENDER, 'make it blue')).toBe('generated');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Changing it.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+        expect(behavior.getState(SENDER).pendingUpdateMessage).toBeUndefined();
     });
 });
