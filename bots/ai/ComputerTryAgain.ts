@@ -226,9 +226,10 @@ const CONDITION_WORD = / (?:if|when|once|after|as soon as|whenever|اذا|لما
 // A deadline on the job (“in 10 minutes”, “at 6pm”, “by tonight”, “after an hour”, بعد ساعة, “if it isn't done by 6pm”): the stop is for a later time, whether or not an “if” stands in front of it
 const TIME_UNIT = '(?:minutes?|mins?|seconds?|secs?|hours?|hrs?|دقايق|دقائق|دقيقه|دقيقة|ثواني|ثانيه|ثانية|ساعه|ساعة|ساعات|ساعتين)';
 const DEADLINE = new RegExp(
-    ` (?:in|within|by|after|before|until|till|بعد|خلال) (?:\\d+ |an? |one |two |three |a few |few )?${TIME_UNIT}(?: |$)`
-    + `| (?:at|by|before|until|till|around) \\d{1,2}(?: ?(?:am|pm))?(?: |$)`
-    + `| (?:tonight|tomorrow|this evening|this afternoon|later today|الليله|الليلة|بكره|بكرة|باجر|الليل) `,
+    ` (?:in|within|by|after|before|بعد|خلال) (?:\\d+ |an? |one |two |three |a few |few )?${TIME_UNIT}(?: |$)`
+    + `| (?:at|by|before|around) \\d{1,2}(?: ?(?:am|pm))?(?: |$)`
+    // “until tomorrow”, “till 6pm”, لين بكرة: a pause or a stop for a while, from now: it acts now
+    + `| (?<!(?:until|till|لين|حتي) )(?:tonight|tomorrow|this evening|this afternoon|later today|الليله|الليلة|بكره|بكرة|باجر|الليل) `,
 );
 /** Is this stop, pause or cancel held back for a condition on the job's future (never for a reason or for how it is now)? `text` is plain words padded with spaces. */
 export function heldCondition(text: string): boolean {
@@ -240,13 +241,16 @@ export function heldCondition(text: string): boolean {
     const body = text.slice(condition.index + condition[0].length - 1).replace(NOT_COMPLETION, ' ');
     const event = [FUTURE_COMPLETION.exec(body), FUTURE_EVENT.exec(body)].filter((found): found is RegExpExecArray => found !== null).sort((one, other) => one.index - other.index)[0];
     if (!event) return false;
-    // Only a condition that ENDS the sentence holds the stop. One followed by a main clause of its own (“if it books the room I'm stuck with it”, “once it books there's no refund”) is the reason for the order, and the order acts now
-    return body.slice(event.index + event[0].length).trim().split(' ').filter(Boolean).length <= 3;
+    // A condition holds the stop unless it is followed by a NEW clause with a subject and a verb of its own (“if it books the room I'm stuck with it”, “once it books there's no refund”): that is the reason for the
+    // order, and the order acts now. Objects, places, courtesy words and a second order (“…reaches checkout and wait for me”, “…the payment page for the hotel”, “…please”, “…so I can check the files”) are not
+    return !NEW_CLAUSE.test(' ' + body.slice(event.index + event[0].length) + ' ');
 }
+// A clause of its own after the event: a subject then a verb, not led by a word that makes it part of the condition (so I can, before I get back, and I will, until I ...)
+const NEW_CLAUSE = /(?<! (?:so|before|until|till|while|after|and|then|that|when|if|once|because|since|unless|as|in case|so that))(?: (?:i|we|you|they) (?:m|ll|ve|d|am|are|will|would|have|had|can|cannot|can t|couldn t|won t|don t|didn t|get|got|lose|need|needed|want|end|think|know)| (?:there s|there is|there are|it ll|it will|it would|it s|it is|that ll|that s|that will|ما في|ما راح|راح|مقدر|ما اقدر|بتاخذ|بيخصم|بتخصم|بتدفع|بيدفع)) /;
 // The words that open a stop, pause or cancel; the clause after one that only gives its reason or a condition (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”)
 export const STOPPING = /^(?:stop|pause|cancel|hold|[ات]?وقف(?:ه|ها)?|ايقاف|الغ|[ات]لغي?(?:ها|ه)?|علقها|علق)(?: |$)/;
 const REASON_START = /^(?:because|since|cause|otherwise|or else|after all|as it|as they|لان|لانه|لانها|لاني|عشان|علشان)(?: |$)/;
-const CONDITION_START = /^(?:if|when|once|after|whenever|اذا|لو|لما|عندما|بعد)(?: |$)/;
+export const CONDITION_START = /^(?:if|when|once|after|whenever|اذا|لو|لما|عندما|بعد)(?: |$)/;
 const NEGATION_WORDS = / (?:not|don t|dont|never|without|لا|بدون|ما ابي|ممكن ما|لاتعيد|لاتحاول|لاتكمل) /;
 
 export function retryCommand(said: string): boolean {

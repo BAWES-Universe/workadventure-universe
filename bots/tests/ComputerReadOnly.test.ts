@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, CARRY_ON_NOTE, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberAskedNewJob, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
+import { stillRunningLine } from '../ai/ComputerTryAgainWords';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -26,9 +27,10 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
-async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3, stateOverride?: Record<string, unknown>) {
+async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3, stateOverride?: Record<string, unknown>, askedTitle?: string) {
     const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
-    rememberComputerOffer(line, room, toldAt + 1);
+    if (askedTitle) rememberAskedNewJob(line, room, askedTitle, toldAt + 1);
+    else rememberComputerOffer(line, room, toldAt + 1);
     const memory = { userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [
         { sender: 'person', message: 'Open the preview', timestamp: previousAt },
         ...(offered ? [line] : []),
@@ -52,7 +54,7 @@ async function script(message: string, previousAt = toldAt - 1, how = 'error', o
     await ai.computerOnFor(brick, 1);
     await ai.tryAgainNoteFor(brick, 1);
     const run = (call: { name: string; arguments: object }) => ai.executeToolCalls([{ ...call, id: 'test' }], undefined, admin, undefined, user, undefined, brick, 1);
-    return { admin, run, note: ai.computerJobsNoteFor(brick, 1) };
+    return { admin, run, memory, note: ai.computerJobsNoteFor(brick, 1) };
 }
 
 describe('a failed attempt, an occupied computer and queued work (#2249)', () => {
@@ -165,7 +167,7 @@ describe('the instruction stays with the turn', () => {
     });
 
     it('accepts a clearly requested new task after a failure without reviving that failure', async () => {
-        const { admin, run } = await script('Open a different site in my browser');
+        const { admin, run } = await script('Start a new job: open a different site in my browser');
         await run(calls[0]);
         await run(calls[1]);
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
@@ -326,12 +328,14 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         'Where are we? Also search flights to Dubai', 'Is the computer free? Search flights to Dubai',
         'وين وصلنا؟ بعد دور لي على رحلات لدبي', 'هل الكمبيوتر متاح؟ ابحث عن رحلات إلى دبي',
         'Where are we? Compare the fares', 'وين وصلنا؟ قارن أسعار الرحلات',
-        'What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s requests new work', async message => {
-        const { run, admin } = await script(message);
+        'What did you find? get me the links too', 'شنو لقيت؟ جيب لي الروابط بعد'])('%s asks "Start a new job?" while a job is on record: nothing starts', async message => {
+        const { run, admin, memory } = await script(message);
         await run(calls[0]);
-        await run({ name: 'use_computer', arguments: { job: message.split(/[?؟]/).at(-1)?.trim() } });
-        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
-        expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
+        const [row] = await run({ name: 'use_computer', arguments: { job: message.split(/[?؟]/).at(-1)?.trim() } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(memory.pendingNewJob).toMatchObject({ ask: true });
+        expect(memory.newJobAskedLine).toBeDefined();
     });
 
     it('a message that only asks is ordinary when there is no work on record to ask about', async () => {
@@ -579,11 +583,17 @@ describe('compound requests in the owner’s own words (#2249)', () => {
     // A polite order or an order in front of a question is still an order (the structural rule asks only about messages that ask and nothing else)
     it.each(['Can you plan a trip to Dubai?', 'Can you book a hotel in Dubai?', 'Please plan a trip to Dubai', 'Check the hotel availability for Friday', 'Book the hotel. Is it done?', 'تقدر تحجز لي فندق؟',
         'See if you can book the hotel', 'Find out if you can book a hotel for Friday and book it', 'Check if the hotel has rooms and book one'])(
-        '“%s” is an order for new work', async message => {
+        '“%s” is an order for new work: with a job on record it asks first, with none it starts', async message => {
             expect(computerRequest(undefined, message).askWords).toBe(false);
-            const { run, admin } = await script(message);
-            await run({ name: 'use_computer', arguments: { job: message } });
-            expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+            const { run, admin, memory } = await script(message);
+            const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+            expect(row.result.outcome).toBe('not_sent');
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+            expect(memory.pendingNewJob).toMatchObject({ ask: true });
+            const alone = await script(message, toldAt - 1, 'error', true, '', 'dm', true);
+            await alone.run({ name: 'use_computer', arguments: { job: message } });
+            expect(alone.admin.startComputerJob).toHaveBeenCalledTimes(1);
+            expect(alone.memory.pendingNewJob).toBeUndefined();
         }
     );
 
@@ -1045,12 +1055,15 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
     });
 
     it.each(['Resume templates please', 'Resume the booking', 'Do the rest of my homework', 'Fill in the form and continue'])(
-        '"%s" with a failed or working job starts nothing fresh and says why', async message => {
-            const { run, admin } = await script(message);
+        '"%s" with a failed or working job starts nothing fresh and asks "Start a new job?" instead', async message => {
+            const { run, admin, memory } = await script(message);
             const [row] = await run({ name: 'use_computer', arguments: { job: message } });
             expect(row.result.outcome).toBe('not_sent');
-            expect(row.result.note).toBe(CARRY_ON_NOTE);
+            expect(row.result.note).toBe(newJobAskSaid(memory.newJobAskedLine as string));
+            expect(memory.pendingNewJob).toMatchObject({ ask: true });
             expect(admin.startComputerJob).not.toHaveBeenCalled();
+            const [again] = await run({ name: 'use_computer', arguments: { job: message } });
+            expect(again.result.note).toBe(NEW_JOB_ASK_NOTE);
         });
 
     it.each([
@@ -1082,11 +1095,37 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
-    it('the same words without “new” still refuse, and the note offers a new job', async () => {
-        const { run, admin } = await script('Book a hotel and continue to checkout');
+    it('the same words without “new” start nothing and ask first; a carry-on that asks for no new job keeps the carry-on note', async () => {
+        const { run, admin, memory } = await script('Book a hotel and continue to checkout');
         const [row] = await run({ name: 'use_computer', arguments: { job: 'x' } });
-        expect(row.result.note).toBe(CARRY_ON_NOTE);
+        expect(row.result.note).toBe(newJobAskSaid(memory.newJobAskedLine as string));
+        expect(memory.pendingNewJob).toMatchObject({ ask: true });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        const refused = await script('Continue the booking, not a new job');
+        const [no] = await refused.run({ name: 'use_computer', arguments: { job: 'x' } });
+        expect(no.result.note).toBe(CARRY_ON_NOTE);
+        expect(refused.memory.pendingNewJob).toBeUndefined();
         expect(CARRY_ON_NOTE).toMatch(/offer to start a new job/);
+    });
+
+    it.each(['No new task please, look up flights to Dubai', 'لا تسوي مهمة جديدة، دور لي رحلات'])(
+        '“%s” refuses a new job: no card and no fresh paid start while a job is on record, an ordinary start with none', async message => {
+            const { run, admin, memory } = await script(message);
+            const [row] = await run({ name: 'use_computer', arguments: { job: 'Search flights' } });
+            expect(row.result.outcome).toBe('not_sent');
+            expect([CARRY_ON_NOTE, READ_ONLY]).toContain(row.result.note);
+            expect(memory.pendingNewJob).toBeUndefined();
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+            const alone = await script(message, toldAt - 1, 'error', true, '', 'dm', true);
+            await alone.run({ name: 'use_computer', arguments: { job: 'Search flights' } });
+            expect(alone.admin.startComputerJob).toHaveBeenCalledTimes(1);
+        });
+
+    it('“Don’t start a new job, search flights” is read-only talk: no card, no start', async () => {
+        const { run, admin, memory } = await script('Don’t start a new job, search flights to Dubai');
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'Search flights' } });
+        expect(row.result.note).toBe(READ_ONLY);
+        expect(memory.pendingNewJob).toBeUndefined();
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 
@@ -1177,5 +1216,236 @@ describe('the pieces that decide what a mention means', () => {
         expect(mentionsResume(talk('Can you continue the story?'), '')).toBe(false);
         expect(mentionsResume(talk('Is the story good? Continue the story'), '')).toBe(false);
         expect(mentionsResume(talk('Upload resume'), '')).toBe(false);
+    });
+});
+
+
+// “Start a new job?” (the mock of 17 Dec): with a job of theirs on record and words that are no clear order for a new one, the model's paid start is not made; a fixed line and the ask-first card ask instead
+describe('“Start a new job?” asks before a paid start while a job is on record', () => {
+    const failedOnly = { on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'f', title: 'Preview', status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] } };
+    const finishedOnly = { on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'd', title: 'Preview', status: 'done', endedAt: toldAt, files: [] }] } };
+    const start = { name: 'use_computer', arguments: { job: 'Book the hotel in Dubai' } };
+
+    it('a running job: no start, the line names it, the card carries the job and the running one', async () => {
+        const { run, admin, memory } = await script('Also book me a hotel in Dubai');
+        const [row] = await run(start);
+        expect(row.result).toMatchObject({ success: false, outcome: 'not_sent' });
+        expect(memory.newJobAskedLine).toBe('“Preview” is still running.');
+        expect(memory.pendingNewJob).toEqual({ title: 'Book the hotel in Dubai', ask: true, running: 'Preview' });
+        expect(row.result.note).toBe(newJobAskSaid('“Preview” is still running.'));
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('in Arabic the line is in Arabic', async () => {
+        const { run, memory } = await script('ابي فندق في دبي بعد');
+        await run({ name: 'use_computer', arguments: { job: 'حجز فندق في دبي' } });
+        expect(memory.newJobAskedLine).toBe('«Preview» لا يزال يعمل.');
+        expect(memory.pendingNewJob).toMatchObject({ title: 'حجز فندق في دبي', ask: true, running: 'Preview' });
+    });
+
+    it('the line is said once and asked once however often the model calls', async () => {
+        const said: string[] = [];
+        const { run, memory } = await script('Also book me a hotel in Dubai');
+        (memory as { computerConfirmations?: unknown }).computerConfirmations = { say: (line: string) => void said.push(line) };
+        const [one] = await run(start);
+        const [two] = await run({ name: 'use_computer', arguments: { job: 'Something else' } });
+        expect(said).toEqual(['“Preview” is still running.']);
+        expect(one.result.note).toBe(NEW_JOB_ASK_NOTE);
+        expect(two.result.note).toBe(NEW_JOB_ASK_NOTE);
+        expect(memory.pendingNewJob).toMatchObject({ title: 'Book the hotel in Dubai' });
+    });
+
+    it('a start with no job title still says the running line once; an ended job alone says no line at all', async () => {
+        const said: string[] = [];
+        const talk = { say: (line: string) => void said.push(line) };
+        const running = await script('Also book me a hotel in Dubai');
+        (running.memory as { computerConfirmations?: unknown }).computerConfirmations = talk;
+        await running.run({ name: 'use_computer', arguments: {} });
+        await running.run({ name: 'use_computer', arguments: {} });
+        expect(said).toEqual(['“Preview” is still running.']);
+        expect(running.memory.pendingNewJob).toBeUndefined();
+        const ended = await script('Also book me a hotel in Dubai', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, failedOnly);
+        (ended.memory as { computerConfirmations?: unknown }).computerConfirmations = talk;
+        await ended.run(start);
+        expect(said).toHaveLength(1);
+    });
+
+    it('only an ended job on record: the card asks alone, no line is said, and the model is told to say that nothing started', async () => {
+        const { run, admin, memory } = await script('Also book me a hotel in Dubai', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, failedOnly);
+        const [row] = await run(start);
+        expect(row.result.note).toBe(NEW_JOB_CARD_NOTE);
+        expect(memory.pendingNewJob).toEqual({ title: 'Book the hotel in Dubai', ask: true });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('a question about the record is read-only talk, never the card; and an ended job with no title to ask about keeps the carry-on refusal', async () => {
+        const asked = await script('Where are we?');
+        const [row] = await asked.run(start);
+        expect(row.result.note).toBe(READ_ONLY);
+        expect(asked.memory.pendingNewJob).toBeUndefined();
+        expect(asked.memory.newJobAskedLine).toBeUndefined();
+        const bare = await script('Resume the booking', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, failedOnly);
+        const [none] = await bare.run({ name: 'use_computer', arguments: {} });
+        expect(none.result.note).toBe(CARRY_ON_NOTE);
+        expect(bare.memory.pendingNewJob).toBeUndefined();
+        expect(bare.memory.newJobAskedLine).toBeUndefined();
+    });
+
+    it('only finished jobs on record: ordinary new work, nothing is asked', async () => {
+        const { run, admin, memory } = await script('Also book me a hotel in Dubai', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finishedOnly);
+        await run(start);
+        expect(memory.pendingNewJob).toBeUndefined();
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['Start a new job: book the hotel in Dubai', 'Start another task and book the hotel in Dubai', 'ابدا مهمة جديدة: احجز فندق في دبي'])('“%s” is a clear order: one step, no card', async message => {
+        const { run, admin, memory } = await script(message);
+        await run(start);
+        expect(memory.pendingNewJob).toBeUndefined();
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['Pause it', 'Stop it now', 'Cancel it', 'وقفها'])('“%s” is never this card', message => {
+        const request = computerRequest(undefined, message);
+        settleCarryOn(request, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        expect(request.askFirst).toBe(false);
+    });
+
+    it.each(['no', 'not now', 'لا', 'yes', 'Try again', 'Retry it'])('a bare “%s” never asks the card on top of its own answer', message => {
+        const request = computerRequest(undefined, message);
+        settleCarryOn(request, { on: true, read: true, retry: { id: 'x' }, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        expect(request.askFirst).toBe(false);
+    });
+
+    it('with no job on record nothing is asked, and with the jobs unreadable only carry-on words ask', () => {
+        const none = computerRequest(undefined, 'Also book me a hotel in Dubai');
+        settleCarryOn(none, { on: true, read: true, retry: null, jobs: { live: [], ended: [] } });
+        expect(none.askFirst).toBe(false);
+        const unknown = computerRequest(undefined, 'Also book me a hotel in Dubai');
+        settleCarryOn(unknown, undefined);
+        expect(unknown.askFirst).toBe(false);
+        const carry = computerRequest(undefined, 'Resume the booking');
+        settleCarryOn(carry, undefined);
+        expect(carry.askFirst).toBe(true);
+    });
+
+    it('a start that is a retry of the offered job, or a message to a waiting job, is not this question', async () => {
+        const { run, admin, memory } = await script('Please try again');
+        await run(calls[0]);
+        expect(memory.pendingNewJob).toBeUndefined();
+        expect(admin.startComputerJob).toHaveBeenCalledWith(brick, user, expect.objectContaining({ continuesJobId: old }));
+    });
+
+    it('the tool stays offered while the card is the answer, and is withheld again once the person has refused a new job', () => {
+        const ask = computerRequest(undefined, 'Resume the booking');
+        settleCarryOn(ask, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        expect(unavailableForRequest(ask, 'use_computer')).toBe(false);
+        const refused = computerRequest(undefined, 'Resume the booking, not a new job');
+        settleCarryOn(refused, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview' }], ended: [] } });
+        expect(unavailableForRequest(refused, 'use_computer')).toBe(true);
+    });
+
+    it('a typed yes sent after the card starts the card’s job once, and one sent before it starts nothing', async () => {
+        const first = await script('yes', toldAt - 1, 'error', true, '“Preview” is still running.', 'dm', false, toldAt + 3, undefined, 'Book the hotel in Dubai');
+        await first.run({ name: 'use_computer', arguments: { job: 'Something else', details: 'unrelated' } });
+        expect(first.admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(first.admin.startComputerJob.mock.calls[0][2]).toMatchObject({ title: 'Book the hotel in Dubai' });
+        expect(first.memory.pendingNewJob).toBeUndefined();
+        const early = await script('yes', toldAt - 1, 'error', true, '“Preview” is still running.', 'dm', false, toldAt - 5_000, undefined, 'Book the hotel in Dubai');
+        await early.run({ name: 'use_computer', arguments: { job: 'Book the hotel in Dubai' } });
+        expect(early.admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('the Arabic line is made from the title and keeps the guillemets', () => {
+        expect(stillRunningLine('“رحلة”', true)).toBe('«رحلة» لا يزال يعمل.');
+        expect(stillRunningLine('“Trip”', false)).toBe('“Trip” is still running.');
+    });
+});
+
+// Opus delta #14 on f6922677 (H1, H2, M1, L1): a time word in a reason never voids a stop; a retraction or hedge after a new-job order cancels it; a condition is a reason only when a new clause follows it
+describe('stops, new-job orders and conditions (Opus delta #14)', () => {
+    const verbOf = (message: string) => (/^(?:stop|وقف)/i.test(message) ? 'stop_computer' : /^(?:cancel|الغ)/i.test(message) ? 'cancel_computer_job' : 'pause_computer_job');
+
+    it.each([
+        'Stop it immediately, it’s booking the wrong date for tomorrow', 'Cancel it now, the hotel is for tonight not tomorrow', 'Stop it, I’ll do it myself tomorrow', 'Stop it, the flight leaves tomorrow anyway',
+        'Stop it, we’re checking in tomorrow anyway', 'Cancel it, I changed my mind about tomorrow', 'Pause it until tomorrow', 'وقفها الحين، رحلتي بكرة', 'وقفها لين بكرة', 'Pause it till 6pm', 'Hold it until tonight', 'Pause it until 10 minutes pass', 'Hold it till an hour has gone by',
+        'Stop it now, I have a meeting at 3', 'Stop it, I need to leave in 5 minutes', 'Stop it right now, the sale ends at 5', 'Stop it, it was meant to be done by 6pm',
+        'Stop now, I booked a different hotel this evening', 'Cancel it, I’m going tonight with friends instead', 'Stop it, the check in is at 2pm and it picked 11', 'وقفها، عندي اجتماع بعد ساعة',
+    ])('“%s” acts now: a time word in the reason or after “until” holds nothing', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBe(/^وقفها/.test(message) ? 'stop_computer' : verbOf(message.replace(/^Hold/, 'Pause')));
+    });
+
+    it.each(['Stop it in 10 minutes', 'Stop it, if it isn’t done by 6pm', 'Pause it at 6pm', 'وقفها بعد ساعة', 'Stop it, after an hour', 'Cancel it by tonight'])('“%s” is still held: the time belongs to the order', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
+    });
+
+    it.each([
+        'Stop it once it reaches the payment page for the hotel', 'Stop it as soon as it reaches the payment page on the hotel site', 'Stop it if it books the hotel room at the Hilton', 'Cancel it if it finds nothing under 100 dollars a night',
+        'Cancel it if nothing is found on the first three sites', 'Pause it when it gets to the checkout page please', 'Pause it once the upload is complete so I can check the files', 'Pause it once it’s done and let me look',
+        'Stop it when it finishes the first step of the booking', 'Stop it when it reaches checkout and wait for me', 'Stop it if it reaches checkout before I get back', 'Stop it when it’s done with the upload thanks',
+        'وقفها لما توصل لصفحة الدفع حق الفندق', 'وقفها اذا لقت فندق ارخص من ٢٠٠ ريال',
+    ])('“%s” is held: objects, courtesy words and a second order are no clause of their own', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
+    });
+
+    it.each(['Stop it if it books the room I’m stuck with it', 'Stop it once it books there’s no refund', 'Stop it when it books it will use my saved card', 'Stop it if it books the room and I can’t cancel it'])('“%s” acts now: a new clause of its own is the reason', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBe('stop_computer');
+    });
+
+    it.each([
+        'Start a new job and continue the booking. Wait, don’t.', 'Start a new job and continue the booking, no wait, don’t', 'Start a new job and continue the booking — no, don’t', 'Start a new job and continue the booking. I mean, don’t.',
+        'Start a new job and continue the booking. Hmm, actually don’t.', 'Start a new job and continue the booking. Just kidding.', 'Start a new job and continue the booking... just kidding', 'Start a new job and continue the booking... lol jk',
+        'Start a new job and continue the booking. No.', 'Start a new job and continue the booking. Nope.', 'Start a new job and continue the booking. Nah.', 'Start a new job and continue the booking - no!', 'ابدا مهمة جديدة وكمل الحجز، لا لا',
+        'Start a new job and continue the booking unless it costs extra', 'Start a new job and continue the booking if it won’t cost twice', 'Start a new job and continue the booking would cost twice',
+        'Start a new job and continue the booking is too expensive', 'Start a new job and continue the booking and do not pay twice', 'Start a new job and continue the booking only if free', 'Start a new job and continue the booking if that is free',
+        'ابدا مهمة جديدة وكمل الحجز اذا ما يكلف', 'Start a new job and continue the booking only if the old one can’t be resumed', 'Start a new job to book a hotel. Never mind.', 'Start a new job: book a hotel. Forget it.',
+    ])('“%s” is no clear order for a new job: nothing starts, the card asks instead', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.clearNewJob).toBe(false);
+        expect(request.carryWords).toBe(message.includes('continue') || message.includes('كمل'));
+        const { run, admin, memory } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'Book the hotel' } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        // (“never mind” takes the whole message back: read-only talk, nothing to ask)
+        if (!/never mind|forget it/i.test(message)) expect(memory.pendingNewJob).toMatchObject({ ask: true });
+    });
+
+    it.each([
+        'Start a new job to book a hotel and continue to checkout, don’t pay without asking', 'Start a new job and continue to checkout, wait for my OK before paying', 'ابدا مهمة جديدة وكمل الدفع، بس لا تدفع قبل ما تسالني',
+        'Start a new job and continue the booking, please', 'Start a new job and continue the booking. Then tell me when it is done.', 'Start a new job: book a hotel in Dubai. Don’t pay twice.',
+    ])('“%s” stays a clear order: a safety clause or courtesy is no retraction', async message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(true);
+        const { run, admin, memory } = await script(message);
+        await run({ name: 'use_computer', arguments: { job: 'Book the hotel' } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(memory.pendingNewJob).toBeUndefined();
+    });
+
+    // the ending “…as a new task” is an order only when nothing before it refuses it
+    it.each(['I don’t want it as a new task', 'Please don’t book the hotel as a new task', 'Never do this as a new job'])('“%s” is no clear order either, with no carry-on words in it', message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(false);
+    });
+
+    it.each(['Please don’t continue the booking as a new task', 'I would not want to continue the booking as a new task', 'Never continue the booking as a new job'])(
+        '“%s” is no order: the words before “as a new …” refuse it', message => {
+            const request = computerRequest(undefined, message);
+            expect(request.clearNewJob).toBe(false);
+            expect(request.carryWords || request.readOnly).toBe(true);
+        });
+
+    it.each(['Is everything arranged for Friday night?', 'Is the Friday hotel handled?', 'Is Friday’s hotel all squared away?', 'Hotel for Friday night all arranged then?', 'Can I check in on Friday then?',
+        'Is my stay at the Hilton all arranged?', 'شو صار بموضوع الفندق يا ترى؟', 'طيب الفندق اللي طلبته امس؟', 'هل عندي غرفة يوم الجمعة في الفندق؟'])('“%s” with only finished jobs on record is a question about the record: nothing starts', message => {
+        const request = computerRequest(undefined, message);
+        settleCarryOn(request, { on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'done', title: 'Booking' }] } });
+        expect(request.readOnly).toBe(true);
     });
 });

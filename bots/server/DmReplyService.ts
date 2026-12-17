@@ -14,7 +14,7 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { rememberComputerOffer } from '../ai/ComputerRequest';
+import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -199,7 +199,7 @@ export interface DmReply {
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
-    newJob?: { title: string };
+    newJob?: { title: string; running?: string; ask?: boolean };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -660,6 +660,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            delete turnMemory.newJobAskedLine;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -931,8 +932,10 @@ export class DmReplyService extends BaseBehavior {
                 // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
                 const wasKept = kept;
                 keep(...args);
-                if (!wasKept && kept && args[0] && !hooks.note && !newJob && turnMemory?.computerConfirmations === confirmations) {
-                    rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
+                if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
+                    // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap: the offer is the card's job
+                    if (newJob?.ask) rememberAskedNewJob(turnMemory?.conversationHistory.at(-1), hooks.roomId, newJob.title);
+                    else if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
                 }
             },
             keepWarning,

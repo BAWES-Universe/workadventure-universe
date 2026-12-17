@@ -400,6 +400,36 @@ describe('A reply that made a Brick, or suggests one', () => {
         expect(await service.reply(BRICK, person, 'thanks', [], { roomId: ROOM })).not.toHaveProperty('newJob');
     });
 
+    // "Start a new job?": the card that asks before a paid start carries `ask` and the job that is running; a typed yes after it (sent after it) starts the card's own job, like the tap
+    it('carries the ask-first card with the reply, and a typed yes sent after it accepts that job once', async () => {
+        const { service, generate, memory } = makeReplies(brickConfig);
+        // an ask left from an earlier turn is not this turn's
+        let leftOver: string | undefined = 'untouched';
+        generate.mockImplementationOnce(async function* () {
+            memory.getMemory(BRICK, service.playerIdFor(ALICE))!.newJobAskedLine = 'left over';
+            yield { content: 'Hello.', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        await service.reply(BRICK, person, 'hello', [], { roomId: ROOM });
+        generate.mockImplementationOnce(async function* () {
+            leftOver = memory.getMemory(BRICK, service.playerIdFor(ALICE))!.newJobAskedLine;
+            memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingNewJob = { title: 'Book the hotel', ask: true, running: 'Preview' };
+            yield { content: '“Preview” is still running.', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        const reply = await service.reply(BRICK, person, 'Also book the hotel', [], { roomId: ROOM });
+        expect(leftOver).toBeUndefined();
+        expect(reply!.newJob).toEqual({ title: 'Book the hotel', ask: true, running: 'Preview' });
+        reply!.keep!('$delivered');
+        const request = (text: string) => computerRequest(memory.getMemory(BRICK, service.playerIdFor(ALICE)), text);
+        const later = Date.now() + 60_000;
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first', eventTs: later });
+        expect(request('yes').offer).toBe('Book the hotel');
+        // A yes that was sent before the card was delivered accepts nothing
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$early', eventTs: 1 });
+        expect(request('yes').offer).toBeUndefined();
+    });
+
     it.each(['$delivered', undefined])('only the next answer to a delivered computer offer can start it (%s)', async eventId => {
         const { service, generate, memory } = makeReplies(brickConfig);
         generate.mockImplementationOnce(async function* () {
@@ -1216,6 +1246,15 @@ describe('the card that starts a job afresh when Orbit would not carry it on', (
         deps.reply.mockResolvedValue({ text: '', media: [], newJob: { title: 'Visa form' } });
         await bridge.onEvent(message('again'));
         expect(client.sendMessage.mock.calls.some(([, , content]) => COMPUTER_NEW_JOB_OFFER_KEY in content)).toBe(false);
+    });
+
+    it('sends the ask-first card with the running job, and a plain offer without it', async () => {
+        const { bridge, deps, client } = makeBridge();
+        client.sendText.mockImplementation(async () => '$evt');
+        deps.reply.mockResolvedValue({ text: '“Preview” is still running.', media: [], newJob: { title: 'Book the hotel', ask: true, running: 'Preview' } });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Also book the hotel'));
+        expect(client.sendMessage.mock.calls[0][2]).toEqual({ msgtype: 'm.text', body: 'Book the hotel', [COMPUTER_NEW_JOB_OFFER_KEY]: { title: 'Book the hotel', ask: true, running: 'Preview' } });
     });
 
     it('passes a tap on it to the reply as the job to start afresh, and reads nothing from a card without a title', async () => {
