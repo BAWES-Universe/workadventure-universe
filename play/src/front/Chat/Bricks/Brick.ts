@@ -462,16 +462,22 @@ export const COMPUTER_NEW_JOB_KEY = "universe.computer_new_job";
 
 const JOB_TITLE_MAX = 200;
 
-/** The job a "Start a new job" card names; undefined for anyone else's message or one without a title. */
+/**
+ * The job a "Start a new job" card names; undefined for anyone else's message or one without a title. `ask` marks the card that asks BEFORE a paid start ("Start “…” as a new job?",
+ * the Brick had a job on record and did not start the new one), and `running` is the job that is still going, as the card says when the new one would start.
+ */
 export function readNewJobOffer(
     sender: string | null | undefined,
     content: Record<string, unknown>
-): { title: string } | undefined {
+): { title: string; ask?: true; running?: string } | undefined {
     const offer = content[COMPUTER_NEW_JOB_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const title = text((offer as Record<string, unknown>).title, JOB_TITLE_MAX);
-    return title ? { title } : undefined;
+    const fields = offer as Record<string, unknown>;
+    const title = text(fields.title, JOB_TITLE_MAX);
+    if (!title) return undefined;
+    const running = fields.ask === true ? text(fields.running, JOB_TITLE_MAX) : undefined;
+    return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
 }
 
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */

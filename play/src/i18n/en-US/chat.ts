@@ -1332,6 +1332,11 @@ const chat: BaseTranslation = {
             ask: "Start \u201c{title}\u201d as a new job?",
             start: "Start a new job",
             startLine: "From the beginning",
+            // The card that asks BEFORE a paid start, while a job of theirs is on record (the 17 Dec mock)
+            head: "{name} needs your answer",
+            startsWhen: "Starts when \u201c{running}\u201d ends",
+            notNow: "Not now",
+            notNowLine: "Nothing new starts",
         },
         // The starter that opens the Apps page (#2001)
         connectMyApps: "Connect my apps",

@@ -93,7 +93,7 @@
         BRICK_OFFER_CARD,
         BRICK_START_CARD,
         BRICK_STARTERS_CARD,
-        NEW_JOB_START,
+        newJobTap,
         STARTER_APPS,
         STARTER_GOAL,
         STARTER_MAKE,
@@ -776,7 +776,13 @@
                 const job = shownNewJob?.newJobOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes
                 const tappedKey = brickCardKey;
-                if (!job || !tappedKey || tap.choices[0] !== NEW_JOB_START) return false;
+                const what = newJobTap(job, tap.choices[0]);
+                if (!job || !tappedKey || !what) return false;
+                if (what === "close") {
+                    // "Not now": nothing is sent and nothing starts; the card closes and the running job goes on
+                    closeBrickCard(tappedKey);
+                    return true;
+                }
                 // The person's own words, carrying the job's title: the Brick starts THAT job afresh, with a key of its own
                 await matrixRoom.sendNewJob($LL.chat.brick.newJobCard.start(), job);
                 closeBrickCard(tappedKey);
@@ -1965,6 +1971,8 @@
                             botName={ownBrick.name}
                             headLine={brickCard.id === BRICK_START_CARD
                                 ? $LL.chat.brick.readyHead({ name: ownBrick.name })
+                                : brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                                ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
                                 : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
