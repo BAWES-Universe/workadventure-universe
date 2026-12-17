@@ -464,6 +464,10 @@ const IN_CHAT_SAID = /\b(?:is|are|it(?:'s|’s)) (?:now )?(?:in|up in) (?:this|t
 const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) back)\b/;
 /** "the dashboard I built earlier", "v2 from yesterday": a sentence about one saved in an earlier turn. */
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
+/** A build recalled by pointing to the copy that is still there (#2248). Remove only that phrase, so a
+ * separate claim of a new save in the same sentence is still checked. A current "I just built" never matches. */
+const RECALLED_BUILD =
+    /\bi (?:built|made|created) (?:it (?:out )?into )?the (?:artifact|dashboard|calculator|mockup)\b(?:\s+["'“‘][^"'”’\n]{1,120}["'”’])?,?\s+(?:that(?:'s|’s| is)|which is)\s+still in (?:your|our|the) files\b(?=\s*(?:[.!?\n]|$))/g;
 
 /**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
@@ -477,7 +481,7 @@ export function claimsArtifactSaved(reply: string): boolean {
     const text = reply.toLowerCase();
     if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
-    const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
+    const sentences = text.replace(RECALLED_BUILD, '').split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
     // An app, game, board or tracker counts with a cue in the same sentence or the one after ("... the game. Tap the card")
     const cued = (index: number) => ARTIFACT_CUE.test(sentences[index]) || ARTIFACT_CUE.test(sentences[index + 1] ?? '');
     // A sentence saying it did not ("couldn't save", "nothing was saved") is not a claim. Read one sentence at a time: a "won't" anywhere else in the

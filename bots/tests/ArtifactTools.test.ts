@@ -332,6 +332,18 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('You saw the board before. I just rebuilt the dashboard with dark mode.')).toBe(true);
     });
 
+    it('does not launch a second answer for an existing artifact recalled from the files (#2248)', () => {
+        const recall = 'You sent me sample.html and I built it out into the artifact “Island” that’s still in your files';
+        expect(claimsArtifactSaved('Yes, last week. ' + recall + '.')).toBe(false);
+        expect(claimsArtifactSaved('I made the dashboard that is still in your files.')).toBe(false);
+        expect(claimsArtifactSaved("I built the artifact \"Timer\" that's still in your files.")).toBe(false);
+        expect(claimsArtifactSaved(recall + ', and I just updated the dashboard.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and rebuilt the calculator.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and updated it with a new chart.')).toBe(true);
+        expect(claimsArtifactSaved('I just built the dashboard that is still in your files.')).toBe(true);
+        expect(claimsArtifactSaved('I made the dashboard. The old one is still in your files.')).toBe(true);
+    });
+
     it('does not hear it in ordinary answers that mention a table, a list, a page or a version (Sentry on #1486)', () => {
         expect(claimsArtifactSaved("Here's the updated table:\n| Name | Score |\n| Sara | 12 |")).toBe(false);
         expect(claimsArtifactSaved("I've added you to the list.")).toBe(false);

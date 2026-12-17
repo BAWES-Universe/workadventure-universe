@@ -803,17 +803,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return landed;
     }
 
+    // Local only. Keep a single trouble note for messages queued together, without adding metadata to Matrix events.
+    private readonly joinBatches = new WeakMap<MatrixEvent, { troubleSent: boolean }>();
+
     /**
      * One event of Matrix. `hooks.paid` is called as soon as this event has begun something the person pays for (the turn that answers them, which is also where a computer job is
      * started): an event that fails before that may be handled again (the durable inbox), and one that fails after it never is.
      */
     async onEvent(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         if (event.type === 'm.room.member' && typeof event.state_key === 'string') {
-            await this.onMembership(event);
+            await this.onMembership(event, hooks);
             return;
         }
         if (event.type === 'm.room.message') {
-            await this.onMessage(event, undefined, hooks);
+            await this.onMessage(event, this.joinBatches.get(event), hooks);
             return;
         }
         if (event.type === ANSWER_EVENT) {
@@ -2163,7 +2166,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (room.size === 0) this.queuedJoins.delete(event.room_id);
     }
 
-    private async onMembership(event: MatrixEvent): Promise<void> {
+    private async onMembership(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         const membership = event.content?.membership;
         const botId = botIdFromMatrixId(this.config.domain, event.state_key!);
         const members = this.roomMembers.get(event.room_id);
@@ -2179,7 +2182,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
         if (botId) {
             if (membership === 'invite') {
-                await this.onInvite(event, botId);
+                await this.onInvite(event, botId, hooks);
             } else if (membership === 'leave' || membership === 'ban') {
                 const answered = { gaveUp: false };
                 // Looked up through the store too, so a leave seen after a restart still clears the room.
@@ -2237,7 +2240,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
-    private async onInvite(event: MatrixEvent, botId: string): Promise<void> {
+    private async onInvite(event: MatrixEvent, botId: string, hooks?: EventHooks): Promise<void> {
         const botUserId = event.state_key!;
         // Area chats and group rooms invite everyone present; a bot only takes one-to-one chats.
         if (event.content?.is_direct !== true) {
@@ -2247,13 +2250,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Until the bot has joined and noted this chat, no other device of the person's makes a second one
         const stopHolding = this.holdDirectChat(botId, event.sender);
         try {
-            await this.takeInvite(event, botId, botUserId);
+            await this.takeInvite(event, botId, botUserId, hooks);
         } finally {
             stopHolding();
         }
     }
 
-    private async takeInvite(event: MatrixEvent, botId: string, botUserId: string): Promise<void> {
+    private async takeInvite(event: MatrixEvent, botId: string, botUserId: string, hooks?: EventHooks): Promise<void> {
         let config: BotConfiguration | null;
         try {
             config = await this.deps.getBotConfig(botId);
@@ -2303,6 +2306,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (this.nearbyAnswers.has(MatrixDmBridge.pair(botId, event.sender))) await this.openedFromNearby(botId, event.sender, event.room_id);
         // Messages typed before the join arrive together, so a failure among them gets one "couldn't answer" note.
         const batch = { troubleSent: false };
+        if (hooks?.enqueueHistory && earlier.length) {
+            // A message can ALSO arrive live on a different worker. Only the owner of its own event ID may start paid work.
+            const messages = earlier.filter((message) => message.event_id).map((message) => ({ ...message, room_id: event.room_id }));
+            for (const message of messages) this.joinBatches.set(message, batch);
+            await hooks.enqueueHistory(messages);
+            return;
+        }
         for (const message of earlier) {
             await this.onMessage({ ...message, room_id: event.room_id }, batch);
         }
@@ -2406,7 +2416,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * share a single "couldn't answer" note.
      */
     /** `recovered`: a message kept while the store was down, tried again. A newer message may have been answered, or have started to be, while this one waited on Orbit. */
-    /** `hooks.paid` is given only for a live message off the Matrix transaction: it says when this event has begun something the person pays for, so the durable inbox never hands it out again. */
+    /** `hooks.paid` is given for a routed message (including join history): it says when this event has begun something the person pays for, so the durable inbox never hands it out again. */
     private async handleMessage(event: MatrixEvent, catchUp: boolean, batch?: { troubleSent: boolean }, recovered = false, hooks?: EventHooks): Promise<void> {
         let content = event.content ?? {};
         let botId: string | null;
@@ -3246,7 +3256,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         //   look first ("not sure it answered"), never told to send it again. It is never run again by itself either
         // With `delivery` the notice is kept in the outbox until Matrix gives it an event id (GPT's eighth note G): every send uses the one transaction id, and a send whose answer was lost
         // is found in the room before it is sent again. Nothing paid for runs to send it (a fixed note, never a model turn)
-        if (event.type !== 'm.room.message' || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
+        // Exhausted history admission closes the invite, not the individual messages. The shared outbox
+        // still keys this notice by invite. Never re-run a turn or assume a concurrent delivery was free.
+        const missedJoin = why === 'tries' && event.type === 'm.room.member' && event.content?.membership === 'invite' && event.content?.is_direct === true;
+        if ((!missedJoin && event.type !== 'm.room.message') || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
         try {
             const botId = await this.botForRoom(event.room_id, true);
             if (!botId || this.purgedBots.has(botId)) return 'nothing';
@@ -3255,9 +3268,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const config = await (delivery ? this.deps.getBotConfig(botId, true) : this.deps.getBotConfig(botId, true).catch(() => null));
             // A Brick its owner deleted (Undo can still give it back) says nothing, as in `handleMessage`: a notice kept for a retry is not sent after that (CodeRabbit on the round 9 head)
             if (config?.brick?.deleted) return 'nothing';
-            const language = detectLanguage(String(event.content?.body ?? ''));
+            let body = event.content?.body;
+            if (missedJoin) {
+                const user = this.botUserId(botId);
+                if (!config || event.state_key !== user) return 'nothing';
+                const access = await this.access(botId, event.sender, true);
+                if (accessCheckFailed(access)) return 'failed';
+                if (!mayChat(access)) return 'nothing';
+                const direct = await this.isOnlyTheTwoOf(botId, event.sender, event.room_id);
+                if (direct !== true) return direct === null ? 'failed' : 'nothing';
+                const recent = await this.client.getRecentMessages(user, event.room_id, 20);
+                const since = event.origin_server_ts;
+                const waiting = recent.find((m) => m.type === 'm.room.message' && m.sender === event.sender && m.event_id && (since === undefined || (m.origin_server_ts ?? 0) >= since));
+                if (!waiting) return 'nothing';
+                body = waiting.content?.body;
+            }
+            const language = detectLanguage(String(body ?? ''));
             // `lost`: the entry's state lapsed, so whether paid work began is not known: the careful line
-            const state: BotNoteState = why === 'paid' || why === 'lost' ? 'unsure' : 'trouble';
+            const state: BotNoteState = missedJoin || why === 'paid' || why === 'lost' ? 'unsure' : 'trouble';
             if (!delivery) {
                 await this.sendNote(botId, event.room_id, state, language, config);
                 return 'nothing';
