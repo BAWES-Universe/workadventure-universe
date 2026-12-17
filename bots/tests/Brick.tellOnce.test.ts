@@ -99,6 +99,8 @@ describe('what counts as a repeat', () => {
 
     it('is a thing the person was told in the very state it has now, and nothing else', () => {
         expect(isRepeat(checkpoint, { source: 'billing', ref: 'inv_00042', state: 'failed' })).toBe(true);
+        // Even a state string is not a delivery without a delivery time.
+        expect(isRepeat(point(told('inv_00042', 'failed', { toldAt: null })), { source: 'billing', ref: 'inv_00042', state: 'failed' })).toBe(false);
         // changed: a failed payment that was paid
         expect(isRepeat(checkpoint, { source: 'billing', ref: 'inv_00042', state: 'paid' })).toBe(false);
         // seen but never told
@@ -199,7 +201,7 @@ describe('a check that was told it already said it stays quiet', () => {
 
     it('says it when one thing is new, or when a thing changed', async () => {
         const fresh = await modelEnds(tell([failed('inv_00042'), failed('inv_00050')]), checkpoint);
-        expect(fresh).toMatchObject({ kind: 'result', result: { kind: 'tell', records: { raised: [failed('inv_00042'), failed('inv_00050')] } } });
+        expect(fresh).toMatchObject({ kind: 'result', result: { kind: 'tell', records: { held: [failed('inv_00042')], raised: [failed('inv_00050')] } } });
         const changed = await modelEnds(tell([failed('inv_00042', 'paid')]), checkpoint);
         expect(changed).toMatchObject({ kind: 'result', result: { kind: 'tell', records: { raised: [failed('inv_00042', 'paid')] } } });
     });
@@ -231,10 +233,11 @@ describe('a check that was told it already said it stays quiet', () => {
         // inv_00042 is a repeat, inv_77777 was not in the tools' answers as written (it may be a new thing the model copied badly): the id is left
         // out of the records, but the message is NOT silenced, because it may be about that thing
         const outcome = await modelEnds(tell([failed('inv_00042'), failed('inv_77777')]), checkpoint);
-        expect(outcome).toMatchObject({ result: { kind: 'tell', records: { raised: [failed('inv_00042')] } } });
+        expect(outcome).toMatchObject({ result: { kind: 'tell', records: { raised: [], held: [failed('inv_00042')], complete: false } } });
         const invented = await modelEnds(tell([failed('inv_77777')]), checkpoint);
         expect(invented).toMatchObject({ result: { kind: 'tell' } });
-        expect((invented as { result: { records?: unknown } }).result.records).toEqual({ raised: [], held: [], complete: true });
+        // The check spoke, but it cannot advance the complete-read watermark on an unverified result.
+        expect((invented as { result: { records?: unknown } }).result.records).toEqual({ raised: [], held: [], complete: false });
     });
 });
 

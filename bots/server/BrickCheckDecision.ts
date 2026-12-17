@@ -1,0 +1,147 @@
+/** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
+import { isRepeat, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import type { CheckReads } from './BrickCheckReads';
+import type { DueRun } from './BrickRunner';
+import type { TaskResult } from './BrickTaskRun';
+import { hideSecrets } from './hideSecretsInChat';
+
+// Reuse the short opening sentence, status line and message budgets of a check (BrickTaskRun).
+const NAME_MAX = 70;
+const LINE_MAX = 300;
+const MESSAGE_MAX = 1200;
+const INCOMPLETE = "I couldn't check everything this time.";
+const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecrets(raw).replace(/\s+/g, ' ').trim().slice(0, max) : '';
+
+type Display = { name: string | null; detail: string };
+
+/** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */
+function displayFor(args: Record<string, unknown>) {
+    const display = new Map<string, Display>();
+    const pieces: string[] = [];
+    for (const list of [args.held, args.raised]) {
+        if (!Array.isArray(list)) continue;
+        for (const row of list.slice(0, MAX_RAISED * 2)) {
+            const one = refOf(row);
+            if (!one) continue;
+            const name = line(row.name, NAME_MAX) || null;
+            const detail = line(row.detail, LINE_MAX);
+            display.set(keyOf(one), { name, detail });
+            if (name) pieces.push(name);
+            if (detail) pieces.push(detail);
+        }
+    }
+    // Re-read adjacent fields as a stream. One credential broken across labels loses all its pieces.
+    const joined = pieces.join('');
+    const gathered = [args.held, args.raised].flatMap((list) => Array.isArray(list) ? list.slice(0, MAX_RAISED * 2) : []);
+    const names = gathered.map((row) => typeof row?.name === 'string' ? row.name : '').join('');
+    const crossing = [joined, names, line(args.message, MESSAGE_MAX) + names, names + line(args.message, MESSAGE_MAX)].some((value) => hideSecrets(value) !== value);
+    if (crossing) display.clear();
+    return { display, crossing };
+}
+
+function changeLine(one: RaisedRef): string {
+    if (one.state === 'paid' || one.state === 'settled') return 'A later receipt shows the payment was settled.';
+    if (one.state === 'reversed') return 'The payment was reversed.';
+    return 'The payment status changed.';
+}
+
+/** Use the time of the original notice, never a private reference, when no short name is available. */
+function nameFrom(at: string, timeZone: string): string {
+    try {
+        return 'Item from ' + new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone }).format(new Date(at));
+    } catch {
+        return 'Earlier item';
+    }
+}
+
+/** A picked reminder runs without a model, App calls, or a second pass over the whole task. */
+export function itemReminder(run: DueRun): TaskResult | null {
+    if (!run.checkpoint) return null;
+    const due = run.checkpoint.told.filter((one) => one.toldAt && one.settlement === 'remind' && one.remindAt && Date.parse(one.remindAt) <= Date.parse(run.dueAt)).slice(0, MAX_RAISED);
+    if (!due.length) return null;
+    const names = due.map((one) => nameFrom(one.toldAt!, run.timeZone));
+    return {
+        kind: 'tell', needsYou: false, progress: {}, names,
+        message: 'Reminder: ' + names.join(', '),
+        records: { raised: due.map(({ source, ref, state }) => ({ source, ref, state })), held: [], complete: false },
+    };
+}
+
+export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, args: Record<string, unknown>, waiting: boolean): TaskResult {
+    const schedule = run.kind === 'schedule';
+    if (result.kind === 'cannot') {
+        if (!schedule) return result;
+        return { kind: 'tell', message: result.reason, progress: {}, needsYou: false };
+    }
+    const checkpoint = run.checkpoint ?? null;
+    const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
+    const { display, crossing } = displayFor(args);
+    if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
+    const named = result.records?.raised ?? [];
+    const verified = reads.verify(named);
+    const heldRefs = reads.verify(result.records?.held ?? []);
+    const held = new Map<string, RaisedRef>();
+    const fresh = new Map<string, RaisedRef>();
+    const labels = new Map<string, Display>();
+    let edit = heldRefs.length > 0;
+    for (const { original, actual } of [...heldRefs, ...verified]) {
+        const key = keyOf(actual);
+        const label = display.get(keyOf(original));
+        if (label) labels.set(key, label);
+        // A more recent receipt can supersede even an item the model left in held.
+        if (actual.state !== original.state) {
+            labels.set(key, { name: 'Payment', detail: changeLine(actual) });
+            edit = true;
+        }
+        if (isRepeat(checkpoint, actual)) {
+            held.set(key, actual);
+            if (named.includes(original)) edit = true;
+        } else if (named.includes(original) || actual.state !== original.state || checkpoint?.told.some((old) => keyOf(old) === key && old.toldState && old.state !== actual.state)) {
+            if (!named.includes(original)) edit = true;
+            fresh.set(key, actual);
+        }
+    }
+    for (const key of fresh.keys()) held.delete(key);
+    const raised = [...fresh.values()].slice(0, MAX_RAISED);
+    const identified = (!Array.isArray(args.held) || heldRefs.length === args.held.length) && (!Array.isArray(args.raised) || verified.length === args.raised.length);
+    const records: CheckRecords = {
+        raised,
+        held: [...held.values()].slice(0, MAX_RAISED),
+        complete: !!result.records?.complete && !partial && !waiting && fresh.size === raised.length && held.size <= MAX_RAISED && identified,
+    };
+    const { records: _original, ...bare } = result;
+    const facts = result.records || raised.length || held.size ? { records } : {};
+    const unverified = named.length !== verified.length;
+    const quiet = !raised.length && !unverified && (named.length || held.size);
+    const uncertain = partial && !raised.length;
+    if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
+    if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
+    if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
+    const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
+    const extras = raised.length ? { names } : {};
+    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
+
+    // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
+    const changed = raised.map((one) => {
+        const label = labels.get(keyOf(one));
+        return label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ');
+    });
+    const rebuild = edit || partial || result.kind === 'nothing_new';
+    const lines = rebuild ? [...(schedule && !partial ? [line(args.briefing, LINE_MAX)] : []), ...changed] : ['message' in result ? result.message : ''];
+    if (partial) lines.push(INCOMPLETE);
+    let message = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
+    if (!message) message = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+    if (schedule && checkpoint) {
+        const open = checkpoint.told.filter((one) => one.toldAt && one.toldState && (!one.settlement || one.settlement === 'open') &&
+            !fresh.has(keyOf(one)) && !['paid', 'settled', 'resolved'].includes(one.state));
+        if (open.length) {
+            const names = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
+            const still = line('Still open: ' + names.join(', '), LINE_MAX);
+            message = message.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+        }
+    }
+    return {
+        kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
+        message: hideSecrets(message).slice(0, MESSAGE_MAX), ...facts, ...extras,
+    };
+}

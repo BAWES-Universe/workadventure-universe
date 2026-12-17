@@ -18,7 +18,9 @@
 
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
-import { checkpointOf, refsOf, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
+import { itemReminder } from './BrickCheckDecision';
+import { hideSecrets } from './hideSecretsInChat';
+import { checkpointOf, historyOf, refsOf, type CheckHistory, type CheckMessage, type CheckRecords, type Checkpoint, type RaisedRef } from './BrickCheckRecords';
 
 /** A run Orbit handed out, as far as this part needs it (POST /api/bricks/items/due). */
 export interface DueRun {
@@ -47,6 +49,9 @@ export interface DueRun {
     deliveredReport: KeptReport | null;
     /** What this check already told its person and when it last looked completely; absent for a reminder and from an Orbit that keeps none. */
     checkpoint?: Checkpoint | null;
+    history?: CheckHistory | null;
+    /** A single extra occurrence for one or more personal reminders on this check. */
+    itemReminder?: boolean;
 }
 
 export type RunCheck = { ok: true } | { ok: false; reason: string };
@@ -150,7 +155,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -173,6 +178,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         }
     }
     const checkpoint = checkpointOf(run.checkpoint);
+    const history = historyOf(run.history);
     return {
         runId: run.runId,
         itemId: run.itemId,
@@ -193,6 +199,8 @@ export function dueRunOf(raw: unknown): DueRun | null {
         deliveredEventId: typeof run.deliveredEventId === 'string' && run.deliveredEventId ? run.deliveredEventId : null,
         deliveredReport: keptReportOf(run.deliveredReport),
         ...(checkpoint ? { checkpoint } : {}),
+        ...(history ? { history } : {}),
+        ...(run.itemReminder === true ? { itemReminder: true } : {}),
     };
 }
 
@@ -203,7 +211,7 @@ function keptReportOf(raw: unknown): KeptReport | null {
     if ((kept.outcome !== 'spoke' && kept.outcome !== 'waiting') || typeof kept.result !== 'string' || kept.result.length === 0) return null;
     const progress = typeof kept.progress === 'object' && kept.progress !== null ? (kept.progress as NonNullable<KeptReport['progress']>) : undefined;
     const raised = refsOf(kept.raised);
-    return { outcome: kept.outcome, result: kept.result, ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
+    return { outcome: kept.outcome, result: hideSecrets(kept.result).slice(0, RESULT_MAX), ...(progress ? { progress } : {}), ...(kept.reached === true ? { reached: true } : {}), ...(raised.length > 0 ? { raised } : {}) };
 }
 
 /** One held notice of Orbit's answer, kept only when it has what saying it needs. */
@@ -267,6 +275,14 @@ function clockTime(iso: string, timeZone: string): string {
 export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
 
 const RESULT_MAX = 1000;
+
+/** Index i here is index i in the delivery. Only the chat field gets the name. */
+function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)[]): CheckMessage | undefined {
+    if (!raised?.length) return undefined;
+    const items = raised.map((_, index) => ({ name: names?.[index] ? hideSecrets(names[index]) : null }));
+    return { v: 1, runId: run.runId, itemId: run.itemId, items };
+}
+
 const ERROR_MAX = 300;
 /** Runs on a model at once on this server (a model call takes a while, and a reminder never waits behind them). Infrastructure, not a product limit. */
 const MODEL_RUNS_AT_ONCE = 3;
@@ -423,12 +439,17 @@ export class BrickRunner {
      * could be said (nothing is reported: the lease hands the run out again, and the same transaction id keeps it one message), 'failed' when
      * it never can be (reported failed), else the event id.
      */
-    private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport): Promise<string> {
+    private async say(run: DueRun, text: string, transactionId: string, keep = true, report?: KeptReport, names?: (string | null)[]): Promise<string> {
         if (!run.matrixUserId) return this.fail(run, 'no_chat').then(() => 'failed');
-        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
+        const check = checkMessage(run, report?.raised, names);
+        const spoke = check
+            ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
+            : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
         if ('eventId' in spoke) {
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
             if (keep && !(await (report ? this.api.keepDelivered(run.runId, spoke.eventId, report) : this.api.keepDelivered(run.runId, spoke.eventId)))) {
+                // Never finish a tracked occurrence without the receipt. The same transaction id reclaims the same message on retry.
+                if (report?.raised?.length) return 'left';
                 this.log.warn(`[BrickRunner] Orbit did not keep where run ${run.runId} spoke; it is reported all the same`);
             }
             return spoke.eventId;
@@ -511,7 +532,10 @@ export class BrickRunner {
             }
         };
         if (!(await permit())) return;
-        const outcome = await this.model.run(run, permit);
+        const reminder = run.itemReminder ? itemReminder(run) : null;
+        // A missing checkpoint is retried, never mistaken for an ordinary model run.
+        if (run.itemReminder && !reminder) return;
+        const outcome: TaskOutcome = reminder ? { kind: 'result', result: reminder } : await this.model.run(run, permit);
         if (outcome.kind === 'stopped' || outcome.kind === 'unsure') return;
         if (outcome.kind === 'failed') {
             await this.reportFailure(run, outcome.error);
@@ -545,7 +569,7 @@ export class BrickRunner {
         };
         // Kept with where the message went, so a run handed out again after a restart is reported as this, not as a plain "said". What the message carried
         // (its things, by id) is TOLD from the moment it was delivered: Orbit keeps that with the delivery, whatever the run does afterwards
-        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) });
+        const said = await this.say(run, result.message, transactionIdOfRun(run.runId), true, { outcome: report.outcome, result: report.result, progress: report.progress, reached: report.reached, ...(report.raised?.length ? { raised: report.raised } : {}) }, result.names);
         if (said === 'left' || said === 'failed') return;
         // It is already said: when Orbit did not take the report, it is kept to be reported whole when the run is handed out again
         if ((await this.api.report(run.runId, report)) === null) this.keepUnreported(run.runId, report);
@@ -570,11 +594,15 @@ export class BrickRunner {
         if (!answer?.askPerson) return;
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
-        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId));
+        const check = checkMessage(run, result.records?.raised, result.names);
+        const spoke = check
+            ? await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId), { check })
+            : await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfRun(run.runId));
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;
         }
+        if (check) await this.api.keepDelivered(run.runId, spoke.eventId, { outcome: 'waiting', result: result.message.slice(0, RESULT_MAX), raised: result.records?.raised });
         if (!(await this.api.keepAsked?.(run.runId))) this.log.warn(`[BrickRunner] Orbit did not keep that the goal of run ${run.runId} asked; it is asked again by the next check that asks`);
     }
 

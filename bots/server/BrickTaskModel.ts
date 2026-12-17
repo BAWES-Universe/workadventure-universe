@@ -8,7 +8,8 @@ import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
-import { allRepeats, hasRecords, onlySeen, type CheckRecords } from './BrickCheckRecords';
+import { CheckReads } from './BrickCheckReads';
+import { decideCheck } from './BrickCheckDecision';
 import { FINISH_CHECK_TOOL, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
@@ -32,9 +33,6 @@ export interface TaskModelDeps {
 
 const KEY_TURNED_DOWN = 'The AI this Brick thinks with would not let it in, so the check could not run';
 const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
-/** How much of what a run's tools gave back is kept to check the ids a check names against (the rest is not looked at). */
-const SEEN_MAX = 600_000;
-
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
@@ -57,25 +55,39 @@ export class ModelTaskRunner implements BrickTaskModel {
             apps = null;
         }
         let result: TaskResult | null = null;
-        // What this run's tools gave back: an id a check names must be in it, as given
-        let seenText = '';
-        const seen = (text: string): string => {
-            if (seenText.length < SEEN_MAX) seenText += `\n${text.slice(0, SEEN_MAX - seenText.length)}`;
-            return text;
-        };
+        const reads = new CheckReads();
+        let finish: Record<string, unknown> = {};
         const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
-                const page = await this.deps.readPage(run.brickId, typeof args.url === 'string' ? args.url : '');
-                // The room a chat reply has; a page longer than that says it was cut
-                return seen(cutWithNote(JSON.stringify(page)));
+                try {
+                    const page = await this.deps.readPage(run.brickId, typeof args.url === 'string' ? args.url : '');
+                    return reads.add(cutWithNote(JSON.stringify(page)));
+                } catch {
+                    return reads.add(JSON.stringify({ error: 'I could not read this page.' }));
+                }
             }
             if (name === FINISH_CHECK_TOOL) {
                 const read = readFinish(args, run.kind);
                 if ('error' in read) return JSON.stringify({ error: read.error });
+                if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
+                    return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                }
+                finish = args;
                 result = read.result;
                 return JSON.stringify({ ok: true });
             }
-            if (apps?.has(name)) return seen(await apps.call(name, args));
+            if (apps?.has(name)) {
+                let source: string | undefined;
+                try {
+                    const text = await apps.call(name, args, (id) => { source = id; });
+                    if (apps.waiting()) return text;
+                    const evidence = reads.add(text, source ?? null, args);
+                    return source ? `Source id: ${source}\n${evidence}` : evidence;
+                } catch {
+                    return reads.add(JSON.stringify({ error: 'I could not read this App.' }));
+                }
+            }
+            if (run.checkpoint) reads.incomplete = true;
             return JSON.stringify({ error: 'That is not something a check can do.' });
         };
         const tools = [...taskToolDefinitions(), ...(apps?.definitions ?? [])];
@@ -97,8 +109,8 @@ export class ModelTaskRunner implements BrickTaskModel {
                 // A card waits for the person: it is the message, so a watch or goal does not say the same thing again in chat.
                 // A briefing is always delivered, so it keeps its own message.
                 const held = result as TaskResult;
-                if (apps?.waiting() && held.kind === 'tell' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
-                return { kind: 'result', result: this.tellOnce(run, held, seenText) };
+                if (apps?.waiting() && held.kind !== 'cannot' && run.kind !== 'schedule') return { kind: 'result', result: { kind: 'nothing_new', progress: held.progress } };
+                return { kind: 'result', result: decideCheck(run, held, reads, finish, apps?.waiting() ?? false) };
             }
             case 'not_permitted':
                 return { kind: 'stopped' };
@@ -119,25 +131,6 @@ export class ModelTaskRunner implements BrickTaskModel {
             default:
                 return { kind: 'failed', error: NO_FINISH_REASON };
         }
-    }
-
-    /**
-     * What a check ended with, read for what it already told its person. The ids it names count only when its own tools gave them back as written.
-     * A watch or a goal whose message is only about things already told in that same state says nothing: it is a quiet check, and those things are
-     * kept as seen again. A briefing is always delivered, and a thing that changed is not a repeat.
-     */
-    private tellOnce(run: DueRun, result: TaskResult, seenText: string): TaskResult {
-        if (result.kind === 'cannot' || !result.records) return result;
-        const records: CheckRecords = { raised: onlySeen(result.records.raised, seenText), held: onlySeen(result.records.held, seenText), complete: result.records.complete };
-        // An id that did not come back as written is left out of the records, but the message may be about that very thing: it is never
-        // taken for a repeat, so a message is silenced only when every id it named was verified and every one is a repeat.
-        const namedAll = records.raised.length === result.records.raised.length;
-        if ((run.kind === 'watch' || run.kind === 'goal') && result.kind === 'tell' && namedAll && allRepeats(run.checkpoint ?? null, records.raised)) {
-            const quiet: CheckRecords = { raised: [], held: [...records.held, ...records.raised], complete: records.complete };
-            return { kind: 'nothing_new', progress: result.progress, ...(hasRecords(quiet) ? { records: quiet } : {}) };
-        }
-        const { records: _dropped, ...bare } = result;
-        return hasRecords(records) ? ({ ...bare, records } as TaskResult) : (bare as TaskResult);
     }
 
 }
