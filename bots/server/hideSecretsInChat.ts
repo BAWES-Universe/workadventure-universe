@@ -955,6 +955,8 @@ function shellWordEnd(text: string, from: number): number {
 /** What may follow the closing quote of a header value with no harm: marks that end a sentence or close a span (`"X-T: a".`, `"X-T: a")`, a Markdown mark). */
 const AFTER_HEADER_VALUE = /^[.,;:!?)\]}>`*_]+$/;
 
+/** A word that may name a code in any of the rules below (a few letters of it are enough: this only decides whether the rules are read at all). */
+const CODE_NAMING_WORD = /code|pin|otp|passcode|c[oó]digo|رمز|كود/i;
 /** The rules that name a code by the words before it: group 1 is the words, the code follows them. */
 const CODE_AFTER_LABEL_RULES = [CODE_LIST, CODE_AFTER_WORD, CODE_AFTER_BARE, CODE_IN_SENTENCE, CODE_LETTERS, PIN_AFTER_WORD, OTP_SIX];
 
@@ -964,7 +966,9 @@ const CODE_AFTER_LABEL_RULES = [CODE_LIST, CODE_AFTER_WORD, CODE_AFTER_BARE, COD
  */
 function codeLabelEndingValue(text: string, valueFrom: number, valueEnd: number): number {
     const from = Math.max(valueFrom, valueEnd - 80);
+    // (a value that does not end in a word that names a code has no such words in it: one cheap look before the rules, as a reply may hold thousands of headers)
     const window = text.slice(from, Math.min(text.length, valueEnd + 40));
+    if (!CODE_NAMING_WORD.test(window)) return -1;
     let found = -1;
     for (const rule of CODE_AFTER_LABEL_RULES) {
         for (const match of window.matchAll(new RegExp(rule.source, rule.flags))) {
