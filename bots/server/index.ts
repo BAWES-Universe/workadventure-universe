@@ -19,6 +19,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { RedisReceipts } from './BrickReceipts';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -423,7 +424,9 @@ async function setupMatrix(): Promise<void> {
                     return aiService.runApprovedTool(brickId, entry, toolName, args, ownerId, config?.toolTimeoutSeconds, use);
                 },
             }),
-        })
+        }),
+        // A report that Orbit has not kept yet survives a restart or a move of the lease (no Redis: memory only)
+        new RedisReceipts(() => botRegistry.evidenceClient())
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.

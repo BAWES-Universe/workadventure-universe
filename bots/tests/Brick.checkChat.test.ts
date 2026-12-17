@@ -480,45 +480,50 @@ describe('review findings on #2282', () => {
         expect(none.admin.changeBrickItem).toHaveBeenCalled();
     });
 
-    it('lets a yes to one clear offer set the reminder it offered, and still refuses to close the check', async () => {
+    it('lets a yes to one clear offer make one reminder, once: never a second write, another kind of task, or the same yes again', async () => {
         const { chat, admin, context } = fixture();
         const setBrickItem = vi.fn(async (_bot: string, body: Record<string, unknown>) => ({
-            ok: true, item: { id: 'new-1', kind: 'reminder', words: body.words, cadence: body.cadence, nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' },
+            ok: true, item: { id: 'new-1', kind: body.kind, words: body.words, cadence: body.cadence, nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' },
         }));
-        Object.assign(admin, { setBrickItem });
+        const workdays = vi.fn(async () => ({ ok: true }));
+        Object.assign(admin, { setBrickItem, keepBrickWorkdays: workdays });
         chat.words = 'yes';
+        const reminder = { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' };
         await withCheckReply(chat, async () => {
-            const result = await runTaskTool('set_reminder', { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' }, context);
-            expect(result).toMatchObject({ set: true });
+            expect(await runTaskTool('set_reminder', reminder, context)).toMatchObject({ set: true });
+            // Nothing else in the same turn: not a second reminder, not another kind of task, never closing the check
+            expect(await runTaskTool('set_reminder', { ...reminder, text: 'Another one' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('set_goal', { text: 'Buy a new laptop', outcome: 'It is bought' }, context)).toHaveProperty('error');
+            expect(await runTaskTool('keep_workdays', { days: ['sun'] }, context)).toHaveProperty('error');
             expect(await runTaskTool('change_task', { id: check, run_id: run, item: 1, action: 'close' }, context)).toHaveProperty('error');
         });
         expect(setBrickItem).toHaveBeenCalledTimes(1);
+        // The same yes to the same offer, in a later turn, makes nothing more
+        await withCheckReply(chat, async () => {
+            expect(await runTaskTool('set_reminder', reminder, context)).toHaveProperty('error');
+        });
+        expect(setBrickItem).toHaveBeenCalledTimes(1);
+        expect(workdays).not.toHaveBeenCalled();
         expect(admin.changeBrickItem).not.toHaveBeenCalled();
     });
 
-    it('lets a yes to one clear offer run the tool that makes the offered thing, and nothing while the offer is unclear', async () => {
+    it('never lets a yes make a goal, a briefing or the workdays, and makes nothing while the offer is unclear', async () => {
         const { chat, admin, event, context } = fixture();
+        const setBrickItem = vi.fn();
         const workdays = vi.fn(async () => ({ ok: true }));
-        Object.assign(admin, { keepBrickWorkdays: workdays });
+        Object.assign(admin, { setBrickItem, keepBrickWorkdays: workdays });
         chat.words = 'yes';
         await withCheckReply(chat, async () => {
-            const result = await runTaskTool('keep_workdays', { days: ['sun', 'mon'] }, context);
-            expect(JSON.stringify(result)).not.toContain('Ask which item');
+            for (const [name, args] of [['set_goal', { text: 'Buy a new laptop' }], ['set_briefing', { text: 'News', when: '08:00' }], ['keep_workdays', { days: ['sun'] }]] as const) {
+                expect(JSON.stringify(await runTaskTool(name, args, context))).toContain('Ask which item');
+            }
         });
-        expect(workdays).toHaveBeenCalledTimes(1);
-        // Whole-check changes still never follow a yes
-        const one = fixture();
-        one.chat.words = 'yes';
-        await withCheckReply(one.chat, async () => { expect(await one.act('close')).toHaveProperty('error'); });
-        expect(one.admin.changeBrickItem).not.toHaveBeenCalled();
-        // Two offers: no tool runs
+        // Two offers: not even a reminder
         event.content.body = 'Shall I read it? Shall I archive it?';
-        const unclear = vi.fn(async () => ({ ok: true }));
-        Object.assign(admin, { keepBrickWorkdays: unclear });
         await withCheckReply(chat, async () => {
-            expect(JSON.stringify(await runTaskTool('keep_workdays', { days: ['sun'] }, context))).toContain('Ask which item');
+            expect(JSON.stringify(await runTaskTool('set_reminder', { text: 'x', when: '2026-12-07 09:30:00', repeat: 'none' }, context))).toContain('Ask which item');
         });
-        expect(unclear).not.toHaveBeenCalled();
+        expect(setBrickItem).not.toHaveBeenCalled();
+        expect(workdays).not.toHaveBeenCalled();
     });
 });
-

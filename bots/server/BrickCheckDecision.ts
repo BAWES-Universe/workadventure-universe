@@ -144,33 +144,35 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
             still = line('Still open: ' + openNames.join(', '), LINE_MAX);
         }
     }
-    let lines: string[];
-    let carried = raised;
+    const head = rebuild && schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
+    const tail = rebuild ? [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])] : [];
+    // Whole item lines only: a thing the message could not hold is never recorded as told, so a later check still reports it
+    let fit = 0;
     if (rebuild) {
-        const head = schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
-        const tail = [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])];
-        // Whole item lines only: a thing the message could not hold is never recorded as told, so a later check still reports it
         let room = MESSAGE_MAX - [...head, ...tail].reduce((sum, text) => sum + text.length + 1, 0);
-        let fit = 0;
         for (const text of changed) {
             if (text.length + 1 > room) break;
             room -= text.length + 1;
             fit += 1;
         }
-        carried = raised.slice(0, fit);
-        lines = [...head, ...changed.slice(0, fit), ...(partial ? [INCOMPLETE] : [])];
-    } else {
-        lines = ['message' in result ? result.message : ''];
     }
+    const compose = (count: number): string => {
+        const lines = rebuild ? [...head, ...changed.slice(0, count), ...(partial ? [INCOMPLETE] : [])] : ['message' in result ? result.message : ''];
+        let text = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
+        if (!text) text = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+        if (still) text = text.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+        return hideSecrets(text);
+    };
+    let message = compose(fit);
+    // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
+    while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    const carried = rebuild ? raised.slice(0, fit) : raised;
     if (carried.length < raised.length) {
         records.raised = carried;
         records.complete = false;
     }
-    let message = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
-    if (!message) message = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
-    if (still) message = message.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
-        message: hideSecrets(message).slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: nameOf(carried) } : {}),
+        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: nameOf(carried) } : {}),
     };
 }

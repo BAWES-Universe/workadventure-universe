@@ -200,19 +200,32 @@ function namedItem(turn: Turn, names: (string | null)[], index: number): boolean
     return byNumber === index;
 }
 
+/** The only tools one clear offer ("Shall I remind you…?", "Shall I keep watching…?") can make. A goal, a briefing or the workdays are never made by a yes. */
+const OFFER_TOOLS = ['set_reminder', 'set_watch'];
+/** Offers a yes already made something for, by the event they were in: a replayed yes does nothing. Kept in memory, bounded. */
+const usedOffers = new Set<string>();
+const USED_OFFERS_MAX = 500;
+
 /**
  * A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. A yes that names ONE still
- * valid offer may run the tool that makes what was offered (`offerTool`); anything unclear (which one, an ask-first card, a check that could not be read) runs nothing.
+ * valid offer may make one reminder or one watch (`tool`), once: the write is marked on the turn and on the offer, so a second call in the same
+ * turn, or the same yes again later, runs nothing. Anything unclear (which one, an ask-first card, a check that could not be read) runs nothing.
  */
-export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, offerTool = false): Promise<boolean> {
+export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, tool?: string): Promise<boolean> {
     const turn = current(botId, userId);
     if (!turn) return false;
     if (turn.ambiguous) return true;
     if (yes(turn.words)) {
         // Also cover a model jumping straight to a task write or issuing several tool calls together.
         const resolved = await readCheck(admin, botId, userId);
-        // Only a tool that makes the offered thing (a reminder, a watch) may follow one clear offer: changing the whole check never may
-        return resolved !== unavailable && !(offerTool && resolved.offer === 'one');
+        if (resolved === unavailable) return false;
+        if (!tool || resolved.offer !== 'one' || !OFFER_TOOLS.includes(tool) || !turn.selected) return true;
+        const event = turn.selected.delivery.deliveredEventId;
+        if (turn.wrote || usedOffers.has(event)) return true;
+        turn.wrote = true;
+        usedOffers.add(event);
+        if (usedOffers.size > USED_OFFERS_MAX) usedOffers.delete(usedOffers.values().next().value!);
+        return false;
     }
     if (!bareAction(turn.words)) return false;
     // A bare "already paid" with no earlier read is read here first: it must never close the whole goal because the model skipped the read.

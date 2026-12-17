@@ -1,0 +1,256 @@
+/**
+ * The receipt of a message that went out and that Orbit did not keep yet (Opus delta read of #2282 head 12932097: M1, L1, L2, L3).
+ * Every id, name and word below is MADE UP.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
+vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
+
+import { BrickRunner, dueRunOf, type BrickRunnerApi, type DueRun, type TaskOutcome } from '../server/BrickRunner';
+import { RECEIPT_PREFIX, RECEIPT_TTL_SECONDS, RedisReceipts, receiptOf, type PendingReceipt } from '../server/BrickReceipts';
+import { CheckReads } from '../server/BrickCheckReads';
+import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
+
+const at = '2026-12-06T08:00:00.000Z';
+const dueAt = '2026-12-07T08:00:00.000Z';
+const run = (over: Partial<Parameters<typeof dueRunOf>[0]> = {}) => dueRunOf({
+    kind: 'watch', runId: 'occ-1', itemId: 'item-1', brickId: 'brick-1', userId: 'person-1', matrixUserId: '@p:example.test', timeZone: 'UTC',
+    words: 'Check the bills', attempt: 1, dueAt, checkpoint: { lastCompleteAt: at, told: [] }, ...over,
+})!;
+const failed = (ref: string) => ({ source: 'billing', ref, state: 'failed' });
+
+/** A tiny Redis: hashes, expiry seconds, and a scan that returns everything on the first page. */
+function fakeRedis() {
+    const hashes = new Map<string, Record<string, string>>();
+    const ttl = new Map<string, number>();
+    const redis: EvidenceRedis = {
+        hGetAll: async (key) => ({ ...(hashes.get(key) ?? {}) }),
+        hSet: async (key, field, value) => { hashes.set(key, { ...(hashes.get(key) ?? {}), [field]: value }); },
+        hDel: async (key, fields) => {
+            const row = { ...(hashes.get(key) ?? {}) };
+            for (const field of Array.isArray(fields) ? fields : [fields]) delete row[field];
+            if (Object.keys(row).length) hashes.set(key, row); else hashes.delete(key);
+        },
+        eval: async () => null,
+        expire: async (key, seconds) => { ttl.set(key, seconds); },
+        scan: async (_cursor, { MATCH }) => ({ cursor: 0, keys: [...hashes.keys()].filter((key) => key.startsWith(MATCH.replace('*', ''))) }),
+    };
+    return { redis, hashes, ttl };
+}
+
+function api(kept: boolean[]): BrickRunnerApi {
+    let n = 0;
+    return {
+        claimDue: vi.fn(async () => ({ runs: [], held: [] })),
+        checkRun: vi.fn(async () => ({ ok: true as const })),
+        keepDelivered: vi.fn(async () => kept[Math.min(n++, kept.length - 1)]),
+        report: vi.fn(async () => ({ tellPerson: false })),
+        keepTold: vi.fn(),
+        keepHeldTold: vi.fn(),
+        keepAsked: vi.fn(async () => true),
+    };
+}
+const tell: TaskOutcome = {
+    kind: 'result',
+    result: { kind: 'tell', message: 'A payment failed.', needsYou: false, progress: {}, records: { raised: [failed('inv_00042')], held: [], complete: true } },
+};
+const ask: TaskOutcome = {
+    kind: 'result',
+    result: { kind: 'ask', ask: 'unsure', message: 'Is it done?', progress: {}, records: { raised: [failed('inv_00042')], held: [], complete: false }, names: ['Gas'] },
+};
+const kept = { outcome: 'waiting' as const, result: 'Is it done?', raised: [failed('inv_00042')] };
+
+describe('a receipt waiting in the shared store', () => {
+    it('is found by another server, which then neither runs the model nor says the message a second time', async () => {
+        const { redis } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const task = run();
+        // The first server said it, Orbit did not keep the receipt, and the server went away
+        const first = api([false]);
+        vi.mocked(first.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const sayFirst = vi.fn(async () => ({ ok: true as const, eventId: '$first' }));
+        const one = new BrickRunner(first, { say: sayFirst }, { warn: vi.fn() }, { run: async () => tell }, store);
+        await one.tick();
+        await one.idle();
+        expect(sayFirst).toHaveBeenCalledTimes(1);
+        // The run is handed out again, to another server that knows nothing of it
+        const second = api([true]);
+        vi.mocked(second.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const model = vi.fn(async (): Promise<TaskOutcome> => tell);
+        const saySecond = vi.fn(async () => ({ ok: true as const, eventId: '$second' }));
+        const two = new BrickRunner(second, { say: saySecond }, { warn: vi.fn() }, { run: model }, store);
+        await two.tick();
+        await two.idle();
+        expect(model).not.toHaveBeenCalled();
+        expect(saySecond).not.toHaveBeenCalled();
+        expect(second.keepDelivered).toHaveBeenCalledWith('occ-1', '$first', expect.objectContaining({ result: 'A payment failed.', raised: [failed('inv_00042')] }));
+        expect(second.report).toHaveBeenCalledWith('occ-1', expect.objectContaining({ state: 'done', result: 'A payment failed.' }));
+    });
+
+    it('is dropped from the store once Orbit has it', async () => {
+        const { redis, hashes } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const task = run();
+        const orbit = api([false, true]);
+        vi.mocked(orbit.claimDue).mockResolvedValue({ runs: [task], held: [] });
+        const runner = new BrickRunner(orbit, { say: vi.fn(async () => ({ ok: true as const, eventId: '$first' })) }, { warn: vi.fn() }, { run: async () => tell }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(true);
+        await runner.tick();
+        await runner.idle();
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(false);
+    });
+
+    it('is dropped when the run is handed out again with its event id kept by Orbit', async () => {
+        const { redis, hashes } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        await store.put('occ-1', { eventId: '$first', kept: { outcome: 'spoke', result: 'A payment failed.' } });
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(true);
+        const task = dueRunOf({ ...run(), deliveredEventId: '$first', deliveredReport: { outcome: 'spoke', result: 'A payment failed.' } } as never)!;
+        const orbit = api([true]);
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const runner = new BrickRunner(orbit, { say: vi.fn() }, { warn: vi.fn() }, { run: vi.fn() }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(hashes.has(RECEIPT_PREFIX + 'occ-1')).toBe(false);
+    });
+
+    it('is also dropped from memory when the run is handed out again with its event id', async () => {
+        // No store: this server's own memory holds the receipt, and a hand-out that carries the event id settles it
+        const task = run();
+        const orbit = api([false]);
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
+        const say = vi.fn(async () => ({ ok: true as const, eventId: '$first' }));
+        const model = vi.fn(async (): Promise<TaskOutcome> => tell);
+        const runner = new BrickRunner(orbit, { say }, { warn: vi.fn() }, { run: model });
+        await runner.tick();
+        await runner.idle();
+        const kept2 = dueRunOf({ ...run(), deliveredEventId: '$first', deliveredReport: { outcome: 'spoke', result: 'A payment failed.' } } as never)!;
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [kept2], held: [] });
+        await runner.tick();
+        await runner.idle();
+        // Orbit has the event now. If the receipt stayed behind, a later hand-out without it would be offered that old receipt and never run the model
+        vi.mocked(model).mockClear();
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [run({ attempt: 3 })], held: [] });
+        vi.mocked(model).mockResolvedValue({ kind: 'result', result: { kind: 'tell', message: 'Another.', needsYou: false, progress: {}, records: { raised: [failed('inv_00077')], held: [], complete: true } } });
+        await runner.tick();
+        await runner.idle();
+        expect(model).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('the receipts of goal questions, offered again each round', () => {
+    function askerWithReceipts(count: number, kept: boolean[]) {
+        const { redis } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const orbit = api(kept);
+        const runner = new BrickRunner(orbit, { say: vi.fn() }, { warn: vi.fn() }, { run: vi.fn() }, store);
+        return { store, orbit, runner, seed: () => Promise.all(Array.from({ length: count }, (_, i) => store.put(`goal-${String(i).padStart(2, '0')}`, { eventId: `$q${i}`, kept, asked: true } as never))) };
+    }
+
+    it('never marks a goal asked while Orbit has not kept its receipt', async () => {
+        const { orbit, runner, store } = askerWithReceipts(1, [false]);
+        await store.put('goal-1', { eventId: '$q1', kept, asked: true });
+        await runner.tick();
+        await runner.tick();
+        expect(orbit.keepDelivered).toHaveBeenCalledTimes(2);
+        expect(orbit.keepAsked).not.toHaveBeenCalled();
+        // Orbit has it at last: asked is confirmed once, after the receipt
+        vi.mocked(orbit.keepDelivered).mockResolvedValue(true);
+        await runner.tick();
+        expect(orbit.keepAsked).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(orbit.keepDelivered).mock.invocationCallOrder[2]).toBeLessThan(vi.mocked(orbit.keepAsked!).mock.invocationCallOrder[0]);
+    });
+
+    it('offers no more than ten a round, and a failing one goes to the back so the rest get their turn', async () => {
+        const { orbit, runner, store } = askerWithReceipts(0, [false]);
+        for (let i = 0; i < 25; i++) await store.put(`goal-${String(i).padStart(2, '0')}`, { eventId: `$q${i}`, kept, asked: true });
+        await runner.tick();
+        expect(orbit.keepDelivered).toHaveBeenCalledTimes(10);
+        const firstRound = vi.mocked(orbit.keepDelivered).mock.calls.map((call) => call[0]);
+        vi.mocked(orbit.keepDelivered).mockClear();
+        await runner.tick();
+        const secondRound = vi.mocked(orbit.keepDelivered).mock.calls.map((call) => call[0]);
+        expect(secondRound).toHaveLength(10);
+        // The ones that failed went behind the others: nobody is offered twice while one has not been offered at all
+        expect(secondRound.filter((id) => firstRound.includes(id))).toEqual([]);
+    });
+
+    it('settles a receipt another server left behind, and then drops it', async () => {
+        const { orbit, runner, store } = askerWithReceipts(0, [true]);
+        await store.put('goal-1', { eventId: '$q1', kept, asked: true });
+        await runner.tick();
+        expect(orbit.keepDelivered).toHaveBeenCalledWith('goal-1', '$q1', kept);
+        expect(orbit.keepAsked).toHaveBeenCalledWith('goal-1');
+        expect(await store.get('goal-1')).toBeNull();
+    });
+
+    it('keeps the question out of the store as asked only when the receipt did not take (the goal runs it through the same path)', async () => {
+        const { redis, hashes } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const goal = run({ kind: 'goal' });
+        const orbit = api([false]);
+        vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [goal], held: [] });
+        vi.mocked(orbit.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' } as never);
+        const runner = new BrickRunner(orbit, { say: vi.fn(async () => ({ ok: true as const, eventId: '$question' })) }, { warn: vi.fn() }, { run: async () => ask }, store);
+        await runner.tick();
+        await runner.idle();
+        expect(JSON.parse(hashes.get(RECEIPT_PREFIX + 'occ-1')!.v)).toMatchObject({ eventId: '$question', asked: true });
+    });
+});
+
+describe('the receipt store', () => {
+    it('keeps a receipt as the shape this server writes, with a technical expiry, and reads only that shape back', async () => {
+        const { redis, hashes, ttl } = fakeRedis();
+        const store = new RedisReceipts(() => redis);
+        const one: PendingReceipt = { eventId: '$e', kept: { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')], held: [failed('inv_00044')], complete: true }, report: { attempt: 1, state: 'done', outcome: 'spoke', result: 'A payment failed.' } as never };
+        await store.put('occ-1', one);
+        expect(ttl.get(RECEIPT_PREFIX + 'occ-1')).toBe(RECEIPT_TTL_SECONDS);
+        expect(await store.get('occ-1')).toEqual(one);
+        hashes.set(RECEIPT_PREFIX + 'bad-1', { v: JSON.stringify({ eventId: 5, kept: {} }) });
+        hashes.set(RECEIPT_PREFIX + 'bad-2', { v: 'not json' });
+        expect(await store.get('bad-1')).toBeNull();
+        expect(await store.get('bad-2')).toBeNull();
+        expect((await store.some(10)).map(([id]) => id)).toEqual(['occ-1']);
+        await store.delete('occ-1');
+        expect(await store.get('occ-1')).toBeNull();
+    });
+
+    it('says nothing, and breaks nothing, without Redis or when Redis fails', async () => {
+        const none = new RedisReceipts(() => null);
+        await none.put('occ-1', { eventId: '$e', kept: { outcome: 'spoke', result: 'x' } });
+        expect(await none.get('occ-1')).toBeNull();
+        expect(await none.some(5)).toEqual([]);
+        const warn = vi.fn();
+        const broken = new RedisReceipts(() => ({ ...fakeRedis().redis, hSet: async () => { throw new Error('down'); }, hGetAll: async () => { throw new Error('down'); }, hDel: async () => { throw new Error('down'); } }), { warn });
+        await broken.put('occ-1', { eventId: '$e', kept: { outcome: 'spoke', result: 'x' } });
+        await broken.delete('occ-1');
+        expect(await broken.get('occ-1')).toBeNull();
+        expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a record that is not a receipt', () => {
+        expect(receiptOf(null)).toBeNull();
+        expect(receiptOf([])).toBeNull();
+        expect(receiptOf({ eventId: '', kept: { outcome: 'spoke', result: 'x' } })).toBeNull();
+        expect(receiptOf({ eventId: '$e', kept: { outcome: 'other', result: 'x' } })).toBeNull();
+        expect(receiptOf({ eventId: '$e', kept: { outcome: 'spoke', result: 'x' } })).toMatchObject({ eventId: '$e' });
+    });
+});
+
+describe('the receipt lookup a later read must make', () => {
+    it('is still needed when the first read already named the thing and the same read is made again', () => {
+        const reads = new CheckReads();
+        const bill = [{ source: 'billing', ref: 'inv_1001', state: 'unpaid' }];
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(true);
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(true);
+    });
+});
+
+// Keeps the DueRun import honest.
+const _task: DueRun | null = null;
+void _task;
