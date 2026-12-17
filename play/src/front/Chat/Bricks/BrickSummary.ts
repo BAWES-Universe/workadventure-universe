@@ -55,7 +55,10 @@ export interface SummarySlot {
     live: boolean;
 }
 
-/** Only a real direct chat with exactly the two joined members. Recheck when ownership, membership or deletion changes. */
+/**
+ * Only a direct chat where the viewer and the viewer's own Brick have both joined. Other members are not counted: the card only ever reads
+ * the viewer's own Usage. Recheck when ownership, membership or deletion changes.
+ */
 export function brickSummarySlots(
     direct: boolean,
     viewer: string | null | undefined,
