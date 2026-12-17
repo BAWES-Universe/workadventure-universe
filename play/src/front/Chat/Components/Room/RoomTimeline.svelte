@@ -133,6 +133,9 @@
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import BrickFirstChat from "../../Bricks/BrickFirstChat.svelte";
+    import { firstChatBrick, firstChatStarters } from "../../Bricks/BrickFirstChat";
+    import { firstChatWelcome } from "../../../../i18n/brickFirstChat";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
         appCardKey,
@@ -659,6 +662,14 @@
         // What is written while the chat is made is faded under the hello, which stays above it until the chat takes over
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
+    $: firstChat = firstChatBrick(
+        ownBrick,
+        brickChatEmpty,
+        matrixRoom?.type === "direct",
+        $members.filter((member) => member.id !== myChatID).length,
+        brickAnswers
+    );
+    $: welcome = firstChat ? firstChatWelcome($locale) : undefined;
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
     $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
@@ -675,7 +686,8 @@
                           // A guest's hello is the game's own words for someone it does not know yet
                           guestRoom
                               ? $LL.chat.brick.guest.hello()
-                              : brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello),
+                              : welcome?.hello(ownBrick.name, gameManager.getPlayerName()) ??
+                                    brickHello(ownBrick.name, $LL, gameManager.getPlayerName(), ownBrick.hello),
                           new Date()
                       ),
               }
@@ -723,6 +735,8 @@
             : shownHello
             ? guestRoom
                 ? guestStartersCard($LL)
+                : firstChat
+                ? firstChatStarters(brickStartersCard($LL), $locale)
                 : brickStartersCard($LL)
             : guestRoom
             ? guestKeepCard($LL)
@@ -929,7 +943,7 @@
             ? $LL.chat.botAsk.typeYourOwnAnswer()
             : $LL.chat.botAsk.typeSomethingElse()
         : brickCard
-        ? $LL.chat.botAsk.typeYourOwnAnswer()
+        ? welcome?.placeholder ?? $LL.chat.botAsk.typeYourOwnAnswer()
         : botState === "resting"
         ? $LL.chat.botStatus.restingPlaceholder()
         : botState === "unready"
@@ -1707,6 +1721,11 @@
                                 <Message message={shownHello.message} plain />
                             </li>
                         {/key}
+                        {#if firstChat && brickCard}
+                            {#key room.id + firstChat.id}
+                                <li class="last:pb-3"><BrickFirstChat brick={firstChat} /></li>
+                            {/key}
+                        {/if}
                     {:else if !showLoading}
                         <li class="text-center px-3 max-w-md relative">
                             <IconMailBox font-size="40" />
@@ -1944,7 +1963,8 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={$LL.chat.brick.suggests({ name: ownBrick.name })}
+                            headLine={welcome?.suggests(ownBrick.name) ??
+                                $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

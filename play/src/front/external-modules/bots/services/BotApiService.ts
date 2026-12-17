@@ -1664,6 +1664,11 @@ export class BotApiService {
         });
     }
 
+    /** Same offers as the Brick's own chat tool, with Orbit checking this signed-in owner. */
+    async getBrickAppOffers(brickId: string): Promise<unknown> {
+        return await this.appsCall(`/api/bricks/${encodeURIComponent(brickId)}/apps/offerable`, { cache: "no-store" });
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
