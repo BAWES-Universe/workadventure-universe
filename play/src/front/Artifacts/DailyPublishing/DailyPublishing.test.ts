@@ -228,7 +228,11 @@ describe("Sara’s week", () => {
         // The window is shown again and the answer is slow. (The window-focus listener itself sits in onMount, which this test setup
         // does not run; it asks through the same refresh as this does.)
         let answer: (me: Personal) => void = () => undefined;
-        vi.mocked(loadPersonal).mockReturnValue(new Promise<Personal>((resolve) => (answer = resolve)));
+        vi.mocked(loadPersonal).mockReturnValue(
+            new Promise<Personal>((resolve) => {
+                answer = resolve;
+            })
+        );
         shell.$set({ visible: false });
         await tick();
         shell.$set({ visible: true });
