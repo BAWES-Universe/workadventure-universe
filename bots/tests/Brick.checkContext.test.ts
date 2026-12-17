@@ -128,6 +128,57 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [bill] };
+    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean; search?: string }, source: (id: string) => void) => {
+        source(old.source);
+        if (args.first) return answer;
+        return args.search === 'receipt ' + bill.ref + ' again' ? '{"items":[]}' : '{"items":[],"partial":true}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            await runTool('inbox', { search: 'receipt ' + bill.ref + ' again' });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
+});
+
+it('never takes a repeat for the whole news while a named thing was rejected or dropped', () => {
+    const rejected = { ...old, ref: 'New invoice' };
+    const mixed = { result: 'tell_them', message: 'There is something new in the inbox.', raised: [old, rejected], complete: true };
+    const told = decide(mixed);
+    // Not quiet: the person hears the run could not match every item, and the window is not certified
+    expect(told).toMatchObject({ kind: 'tell', message: 'I could not match every item to its original reference.', records: { complete: false } });
+    // More named things than a record can hold: the ones past the limit are dropped, so what is left cannot stand for all
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...old, ref: 'alert-' + (1000 + i) }));
+    const crowded = decide({ ...mixed, raised: many }, run(), [JSON.stringify({ ids: many.map((one) => one.ref) })]);
+    expect(crowded.kind).not.toBe('nothing_new');
+    // Every named thing known and a repeat: still nothing to say
+    expect(decide({ ...mixed, raised: [old] }).kind).toBe('nothing_new');
+});
+
+it('records as told only the items its message still holds after the message is cut to its size', () => {
+    const fresh = Array.from({ length: 6 }, (_, i) => ({ source: 'app-1', ref: 'task-' + (5000 + i), state: 'new' }));
+    const raised = [old, ...fresh].map((one, i) => ({ ...one, name: 'Item ' + i, detail: i === 0 ? 'Still the same.' : String(i).repeat(290) }));
+    const reads = [JSON.stringify({ ids: raised.map((one) => one.ref) })];
+    const done = decide({ result: 'tell_them', message: 'Old and new.', raised, complete: true }, run(), reads);
+    if (done.kind !== 'tell') throw new Error('expected a tell');
+    expect(done.message.length).toBeLessThanOrEqual(1200);
+    const told = done.records!.raised;
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.length).toBeLessThan(fresh.length);
+    // Every recorded reference has its whole line in the message, and nothing else is recorded
+    told.forEach((one) => expect(done.message).toContain(String(fresh.findIndex((f) => f.ref === one.ref) + 1).repeat(290)));
+    expect(done.names).toHaveLength(told.length);
+    expect(done.records!.complete).toBe(false);
+});
+
 it.each([{ error: 'read failed' }, { access: 'denied' }, { truncated: true }, { partial: true }, { nextPageToken: 'more' }])('cannot turn an incomplete read into an empty inbox %j', (failed) => {
     const responses = [JSON.stringify(failed), answer];
     const finish = { result: 'nothing_new', complete: true };
@@ -212,10 +263,12 @@ it.each([['Alert zm_7X', 'a2Ku9', 'Status'], ['Alert', 'zm_7X', 'a2Ku9']])('hide
     expect(JSON.stringify([say.mock.calls, vi.mocked(api.report).mock.calls, vi.mocked(api.keepDelivered).mock.calls])).not.toMatch(/zm_7X|a2Ku9/);
 });
 
-it('runs the comparison with fake inboxes and no live senders', () => {
-    const cases = comparison();
-    expect(cases).toHaveLength(20);
+it('runs the comparison with fake inboxes and no live senders, through the finish gate', async () => {
+    const cases = await comparison();
+    expect(cases).toHaveLength(21);
+    // A bill announced only after a lookup for its own reference; one read alone is turned away, as a real check is
     expect(cases.find((row) => row.name === 'Late arrival in the window')?.after).toBe('A new bill failed.');
+    expect(cases.find((row) => row.name === 'Late arrival, looked once only')?.after).toBe('Turned away: look again');
     expect(cases.filter((row) => row.name.endsWith(' read')).every((row) => row.after?.includes("couldn't"))).toBe(true);
     expect(cases.find((row) => row.name === 'Ordinary reminder')?.after).toBe('Reminder: Check the inbox');
 });
@@ -297,4 +350,48 @@ it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal resu
         outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],
     }));
     expect(api.keepAsked).toHaveBeenCalledTimes(kind === 'ask' ? 1 : 0);
+});
+
+it('keeps a message that went out and the report it carried when Orbit did not take the delivery, and offers only those again', async () => {
+    const task = run();
+    const sent = { kind: 'result' as const, result: decide(proposed) };
+    const { fire, api, model, say } = dispatch(task, sent);
+    vi.mocked(api.keepDelivered).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await fire();
+    // Said, the receipt did not take: nothing is reported yet, and the run is handed out again
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(api.report).not.toHaveBeenCalled();
+    await fire();
+    // The second try never runs the model and never speaks again: the first event and the first report are offered to Orbit
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.keepDelivered).mock.calls).toHaveLength(2);
+    expect(vi.mocked(api.keepDelivered).mock.calls[1]).toEqual(vi.mocked(api.keepDelivered).mock.calls[0]);
+    expect(api.report).toHaveBeenCalledWith('occ-1', expect.objectContaining({ outcome: 'spoke', raised: [news], result: 'New item · new' }));
+    // Once Orbit has it nothing is kept: a third hand-out is a new run of the model
+    await fire();
+    expect(model).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a goal question receipt that Orbit did not take, and recovers it with the same event without asking again', async () => {
+    const task = run({ kind: 'goal', checkpoint: checkpoint() });
+    const result = decide({ ...proposed, result: 'ask_them', ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
+    const { say, api, fire } = dispatch(task, { kind: 'result', result });
+    vi.mocked(api.claimDue).mockResolvedValueOnce({ runs: [task], held: [] }).mockResolvedValue({ runs: [], held: [] });
+    vi.mocked(api.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' });
+    api.keepAsked = vi.fn(async () => true);
+    vi.mocked(api.keepDelivered).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await fire();
+    // The question is out but its event is not kept: it does not count as asked
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(api.keepAsked).not.toHaveBeenCalled();
+    await fire();
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.keepDelivered).mock.calls[1][1]).toBe('$notification');
+    expect(vi.mocked(api.keepDelivered).mock.calls[1][2]).toEqual(vi.mocked(api.keepDelivered).mock.calls[0][2]);
+    expect(api.keepAsked).toHaveBeenCalledTimes(1);
+    // Kept now: nothing is offered again
+    await fire();
+    expect(vi.mocked(api.keepDelivered)).toHaveBeenCalledTimes(2);
+    expect(api.keepAsked).toHaveBeenCalledTimes(1);
 });

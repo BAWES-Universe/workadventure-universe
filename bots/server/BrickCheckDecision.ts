@@ -14,6 +14,14 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
+/** Whether the model listed a row that is not a well formed reference (it was left out when the lists were read). */
+function droppedRows(list: unknown): boolean {
+    if (!Array.isArray(list)) return false;
+    if (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null)) return true;
+    // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
+    return new Set(list.map((row) => keyOf(refOf(row)!))).size > MAX_RAISED;
+}
+
 /** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */
 function displayFor(args: Record<string, unknown>) {
     const display = new Map<string, Display>();
@@ -111,7 +119,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     };
     const { records: _original, ...bare } = result;
     const facts = result.records || raised.length || held.size ? { records } : {};
-    const unverified = named.length !== verified.length;
+    // A named thing the parser dropped (a malformed reference, or one past the cap) is as unverified as one the reads never showed
+    const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
     const quiet = !raised.length && !unverified && (named.length || held.size);
     const uncertain = partial && !raised.length;
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
@@ -122,26 +131,50 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
+    const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
     const changed = raised.map((one) => {
         const label = labels.get(keyOf(one));
-        return label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ');
+        return clean(label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ')) || 'New item';
     });
     const rebuild = edit || partial || result.kind === 'nothing_new';
-    const lines = rebuild ? [...(schedule && !partial ? [line(args.briefing, LINE_MAX)] : []), ...changed] : ['message' in result ? result.message : ''];
-    if (partial) lines.push(INCOMPLETE);
-    let message = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
-    if (!message) message = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+    let still = '';
     if (schedule && checkpoint) {
         const open = checkpoint.told.filter((one) => one.toldAt && one.toldState && (!one.settlement || one.settlement === 'open') &&
             !fresh.has(keyOf(one)) && !['paid', 'settled', 'resolved'].includes(one.state));
         if (open.length) {
-            const names = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
-            const still = line('Still open: ' + names.join(', '), LINE_MAX);
-            message = message.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+            const openNames = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
+            still = line('Still open: ' + openNames.join(', '), LINE_MAX);
         }
+    }
+    const head = rebuild && schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
+    const tail = rebuild ? [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])] : [];
+    // Whole item lines only: a thing the message could not hold is never recorded as told, so a later check still reports it
+    let fit = 0;
+    if (rebuild) {
+        let room = MESSAGE_MAX - [...head, ...tail].reduce((sum, text) => sum + text.length + 1, 0);
+        for (const text of changed) {
+            if (text.length + 1 > room) break;
+            room -= text.length + 1;
+            fit += 1;
+        }
+    }
+    const compose = (count: number): string => {
+        const lines = rebuild ? [...head, ...changed.slice(0, count), ...(partial ? [INCOMPLETE] : [])] : ['message' in result ? result.message : ''];
+        let text = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
+        if (!text) text = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+        if (still) text = text.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+        return hideSecrets(text);
+    };
+    let message = compose(fit);
+    // Hiding a secret that crosses two lines can make the text longer: fewer whole lines go out, never a line cut in the middle
+    while (rebuild && fit > 0 && message.length > MESSAGE_MAX) message = compose(--fit);
+    const carried = rebuild ? raised.slice(0, fit) : raised;
+    if (carried.length < raised.length) {
+        records.raised = carried;
+        records.complete = false;
     }
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
-        message: hideSecrets(message).slice(0, MESSAGE_MAX), ...facts, ...extras,
+        message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: names.slice(0, carried.length) } : {}),
     };
 }

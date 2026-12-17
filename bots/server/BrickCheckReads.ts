@@ -4,7 +4,7 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; complete: boolean };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
@@ -55,8 +55,10 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}) };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), complete: false };
         const status = inspect(text, read);
+        // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
+        read.complete = status === 'ok';
         this.size += text.length + read.lookup.length;
         if (status !== 'ok' || this.size > SEEN_MAX) this.incomplete = true;
         // A null source denotes an App catalogue lookup. A web read is undefined.
@@ -90,13 +92,16 @@ export class CheckReads {
         });
     }
 
-    /** A bill found in an inbox needs a second same-source lookup or an already visible dated settlement. */
+    /**
+     * A bill found in an inbox needs a second same-source lookup or an already visible dated settlement. A lookup that only asks, with
+     * nothing in its answer, counts when that answer was whole: a partial empty answer has not shown there is no later receipt.
+     */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
         return this.verify(refs).some(({ actual }) => {
             if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
-            return first >= 0 && !same.slice(first + 1).some((read) => read.ids.has(actual.ref) || onlySeen([actual], read.lookup).length > 0);
+            return first >= 0 && !same.slice(first + 1).some((read) => read.ids.has(actual.ref) || (read.complete && onlySeen([actual], read.lookup).length > 0));
         });
     }
 }
