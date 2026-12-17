@@ -26,7 +26,7 @@
     import { markCameraRefused } from "../../Stores/CameraRetryStore";
     import { currentInstallEnvironment } from "../../Install/InstallPlatform";
     import { cameraHelpKindFor } from "../../WebRtc/CameraHelp";
-    import bgMap from "../images/map-exemple.png";
+    import "../Join/sceneBackground.css";
     import JoinLegal from "../Join/JoinLegal.svelte";
     import USelect from "../UI/USelect.svelte";
     import MyWoka from "../Join/MyWoka.svelte";
@@ -273,7 +273,7 @@
     $: if (helpAsked && !$popupStore.some((popup) => popup.uuid === "cameraAccessDenied")) helpAsked = false;
 </script>
 
-<div class="absolute start-0 top-0 w-dvw h-dvh bg-cover z-10" style="background-image: url('{bgMap}');" />
+<div class="absolute start-0 top-0 w-dvw h-dvh bg-cover z-10 join-map-background" />
 <div class="absolute start-0 top-0 w-dvw h-dvh z-20 enable-camera-overlay" />
 
 <form

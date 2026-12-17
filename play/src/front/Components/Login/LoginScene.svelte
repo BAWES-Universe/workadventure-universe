@@ -5,7 +5,7 @@
     import { MAX_USERNAME_LENGTH } from "../../Enum/EnvironmentVariable";
     import logoImg from "../images/logo.svg";
     import poweredByWorkAdventureImg from "../images/Powered_By_WorkAdventure_Big.png";
-    import bgMap from "../images/map-exemple.png";
+    import "../Join/sceneBackground.css";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { joinDesktopStore } from "../../Stores/JoinDesktopStore";
     import { LL } from "../../../i18n/i18n-svelte";
@@ -26,7 +26,7 @@
 
     let logo = gameManager.currentStartedRoom.loginSceneLogo ?? logoImg;
 
-    const sceneBg = gameManager.currentStartedRoom.backgroundSceneImage ?? bgMap;
+    const sceneBg = gameManager.currentStartedRoom.backgroundSceneImage;
 
     $: isDesktop = $joinDesktopStore;
     $: wokaSize = isDesktop ? 72 : 64;
@@ -55,7 +55,11 @@
     $: showError = (name.trim() === "" && startValidating) || errorName !== "";
 </script>
 
-<div class="absolute left-0 top-0 w-full h-full bg-cover z-10" style="background-image: url('{sceneBg}');" />
+<div
+    class="absolute left-0 top-0 w-full h-full bg-cover z-10"
+    class:join-map-background={sceneBg == null}
+    style:background-image={sceneBg == null ? undefined : `url('${sceneBg}')`}
+/>
 <div class="absolute left-0 top-0 w-full h-full z-20 login-overlay" />
 
 <form

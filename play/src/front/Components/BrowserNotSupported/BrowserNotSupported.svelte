@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getBrowserInfo, getBrowserDisplayName } from "../../Utils/BrowserCompatibility";
     import { LL } from "../../../i18n/i18n-svelte";
-    import bgMap from "../images/map-exemple.png";
+    import "../Join/sceneBackground.css";
 
     let browserInfo = getBrowserInfo();
     let browserName = getBrowserDisplayName();
@@ -23,8 +23,7 @@
 <div class="fixed inset-0 z-[9999] flex items-center justify-center bg-contrast-1100">
     <!-- Background image layer (like PictureInPicture) -->
     <div
-        class="fixed z-[9998] top-0 left-0 w-full h-full bg-cover bg-center bg-no-repeat opacity-20 bg-black"
-        style="background-image: url({bgMap});"
+        class="fixed z-[9998] top-0 left-0 w-full h-full bg-cover bg-center bg-no-repeat opacity-20 bg-black join-map-background"
     />
     <!-- Background color overlay -->
     <div class="fixed z-[9998] top-0 left-0 w-full h-full backdrop-blur-md opacity-70" />
