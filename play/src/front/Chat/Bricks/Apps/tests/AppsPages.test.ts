@@ -1238,6 +1238,25 @@ describe("the Apps pages (#2001)", () => {
             expect(byId("appTakeBackSheet")).toBeNull();
         });
 
+        it("offers the Brick the Apps page was opened for first, and only while that Brick doesn't use the App", async () => {
+            page = new AppPage({
+                target,
+                props: { appId: "tavily", onBack: () => {}, offerBrick: { botId: "b2", botName: "Studio Brick" } },
+            });
+            await settle();
+            expect(words(byId("appOfferBrick"))).toBe("Let Studio Brick use Tavily");
+            await click("appOfferBrick");
+            expect(game.letBrickUseApp).toHaveBeenCalledWith("tavily", "b2");
+            page.$destroy();
+            // Brick b1 uses Tavily already: nothing is offered
+            page = new AppPage({
+                target,
+                props: { appId: "tavily", onBack: () => {}, offerBrick: { botId: "b1", botName: "Brick" } },
+            });
+            await settle();
+            expect(byId("appOfferBrick")).toBeNull();
+        });
+
         it("lets one of the person's Bricks use it, and takes it from one", async () => {
             await open();
             await click("appAddBrick");
