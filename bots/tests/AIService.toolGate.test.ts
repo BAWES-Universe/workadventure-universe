@@ -149,7 +149,23 @@ describe('a call that needs the OK, in a direct message (#1657)', () => {
             entry: SERVERS.get('remove'),
             args: { id: '7' },
             decision: ASK,
+            // The person asked for themselves: a GitHub card from the approved call may be shown to them, as from a direct call
+            ownersCard: true,
         });
+    });
+
+    it('never asks on a private answer for one person (onlyForThem): no card, so no GitHub card from an approved call either', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+        const { service, propose } = dmService({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
+        // toolCalls, botClient, admin, servers, playerUuid, spaceName, botId, playerId, abort, timeout, cutOff, source, media, present, taskTools, forOthers, noTools
+        const [result] = await service['executeToolCalls'](
+            [{ id: 'c1', name: 'remove', arguments: '{"id":"7"}' }],
+            undefined, undefined, SERVERS as never, undefined, undefined, 'b1', 7,
+            undefined, undefined, false, undefined, undefined, undefined, false, false, true
+        );
+        expect(propose).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+        expect(result.result).toMatchObject({ error: expect.stringContaining('one person alone') });
     });
 
     it('runs the call when a remembered approval covers it', async () => {

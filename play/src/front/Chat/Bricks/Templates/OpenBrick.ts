@@ -2,6 +2,7 @@ import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import { leaveChat } from "../../ChatBack";
 import { bricksPageOpenStore, navChat } from "../../Stores/ChatStore";
+import { askBrickMind, type BrickMindWish } from "../../../external-modules/bots/brickMindWish";
 
 /**
  * Opening a Brick's own page from somewhere else (game #2008): a Brick just made from a template opens on its page, where
@@ -35,4 +36,10 @@ export function openBrickPage(brickId: string, options: { backToChat?: boolean }
     bricksPageOpenStore.set(true);
     fromChat = options.backToChat === true;
     requested.set(brickId);
+}
+
+/** Opens the Brick's page on its Mind part with this wish (from a key-refused card's button). Nothing is saved by opening it. */
+export function openBrickMind(brickId: string, wish: BrickMindWish): void {
+    askBrickMind(brickId, wish);
+    openBrickPage(brickId, { backToChat: true });
 }

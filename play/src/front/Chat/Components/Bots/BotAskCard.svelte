@@ -69,7 +69,8 @@
     $: if (ask !== seen) {
         seen = ask;
         clearTimeout(editTimer);
-        showAll = false;
+        // Folded unless the card says its lines are what the person decides on
+        showAll = ask.unfolded === true;
         ticked = [];
         sending = false;
         failed = false;
