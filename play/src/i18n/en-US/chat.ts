@@ -922,7 +922,7 @@ const chat: BaseTranslation = {
     },
     botSteps: {
         doneCount: "{done} of {total} done",
-        failed: "{count} didn't work",
+        failed: "{count:number} {{step|steps}} didn't work",
         noAnswer: "{count} no answer",
         waiting: "{count} waiting for your OK",
         whatItDid: "What it did",

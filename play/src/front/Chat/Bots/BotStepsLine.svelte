@@ -10,6 +10,10 @@
      * A bot's steps line (#1545): no bubble, so it never reads as something the bot said. While the bot works it names
      * the step running now, how many are done and a clock, with each finished call listed under it. Once it answers it
      * folds into one summary to tap open; a reply with one call is just that call's row, so nothing shows twice (#1723).
+     *
+     * The folded summary shows the red X only when the whole reply really stopped. A reply that was answered with a call
+     * that didn't work shows a neutral grey count ("1 step didn't work"); the call that failed keeps its own red X and
+     * its reason in the opened list. Waiting (clock), no-answer and stale lines keep their own marks.
      */
     export let steps: Readable<BotSteps | undefined>;
 
@@ -128,7 +132,7 @@
                 on:click={() => (open = !open)}
                 data-testid="botStepsSummary"
             >
-                {#if failed > 0 || redStop}
+                {#if redStop}
                     <IconX class="bot-steps-icon bad" font-size={16} />
                 {:else if waiting > 0}
                     <IconClock class="bot-steps-icon" font-size={16} />
@@ -146,7 +150,7 @@
                                 done: finished,
                                 total: shown.steps.length,
                             })}{#if shown.took !== undefined}<span>&nbsp;· {tookWords(shown.took)}</span
-                            >{/if}{#if failed > 0}<span>&nbsp;· </span><span class="bad"
+                            >{/if}{#if failed > 0}<span>&nbsp;· </span><span class:bad={redStop} class:muted={!redStop}
                                 >{$LL.chat.botSteps.failed({ count: failed })}</span
                             >{/if}{#if unknown > 0}<span>&nbsp;· </span><span class="unknown"
                                 >{$LL.chat.botSteps.noAnswer({ count: unknown })}</span
@@ -239,6 +243,11 @@
     .bad,
     .bot-steps :global(.bot-steps-icon.bad) {
         color: #e96d51;
+    }
+    /* An answered reply with a call that didn't work: a neutral count, not the coral (the call's own row keeps the red X) */
+    .bot-steps :global(.bot-steps-words .muted) {
+        white-space: nowrap;
+        color: rgb(255 255 255 / 0.6);
     }
     /* A call that may have run (#1692): not a failure, so not the coral */
     .bot-steps :global(.bot-steps-words .unknown) {

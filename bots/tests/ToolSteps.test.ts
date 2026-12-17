@@ -210,7 +210,7 @@ describe('ToolSteps', () => {
             ['failed', true],
         ]);
         expect(field.steps[2].note).toBe('daily limit reached');
-        expect(steps.text()).toBe("Read 1 page · Used Generate music · 1 didn't work");
+        expect(steps.text()).toBe("Read 1 page · Used Generate music · 1 step didn't work");
     });
 
     it('marks what never finished as failed when the reply stops part-way', () => {
@@ -218,6 +218,20 @@ describe('ToolSteps', () => {
         steps.start([describeStep({ id: 'a', name: 'search', arguments: { query: 'x' } })]);
         steps.stop();
         expect(steps.field()).toMatchObject({ state: 'stopped', steps: [{ state: 'failed' }] });
+    });
+
+    it("says 'step' for one call that didn't work and 'steps' for more, keeping the waiting and no-answer words (universe-ux #59)", () => {
+        const failedCall = { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' };
+        const noAnswer = { error: 'No answer. May have finished', outcome: 'uncertain' };
+        const steps = new ReplySteps();
+        steps.start([
+            describeStep({ id: 'a', name: 'generate_music', arguments: { prompt: 'lofi' } }),
+            describeStep({ id: 'b', name: 'generate_music', arguments: { prompt: 'jazz' } }),
+            describeStep({ id: 'c', name: 'generate_music', arguments: { prompt: 'funk' } }),
+        ]);
+        steps.finish([resultOf('a', failedCall), resultOf('b', failedCall), resultOf('c', noAnswer)]);
+        steps.end();
+        expect(steps.text()).toBe("3 steps · 2 steps didn't work · 1 no answer");
     });
 
     it('shows a call that may have run as no answer, not as a failure (#1692)', () => {
@@ -239,7 +253,7 @@ describe('ToolSteps', () => {
         expect(field.steps.map((s) => s.state)).toEqual(['unknown', 'failed']);
         expect(field.steps[0].note).toBe('No answer. May have finished');
         expect(field.line).toBe('2 steps');
-        expect(steps.text()).toBe("2 steps · 1 didn't work · 1 no answer");
+        expect(steps.text()).toBe("2 steps · 1 step didn't work · 1 no answer");
     });
 
     it('shows a call once when it is announced as it begins and again with its arguments, filling in what it is about', () => {

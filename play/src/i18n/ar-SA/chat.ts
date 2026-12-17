@@ -580,6 +580,17 @@ const chat: DeepPartial<Translation["chat"]> = {
         nowIn: "موجود الآن في",
         inThisRoom: "أنت في هذه الغرفة",
     },
+    botSteps: {
+        doneCount: "{done} من {total} اكتملت",
+        failed: "{count} {{خطوات|خطوة|خطوتان|خطوات|خطوة|خطوة}} لم تنجح", // {count} steps didn't work, as the neutral grey count of an answered reply
+        noAnswer: "{count} بلا رد",
+        waiting: "{count} تنتظر موافقتك",
+        whatItDid: "ما فعلته",
+        stopped: "توقف",
+        again: "مرة أخرى",
+        show: "عرض الخطوات",
+        hide: "إخفاء الخطوات",
+    },
     session: {
         live: "مباشر",
         endedAt: "انتهت {time}",
