@@ -3,7 +3,7 @@
  * The tool sees the delivered words for this answer. No transcript, source id or callback goes into conversation memory.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import type { MatrixEvent } from '../matrix/MatrixEvent';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import type { AdminApiService, DeliveredCheck, DeliveredCheckRecord } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
