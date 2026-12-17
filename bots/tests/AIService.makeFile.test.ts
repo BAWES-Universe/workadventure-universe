@@ -123,7 +123,8 @@ describe('make_file in AIService', () => {
         const both = await run();
         expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
         expect(client.sendFile).toHaveBeenCalledTimes(1);
-        expect(both[1].result).toEqual(both[0].result);
+        // The second ask is a replay of the first, marked so (it is not a new file)
+        expect(both[1].result).toEqual({ ...(both[0].result as object), replayed: true });
         // The same turn asked again
         await run();
         expect(client.sendFile).toHaveBeenCalledTimes(1);
