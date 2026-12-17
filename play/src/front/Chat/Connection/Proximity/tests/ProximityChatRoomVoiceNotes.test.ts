@@ -166,6 +166,52 @@ describe("Nearby chat voice notes", () => {
         expect(fake.space.emitPublicMessage.mock.calls[0][0].spaceMessage.fileName).toBe(name);
     });
 
+    it("sends a note recorded in the composer to the bubble as audio, which is what a bot hears it by", () => {
+        // What the composer hands over after the upload
+        room.sendVoiceNote(
+            { location: "https://uploader.test/upload-file/abc.m4a", type: "audio/mp4", name: "Voice message.m4a" },
+            { duration: 4.2, waveform: [0.1, 0.5, 1, 0.3] }
+        );
+
+        const wire = fake.space.emitPublicMessage.mock.calls[0][0].spaceMessage;
+        expect(wire).toMatchObject({
+            url: "https://uploader.test/upload-file/abc.m4a",
+            mediaType: "audio",
+            mimeType: "audio/mp4",
+            fileName: "Voice message.m4a",
+            message: "",
+        });
+        expect(get(last().content).isVoice).toBe(true);
+    });
+
+    it("sends a note as audio even when the caller labels it a file", () => {
+        room.sendMessage(
+            "",
+            "proximity",
+            true,
+            "https://uploader.test/upload-file/abc.m4a",
+            "file",
+            "audio/mp4",
+            undefined,
+            "Voice message.m4a"
+        );
+        expect(fake.space.emitPublicMessage.mock.calls[0][0].spaceMessage.mediaType).toBe("audio");
+    });
+
+    it("leaves any other audio file labelled as the caller sent it", () => {
+        room.sendMessage(
+            "",
+            "proximity",
+            true,
+            "https://uploader.test/upload-file/abc.mp3",
+            "file",
+            "audio/mpeg",
+            undefined,
+            "song.mp3"
+        );
+        expect(fake.space.emitPublicMessage.mock.calls[0][0].spaceMessage.mediaType).toBe("file");
+    });
+
     it("shows a note received as .weba or .oga as a voice note", () => {
         for (const [index, extension] of ["weba", "oga"].entries()) {
             fake.emit("spaceMessage", {

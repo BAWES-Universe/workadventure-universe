@@ -1034,19 +1034,7 @@
                     if (stayId !== undefined) destination.room.keepUnsentVoiceNote(stayId, { file, details });
                     else destination.room.addNotSentMessage("", [file.name], new Date());
                 } else {
-                    destination.room.sendMessage(
-                        "",
-                        "proximity",
-                        true,
-                        uploaded.location,
-                        "file",
-                        uploaded.type,
-                        undefined,
-                        uploaded.name,
-                        undefined,
-                        undefined,
-                        details
-                    );
+                    destination.room.sendVoiceNote(uploaded, details);
                 }
             } else if (destination.room instanceof MatrixChatRoom) {
                 await destination.room.sendVoiceNote(file, details);

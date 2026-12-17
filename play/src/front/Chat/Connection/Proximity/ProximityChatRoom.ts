@@ -622,6 +622,26 @@ export class ProximityChatRoom implements ChatRoom {
         return Promise.resolve();
     };
 
+    /**
+     * Sends a recorded note into the bubble. It goes as an audio file named "Voice message": that is what a bot looks for to hear
+     * it (a note sent as a plain "file" reached a Brick as a file with no words in it).
+     */
+    sendVoiceNote(uploaded: { location: string; type: string; name: string }, details: VoiceNoteDetails): void {
+        this.sendMessage(
+            "",
+            "proximity",
+            true,
+            uploaded.location,
+            "audio",
+            uploaded.type,
+            undefined,
+            uploaded.name,
+            undefined,
+            undefined,
+            details
+        );
+    }
+
     sendMessage(
         message: string,
         action: ChatMessageType = "proximity",
@@ -715,7 +735,8 @@ export class ProximityChatRoom implements ChatRoom {
                     characterTextures: spaceUser?.characterTextures ?? [],
                     name: chatUser.username ?? "unknown",
                     url: url,
-                    mediaType: mediaType,
+                    // A note is audio on the wire whatever the caller said: the bot server tells a note by this and the name
+                    mediaType: isVoice ? "audio" : mediaType,
                     mimeType: mimeType,
                     galleryUrls: galleryUrls ?? [],
                     fileName: fileName,
