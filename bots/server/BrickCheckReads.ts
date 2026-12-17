@@ -4,14 +4,15 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[] };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string> };
+const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
  * Inspect structured answers (including JSON inside App text blocks). Never infer a receipt from a sender,
  * subject or a nearby amount. A later timestamp and the same invoice/payment reference are both required.
  */
-function inspect(text: string, { ids, payments, next }: Read): 'ok' | 'partial' | 'failed' {
+function inspect(text: string, { ids, payments, next, states }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
     const pending: unknown[] = [text];
@@ -47,6 +48,11 @@ function inspect(text: string, { ids, payments, next }: Read): 'ok' | 'partial' 
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
         const state = row.payment_status ?? row.status ?? row.state;
+        // The state the source itself shows for this thing (any word it uses): what a model says it is must agree with it
+        if (typeof ref === 'string' && typeof state === 'string') {
+            const word = state.trim().toLowerCase().replace(/\s+/g, '_');
+            if (/^[a-z0-9][a-z0-9_-]{0,23}$/.test(word)) states.set(ref, states.has(ref) && states.get(ref) !== word ? '' : word);
+        }
         if (typeof ref !== 'string' || typeof date !== 'string' || typeof state !== 'string' || !['paid', 'settled', 'reversed', 'failed', 'unpaid', 'due'].includes(state)) continue;
         const at = Date.parse(date);
         if (Number.isFinite(at) && at > (payments.get(ref)?.at ?? -Infinity)) payments.set(ref, { at, state });
@@ -60,6 +66,8 @@ export class CheckReads {
     private broken = false;
     /** Page tokens an App handed out that no later read of the same App has followed yet (source, token). */
     private readonly continuing = new Set<string>();
+    /** The Apps that answered a read of this run: only they can be named as where a thing was found. */
+    private readonly apps = new Set<string>();
 
     /** Whether anything was left unread: a failed or cut read, or a page token nobody followed. */
     get incomplete(): boolean {
@@ -72,7 +80,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [] };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], states: new Map() };
         const status = inspect(text, read);
         this.size += text.length + read.lookup.length;
         if (status !== 'ok') this.broken = true;
@@ -85,6 +93,7 @@ export class CheckReads {
             }
             for (const token of read.next) this.continuing.add(`${read.source ?? ''}\u0000${token}`);
         }
+        if (source) this.apps.add(source);
         // A null source denotes an App catalogue lookup. A web read is undefined.
         if (source !== null && status !== 'failed' && this.size <= SEEN_MAX) this.reads.push(read);
         return text;
@@ -102,6 +111,8 @@ export class CheckReads {
             const sources = new Set(hits.map((read) => read.source));
             // Two Apps can use the same id. Require an exact source match when ambiguous.
             if (sources.size > 1 && !sources.has(original.source)) return [];
+            // A thing found only on a web page was not found by an App: naming an App (one that answered a read, or an App's own id shape) for it is a claim nothing shows
+            if (sources.size === 1 && sources.has(undefined) && (this.apps.has(original.source) || APP_ID.test(original.source))) return [];
             const source = sources.size === 1 ? hits[0].source ?? original.source : original.source;
             const actual = refOf({ ...original, source });
             if (!actual) return [];
@@ -112,6 +123,14 @@ export class CheckReads {
                 if (payment && (!latest || payment.at > latest.at)) latest = payment;
             }
             if (latest && actual.state && ['bill', 'payment_failed', 'failed', 'unpaid', 'due', 'paid', 'settled', 'reversed'].includes(actual.state)) actual.state = latest.state;
+            else if (actual.state) {
+                // No dated receipt: the state the source shows for it (when it shows one, and one only) stands over the model's word
+                const shown = new Set(hits.filter((read) => !read.source || read.source === source).map((read) => read.states.get(actual.ref)).filter((word) => word !== undefined));
+                if (shown.size === 1) {
+                    const [word] = [...shown];
+                    if (word) actual.state = word;
+                }
+            }
             return [{ original, actual }];
         });
     }

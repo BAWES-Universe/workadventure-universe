@@ -38,6 +38,7 @@ import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessC
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
+import type { CheckMessage } from '../server/BrickCheckRecords';
 
 /** Marks what a Brick says on its own (a reminder, a goal's news), never an answer in a chat. Orbit reads it to show the news as the title on a locked phone; it counts only from our own bot. */
 export const OWN_INITIATIVE_KEY = 'net.bawes.universe.alone';
@@ -1300,7 +1301,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; check?: CheckMessage }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1318,7 +1319,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { 'universe.check': extra.check } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;

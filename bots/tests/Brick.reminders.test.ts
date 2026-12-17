@@ -243,6 +243,13 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('puts the check field of a tracked message in the same event, and leaves the event as it was without one', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', items: [{ name: 'Gas' }, { name: null }] };
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two bills.', 'brick-run:run-1:abc', { check })).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Two bills.', 'net.bawes.universe.alone': true, 'universe.check': check }, 'brick-run:run-1:abc');
+    });
+
     it('puts a "Worked on its computer" line above a finished computer job, as a notice under its own transaction id, then says the text', async () => {
         const { bridge, sendMessage } = bridgeWith({});
         const field = { v: 1, state: 'done', line: 'Worked on its computer', startedAt: 1, tookMs: 540_000, steps: [] } as never;

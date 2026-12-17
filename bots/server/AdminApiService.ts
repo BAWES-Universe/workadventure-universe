@@ -1877,11 +1877,14 @@ export class AdminApiService {
     /**
      * Keeps the chat event a run's message got, and with it how the run is to be reported (a goal that reached its outcome, its progress).
      * True when Orbit kept it (or already had this one). An Orbit from before the report is kept refuses (4xx) the call that carries one: the
-     * event id is then kept alone, because where the message went matters more than how the run is reported.
+     * event id is then kept alone, because where the message went matters more than how the run is reported. A report that names the things
+     * the message carried never falls back: without them the event is not what a later reply to it can be matched to, so that answer is false.
      */
-    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean }): Promise<boolean> {
+    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean; raised?: unknown[]; held?: unknown[]; complete?: boolean }): Promise<boolean> {
         const path = `api/bricks/items/runs/${encodeURIComponent(runId)}/delivered`;
-        for (const body of report ? [{ eventId, report: this.withoutEmpty(report) }, { eventId }] : [{ eventId }]) {
+        // A report that names the things the message carried is the whole point of the call: an Orbit that refuses it is not told "kept" by the event alone
+        const tracked = (report?.raised?.length ?? 0) > 0;
+        for (const body of report ? (tracked ? [{ eventId, report: this.withoutEmpty(report) }] : [{ eventId, report: this.withoutEmpty(report) }, { eventId }]) : [{ eventId }]) {
             // A call that fails for a reason that is not a refusal is tried again a short while later (twice), so a blip does not lose the report
             for (let attempt = 0; attempt <= KEEP_DELIVERED_RETRY_MS.length; attempt++) {
                 try {

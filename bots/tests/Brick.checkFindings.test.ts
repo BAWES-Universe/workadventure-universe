@@ -9,6 +9,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import { BrickRunner, dueRunOf, type BrickRunnerApi, type DueRun, type TaskOutcome } from '../server/BrickRunner';
 import { CheckReads } from '../server/BrickCheckReads';
 import { decideCheck } from '../server/BrickCheckDecision';
+import { AdminApiService } from '../server/AdminApiService';
 import { MAX_RAISED, refsOf, type Checkpoint, type RaisedRef } from '../server/BrickCheckRecords';
 import { ModelTaskRunner, type TaskBrick } from '../server/BrickTaskModel';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, readFinish } from '../server/BrickTaskRun';
@@ -262,6 +263,72 @@ describe('a message that went out and whose receipt Orbit did not keep', () => {
         await runner.tick();
         expect(api3.keepDelivered).toHaveBeenCalledTimes(2);
         expect(say).toHaveBeenCalledTimes(1);
+    });
+});
+
+
+describe('what the evidence may claim', () => {
+    const bill = { source: 'billing', ref: 'inv_00042', state: 'failed' };
+
+    it('never names an App for a thing only a web page showed', () => {
+        const app = 'f38a7c58-7ec7-49e9-9262-9d770b64ca65';
+        const web = new CheckReads();
+        web.add(JSON.stringify({ content: JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'failed' }] }) }));
+        // A page word for a page is fine; an App's own id shape for the same page is not
+        expect(web.verify([bill])).toHaveLength(1);
+        expect(web.verify([{ ...bill, source: app }])).toHaveLength(0);
+        // Nor is the id of an App that answered other reads of this run
+        const mixed = new CheckReads();
+        mixed.add(JSON.stringify({ invoices: [{ id: 'other_1001' }] }), 'billing', {});
+        mixed.add(JSON.stringify({ content: JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'failed' }] }) }));
+        expect(mixed.verify([bill])).toHaveLength(0);
+        expect(mixed.verify([{ ...bill, source: 'page' }])).toHaveLength(1);
+    });
+
+    it('takes the state the source shows over the model’s word, and keeps the word when the source shows none or two', () => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'declined' }, { id: 'inv_00043' }, { id: 'inv_00044', status: 'open' }, { id: 'inv_00044', status: 'closed' }] }));
+        const [one] = reads.verify([{ ...bill }]);
+        expect(one.actual.state).toBe('declined');
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00043', state: 'failed' }])[0].actual.state).toBe('failed');
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00044', state: 'late' }])[0].actual.state).toBe('late');
+    });
+});
+
+describe('receipts carry what Orbit needs to bind a reply', () => {
+    it('does not call a tracked delivery kept when only the event alone was accepted', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+        const call = vi.fn(async (_method: string, _path: string, body: unknown) => {
+            if ((body as Record<string, unknown>).report) throw Object.assign(new Error('Invalid input data'), { response: { status: 400 } });
+            return {};
+        });
+        (orbit as unknown as { brickCall: typeof call }).brickCall = call;
+        const report = { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')], held: [failed('inv_00044')], complete: true };
+        expect(await orbit.keepItemDelivered('run-1', '$e1', report)).toBe(false);
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(call.mock.calls[0][2]).toEqual({ eventId: '$e1', report });
+        // A report that names nothing still falls back to where the message went
+        call.mockClear();
+        expect(await orbit.keepItemDelivered('run-1', '$e1', { outcome: 'spoke', result: 'Hello.' })).toBe(true);
+        expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports what was held and that the look was complete when the run is handed out again after a restart', async () => {
+        const kept = { outcome: 'spoke', result: 'A payment failed.', raised: [failed('inv_00042')], held: [failed('inv_00044')], complete: true };
+        const task = dueRunOf({ ...run(), deliveredEventId: '$first', deliveredReport: kept, attempt: 2 } as never)!;
+        expect(task.deliveredReport).toMatchObject({ held: [failed('inv_00044')], complete: true });
+        const reports = vi.fn(async () => ({ tellPerson: false }));
+        const api: BrickRunnerApi = {
+            claimDue: vi.fn(async () => ({ runs: [task], held: [] })), checkRun: vi.fn(async () => ({ ok: true as const })),
+            keepDelivered: vi.fn(async () => true), report: reports, keepTold: vi.fn(), keepHeldTold: vi.fn(),
+        };
+        const model = vi.fn();
+        const runner = new BrickRunner(api, { say: vi.fn() }, { warn: vi.fn() }, { run: model });
+        await runner.tick();
+        await runner.idle();
+        expect(model).not.toHaveBeenCalled();
+        expect(reports).toHaveBeenCalledWith('occ-1', expect.objectContaining({ state: 'done', attempt: 2, held: [failed('inv_00044')], complete: true }));
     });
 });
 

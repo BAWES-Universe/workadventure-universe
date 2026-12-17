@@ -480,6 +480,22 @@ describe('review findings on #2282', () => {
         expect(none.admin.changeBrickItem).toHaveBeenCalled();
     });
 
+    it('lets a yes to one clear offer set the reminder it offered, and still refuses to close the check', async () => {
+        const { chat, admin, context } = fixture();
+        const setBrickItem = vi.fn(async (_bot: string, body: Record<string, unknown>) => ({
+            ok: true, item: { id: 'new-1', kind: 'reminder', words: body.words, cadence: body.cadence, nextDueAt: null, timeZone: 'Asia/Kuwait', state: 'on' },
+        }));
+        Object.assign(admin, { setBrickItem });
+        chat.words = 'yes';
+        await withCheckReply(chat, async () => {
+            const result = await runTaskTool('set_reminder', { text: 'Look for the receipt', when: '2026-12-07 09:30:00', repeat: 'none' }, context);
+            expect(result).toMatchObject({ set: true });
+            expect(await runTaskTool('change_task', { id: check, run_id: run, item: 1, action: 'close' }, context)).toHaveProperty('error');
+        });
+        expect(setBrickItem).toHaveBeenCalledTimes(1);
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
     it('lets a yes to one clear offer run the tool that makes the offered thing, and nothing while the offer is unclear', async () => {
         const { chat, admin, event, context } = fixture();
         const workdays = vi.fn(async () => ({ ok: true }));
