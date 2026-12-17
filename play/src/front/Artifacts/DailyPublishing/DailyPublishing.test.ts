@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { readable } from "svelte/store";
+import { readable, type Writable } from "svelte/store";
+import { locale } from "../../../i18n/i18n-svelte";
 import { wordsFor } from "../../../i18n/dailyPublishing";
 import { type Personal, loadPersonal, loadTeam } from "./api";
 import { monthGrid, moveMonth, weekFor, receipt } from "./calendar";
 import { mount } from "./window";
 import DailyPublishing from "./DailyPublishing.svelte";
 
-vi.mock("../../../i18n/i18n-svelte", () => ({ locale: readable("en-US") }));
-vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => true } }));
+vi.mock("../../../i18n/i18n-svelte", async () => {
+    const { writable } = await import("svelte/store");
+    return { locale: writable("en-US") };
+});
+const account = vi.hoisted(() => ({ signedIn: true }));
+vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => account.signedIn } }));
 vi.mock("../../Stores/CoWebsiteStore", () => ({ activeCoWebsiteStore: readable({ artifactId: "quiz" }) }));
 vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
@@ -47,6 +52,8 @@ describe("Sara’s week", () => {
         stop?.();
         stop = undefined;
         vi.resetAllMocks();
+        account.signedIn = true;
+        (locale as unknown as Writable<string>).set("en-US");
         document.body.replaceChildren();
     });
 
@@ -115,6 +122,136 @@ describe("Sara’s week", () => {
         await vi.waitFor(() => expect(text()).toContain(words.failed));
         expect(text()).not.toContain("Tuesday quiz");
         expect(text()).not.toContain("Monday quiz");
+    });
+
+    const tabNames = () => Array.from(document.querySelectorAll("nav button")).map((b) => b.textContent?.trim());
+    const falcon = {
+        teamId: "falcon",
+        today: tue,
+        members: [{ id: "sara", name: "Sara", days: [improved], points: null, streak: 1 }],
+    };
+
+    it("offers Library only to a confirmed member: not a visitor, not someone with no team, not while the answer is pending or has failed", async () => {
+        // A visitor: signed out, nothing is even asked
+        account.signedIn = false;
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await tick();
+        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(loadPersonal).not.toHaveBeenCalled();
+        shell.$destroy();
+
+        // Signed in, in no team
+        account.signedIn = true;
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(text()).toContain(words.recap));
+        expect(tabNames()).toEqual([words.discover, words.yours]);
+        shell.$destroy();
+
+        // Not confirmed yet: nothing offered while the answer is on its way
+        vi.mocked(loadPersonal).mockReturnValue(
+            new Promise<Personal>(() => {
+                /* never answers */
+            })
+        );
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await tick();
+        expect(tabNames()).toEqual([words.discover, words.yours]);
+        shell.$destroy();
+
+        // The answer failed: not a member as far as anyone can tell
+        vi.mocked(loadPersonal).mockRejectedValue(new Error("down"));
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(text()).toContain(words.failed));
+        expect(tabNames()).toEqual([words.discover, words.yours]);
+        shell.$destroy();
+
+        // A member of a team: all three, and the team’s activity is there
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        vi.mocked(loadTeam).mockResolvedValue(falcon);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(tabNames()).toEqual([words.discover, words.library, words.yours]));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+    });
+
+    it("the same in Arabic: no Library for a visitor or for someone with no team, and it appears, on the right, for a member", async () => {
+        (locale as unknown as Writable<string>).set("ar-SA");
+        const arabic = wordsFor("ar-SA");
+        account.signedIn = false;
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await tick();
+        expect(tabNames()).toEqual([arabic.discover, arabic.yours]);
+        shell.$destroy();
+
+        account.signedIn = true;
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(text()).toContain(arabic.recap));
+        expect(tabNames()).toEqual([arabic.discover, arabic.yours]);
+        shell.$destroy();
+
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(tabNames()).toEqual([arabic.discover, arabic.library, arabic.yours]));
+        expect(document.querySelector(".daily")?.getAttribute("dir")).toBe("rtl");
+    });
+
+    it("a member who loses the team while Library is open is taken back to Yours, with nothing of the team left on the screen", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        vi.mocked(loadTeam).mockResolvedValue(falcon);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(tabNames()).toContain(words.library));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+        shell.$set({ visible: false });
+        await tick();
+        // Nothing is offered while the window is closed and the answer is not in
+        expect(tabNames()).not.toContain(words.library);
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, teams: [] });
+        shell.$set({ visible: true });
+        await vi.waitFor(() => expect(text()).toContain(words.recap));
+        expect(tabNames()).toEqual([words.discover, words.yours]);
+        expect(document.querySelector("nav button.picked")?.textContent?.trim()).toBe(words.yours);
+        expect(text()).not.toContain("Tuesday quiz");
+        expect(text()).not.toContain("Falcon Studio");
+    });
+
+    it("coming back to the window does not trust the earlier answer: no Library until the server says so again, and a share does not doubt it", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        vi.mocked(loadTeam).mockResolvedValue(falcon);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(tabNames()).toContain(words.library));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+
+        // The window is shown again and the answer is slow. (The window-focus listener itself sits in onMount, which this test setup
+        // does not run; it asks through the same refresh as this does.)
+        let answer: (me: Personal) => void = () => undefined;
+        vi.mocked(loadPersonal).mockReturnValue(
+            new Promise<Personal>((resolve) => {
+                answer = resolve;
+            })
+        );
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await tick();
+        expect(loadPersonal).toHaveBeenCalledTimes(2);
+        expect(tabNames()).not.toContain(words.library);
+        expect(text()).not.toContain("Tuesday quiz");
+        answer(sara);
+        await vi.waitFor(() => expect(tabNames()).toContain(words.library));
+
+        // A successful share refreshes without doubting: the Library stays while the answer is on its way
+        vi.mocked(loadPersonal).mockReturnValue(
+            new Promise<Personal>(() => {
+                /* never answers */
+            })
+        );
+        void shell.shared({ destination: "team", team: "Falcon Studio", open: vi.fn() });
+        await tick();
+        expect(tabNames()).toContain(words.library);
     });
 
     it("never announces completion from a different project or a previous award", async () => {
