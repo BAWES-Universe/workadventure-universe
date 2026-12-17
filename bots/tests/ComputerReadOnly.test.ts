@@ -1522,3 +1522,95 @@ describe('strict new-job orders, purpose clauses and the rest of read #15', () =
         expect(admin.startComputerJob).not.toHaveBeenCalled();
     });
 });
+
+// Opus read #16 on 60d8232a (F1): what may follow an order and leave it CLEAR is an ALLOWLIST (courtesy, a known safety clause, task content), not a list of banned words
+describe('an order for a new job stays clear only when what follows is courtesy, a safety clause or task content (Opus read #16)', () => {
+    const after = [
+        // English retractions
+        'Scrap that.', 'Disregard that.', 'Belay that.', 'Erase that.', 'Hang on.', 'Changed my mind.', 'Change of plans.', 'Oops.', 'My bad.', 'Nvm.', 'NVM', 'j/k', 'Undo.', 'Abort.',
+        // wait for the old job
+        'Let it finish first.', 'The old one will do.', 'Hang on, the old one is fine',
+        // hedges and timing
+        'Eh, whatever.', 'Dunno.', 'Next week.', 'Eventually.', 'Someday.',
+        // emoji
+        '🤔', '🙃', '🙅',
+        // Arabic
+        'خلها', 'غيرت رأيي', 'ولا شي', 'مابي',
+    ];
+    const start = { name: 'use_computer', arguments: { job: 'Book the Hilton' } };
+
+    it.each(after)('“Start a new job to book the Hilton. %s” is no clear order: nothing starts and the card asks', async tail => {
+        const message = `Start a new job to book the Hilton. ${tail}`;
+        expect(computerRequest(undefined, message).clearNewJob).toBe(false);
+        const { run, admin, memory } = await script(message);
+        await run(start);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(memory.pendingNewJob).toMatchObject({ ask: true, title: 'Book the Hilton' });
+    });
+
+    it.each(['ابدا مهمة جديدة تحجز الهيلتون. خلها', 'ابدا مهمة جديدة تحجز الهيلتون. غيرت رأيي', 'ابدا مهمة جديدة تحجز الهيلتون. changed my mind', 'ابدا مهمة جديدة تحجز الهيلتون. 🙅',
+        'Book the Hilton as a new job. Changed my mind', 'Book the Hilton as a new job. Scrap that', 'Start a new job: book the Hilton. Hang on, the old one is fine', 'Start a new job: book the Hilton, hang on',
+        'Start a new job. Eh, whatever.', 'Start a new job: 🤔'])('“%s” asks as well', async message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(false);
+        const { run, admin } = await script(message);
+        await run(start);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        'Start a new job to book the Hilton, thanks', 'Start a new job to book the Hilton. Thanks!', 'Start a new job to book the Hilton. Please.', 'Start a new job to book the Hilton. Ok.', 'Start a new job to book the Hilton. Cheers 🙏',
+        'Start a new job to book the Hilton 👍', 'ابدا مهمة جديدة تحجز الهيلتون. شكرا', 'ابدا مهمة جديدة تحجز الهيلتون، يعطيك العافية',
+        'Start a new job to book the Hilton. Also find a cheap flight.', 'Start a new job to book the Hilton. Use my saved card.', 'Start a new job to book the Hilton. Book the cheapest room.',
+        'Start a new job to book the Hilton, then email me the confirmation', 'Start a new job to book the Hilton with breakfast for two adults', 'Start a new job to book the Hilton, with breakfast for two adults',
+        'Start a new job: find flights to Dubai, 2 adults', 'Start a new job to book the Hilton and pay with my saved card, don’t pay without asking', 'Start a new job: find flights to Dubai. Then tell me.',
+        'ابدا مهمة جديدة: ابحث عن رحلات لدبي', 'ابدا مهمة جديدة تحجز الهيلتون، بس لا تدفع قبل ما تسالني',
+    ])('“%s” stays a clear order and starts in one step', async message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(true);
+        const { run, admin, memory } = await script(message);
+        await run(start);
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(memory.pendingNewJob).toBeUndefined();
+    });
+
+    it('a question is no order for a new job', () => {
+        expect(computerRequest(undefined, 'Start a new job to book the Hilton?').clearNewJob).toBe(false);
+        expect(computerRequest(undefined, 'Can you start a new job to book the Hilton?').clearNewJob).toBe(false);
+    });
+
+    it('and with a job running, the question starts nothing: a bare question is read-only talk, a polite one gets the card', async () => {
+        const bare = await script('Start a new job to book the Hilton?');
+        await bare.run(start);
+        expect(bare.admin.startComputerJob).not.toHaveBeenCalled();
+        expect(bare.memory.pendingNewJob).toBeUndefined();
+        const polite = await script('Can you start a new job to book the Hilton?');
+        await polite.run(start);
+        expect(polite.admin.startComputerJob).not.toHaveBeenCalled();
+        expect(polite.memory.pendingNewJob).toMatchObject({ ask: true, title: 'Book the Hilton' });
+    });
+
+    // The jobs could not be read: a job may be on record, and a paid start cannot be taken back, so the card asks unless the order is clear
+    const unreadable = { on: true, read: false };
+    it.each(['Also book me a hotel in Dubai', 'Scrap that. Book me a hotel in Dubai', 'ابي فندق في دبي بعد'].concat(after.map(tail => `Start a new job to book the Hilton. ${tail}`)))(
+        '“%s” with the jobs unreadable starts nothing and the card asks', async message => {
+            const { run, admin, memory } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, unreadable);
+            await run(start);
+            expect(admin.startComputerJob).not.toHaveBeenCalled();
+            expect(memory.pendingNewJob).toMatchObject({ ask: true });
+        });
+
+    it.each(['Start a new job: book the Hilton', 'Start a new job to book the Hilton, thanks', 'ابدا مهمة جديدة: ابحث عن رحلات لدبي'])('“%s” with the jobs unreadable is a clear order and still starts', async message => {
+        const { run, admin, memory } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, unreadable);
+        await run(start);
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        expect(memory.pendingNewJob).toBeUndefined();
+    });
+
+    it('with the jobs unreadable and no state at all, nothing is asked (no computer to ask about)', () => {
+        const request = computerRequest(undefined, 'Also book me a hotel in Dubai');
+        settleCarryOn(request, undefined);
+        expect(request.askFirst).toBe(false);
+        const off = computerRequest(undefined, 'Also book me a hotel in Dubai');
+        settleCarryOn(off, { on: false, read: false } as never);
+        expect(off.askFirst).toBe(false);
+    });
+});

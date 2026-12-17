@@ -26,7 +26,7 @@ const mentionsNewJob = (words: string): boolean => /(?:^| )(?:new|another) (?:co
 // hedge, a timing, a question, “forget about it”, “maybe”, “when the old one finishes”) makes it no clear order: nothing starts on it, and with a job on record the card asks (the card costs little).
 const STRICT = /(?:^| )(?:if|unless|only|would|could|should|too|not|never|without|do not|don t|dont|didn t|won t|can t|no|nope|nah|forget|forgot|leave|bother|skip|ignore|kidding|kid|joking|jk|lol|maybe|perhaps|probably|possibly|later|tomorrow|tonight|today|soon|now|yet|when|once|after|before|until|till|or|wait|actually|instead|think|sorry|mistake|stop|cancel|hold|pause|anyway|اذا|لو|ما|لا|بدون|انسي|انسى|بلاش|يمكن|ممكن|بعدين|لاحقا|بكره|بكرة|باجر|الليلة|لما|عندما|بعد|قبل|او|لحظة|استني|استنى|اقصد|غلطت|مزح|امزح|خلاص|مو)(?= |$)/;
 const SAFETY = [
-    /(?:^| )(?:and |but |just )?(?:don t|do not|never) (?:pay|buy|purchase|book|charge|spend|send|submit|confirm)(?: \S+){0,4} (?:without|before|until|unless) (?:asking|checking|confirming|my (?:ok|okay|approval|confirmation|go ahead|yes)|i (?:say|confirm|approve|ok)|checking with me|asking me)(?= |$)/g,
+    /(?:^| )(?:and |but |just )?(?:don t|do not|never) (?:pay|buy|purchase|book|charge|spend|send|submit|confirm)(?: \S+){0,4} (?:without|before|until|unless) (?:asking me|asking|checking with me|checking|confirming|my (?:ok|okay|approval|confirmation|go ahead|yes)|i (?:say|confirm|approve|ok))(?= |$)/g,
     /(?:^| )(?:and |but )?wait for my (?:ok|okay|approval|confirmation|go ahead|yes)(?: before (?:paying|buying|booking|spending|charging|submitting))?(?= |$)/g,
     /(?:^| )(?:and |but )?ask me before (?:paying|buying|booking|spending|charging|submitting)(?= |$)/g,
     /(?:^| )(?:بس |و)?لا (?:تدفع|تشتري|تحجز|تصرف)(?: \S+){0,3} قبل ما (?:تسالني|تاخذ موافقتي|اوافق|اقول)(?= |$)/g,
@@ -44,22 +44,49 @@ function takesItBack(clause: string): boolean {
     return rest === '' || BARE_NEGATION.test(rest);
 }
 
+type Clause = { words: string; question: boolean; blank: boolean };
 /** The person's own clauses, in order, with quoted words left out and split at the clause breaks; `question` marks the ones that ended a question. */
-function orderClauses(message: string): { words: string; question: boolean }[] {
+function orderClauses(message: string): Clause[] {
     const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
-    const out: { words: string; question: boolean }[] = [];
+    const out: Clause[] = [];
     for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
         const raw = sentence.trim();
         if (!raw) continue;
         const question = /[?؟]$/.test(raw);
-        for (const clause of raw.replace(/[.!?؟]+$/, '').split(CLAUSE_BREAK)) out.push({ words: plainWords(clause).trim(), question });
+        for (const clause of raw.replace(/[.!?؟]+$/, '').split(CLAUSE_BREAK)) {
+            const words = plainWords(clause).trim();
+            // A clause with no words but something in it (an emoji: 🤔 🙃 🙅) says something, and nothing says it is task content; a thumbs up or a folded-hands emoji is a courtesy
+            const blank = words === '' && /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clause.replace(COURTESY_EMOJI, ''));
+            out.push({ words, question, blank });
+        }
     }
     return out;
 }
 
-/** An order given at clause `at`, with `rest` of that clause after it, stands only if the rest and EVERYTHING after it is task content or a known safety clause: no question, retraction, hedge or timing. */
-const stands = (clauses: { words: string; question: boolean }[], at: number, rest: string): boolean =>
-    !STRICT.test(withoutSafety(rest)) && !clauses.slice(at + 1).some((next) => next.question || takesItBack(next.words) || STRICT.test(withoutSafety(next.words)));
+// What may follow an order and leave it CLEAR is an ALLOWLIST (Opus read #16, F1: a list of banned words always misses one more retraction). After the order, everything must be one of
+//  (a) a courtesy (thanks, please, ok, cheers, شكرا), (b) a recognised SAFETY clause, or (c) task content: a clause that opens with a task verb (with “and / then / also / to / so” before it), or with “with / for / from /
+//  using / including / via” or a number. Anything else (“Scrap that”, “Hang on”, “Eventually”, “🤔”, “خلها”, a name of a thing) makes it no clear order: with a job on record the card asks, which costs one tap.
+const COURTESY_EMOJI = /[👍🙏😊🙂❤️👌✅]/gu;
+const COURTESY = /(?:^| )(?:thanks|thank you|thx|ty|cheers|please|pls|ok|okay|appreciated|much appreciated|a lot|so much|very much|many thanks|لو سمحت|من فضلك|شكرا|شكرا لك|شكرا جزيلا|مشكور|مشكورين|يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|تسلم)(?= |$)/g;
+const TASK_VERBS = [
+    'book', 'find', 'search', 'look', 'use', 'pay', 'email', 'mail', 'send', 'open', 'compare', 'fill', 'enter', 'choose', 'pick', 'select', 'add', 'create', 'buy', 'order', 'reserve', 'download', 'upload', 'save',
+    'copy', 'write', 'read', 'list', 'research', 'gather', 'collect', 'summarize', 'summarise', 'schedule', 'submit', 'register', 'call', 'check', 'tell', 'show', 'notify', 'message', 'text', 'continue', 'carry',
+    'resume', 'finish', 'complete', 'process', 'get', 'make', 'fetch', 'extract', 'translate', 'convert', 'compile', 'prepare', 'draft', 'apply', 'renew', 'visit', 'navigate', 'type', 'click', 'log', 'sign', 'track', 'monitor', 'report',
+    'احجز', 'احجزلي', 'تحجز', 'ابحث', 'تبحث', 'دور', 'تدور', 'افتح', 'تفتح', 'ادفع', 'تدفع', 'ارسل', 'ترسل', 'ابعث', 'تبعث', 'اكتب', 'تكتب', 'قارن', 'تقارن', 'اختار', 'تختار', 'ادخل', 'تدخل', 'حمل', 'تحمل',
+    'نزل', 'تنزل', 'اشتر', 'تشتري', 'جيب', 'تجيب', 'لاقي', 'تلاقي', 'شوف', 'تشوف', 'رتب', 'ترتب', 'حط', 'تحط', 'استخدم', 'تستخدم', 'املا', 'تملا', 'كمل', 'تكمل', 'استمر', 'تستمر', 'قولي', 'خبرني', 'اعطني', 'لاقيلي',
+];
+const TASK_OPENS = new RegExp(`^(?:(?:and|then|also|plus|to|so|in order to|after that|please|ثم|بعدين|وبعدين) )*(?:و)?(?:${TASK_VERBS.join('|')}|with|for|from|using|including|via|مع|[0-9٠-٩]+)(?= |$)`);
+/** Whether a stretch of the person's words, after an order for a new job, is only courtesy, a known safety clause or task content (the allowlist above); it is never a question, a retraction or a hedge. */
+function isTaskContent(words: string, blank = false): boolean {
+    if (blank) return false;
+    const rest = withoutSafety(words).replace(COURTESY, ' ').replace(/\s+/g, ' ').trim();
+    if (rest === '') return true;
+    return TASK_OPENS.test(rest + ' ') && !STRICT.test(' ' + rest + ' ') && !takesItBack(rest);
+}
+
+/** An order given at clause `at`, with `rest` of that clause after it, stands only if the rest and EVERYTHING after it is courtesy, a known safety clause or task content: no question, retraction, hedge or timing, and nothing the list does not know. */
+const stands = (clauses: Clause[], at: number, rest: string): boolean =>
+    isTaskContent(rest) && clauses.slice(at + 1).every((next) => !next.question && isTaskContent(next.words, next.blank));
 
 /** Whether the message holds a CLEAR order for a new job: a clause of its own that opens with it (“Start a new job: find flights to Dubai”), not a question, quote or refusal, and not taken back or hedged. */
 function ordersNewJob(message: string): boolean {
@@ -354,7 +381,8 @@ export function settleCarryOn(
     // “Start a new job?”: with a job of theirs on record (running, waiting or paused; or one that ended without finishing) their words are no order for a paid start unless they are a CLEAR order for a new job.
     // The model's start is not made: a fixed line and a card ask first, and nothing is lined up or paid until a tap or a typed yes. Carry-on words (continue, resume, كمل…) never get this card: they keep the old refusal of a fresh start, and the jobs unreadable keep the words in charge as before.
     const live = known && state!.jobs!.live.length > 0;
-    const exists = known && state!.on === true && (live || unfinished || !!state!.retry);
+    // The jobs could not be read (Orbit is down, an older Orbit): a job may be on record, and a paid start is the one thing that cannot be taken back, so it is treated as one is (the card asks unless the order is clear)
+    const exists = state?.on === true && (!known || live || unfinished || !!state!.retry);
     request.runningTitle = live ? String((state!.jobs!.live[0] as { title?: unknown } | null)?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined : undefined;
     request.carriesOn = request.carriesOn || (request.refusedNewJob && !request.control && !request.conditionalControl && !request.offer && exists);
     request.askFirst = request.canAsk && !request.readOnly && !request.clearNewJob && !request.carriesOn && exists;
