@@ -16,12 +16,13 @@ import type { AdminApiService, CannotContinue } from '../server/AdminApiService'
 import { CANNOT_CONTINUE_NOTE, cannotContinue, cannotContinueSaid, NEW_JOB_OFFER_NOTE, newJobOfferSaid, RETIRED_NOTE, STALE_CONSENT_NOTE, START_REFUSAL_WORDS, startRefusalSaid, TRY_AGAIN_WORDS, WHICH_EARLIER_DATED_NOTE, WHICH_EARLIER_JOB_NOTE, whichEarlierDatedSaid, whichEarlierJobSaid } from './ComputerTryAgainWords';
 import { quotedTitles, whichDated } from './ComputerControlWords';
 import { computerControlNote, isComputerControlTool } from './ComputerControlTools';
+import { OFFER_FILE_NOTE, OFFER_FILE_TOOL } from '../mcp/ComputerFileCard';
 
 export const COMPUTER_TOOL = 'use_computer';
 
 /** A tool of the Brick's own computer: starting a job, or one of its controls (`ComputerControlTools`). They are offered, gated and kept from anyone but the owner together. */
 export function isComputerTool(name: string): boolean {
-    return name === COMPUTER_TOOL || isComputerControlTool(name);
+    return name === COMPUTER_TOOL || name === OFFER_FILE_TOOL || isComputerControlTool(name);
 }
 
 const TITLE_MAX = 120;
@@ -64,6 +65,7 @@ export function computerToolsNote(): string {
         'Your computer: you have your own computer (use_computer). Choose in this order: answer yourself, then an App you have, then the computer. Use it without hesitation for any job an App or your own knowledge cannot do, such as a page that needs a real browser, files, or code.',
         'It does one writing job at a time: a second job waits its turn, and you say so in one line. Never say how much of their month is left, and never name a price, a size or a machine.',
         'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
+        OFFER_FILE_NOTE,
         computerControlNote(),
     ].join('\n');
 }
@@ -110,6 +112,22 @@ export class ConfirmationQueue {
     /** The ordinal of the next computer start of this reply (0, 1, 2 ...): with the inbound event it is a start's identity (see `startKeyFor`). A new queue (a retried reply) counts again from 0. */
     nextStart(): number {
         return this.starts++;
+    }
+
+    /**
+     * The jobs and control lines a reply that is being written again by the system itself (its words were dropped, not its work) had already named are carried into this queue:
+     * the first answer's job was really started, so the reply that is delivered must still tell the person of it, and confirms it only once it is delivered. The older queue is
+     * left empty. The ordinal goes on from where it stopped, so a start of the second answer never takes the key of one already made.
+     */
+    adopt(older: ConfirmationQueue): void {
+        if (older === this || this.closed || this.dropped) return;
+        for (const [key, item] of older.items) if (!this.items.has(key)) this.items.set(key, item);
+        older.items.clear();
+        this.said.push(...older.said);
+        older.said = [];
+        this.after.push(...older.after);
+        older.after = [];
+        this.starts = Math.max(this.starts, older.starts);
     }
 
     /** How many confirmations wait. */

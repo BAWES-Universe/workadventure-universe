@@ -48,7 +48,7 @@ export interface TaskAppsSession {
     definitions: ToolDefinition[];
     has(name: string): boolean;
     /** The result as text for the model. Never throws. */
-    call(name: string, args: Record<string, unknown>): Promise<string>;
+    call(name: string, args: Record<string, unknown>, onSource?: (id: string) => void): Promise<string>;
     /** Whether a card for this check is waiting for the person's OK: the card is the message, and nothing else is done in the check. */
     waiting(): boolean;
 }
@@ -67,6 +67,12 @@ const refused = (line: string): string => JSON.stringify({ error: `${line} This 
 
 /** The step's own id for this run: the same step in a run that is tried again is the same call, so it is never made twice. */
 const stepId = (runId: string, toolName: string, args: Record<string, unknown>): string => `${runId}:${createHash('sha256').update(JSON.stringify([toolName, args])).digest('hex').slice(0, 24)}`;
+
+/** What a step's verdict says about a GitHub workflow, kept when the card is made: the card asks about it, or says the check did not finish. */
+function workflowNotes(verdict: GateDecision): { coversWorkflows?: true; workflowUnchecked?: true } {
+    if (verdict.kind !== 'ask') return {};
+    return { ...(verdict.coversWorkflows ? { coversWorkflows: true as const } : {}), ...(verdict.workflowUnchecked ? { workflowUnchecked: true as const } : {}) };
+}
 
 export class TaskApps {
     /** Which App's link gave each session id a lookup handed out, so a step of another App is never sent it. */
@@ -111,7 +117,7 @@ export class TaskApps {
         return {
             definitions: offered,
             has: (name) => servers.has(name),
-            call: (name, args) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state)),
+            call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, onSource)),
             waiting: () => state.waiting,
         };
     }
@@ -167,7 +173,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }): Promise<string> {
+    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -191,6 +197,8 @@ export class TaskApps {
             const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
+                // The actual connection after routing, never the model's guess. Tool discovery is not a source of items.
+                if (!isJoinedLookup(name)) onSource?.(entry.serverId);
                 if (entry.readyMade && isJoinedLookup(name)) this.sessionOwners.note(run.brickId, answer, entry.serverId);
                 // A batch whose tool answered with its own error may have run some of its actions: it is never read as "nothing was done"
                 return asText(await this.withoutOffActions(run.brickId, name, listed, isBatchTool(name) ? asMayHaveRun(answer) : answer), isMailTool(name, entry.serverName));
@@ -200,7 +208,7 @@ export class TaskApps {
                 name,
                 entry,
                 args,
-                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint! },
+                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) },
                 state
             );
         } catch (error) {
@@ -246,7 +254,7 @@ export class TaskApps {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop
-                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint! }, state);
+                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) }, state);
                 }
             }
         }
@@ -327,6 +335,8 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
+            // The owner's own goal, in their own chat
+            ownersCard: true,
         });
         // A card for a goal asks for this occurrence, so a remembered approval never says "run" here
         if (proposed.kind === 'run') return refused('That could not be asked just now.');

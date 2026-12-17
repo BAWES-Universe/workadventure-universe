@@ -144,6 +144,134 @@ describe('AIService – a reply keeps its own steps', () => {
         drain(service.generateBotResponseStream('bot-1', 42, message, 'You are a bot.', 'universe-ai', '!dm:matrix.test', '', undefined, undefined, undefined, undefined, 'dm'));
     const said = (chunks: any[]) => chunks.map((chunk) => chunk.content).join('');
 
+    it.each(['Where are we?', 'وين وصلنا؟'])('keeps %s read-only through multiple tool rounds, including streamed progress', async message => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({
+            on: true, read: true, retry: { id: 'failed-id', title: 'Preview', how: 'error', toldAt: now - 1 },
+            jobs: { live: [], ended: [{ title: 'Preview', status: 'failed', files: [], why: 'Site unavailable', endedAt: now - 1 }] },
+        });
+        admin.startComputerJob = vi.fn();
+        admin.controlComputerJobs = vi.fn();
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        const malicious = (name: string) => async function* () {
+            yield { content: '', done: false, toolCalls: [{ id: name, name, arguments: '{"job":"Preview","try_again":true}' }] };
+            yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        };
+        answersWith(malicious('use_computer'), malicious('tell_computer_job'), says('Site unavailable.'));
+        const chunks = await reply(service, message);
+        expect(said(chunks)).toContain('Site unavailable.');
+        expect(admin.computerState).toHaveBeenCalled();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+        expect(JSON.stringify(chunks)).not.toContain('Starting its computer');
+        expect(JSON.stringify(seen[2])).toContain('not_sent');
+    });
+
+    it.each([
+        ['Where are we?', true],
+        ['Make the artifact again', false],
+    ])('tells the model "%s" is a question about existing work: %s', async (message, told) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({
+            on: true, read: true, retry: { id: 'failed-id', title: 'Preview', how: 'error', toldAt: now - 1 },
+            jobs: { live: [], ended: [{ title: 'Preview', status: 'failed', files: [], why: 'Site unavailable', endedAt: now - 1 }] },
+        });
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        answersWith(says('Done.'));
+        await reply(service, message);
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0]).includes('This is a question about existing work')).toBe(told);
+    });
+
+    it.each([
+        ['a failed job is on record (Orbit names none to retry)', { retry: null, live: [], ended: [{ title: 'Booking', status: 'failed', files: [], why: 'Site unavailable' }] }, false],
+        ['a job is working', { retry: null, live: [{ title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null }], ended: [] }, false],
+        ['there is no job at all', { retry: null, live: [], ended: [] }, true],
+        ['only finished jobs are on record', { retry: null, live: [], ended: [{ title: 'Booking', status: 'done', files: [], why: null }] }, true],
+    ])('a chat turn of "Continue the booking" when %s: a fresh computer start is refused unless there is nothing to carry on', async (_name, jobs, starts) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        const held = {
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message: 'Continue the booking' }],
+        } as { pendingNewJob?: unknown; newJobAskedLine?: string };
+        memory.getMemory.mockReturnValue(held);
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({ on: true, read: true, retry: jobs.retry, jobs: { live: jobs.live, ended: jobs.ended } });
+        admin.startComputerJob = vi.fn().mockResolvedValue({ ok: true, job: { id: 'new', status: 'running' } });
+        admin.controlComputerJobs = vi.fn();
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        const fresh = async function* () {
+            yield { content: '', done: false, toolCalls: [{ id: 'fresh', name: 'use_computer', arguments: '{"job":"Book the hotel"}' }] };
+            yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        };
+        answersWith(fresh, says('Done.'));
+        await reply(service, 'Continue the booking');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(starts ? 1 : 0);
+        if (!starts) expect(JSON.stringify(seen[1])).toContain('not_sent');
+        // Carry-on words with a job on record never get the "Start a new job?" card: the fresh start is refused as before, nothing is asked
+        expect(held.pendingNewJob).toBeUndefined();
+        expect(held.newJobAskedLine).toBeUndefined();
+        // The provider is not even offered a tool it cannot use this turn; the one that passes words to a waiting job stays (CodeRabbit on #2269)
+        const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+        expect(offered.includes('use_computer')).toBe(starts);
+        expect(offered).toContain('tell_computer_job');
+    });
+
+    // Opus on e6f25a17 (I1, M3): a stop that waits for the job's end, and a message that only asks, are not offered the tools that would act on them
+    it.each([
+        ['Pause it if the upload is complete', ['use_computer', 'pause_computer_job', 'cancel_computer_job', 'stop_computer'], true],
+        ['Did you manage to book it?', ['use_computer', 'tell_computer_job'], false],
+        // (and when the dispatch is asked, it refuses every one of them: see ComputerReadOnly.test.ts)
+        ['Stop it if it is still running', [], false],
+    ])('a chat turn of "%s" offers no tool that would act on it', async (message, withheld, tellStays) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        const live = { title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null };
+        admin.computerState = vi.fn().mockResolvedValue({ on: true, read: true, retry: null, jobs: { live: [live], ended: [] } });
+        admin.startComputerJob = vi.fn();
+        admin.controlComputerJobs = vi.fn().mockResolvedValue({ ok: true, view: { job: live, queued: [], on: true } });
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        answersWith(says('Done.'));
+        await reply(service, message);
+        const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+        for (const name of withheld) expect(offered, name).not.toContain(name);
+        if (tellStays) expect(offered).toContain('tell_computer_job');
+        if (message.startsWith('Stop it if')) expect(offered).toContain('stop_computer');
+    });
+
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {
         const { admin, memory } = buildMocks();
         answersWith(calls('call_a', 'Let me look.', 'Find my spot first.'), calls('call_b', '', 'Check again.'), says('I am by the door.'));
@@ -183,7 +311,7 @@ describe('AIService – a reply keeps its own steps', () => {
         expect(seen[2].steps[0].results[0].content).toMatch(/\n\[Only the first [\d,]+ of [\d,]+ characters fit/);
         expect(said(chunks)).toContain('I am by the door.');
         await vi.waitFor(() => expect(admin.reportAiHealth).toHaveBeenCalled());
-        expect(admin.reportAiHealth).toHaveBeenLastCalledWith('bot-1', { ok: true });
+        expect(admin.reportAiHealth).toHaveBeenLastCalledWith('bot-1', { ok: true, providerId: expect.any(String) });
     });
 
     it('cuts by how far over the error says it went, so one more call fits', async () => {

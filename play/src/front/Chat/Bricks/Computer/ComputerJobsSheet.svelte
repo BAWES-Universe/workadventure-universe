@@ -36,10 +36,22 @@
     let face: Face = start.face === "ask" ? { ...start, back: null } : start;
 
     const stopFollowing = followBrickComputer(brick.id);
-    onDestroy(stopFollowing);
+    // Set when this sheet goes away: an answer that comes after that tells the host (the Watch screen closes) but never closes a sheet again, which would take another one away
+    let gone = false;
+    onDestroy(() => {
+        gone = true;
+        stopFollowing();
+    });
 
     $: view = $brickComputers.get(brick.id);
     $: jobs = allJobs(view);
+    // Only an open Activity follows a retry. A pending Cancel or Stop keeps its original targets.
+    $: followRetry(face, jobs);
+    function followRetry(current: Face, live: ComputerJob[]) {
+        if (current.face !== "activity" || live.some((job) => job.id === current.job.id)) return;
+        const retries = live.filter((job) => job.continuesJobId === current.job.id);
+        if (retries.length === 1) face = { face: "activity", job: retries[0] };
+    }
     // Every job has gone (stopped, finished or cancelled): the list has nothing left to show
     // (only while this sheet is the open one: with another modal above it, closing would take that one away)
     $: if (isOpen && view && face.face === "list" && jobs.length === 0) close();
@@ -64,8 +76,25 @@
         if (ended) onEnded?.();
         // Opened straight at the question: it was the whole errand. Otherwise back to where it was asked from, unless that job is gone
         const back = face.back;
-        if (!back) close();
-        else face = back.face === "activity" && ended ? { face: "list" } : back;
+        if (gone) return;
+        // Closing takes the top modal away: while another one sits above this sheet (a verification prompt), that would be the wrong one, so it waits until this sheet is the open one again
+        if (!back) {
+            if (isOpen) closeOnce();
+            else closeWhenShown = true;
+        } else face = back.face === "activity" && ended ? { face: "list" } : back;
+    }
+    let closeWhenShown = false;
+    // Both ways of closing (now, or when the sheet is shown again) can come in one update, the second from a question made again as the sheet comes back: the sheet
+    // is closed once, since a second close would take away the modal below it
+    let closing = false;
+    function closeOnce() {
+        if (closing) return;
+        closing = true;
+        close();
+    }
+    $: if (closeWhenShown && isOpen) {
+        closeWhenShown = false;
+        closeOnce();
     }
 </script>
 
@@ -93,14 +122,16 @@
             {#if face.face === "ask"}
                 <ComputerEndAsk {brick} what={face.what} onDone={asked} />
             {:else if face.face === "activity"}
-                <ComputerJobActivity
-                    {brick}
-                    {view}
-                    jobId={face.job.id}
-                    opened={face.job}
-                    onBack={() => (face = { face: "list" })}
-                    onCancel={askCancel}
-                />
+                {#key face.job.id}
+                    <ComputerJobActivity
+                        {brick}
+                        {view}
+                        jobId={face.job.id}
+                        opened={face.job}
+                        onBack={() => (face = { face: "list" })}
+                        onCancel={askCancel}
+                    />
+                {/key}
             {:else}
                 <h2 class="js-title">{$LL.chat.brick.computer.machine({ name: brick.name })}</h2>
                 <p class="js-sub">{$LL.chat.brick.computer.jobsSub({ name: brick.name })}</p>

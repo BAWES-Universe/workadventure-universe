@@ -38,11 +38,14 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
+    import BotGitHubAccessCard from "../Bots/BotGitHubAccessCard.svelte";
+    import { closeGitHubAccess, isGitHubAccessClosed } from "../../Bots/BotGitHubAccess";
     import {
         askBarFits,
         chatAsks,
@@ -89,7 +92,7 @@
         BRICK_NEW_JOB_CARD,
         BRICK_OFFER_CARD,
         BRICK_STARTERS_CARD,
-        NEW_JOB_START,
+        newJobTap,
         STARTER_APPS,
         STARTER_GOAL,
         STARTER_MAKE,
@@ -407,7 +410,7 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn);
+    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -584,6 +587,20 @@
         );
         return open.length > 0 ? open[open.length - 1] : undefined;
     })();
+    // The newest GitHub card a Brick showed its owner (permission card, mock approved 7 Dec 2026), pinned above the message box
+    // until they close it or it is done. Each bot has its newest card only; the card asks Orbit where the repository stands first.
+    let gitHubClosedCount = 0;
+    $: dockedGitHub = (() => {
+        void gitHubClosedCount;
+        const newestOfBot = new Map<string, ChatMessage>();
+        for (const message of $messages ?? []) {
+            if (!message.githubAccess) continue;
+            newestOfBot.delete(message.githubAccess.botId);
+            newestOfBot.set(message.githubAccess.botId, message);
+        }
+        const open = [...newestOfBot.values()].filter((message) => !isGitHubAccessClosed(message.id));
+        return open.length > 0 ? open[open.length - 1] : undefined;
+    })();
     $: askStore = (partnerBotId || proximityRoom) && messages ? chatAsks(messages) : readable([]);
     let askNow = Date.now();
     let askTimer: ReturnType<typeof setTimeout> | undefined;
@@ -753,7 +770,13 @@
                 const job = shownNewJob?.newJobOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes
                 const tappedKey = brickCardKey;
-                if (!job || !tappedKey || tap.choices[0] !== NEW_JOB_START) return false;
+                const what = newJobTap(job, tap.choices[0]);
+                if (!job || !tappedKey || !what) return false;
+                if (what === "close") {
+                    // "Not now": nothing is sent and nothing starts; the card closes and the running job goes on
+                    closeBrickCard(tappedKey);
+                    return true;
+                }
                 // The person's own words, carrying the job's title: the Brick starts THAT job afresh, with a key of its own
                 await matrixRoom.sendNewJob($LL.chat.brick.newJobCard.start(), job);
                 closeBrickCard(tappedKey);
@@ -1779,15 +1802,25 @@
                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
                             <!-- A Brick's suggestion (#1996) is the card above the message box while it waits there,
                                  so the chat does not say it twice. -->
+                        {:else if entry.message.keyRefused}
+                            <BotKeyRefusedCard
+                                keyRefused={entry.message.keyRefused}
+                                sentAt={entry.message.date ?? undefined}
+                                deleted={entry.message.isDeleted}
+                            />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
                         {:else}
-                            <Message
-                                on:updateMessageBody={onUpdateMessageBody}
-                                message={entry.message}
-                                runStart={place?.runStart ?? true}
-                                plain={entry.message.local === true}
-                            />
+                            <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
+                                 as it reads what it shows once, when it is made. -->
+                            {#key entry.message.type}
+                                <Message
+                                    on:updateMessageBody={onUpdateMessageBody}
+                                    message={entry.message}
+                                    runStart={place?.runStart ?? true}
+                                    plain={entry.message.local === true}
+                                />
+                            {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}
@@ -1890,6 +1923,25 @@
                         />
                     {/key}
                 {/if}
+                {#if dockedGitHub?.githubAccess}
+                    {@const gitHubMessageId = dockedGitHub.id}
+                    {#key gitHubMessageId}
+                        <BotGitHubAccessCard
+                            access={dockedGitHub.githubAccess}
+                            refresh={$messages?.length}
+                            nearby={!!proximityRoom}
+                            messageId={gitHubMessageId}
+                            onSay={(words, onNotSent) =>
+                                room.sendMessageTracked
+                                    ? room.sendMessageTracked(words, onNotSent)
+                                    : room.sendMessage(words)}
+                            onClose={() => {
+                                closeGitHubAccess(gitHubMessageId);
+                                gitHubClosedCount += 1;
+                            }}
+                        />
+                    {/key}
+                {/if}
                 {#if brickCard && ownBrick}
                     <!-- The Brick's own suggestions (#1995), on the question card: ways to start, then ideas. A tap
                          sends the person's words; X closes the card and it stays closed. -->
@@ -1898,7 +1950,9 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={$LL.chat.brick.suggests({ name: ownBrick.name })}
+                            headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                                ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
+                                : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

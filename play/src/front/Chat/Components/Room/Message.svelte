@@ -1,12 +1,12 @@
 <script lang="ts">
     import type { ComponentType } from "svelte";
     import { createEventDispatcher, getContext, hasContext, setContext } from "svelte";
-    import { derived, readable } from "svelte/store";
+    import { derived, get, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import type { PictureStore } from "../../../Stores/PictureStore";
     import { PERSON_COLOUR_CONTEXT, WOKA_BY_CHAT_ID_CONTEXT, personPicture } from "../../Stores/ChatUserWokaStore";
     import type { PersonColourOf } from "../../Stores/ChatUserWokaStore";
-    import type { ChatMessage, ChatMessageType } from "../../Connection/ChatConnection";
+    import type { ChatMessage, ChatMessageType, DeleteState } from "../../Connection/ChatConnection";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import TopRowAvatar from "../TopRow/TopRowAvatar.svelte";
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
@@ -25,6 +25,7 @@
     import MessageAudioFile from "./Message/MessageAudioFile.svelte";
     import MessageVideoFile from "./Message/MessageVideoFile.svelte";
     import MessageGallery from "./Message/MessageGallery.svelte";
+    import MessageForwarded from "./Message/MessageForwarded.svelte";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./Message/messageSenderContext";
     import MessageEdition from "./MessageEdition.svelte";
     import MessageReactions from "./MessageReactions.svelte";
@@ -37,7 +38,15 @@
     import { flashMessage } from "./Details/Pins";
     import { drawEveryHeldMessage } from "./DrawnMessages";
     import { chatTime } from "./MessageTime";
-    import { IconArrowBackUp, IconInfoCircle, IconMicrophoneOn, IconPaperclip, IconTrash } from "@wa-icons";
+    import {
+        IconAlertTriangle,
+        IconArrowBackUp,
+        IconInfoCircle,
+        IconLoader2,
+        IconMicrophoneOn,
+        IconPaperclip,
+        IconTrash,
+    } from "@wa-icons";
 
     export let message: ChatMessage;
     export let replyDepth = 0;
@@ -53,13 +62,31 @@
     let barRef: HTMLDivElement | undefined;
     /** "side": next to the bubble, in the empty space toward the middle of the chat. "above": over its inner top corner. */
     let barPlacement: "side" | "above" = "side";
+    /**
+     * Forward's arrow is in the bar only where the bar still has room for it (as wide as the bar was without it). Where it has not, Forward is the first
+     * row of "More" instead, so the bar is never wider than it was and never reaches past the row.
+     */
+    let forwardInBar = true;
+    const actions = availableActions(message);
+    /** One bar button and the gap before it. */
+    const BAR_BUTTON_WIDTH = 31;
 
     function placeBar() {
         if (!barRef || !bubbleRef || !messageRef) return;
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
         const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
-        barPlacement = room >= barRef.offsetWidth + 12 ? "side" : "above";
+        // The width of the bar with neither Forward's arrow nor "More" in it, whichever of them are showing now, so the answer does not change with what is shown
+        const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
+        const more = barRef.querySelector<HTMLElement>('[data-testid="messageMoreButton"]');
+        const base = barRef.offsetWidth - (arrow ? BAR_BUTTON_WIDTH : 0) - (more ? BAR_BUTTON_WIDTH : 0);
+        // "More" is there for the other actions, or for Forward when its arrow has no room: the same width either way
+        const { forward, copyText, pin, edit, delete: remove } = get(actions);
+        const moreWithoutForward = copyText !== undefined || pin !== undefined || edit || remove;
+        const compact = base + (moreWithoutForward || forward ? BAR_BUTTON_WIDTH : 0);
+        const full = base + (forward ? BAR_BUTTON_WIDTH : 0) + (moreWithoutForward ? BAR_BUTTON_WIDTH : 0);
+        barPlacement = room >= compact + 12 ? "side" : "above";
+        forwardInBar = barPlacement === "side" && room >= full + 12;
     }
     let swipeProgress = 0;
 
@@ -141,8 +168,11 @@
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
+    // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
+    const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
+    $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
+    $: deleteFailed = $deleteState?.kind === "failed" ? $deleteState : undefined;
 
-    const actions = availableActions(message);
     $: actionable =
         !plain &&
         !isSteps &&
@@ -172,6 +202,9 @@
 
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
     $: contentType = $content ? message.type : type;
+    // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
+    // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
+    $: galleryProps = contentType === "gallery" && !(message instanceof ProximityChatMessage) ? { capped: true } : {};
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -282,10 +315,22 @@
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
+                    {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
-            {#if $isDeleted}
+            {#if deleting}
+                <p
+                    class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-70"
+                    data-testid="messageDeleting"
+                    aria-live="polite"
+                >
+                    <IconLoader2 font-size={12} class="animate-spin" />
+                    {deleting.total > 1
+                        ? $LL.chat.deletingFiles({ done: deleting.done, total: deleting.total })
+                        : $LL.chat.deleting()}
+                </p>
+            {:else if $isDeleted}
                 <p class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50">
                     <IconTrash font-size={12} />
                     {$LL.chat.messageDeleted()}
@@ -306,6 +351,9 @@
                 {#if isSteps}
                     <BotStepsLine {steps} />
                 {:else if !notSent}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="label" />
+                    {/if}
                     {#if artifactCard}
                         <ArtifactCardView card={artifactCard} makerName={sender?.username} />
                     {:else if !hasLinkCard}
@@ -313,6 +361,7 @@
                             this={messageType[contentType]}
                             on:updateMessageBody={updateMessageBody}
                             {content}
+                            {...galleryProps}
                         />
                     {:else}
                         {#if shownBody !== ""}
@@ -323,6 +372,9 @@
                             />
                         {/if}
                         <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                    {/if}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
@@ -355,6 +407,26 @@
                     </p>
                 {/if}
 
+                {#if deleteFailed}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageDeleteFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{deleteFailed.total > 1
+                                ? $LL.chat.deleteFailedFiles({ failed: deleteFailed.failed, total: deleteFailed.total })
+                                : $LL.chat.deleteFailed()}
+                            <button
+                                type="button"
+                                class="m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageDeleteRetry"
+                                on:click={() => message.remove()}>{$LL.chat.deleteRetry()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
@@ -372,7 +444,7 @@
                 class:mine={isMyMessage}
                 data-testid="messageHoverBar"
             >
-                <MessageOptions {message} {messageRef} bind:open={barOpen} />
+                <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
             </div>
         {/if}
     </div>
