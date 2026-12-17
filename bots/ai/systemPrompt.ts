@@ -29,7 +29,7 @@ export type PromptChannel = 'world' | 'dm';
 /** Media rule for bots in a bubble on the map, where send_* tools show media inline. */
 const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When one of your own tools returns a media URL, use these tools to display it inline rather than sending a raw text URL. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not yours to post: say what is in them in words.';
 /** Media rule for direct messages: the bot server sends media from tools as attachments after the reply. */
-const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words.';
+const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words. Say a file is attached or in the chat only when your own tool made it this turn or send_again put it there. When the chat says some files did not arrive, check find_files first and send only the missing ones, once. If a missing file is not in the list, or its name fits more than one file, say so and ask: never send a different file, and offer to make it again.';
 
 /** Location and navigation rules for bots in a bubble on the map. */
 const WORLD_PLACE_RULES = `**LOCATION & SPACE QUESTIONS (Answer naturally, like a person would):**

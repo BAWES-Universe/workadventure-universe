@@ -172,12 +172,20 @@ export interface DmReply {
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
      */
     keyFailure?: KeyFailure;
+    /** Set only when fixed job lines were put under the words: the words alone, and those lines. The chat may change the words, never the lines (each one is confirmed by the event that carries it). */
+    ownWords?: string;
+    jobLines?: string[];
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
-    keep?: (eventId?: string) => void;
+    keep?: (eventId?: string, said?: string) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
+    /**
+     * Kept in the history after the reply when a fixed line told the person which files did not arrive (game #2247), so the next turn knows what is missing and
+     * sends only that. Call it once the line reached them (with the event Matrix gave it).
+     */
+    keepNotice?: (words: string, eventId?: string) => void;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
@@ -853,12 +861,13 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
-        const keep = (eventId?: string) => {
+        const keep = (eventId?: string, said?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            // `said`: the words as they went when the chat changed them (a claim of a file that did not go was cut, game #2247): the history keeps what the person read
+            memory.addMessage(botId, playerId, said ?? replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -866,6 +875,13 @@ export class DmReplyService extends BaseBehavior {
             if (!eventId || kept) return;
             kept = true;
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+        };
+
+        // The fixed line about files that did not arrive (game #2247) is the Brick's own last word in this chat: the next turn reads it, so it knows what is missing
+        const keepNotice = (words: string, eventId?: string) => {
+            if (!eventId || !words.trim()) return;
+            // A file made from a review's notes can be named in the line: it carries the reply's review mark, so the next turn is held to the same room check (CodeRabbit on #2254)
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // The line folds into its summary as the answer arrives
@@ -894,6 +910,8 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
+        // The reply's own words, apart from the fixed lines under them: a chat that changes the words (game #2247) reads and changes only these, never a job's line
+        const ownWords = replyText;
         replyText = withJobLines(replyText, lines);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
@@ -925,9 +943,11 @@ export class DmReplyService extends BaseBehavior {
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
+            ...(lines.length > 0 ? { ownWords, jobLines: lines } : {}),
             media,
             keep,
             keepWarning,
+            keepNotice,
             mediaSent,
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),

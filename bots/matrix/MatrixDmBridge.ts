@@ -28,6 +28,8 @@ import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
+import { withJobLines } from '../ai/JobStatusLine';
+import { claimsFilesSent, filesNotice, plainFileName, withoutFileClaims } from '../ai/FileDelivery';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
@@ -63,6 +65,8 @@ export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
+/** A file's address in the chat server's media store: mxc://<server>/<id>. Anything else is no address a person can open. */
+const MXC_ADDRESS = /^mxc:\/\/[^/\s]+\/[^/?#\s]+$/;
 const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
@@ -2844,6 +2848,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
             if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
                 reply.text = SOMEONE_JOINED_REVIEW_LINE;
+                reply.ownWords = undefined;
+                reply.jobLines = undefined;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -2853,6 +2859,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+            }
+            // Words that say a file is in this chat when none went with the reply (and no card): the claim is cut before anything is sent and the fixed line takes its place in the same
+            // message, so the person never reads "it is attached" and then "no file went". The history keeps this same corrected text (game #2247, GPT on a4884084)
+            let correctedWords: string | undefined;
+            // Only the reply's own words are read and changed: the fixed lines of its jobs stay as they are, because the event that carries them is what confirms them to Orbit
+            const ownWords = reply.ownWords ?? reply.text;
+            if (reply.text && !reply.media?.length && !reply.artifacts?.length && claimsFilesSent(ownWords)) {
+                const noFile = filesNotice({ names: [], arrived: new Set(), claimedWithNone: true }) ?? '';
+                const rest = withoutFileClaims(ownWords);
+                reply.text = withJobLines(rest ? `${rest}\n\n${noFile}` : noFile, reply.jobLines ?? []);
+                correctedWords = reply.text;
             }
             // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
             const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
@@ -2887,7 +2904,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
-            if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            if (reply.text && wordsEvent) {
+                if (correctedWords === undefined) reply.keep?.(wordsEvent);
+                else reply.keep?.(wordsEvent, correctedWords);
+            }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
@@ -2993,6 +3013,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // instead of a bubble each. A reply of one file is not a send of several and carries none. The count is of the files that are ready (fetched and uploaded),
             // so it is told before the first goes out: a file that fails to fetch is not counted, and the gallery never waits for it
             const files = reply.media ?? [];
+            // The files Matrix took (by place in the reply's list), and whether a third person's joining stopped the rest: both decide the fixed line about files that did not arrive (game #2247)
+            const arrived = new Set<number>();
+            let stopped = false;
             const ready = new Map<PendingMedia, PreparedMedia>();
             const later = new Set<PendingMedia>();
             let held = 0;
@@ -3000,6 +3023,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 for (const item of files) {
                     if (!alone()) {
                         parts.missed = true;
+                        stopped = true;
                         break;
                     }
                     try {
@@ -3018,10 +3042,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             const filesSend = ready.size >= 2 && ready.size <= SEND_TOTAL_MAX ? { id: `brick-${randomUUID()}`, total: ready.size } : undefined;
-            for (const item of files) {
+            for (const [index, item] of files.entries()) {
                 if (files.length >= 2 && !ready.has(item) && !later.has(item)) continue;
                 if (!alone()) {
                     parts.missed = true;
+                    stopped = true;
                     break;
                 }
                 // Whether the send was begun: a purge that starts while a file is on its way does not undo a file that got through (it is still recorded)
@@ -3044,6 +3069,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The list keeps our own copy (#1572), so a tool link that expires or is signed cannot lose the file.
                 // A file Matrix did not accept (or gave no id for) leaves the answer unproved; one it accepted was counted already
                 if (!fileEvent) parts.missed = true;
+                else arrived.add(index);
                 if (sent) {
                     try {
                         reply.mediaSent?.(sent.copy ? { ...item, originalUrl: item.originalUrl ?? item.url, url: sent.copy } : item);
@@ -3053,6 +3079,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
             }
             await proveIfWhole();
+            // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
+            // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
+            // next turn sends only the missing files. Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
+            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names.
+            // Asked again right before EVERY try, so a person who joined while the first try was pending (or failing) never gets the second
+            const mayTell = (): boolean => !stopped && alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            const filesLine = mayTell() ? filesNotice({ names: files.map((item) => plainFileName(item.name, item.url)), arrived, claimedWithNone: false }) : null;
+            if (filesLine) {
+                // Two tries that are one message to Matrix (the same transaction id): a first try that arrived but whose answer was lost is not sent twice. A notice that still fails is only logged:
+                // the words and the files went, and the person can ask for what is missing
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.text', body: filesLine };
+                const tryNotice = async (): Promise<string | undefined> => (mayTell() ? ((await out.sendMessage(botUserId, event.room_id, content, txnId)) as string | undefined) : undefined);
+                const lineEvent = await tryNotice()
+                    .catch(() => tryNotice())
+                    .catch((error) => {
+                        console.warn(`[MatrixDmBridge] Could not tell the person which files did not arrive from bot ${botId}:`, error?.message ?? error);
+                        return undefined;
+                    });
+                if (lineEvent) reply.keepNotice?.(filesLine, lineEvent);
+            }
             answered = true;
             // The GitHub card comes after the Brick's own line about it (permission card mock: words first, then the card)
             await sendGitHubAccess();
@@ -4158,6 +4205,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             new URL(item.url).pathname.split('/').pop() ||
             `${item.mediaType}`;
         const mxc = await this.client.uploadMedia(botUserId, data, mimeType, filename);
+        // A server that took the upload but gave no address back leaves a file message with nothing to open: it is a failed file, told like one (game #2247, GPT on a4884084)
+        if (typeof mxc !== 'string' || !MXC_ADDRESS.test(mxc)) throw new Error('The chat server gave no usable address for the file');
         return { mxc, mimeType, filename, size: data.length, data };
     }
 

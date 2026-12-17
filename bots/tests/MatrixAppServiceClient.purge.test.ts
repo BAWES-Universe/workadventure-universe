@@ -126,3 +126,18 @@ describe('MatrixAppServiceClient: calls for purging a deleted Brick\'s chats', (
         expect(http.put).toHaveBeenCalledWith(`/_matrix/client/v3/profile/${encodeURIComponent(USER)}/avatar_url`, { avatar_url: '' }, { params: { user_id: USER } });
     });
 });
+
+describe('MatrixAppServiceClient: an upload that gives no address back (game #2247)', () => {
+    beforeEach(() => http.post.mockReset());
+
+    it('returns the mxc address the server gave', async () => {
+        http.post.mockResolvedValue({ status: 200, data: { content_uri: 'mxc://matrix.test/abc123' } });
+        expect(await client.uploadMedia(USER, Buffer.from('x'), 'application/pdf', 'a.pdf')).toBe('mxc://matrix.test/abc123');
+    });
+
+    it.each([undefined, { content_uri: '' }, { content_uri: 'https://elsewhere.test/file' }, { content_uri: 'mxc://matrix.test/' }, { content_uri: 42 }])('refuses an answer without a usable address: %j', async (data) => {
+        http.post.mockResolvedValue({ status: 200, data });
+        await expect(client.uploadMedia(USER, Buffer.from('x'), 'application/pdf', 'a.pdf')).rejects.toThrow('no usable address');
+    });
+});
+
