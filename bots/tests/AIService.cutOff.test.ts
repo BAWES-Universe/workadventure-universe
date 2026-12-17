@@ -242,12 +242,12 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(said(chunks)).toBe("I could not add the night sky.\n\nNo new version was saved.");
     });
 
-    it("does nothing different when the switch is off for the bot", async () => {
+    it("holds the same way whatever the bot's length-guard setting says (no switch on it)", async () => {
         const { admin, memory } = buildMocks({ ...LIMITS, guard: false });
-        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE));
+        mockGenerateStream.mockImplementationOnce(makesCutOff).mockImplementationOnce(says(LIE)).mockImplementationOnce(says("Sorry, I could not."));
         const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
-        expect(said(chunks)).toBe(LIE);
-        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+        expect(said(chunks)).not.toContain(LIE);
+        expect(said(chunks)).toContain("No new version was saved.");
     });
 
     it("never holds a turn where nothing was cut off", async () => {
@@ -372,12 +372,12 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(said(chunks)).toBe("Made the page; the file did not fit.\n\nNo file was sent.");
         });
 
-        it("does nothing different when the switch is off for the bot", async () => {
+        it("holds the same way whatever the bot's length-guard setting says (no switch on it)", async () => {
             const { admin, memory } = buildMocks({ ...LIMITS, guard: false });
-            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE));
+            mockGenerateStream.mockImplementationOnce(makesFileCutOff).mockImplementationOnce(says(FILE_LIE)).mockImplementationOnce(says("I couldn't make that file."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
-            expect(said(chunks)).toBe(FILE_LIE);
-            expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+            expect(said(chunks)).not.toContain(FILE_LIE);
+            expect(said(chunks)).toContain("No file was sent.");
         });
     });
 
