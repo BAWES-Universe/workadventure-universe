@@ -217,17 +217,20 @@ const explanations = [
  * for the order (“because if it finishes I lose money”).
  */
 const FUTURE_COMPLETION = / (?:complete|completed|completes|done|finish|finishes|finished|uploaded|uploading|upload|upload is|ready|ends|ended|this step|that step|the next step|خلص|تخلص|يخلص|خلصت|اكتمل|يكتمل|تكتمل|انتهي|ينتهي|تنتهي|جاهز|جاهزه) /;
-const FUTURE_EVENT = / (?:reach|reaches|reached|get to|gets to|got to|goes through|go through|went through|finds|found|nothing is found|asks for|ask for|asked for|price is|price goes|is over|goes over|over \d+|as soon as|checkout|payment page|books it|books|توصل|توصل|وصلت|لقت|تلقي|يلقي|لقي|صفحة الدفع|يطلب|تطلب|طلبت) /;
+const FUTURE_EVENT = / (?:reach|reaches|reached|get to|gets to|got to|goes through|go through|went through|finds|found|nothing is found|asks for|ask for|asked for|price goes|is over|goes over|over \d+|as soon as|checkout|payment page|books it|books|توصل|توصل|وصلت|لقت|تلقي|يلقي|لقي|صفحة الدفع|يطلب|تطلب|طلبت) /;
 // Negated or present-tense uses of a completion word say how the job is now, not when it ends
 const NOT_COMPLETION = / (?:(?:hasn t|hasnt|haven t|isn t|aren t|wasn t|not|never|no|ما|مو|مش|لسا ما|لسا)(?: \S+){0,2} (?:finished|finish|done|complete|completed|ready|خلصت|خلص|تخلص|جاهز|جاهزه|اكتمل)|almost (?:done|finished|complete|ready)|nearly (?:done|finished|complete|ready)|ready to \S+|done anything|done reading|done with this|done enough|(?:you|i) (?:read|see|finish reading) this|after you read(?: this)?) /g;
 const REASON_WORDS = / (?:because|since|cause|otherwise|عشان|علشان|لان|لانه|لانها|لاني) /;
-const CONSEQUENCE = / (?:i lose|i ll lose|i will lose|i ll be charged|i will be charged|i get charged|it will charge|it ll charge|will charge me|charge me|charges me|charged me|lose money|losing money|خسر|بخسر|بتدفع|راح تدفع|بيخصم|بتخصم|تخصم|بدفع|راح ادفع) /;
+const CONSEQUENCE = / (?:i lose|i ll lose|i will lose|i ll be charged|i will be charged|i get charged|it will charge|it ll charge|will charge me|charge me|charges me|charged me|lose money|losing money|خسر|بخسر|بتدفع|راح تدفع|بيخصم|بتخصم|تخصم|بدفع|راح ادفع|can t cancel|can t undo|cannot cancel|cannot undo|can t get it back|i m in trouble|too late|مقدر الغي|ما اقدر الغي|فات الاوان) /;
+// A deadline on the job (“if it isn't done in 5 minutes”, “by 6”, بعد 5 دقايق): a condition on its future, even when it names how the job is now
+const DEADLINE = / (?:in|within|by|after|بعد|خلال) \d+ (?:minutes?|mins?|seconds?|secs?|hours?|hrs?|دقايق|دقائق|دقيقه|دقيقة|ثواني|ثانيه|ساعه|ساعات)(?: |$)/;
 const CONDITION_WORD = / (?:if|when|once|after|as soon as|whenever|اذا|لما|عندما|بعد ما|بعد|لو(?! سمحت)) (?!ما خلص|(?:you can|you could|possible|that s ok|that s okay|that s fine|ممكن|تقدر) ?$)/;
 /** Is this stop, pause or cancel held back for a condition on the job's future (never for a reason or for how it is now)? `text` is plain words padded with spaces. */
 export function heldCondition(text: string): boolean {
     if (!CONDITION_WORD.test(text) || REASON_WORDS.test(text) || CONSEQUENCE.test(text)) return false;
-    const left = text.replace(NOT_COMPLETION, ' ');
-    return FUTURE_COMPLETION.test(left) || FUTURE_EVENT.test(left);
+    // (“بعد ما تخلص” is “after it finishes”: its ما is the conjunction's, not a negation of finishing)
+    const left = text.replace(/ (بعد|لما|عندما|من) ما /g, ' $1 ').replace(NOT_COMPLETION, ' ');
+    return DEADLINE.test(text) || FUTURE_COMPLETION.test(left) || FUTURE_EVENT.test(left);
 }
 // The words that open a stop, pause or cancel; the clause after one that only gives its reason or a condition (“Stop! If it pays I lose money”, “Stop it, after all it is the wrong hotel”)
 export const STOPPING = /^(?:stop|pause|cancel|hold|[ات]?وقف(?:ه|ها)?|ايقاف|الغ|[ات]لغي?(?:ها|ه)?|علقها|علق)(?: |$)/;

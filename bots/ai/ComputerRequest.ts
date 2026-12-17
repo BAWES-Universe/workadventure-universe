@@ -12,16 +12,22 @@ const NEW_JOB_OPENS = new RegExp(`^(?:(?:and|then|also|please|so|but|ok|okay|jus
 const NEW_JOB_ENDS = /(?:^| )as (?:a |an )?new (?:computer )?(?:job|task)(?: please)?$/;
 const REFUSAL = / (?:not|no|never|without|don t|dont|do not|didn t|won t|wouldn t|shouldn t|instead of|rather than|need for|want|think|should|reason|ask|asked|if|would|i ll|myself|ignore|مو|مش|لا|ما|بدون|غير|بلا|اذا|لو) /;
 
+// What takes a new-job order back, refuses it or makes it conditional when it comes after it in the same message (“Start a new job, I mean no, continue the booking”, “…only if it fails…”, “…would cost twice…”)
+const TAKEN_BACK = / (?:actually|kidding|joking|i mean|wait|scratch that|never mind|forget (?:that|it)|if|unless|would|wouldn t|costs?|cost|twice|expensive|don t|dont|do not|never|لا|اذا|لو|مزح|بس مزح|استني|انتظر|يكلف|غالي) /;
+
 function asksForNewJob(message: string): boolean {
     // A quoted button or phrase is not the person's own order
     const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
-    for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
-        const raw = sentence.trim();
-        if (!raw || /[?؟]$/.test(raw)) continue;
+    const sentences = own.split(/(?<=[.!?؟])\s+|\n+/).map((one) => one.trim()).filter(Boolean);
+    for (const [index, raw] of sentences.entries()) {
+        if (/[?؟]$/.test(raw)) continue;
         const words = plainWords(raw).trim();
+        // Nothing later in the message (the rest of this sentence, and every sentence after it) takes the order back, refuses it or makes it conditional
+        const later = (from: number) => ` ${words.slice(from)} ${sentences.slice(index + 1).map((one) => plainWords(one)).join(' ')} `;
         if (NEW_JOB_ENDS.test(words) && !REFUSAL.test(' ' + words.replace(NEW_JOB_ENDS, '') + ' ')) return true;
         const first = plainWords(raw.split(/[,;:،؛]| and | then | ثم | وبعدين | بعدين /i)[0] ?? '').trim();
-        if (NEW_JOB_OPENS.test(first + ' ')) return true;
+        const opens = NEW_JOB_OPENS.exec(first + ' ');
+        if (opens && !TAKEN_BACK.test(later(words.startsWith(first) ? opens[0].length : 0))) return true;
     }
     return false;
 }
@@ -245,6 +251,9 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
 
 export type ComputerRequest = ReturnType<typeof computerRequest>;
 
+// Words that make a question one about the work on record: the job itself, or how it went (“Did…”, “Booked?”, “Any luck?”, “Done yet?”, “Is my reservation confirmed?”, تمت العملية؟)
+const ABOUT_RECORD = / (?:it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|booking|bookings|reservation|reservations|purchase|payment|tickets?|report|reports|job|jobs|search|results?|did|does|was|were|has|have|had|went through|done|yet|finished|booked|confirmed|made|submitted|arrived|ready|anything|success|successful|luck|joy|well|shall i|الحجز|التقرير|المهمة|الشغل|البحث|تم|تمت|انحجز|انحجزت|حجزت|قدرت|خلصت|خلص|العمليه|العمليه)(?: |$)/;
+
 /**
  * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry or lists among the ended ones, or one working, waiting or in line. With none, “Resume templates please”
  * or “Book a hotel and continue to checkout” is ordinary new work. When the jobs could not be read, the words alone decide (the safe side: one rephrase, no second payment).
@@ -261,8 +270,10 @@ export function settleCarryOn(
     if (request.askWords) {
         const on = state?.jobs;
         const titles = [...(on?.live ?? []), ...(on?.ended ?? [])].flatMap((job) => String((job as { title?: unknown } | null)?.title ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u)).filter((word) => word.length >= 4);
-        const about = / (?:it|its|it s|they|them|that|the (?:job|task|booking|report|search|upload|download|file|files|result|results|order|payment|computer|attempt|hotel|flight)|my (?:job|task|booking|report|search)|booking|bookings|report|reports|job|jobs|search|results?|الحجز|التقرير|المهمة|الشغل|البحث)(?: |$)/.test(request.askText) || titles.some((word) => request.askText.includes(` ${word}`));
-        if (!known || on!.live.length > 0 || ((!!state!.retry || (on!.ended ?? []).length > 0) && about)) request.readOnly = true;
+        const about = ABOUT_RECORD.test(request.askText) || titles.some((word) => request.askText.includes(` ${word}`));
+        // With only finished work on record the question must be about it; with a failed or stopped job on record, or a retry named, any question is about that job (a fresh paid start would pay twice for the same work)
+        const everyJobDone = (on?.ended ?? []).every((job) => (job as { status?: unknown } | null)?.status === 'done');
+        if (!known || on!.live.length > 0 || ((!!state!.retry || (on!.ended ?? []).length > 0) && (about || !!state!.retry || !everyJobDone))) request.readOnly = true;
     }
     request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
 }

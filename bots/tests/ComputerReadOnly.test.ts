@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { acceptedOfferArgs, blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
-import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
+import { finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -413,6 +413,94 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
         await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
         expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    // Opus delta #12. M1: with a failed or stopped job on record (nothing live, no retry named), or only a finished job, a question about how the work went never starts a paid job
+    const failedOnly = (title = 'Preview') => ({ on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'failed-1', title, status: 'failed', endedAt: toldAt, endedBy: 'error', files: [] }] } });
+    const stoppedOnly = { on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'stopped-1', title: 'Preview', status: 'canceled', endedAt: toldAt, endedBy: 'person', files: [] }] } };
+    const asksAboutHowItWent = [
+        'Is my reservation confirmed?', 'Did the purchase go through?', 'Any luck?', 'Well?', 'Success?', 'Any joy?', 'Done yet?', 'Booked?', 'Did you get the tickets?', 'Is the form submitted?',
+        'Did my order arrive?', 'Was the reservation made?', 'Shall I?', 'الغرفة انحجزت؟', 'تمت العملية؟', 'هل قدرت تحجز؟', 'حجزت الفندق؟', 'Find anything?', 'Download finished?',
+        'Reservation done', 'Tickets ready', 'My reservation went through', 'The purchase went through', 'And the reservation',
+    ];
+    it.each(asksAboutHowItWent)('“%s” asks about the failed job on record: nothing starts', async message => {
+        for (const state of [failedOnly(), failedOnly('Book Hilton room'), stoppedOnly]) {
+            const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, state);
+            await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+            expect(admin.startComputerJob, JSON.stringify(state.jobs.ended[0].status)).not.toHaveBeenCalled();
+        }
+    });
+
+    it.each(asksAboutHowItWent.filter((message) => !/^(?:Shall I\?|And the reservation)$/.test(message)))('“%s” asks about the finished job on record: nothing starts', async message => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, finished);
+        await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('a question that asks for new facts waits for one rephrase after a failed job, and starts when no job is on record', async () => {
+        const failed = await script('What’s the cheapest flight to Dubai?', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, failedOnly());
+        await failed.run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(failed.admin.startComputerJob).not.toHaveBeenCalled();
+        const nothing = await script('What’s the cheapest flight to Dubai?', toldAt - 1, 'error', true, '', 'dm', true);
+        await nothing.run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(nothing.admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    // A question that asks for new facts while the person's jobs cannot be read starts nothing either (the safe side)
+    it.each(['What’s the cheapest flight to Dubai?', 'Which hotel is cheapest in Dubai?', 'Is the Hilton available on Friday?'])('“%s” starts nothing while the jobs cannot be read', async message => {
+        const { run, admin } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, { on: true, read: false });
+        await run({ name: 'use_computer', arguments: { job: 'Look it up' } });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('a question that asks for new facts is read-only while the jobs cannot be read', () => {
+        const request = computerRequest(undefined, 'What’s the cheapest flight to Dubai?');
+        expect(request.askWords).toBe(true);
+        settleCarryOn(request, { on: true, read: false } as never);
+        expect(request.readOnly).toBe(true);
+    });
+
+    // M2: a new-job order that is taken back, refused or made conditional later in the message is no order
+    it.each([
+        'Start a new job, I mean no, continue the booking', 'Start a new job... actually no, continue the booking', 'Start a new job. Just kidding, continue the booking',
+        'Start a new job - no wait - continue the booking', 'Start a new job is what I don’t want, continue the booking', 'Start a new job would cost twice, continue the booking',
+        'Start a new job costs money so continue the booking', 'Start a new job only if it fails, continue the booking', 'Start a new job if needed, continue the booking',
+        'ابدا مهمة جديدة لا، كمل الحجز', 'سو مهمة جديدة اذا فشل، كمل الحجز',
+        // …the quoted, questioned and refused forms (a quoted phrase, a question and a refusal before a trailing “as a new task” are no order either)
+        'Continue the booking. "Start a new job" was the label of the button.', 'Continue the booking. Start a new job?', 'Continue the booking, I don’t want it as a new task',
+        'Continue the booking, no, not as a new task',
+    ])('“%s” is no order for a new job: a fresh paid start is refused', async message => {
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).toBe('not_sent');
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    // L: a reason that is a consequence, a present-state condition or a conjunction's “ما” never holds a stop; a deadline or a real future event does
+    it.each([
+        'Stop it, if it books I can’t cancel', 'Stop it if the price is wrong', 'Stop it if it finishes I lose money', 'Stop it if it pays I’ll be charged', 'Stop it if it finishes it is too late',
+        // …a reason in a sentence of its own after the stop
+        'Stop it. If it finishes, it will charge me.', 'Stop it. When it finishes I lose money.', 'Stop it. If it books it is too late.', 'Stop it. When it finishes, there is no way back.', 'Stop it. When it finishes nothing can be done.',
+        'Stop it, it will charge me when it finishes', 'Stop it, I lose money when it finishes',
+    ])('“%s” stops at once', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBe('stop_computer');
+    });
+
+    // The order is what is left of such a message: the reason clause after it (a consequence, or a condition in a sentence of its own) is not read as a command
+    it.each([
+        ['Stop it, it will charge me when it finishes', 'stop it'], ['Stop it, I lose money when it finishes', 'stop it'],
+        ['Stop it. If it books it is too late.', 'stop it'], ['Stop it. When it finishes I lose money.', 'stop it'], ['Stop it. When it finishes nothing can be done.', 'stop it'],
+        ['Stop it, if the upload is complete', 'stop it if the upload is complete'],
+    ])('the order in “%s” is “%s”', (message, order) => {
+        expect(finalCommand(message)).toBe(order);
+    });
+
+    it.each(['وقفها بعد ما تخلص', 'Stop it if it isn’t done in 5 minutes', 'Stop it after 10 minutes', 'وقفها بعد 5 دقايق'])('“%s” is held back and asks', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(true);
+        expect(request.control).toBeUndefined();
     });
 
     it.each(['Did it book? If not, book it', 'Did it book? Book it if not', 'Find out whether the booking worked and book a table', 'هل حجزت؟ اذا لا احجز', 'Check if the hotel was booked, and book it if not'])(
