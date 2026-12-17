@@ -257,6 +257,19 @@ export function howItEndedNote(outcome: Pick<Outcome, 'title' | 'state' | 'resul
     return `[The person approved "${outcome.title.replace(/"/g, "'")}" on the card.] ${how}${result} Tell them in one or two short sentences. If it was a step of something they asked you for, carry on and answer that from what the tool said. Do not run it again.`;
 }
 
+/**
+ * In a bubble (#1658): the bot carries on from how an approved action ended, for the person who tapped. Nothing is said for a person the
+ * chat has no id for, and an answer that fails is never thrown.
+ */
+export async function carryOnNearby(
+    bot: { carryOnAfterApproval(roomId: string, playerId: number, note: string): Promise<boolean> } | undefined,
+    outcome: Pick<Outcome, 'roomId' | 'person' | 'title' | 'state' | 'result'>
+): Promise<void> {
+    const playerId = outcome.person.playerId;
+    if (playerId === undefined) return;
+    await bot?.carryOnAfterApproval(outcome.roomId, playerId, howItEndedNote(outcome)).catch(() => false);
+}
+
 /** The game shows at most this many lines on a card (ApprovalCard LINES_MAX). */
 const CARD_LINES_MAX = 20;
 

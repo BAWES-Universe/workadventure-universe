@@ -898,6 +898,20 @@ describe('AIService: carrying on after an action approved on a card in a bubble 
         expect(sentPrivately()).toEqual([]);
     });
 
+    it('is never the turn of a reply written again, even if the bot says the person is being answered with a note', async () => {
+        const given = model(['OK.']);
+        const { service, botClient, here } = await scene();
+        void here;
+        botClient.answeringApprovalNote.mockReturnValue(true);
+        const context = '';
+        // A retry that still carries the person's words (personSaid) is an ordinary try, never read as the note's turn
+        const stream = service.generateBotResponseStream(BOT, KHALID, NOTE, 'You are Nora.', 'test-provider', BUBBLE, context, botClient as any, undefined, undefined, undefined, 'world', undefined, undefined, undefined, true, true);
+        for await (const _chunk of stream) void _chunk;
+        expect(given.length).toBeGreaterThan(0);
+        expect(given[0].system).not.toContain('THIS TURN: the newest message is a line from the system');
+        expect(botClient.answeringApprovalNote).not.toHaveBeenCalled();
+    });
+
     it('in a group, says nothing and sends nothing at the reply limit: the limit is shown as for any reply', async () => {
         const given = model(['Barrak Ali is a Kuwaiti documentary photographer.']);
         const { botClient, adminApi, say, sentPrivately } = await scene();

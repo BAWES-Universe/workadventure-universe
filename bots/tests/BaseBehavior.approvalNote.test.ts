@@ -109,6 +109,9 @@ describe('BaseBehavior: carrying on after an approved action in a bubble (#1658)
         expect(behavior.carryOnAfterApproval(SPACE, PERSON, NOTE)).toBe(true);
         await flush();
         expect(behavior.answered).toEqual([]);
+        // No turn of its own was started: nothing typed, nothing queued, and the turn already running is not marked as the note's
+        expect(bot.startTyping).not.toHaveBeenCalled();
+        expect(behavior.state(PERSON).messageQueue).toEqual([]);
         expect(behavior.answeringApprovalNote(PERSON)).toBe(false);
         expect(memory.getMemory('bot-1', PERSON)!.conversationHistory.at(-1)!.message).toBe(NOTE);
     });
@@ -167,5 +170,29 @@ describe('BaseBehavior: carrying on after an approved action in a bubble (#1658)
         const kept = memory.getMemory('bot-1', PERSON)!.conversationHistory.at(-1)!.message;
         expect(kept).not.toContain('ghp_A1b2');
         expect(kept).toContain('[hidden]');
+    });
+
+    it('only keeps the note while a line of theirs waits in line for its turn too', async () => {
+        behavior.startAnswering(PERSON, SPACE);
+        await behavior.personSays(PERSON, 'and the other one?');
+        // The answer they were waiting for has ended; their line is next
+        behavior.state(PERSON).isGenerating = false;
+        expect(behavior.state(PERSON).messageQueue).toHaveLength(1);
+        expect(behavior.carryOnAfterApproval(SPACE, PERSON, NOTE)).toBe(true);
+        await flush();
+        expect(bot.startTyping).not.toHaveBeenCalled();
+        expect(behavior.answered).toEqual([]);
+        expect(memory.getMemory('bot-1', PERSON)!.conversationHistory.at(-1)!.message).toBe(NOTE);
+    });
+
+    it('waits quietly for every line said while the note is answered: a full line is dropped without a busy line, and no quick model is asked', async () => {
+        behavior.hold = new Promise<void>(() => undefined);
+        behavior.carryOnAfterApproval(SPACE, PERSON, NOTE);
+        await flush();
+        for (let i = 0; i < 6; i++) await behavior.personSays(PERSON, `and ${i}?`);
+        expect(behavior.state(PERSON).messageQueue.length).toBeGreaterThan(0);
+        expect(ai.quickClassify).not.toHaveBeenCalled();
+        // The busy line is for ordinary lines: here it would be said to everyone while the answer may hold what the tool said
+        expect(bot.sendStreamMessage).not.toHaveBeenCalled();
     });
 });

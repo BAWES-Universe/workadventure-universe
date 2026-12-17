@@ -4,7 +4,7 @@
  * and a person who comes back gets their cards and replies again. Orbit is a small in-memory stand-in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { howItEndedNote, ToolApprovals, type Asker, type Outcome, type ProposeInput } from '../ToolApprovals';
+import { carryOnNearby, howItEndedNote, ToolApprovals, type Asker, type Outcome, type ProposeInput } from '../ToolApprovals';
 import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import type { AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
@@ -429,6 +429,24 @@ describe('what the person says while the card waits', () => {
     });
 });
 
+describe('the bot carrying on in a bubble (Opus L1 on #2223)', () => {
+    const outcome = { roomId: SPACE, title: 'Send email', state: 'done' as const, result: 'Sent.' };
+
+    it('goes on for the person who tapped, with the note for how it ended', async () => {
+        const carryOn = vi.fn(async () => true);
+        await carryOnNearby({ carryOnAfterApproval: carryOn }, { ...outcome, person: KHALID });
+        expect(carryOn).toHaveBeenCalledWith(SPACE, 7, expect.stringContaining('[The person approved "Send email" on the card.] It ran.'));
+    });
+
+    it('says nothing for a person the chat has no id for, and never throws when the bot fails or is gone', async () => {
+        const carryOn = vi.fn(async () => true);
+        await carryOnNearby({ carryOnAfterApproval: carryOn }, { ...outcome, person: { uuid: 'uuid-x', name: 'X' } });
+        expect(carryOn).not.toHaveBeenCalled();
+        await expect(carryOnNearby({ carryOnAfterApproval: async () => Promise.reject(new Error('down')) }, { ...outcome, person: KHALID })).resolves.toBeUndefined();
+        await expect(carryOnNearby(undefined, { ...outcome, person: KHALID })).resolves.toBeUndefined();
+    });
+});
+
 describe('a tap in a bubble', () => {
     it('runs the saved call once, only for the person who asked', async () => {
         await proposeSaid(input());
@@ -440,6 +458,28 @@ describe('a tap in a bubble', () => {
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.run.mock.calls[0][3]).toEqual(ARGS);
+    });
+
+    it("is not taken from another person in the bubble: they cannot close it, give it more time, or answer it, and nothing is said (Opus L1 on #2223)", async () => {
+        await proposeSaid(input());
+        const sara = { uuid: 'uuid-sara', name: 'Sara', playerId: 4 };
+        const linesBefore = [...s.lines];
+        const cardsBefore = s.cards.length;
+        for (const action of [{ action: 'close' }, { action: 'moreTime' }, { action: 'decide', option: 'decline' }, { action: 'decide', option: 'approve' }]) {
+            await s.approvals.handleTap('b1', SPACE, sara, tap('act_1', 1, action));
+        }
+        await settle();
+        // The saved call is still waiting for the person who asked, and nobody was told anything
+        expect(s.orbit.actions.get('act_1')).toMatchObject({ status: 'waiting', revision: 1 });
+        expect(s.lines).toEqual(linesBefore);
+        expect(s.cards).toHaveLength(cardsBefore);
+        expect(s.run).not.toHaveBeenCalled();
+        expect(s.carriedOn).toEqual([]);
+        // Their own tap still works, and the bot goes on for them, not for the other person
+        await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.carriedOn).toHaveLength(1);
+        expect(s.carriedOn[0].outcome.person.uuid).toBe('uuid-khalid');
     });
 
     it('never shows a bubble card to a direct message or the other way round', async () => {

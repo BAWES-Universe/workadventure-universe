@@ -28,7 +28,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { howItEndedNote, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
+import { carryOnNearby, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
@@ -226,11 +226,7 @@ const approvals = new ToolApprovals({
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // In a bubble the bot carries on too, for the person who tapped (#1658): without it the tool ran and its answer went nowhere
-    nearbyFollowUp: async (outcome) => {
-        const playerId = outcome.person.playerId;
-        if (playerId === undefined) return;
-        await botManager.getBot(outcome.botId)?.carryOnAfterApproval(outcome.roomId, playerId, howItEndedNote(outcome)).catch(() => false);
-    },
+    nearbyFollowUp: (outcome) => carryOnNearby(botManager.getBot(outcome.botId), outcome),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);

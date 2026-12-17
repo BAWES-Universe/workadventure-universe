@@ -78,4 +78,20 @@ describe('carryOnAfterApproval (#1658)', () => {
             expect(s.carryOnAfterApproval).not.toHaveBeenCalled();
         }
     });
+
+    it('asks Orbit nothing for a person who is not in the bubble at the start (the first check, on its own)', async () => {
+        const s = setup({ allowed: true, kind: 'allowed' });
+        (s.bot as any).inBubble = () => false;
+        expect(await s.bot.carryOnAfterApproval('space-1', 7, NOTE)).toBe(false);
+        expect(s.check).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for a person who left the bubble while the owner\'s limits were being read (the second check, on its own)', async () => {
+        const s = setup({ allowed: true, kind: 'allowed' });
+        const answers = [true, false];
+        (s.bot as any).inBubble = () => answers.shift() ?? false;
+        expect(await s.bot.carryOnAfterApproval('space-1', 7, NOTE)).toBe(false);
+        expect(s.check).toHaveBeenCalledTimes(1);
+        expect(s.carryOnAfterApproval).not.toHaveBeenCalled();
+    });
 });
