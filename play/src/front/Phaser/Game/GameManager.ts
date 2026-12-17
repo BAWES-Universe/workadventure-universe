@@ -27,6 +27,7 @@ import { stepAfterName } from "../../Connection/LocalUserUtils";
 import type { ChatConnectionInterface } from "../../Chat/Connection/ChatConnection";
 import { MATRIX_PUBLIC_URI } from "../../Enum/EnvironmentVariable";
 import { InvalidLoginTokenError, MatrixClientWrapper } from "../../Chat/Connection/Matrix/MatrixClientWrapper";
+import { loadMatrixCrypto } from "../../Chat/Connection/Matrix/MatrixCrypto";
 import { MatrixChatConnection } from "../../Chat/Connection/Matrix/MatrixChatConnection";
 import { VoidChatConnection } from "../../Chat/Connection/VoidChatConnection";
 import { loginTokenErrorStore, isMatrixChatEnabledStore } from "../../Stores/ChatStore";
@@ -94,6 +95,11 @@ export class GameManager {
         }
         this.startRoom = result.room;
         this.loadNextScene = result.nextScene;
+        // The accepted session is known. Share this download with initRustCrypto, without
+        // holding up the map. Only the chat connection owns failure status and retries.
+        if (get(userIsConnected) && (this.getMatrixServerUrl() ?? MATRIX_PUBLIC_URI)) {
+            void loadMatrixCrypto().catch(() => undefined);
+        }
         this.loadMap(this.startRoom);
 
         const preferredAudioInputDeviceId = localUserStore.getPreferredAudioInputDevice();

@@ -55,7 +55,9 @@ import { currentPlayerWokaLayersStore, currentPlayerWokaStore } from "../../../S
 import { MatrixRateLimiter } from "../../Services/MatrixRateLimiter";
 import { ChatsStillLoadingError } from "../ChatsStillLoadingError";
 import type { ChatPusher } from "../../../Notification/Push/PushChat";
+import { FRIENDS_RETRY_DELAYS_MS } from "../../Stores/FriendsStore";
 import { MatrixChatRoom } from "./MatrixChatRoom";
+import { waitForMatrixCrypto } from "./MatrixCrypto";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { matrixSecurity as defaultMatrixSecurity } from "./MatrixSecurity";
 import { MatrixRoomFolder } from "./MatrixRoomFolder";
@@ -87,6 +89,9 @@ export const defaultColor = "#626262";
 export class MatrixChatConnection implements ChatConnectionInterface {
     private readonly roomList: MapStore<string, MatrixChatRoom>;
     private client: MatrixClient | undefined;
+    private stopped = false;
+    private downloadFailures = 0;
+    private retryTimer: ReturnType<typeof setTimeout> | undefined;
     private wokaAvatarUnsubscriber: Unsubscriber | undefined;
     private wokaAvatarSaver: WokaAvatarSaver | undefined;
     private handleRoom: (room: Room) => void;
@@ -274,6 +279,20 @@ export class MatrixChatConnection implements ChatConnectionInterface {
     async init(): Promise<void> {
         try {
             this.client = await this.clientPromise;
+            if (this.stopped) return;
+            // A missing JS chunk is never evidence of damaged IndexedDB. Finish this
+            // attempt offline so the room opens, then retry before attaching listeners.
+            try {
+                await waitForMatrixCrypto();
+            } catch {
+                if (this.stopped) return;
+                this.connectionStatus.set("OFFLINE");
+                const delay =
+                    FRIENDS_RETRY_DELAYS_MS[Math.min(this.downloadFailures++, FRIENDS_RETRY_DELAYS_MS.length - 1)];
+                this.retryTimer = setTimeout(() => void this.init(), delay);
+                return;
+            }
+            if (this.stopped) return;
             this.matrixSecurity.updateMatrixClientStore(this.client);
             await this.startMatrixClient();
             this.isGuest.set(this.client.isGuest());
@@ -1717,6 +1736,8 @@ export class MatrixChatConnection implements ChatConnectionInterface {
         clearMatrixMedia();
     }
     async destroy(): Promise<void> {
+        this.stopped = true;
+        clearTimeout(this.retryTimer);
         clearMatrixMedia();
         await this.client?.logout(true);
     }
