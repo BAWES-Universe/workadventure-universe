@@ -253,16 +253,69 @@ export function isEmailIdentity(distinctId: string | null | undefined): boolean 
     return typeof distinctId === "string" && distinctId.includes("@");
 }
 
-/**
- * Runs on every event just before it is sent (PostHog's `before_send`): the last place to stop something that should
- * not go, so a mistake in one of the events cannot send an email. It only removes; it never adds.
- */
-export function keepPrivate<T extends { properties?: Record<string, unknown>; $set?: unknown; $set_once?: unknown }>(
-    event: T | null
-): T | null {
+export const READY_EVENT = "wa_ready_to_play";
+export const LOAD_STAGES = ["html", "main", "connection", "scripts", "avatar", "map", "chat", "ready"] as const;
+export type LoadStage = (typeof LOAD_STAGES)[number];
+export type LoadProperties = Partial<Record<`${LoadStage}Ms` | "transferBytes", number>> & {
+    account: "guest" | "signed_in";
+    device: "touch" | "other";
+    cache: "cache" | "network" | "mixed" | "unknown";
+    release: string;
+};
+
+/** build-universe-images.yml bakes a version or branch@shortSHA. Only the SHA of a preview is public here. */
+function loadRelease(version: unknown): string {
+    if (typeof version !== "string") return "unknown";
+    if (/^v?\d+\.\d+\.\d+$/.test(version)) return version;
+    return /^(?:[\w.-]+@)?([a-f0-9]{7})$/i.exec(version)?.[1] ?? "unknown";
+}
+
+/** At capture and again after the SDK has added page, session, campaign and person fields. */
+export function loadProperties(values: Record<string, unknown>): Partial<LoadProperties> {
+    const clean: Partial<LoadProperties> = { release: loadRelease(values.release) };
+    const { account, device, cache } = values;
+    if (account === "guest" || account === "signed_in") clean.account = account;
+    if (device === "touch" || device === "other") clean.device = device;
+    if (cache === "cache" || cache === "network" || cache === "mixed" || cache === "unknown") clean.cache = cache;
+    const numbers = [...LOAD_STAGES.map((stage) => `${stage}Ms` as const), "transferBytes"] as const;
+    for (const key of numbers) {
+        const value = values[key];
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0) clean[key] = Math.round(value);
+    }
+    return clean;
+}
+
+/** Last check on every event before it leaves the browser (PostHog's before_send). */
+export function keepPrivate<
+    T extends {
+        event?: string;
+        uuid?: string;
+        timestamp?: unknown;
+        properties?: Record<string, unknown>;
+        $set?: unknown;
+        $set_once?: unknown;
+    }
+>(event: T | null, projectToken?: string): T | null {
     if (!event) return event;
     // An event from an email id is not sent at all (not edited: the same edit for everyone would merge them).
     if (IDENTITY_PROPERTIES.some((key) => isEmailIdentity(event.properties?.[key] as string | undefined))) return null;
+    if (event.event === READY_EVENT) {
+        if (!event.properties || !projectToken || typeof event.uuid !== "string") return null;
+        if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(event.uuid)) return null;
+        // The SDK needs the project token and a distinct_id. Use its one-event UUID, never an account or device.
+        event.properties = {
+            ...loadProperties(event.properties),
+            token: projectToken,
+            distinct_id: event.uuid,
+            $process_person_profile: false,
+            $geoip_disable: true,
+        };
+        for (const key of Object.keys(event)) {
+            if (key === "timestamp" && event.timestamp instanceof Date) continue;
+            if (key !== "event" && key !== "uuid" && key !== "properties") Reflect.deleteProperty(event, key);
+        }
+        return event;
+    }
     redact(event.properties);
     redact(event.$set as Record<string, unknown> | undefined);
     redact(event.$set_once as Record<string, unknown> | undefined);
