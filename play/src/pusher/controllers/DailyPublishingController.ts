@@ -6,6 +6,10 @@ import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { BaseHttpController } from "./BaseHttpController";
 
+// Same figures as Orbit and the editor's own limits (front/Artifacts/DailyPublishing/limits.ts); a test keeps them equal.
+export const NOTE_MAX = 2200;
+export const WHY_MAX = 280;
+
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const item = z.object({
     artifactId: z.string(),
@@ -16,7 +20,7 @@ const item = z.object({
 });
 const progress = z.object({ streak: z.number(), points: z.number().nullable() });
 const named = z.object({ id: z.string(), name: z.string() });
-const note = z.object({ date, note: z.string() });
+const note = z.object({ date, note: z.string().max(NOTE_MAX) });
 const day = z.object({ date, items: z.array(item.extend({ teamCopyId: z.string().optional() })) });
 const personalDay = day.extend({
     note: z.string().optional(),
@@ -50,7 +54,11 @@ const routes = {
     note: { body: local.merge(note).strict(), answer: note },
     pin: {
         body: local
-            .extend({ artifactId: z.string().uuid(), version: z.number().int().positive(), why: z.string().nullable() })
+            .extend({
+                artifactId: z.string().uuid(),
+                version: z.number().int().positive(),
+                why: z.string().max(WHY_MAX).nullable(),
+            })
             .strict(),
         answer: pins,
     },

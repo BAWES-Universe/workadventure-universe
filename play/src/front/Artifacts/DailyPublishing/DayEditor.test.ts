@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import words from "../../../i18n/en-US/dailyPublishing";
 import { type Day, type Item, loadProfile, saveNote, savePin } from "./api";
 import DayEditor from "./DayEditor.svelte";
+import { NOTE_MAX, WHY_MAX } from "./limits";
 import ProfilePinsPage from "./ProfilePinsPage.svelte";
 
 vi.mock("./api", () => ({ saveNote: vi.fn(), savePin: vi.fn(), loadProfile: vi.fn() }));
@@ -55,6 +56,15 @@ describe("Private publishing notes and deliberate public pins", () => {
         expect(saveNote).not.toHaveBeenCalled();
         document.querySelector<HTMLButtonElement>(".project")?.click();
         expect(onOpen).toHaveBeenCalledWith(quiz);
+    });
+
+    it("stops typing at the size of a reason and of a note", async () => {
+        view = new DayEditor({ target: document.body, props });
+        button(words.pin).click();
+        await tick();
+        const fields = document.querySelectorAll("textarea");
+        expect(fields[0].maxLength).toBe(WHY_MAX);
+        expect(fields[1].maxLength).toBe(NOTE_MAX);
     });
 
     it("leaves team and unavailable versions unpinnable and allows old pins to be removed", async () => {

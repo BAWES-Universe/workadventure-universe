@@ -2,6 +2,7 @@
     import { onDestroy, tick } from "svelte";
     import type { Words } from "../../../i18n/dailyPublishing";
     import { type Day, type Item, type Pin, saveNote, savePin } from "./api";
+    import { NOTE_MAX, WHY_MAX } from "./limits";
     import ProfilePins from "./ProfilePins.svelte";
 
     export let day: Day;
@@ -121,6 +122,7 @@
                     bind:value={explanation}
                     disabled={pinState === "saving"}
                     dir="auto"
+                    maxlength={WHY_MAX}
                     required
                 />
             </label>
@@ -152,6 +154,7 @@
             <textarea
                 bind:value={note}
                 disabled={noteState === "saving"}
+                maxlength={NOTE_MAX}
                 on:input={() => (noteState = "idle")}
                 placeholder={words.notePrompt}
                 dir="auto"

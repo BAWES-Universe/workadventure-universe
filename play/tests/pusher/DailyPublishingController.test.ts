@@ -2,7 +2,8 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DailyPublishingController } from "../../src/pusher/controllers/DailyPublishingController";
+import * as limits from "../../src/front/Artifacts/DailyPublishing/limits";
+import { DailyPublishingController, NOTE_MAX, WHY_MAX } from "../../src/pusher/controllers/DailyPublishingController";
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("axios", () => ({ default: { post }, isAxiosError: () => true }));
@@ -102,6 +103,18 @@ describe("Daily publishing game routes", () => {
         post.mockResolvedValue({ data: edit });
         expect(await (await request("note", { ...local, ...edit })).json()).toEqual(edit);
         expect(post.mock.calls[0][1]).toEqual({ ...local, ...edit, person });
+    });
+
+    it("keeps the text of a note and a reason within the same sizes as the editor and Orbit", async () => {
+        expect({ NOTE_MAX, WHY_MAX }).toEqual({ NOTE_MAX: limits.NOTE_MAX, WHY_MAX: limits.WHY_MAX });
+        const edit = { ...local, artifactId: pin.artifactId, version: pin.version };
+        expect((await request("note", { ...local, date, note: "x".repeat(NOTE_MAX + 1) })).status).toBe(400);
+        expect((await request("pin", { ...edit, why: "y".repeat(WHY_MAX + 1) })).status).toBe(400);
+        expect(post).not.toHaveBeenCalled();
+        post.mockResolvedValue({ data: { date, note: "x".repeat(NOTE_MAX) } });
+        expect((await request("note", { ...local, date, note: "x".repeat(NOTE_MAX) })).status).toBe(200);
+        post.mockResolvedValue({ data: { pins: [pin] } });
+        expect((await request("pin", { ...edit, why: "y".repeat(WHY_MAX) })).status).toBe(200);
     });
 
     it.each([pin.why, null])("sets or removes the pin for an exact version (%s)", async (why) => {
