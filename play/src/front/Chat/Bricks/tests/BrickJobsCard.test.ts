@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { get, writable } from "svelte/store";
+import { get, type writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
