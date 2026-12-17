@@ -257,7 +257,8 @@ function keyRefusedWords(card: KeyRefusedCard): { title: string; text: string } 
         const on = card.model ? ` on ${card.model}` : '';
         return {
             title: `Your ${card.provider === UNKNOWN_PROVIDER ? 'AI' : card.provider} key's model refused ${REFUSALS_BEFORE_NOTICE} replies`,
-            text: `Your Brick tried to answer${on} and ${provider} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.`,
+            text: card.reason === 'model_no_tools' ? reasonLine(card.reason, card.provider)
+                : `Your Brick tried to answer${on} and ${provider} turned each one down. Pick another model, or let this Brick use Universe AI. Nothing moves unless you press.`,
         };
     }
     if (card.reason === 'model_refused') {

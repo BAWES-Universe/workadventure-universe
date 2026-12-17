@@ -61,6 +61,8 @@
                 return $LL.chat.keyRefused.outOfCredit({ provider });
             case "model_not_found":
                 return $LL.chat.keyRefused.modelNotFound({ providerFirst });
+            case "model_no_tools":
+                return $LL.chat.keyRefused.modelNoTools();
             case "model_refused":
                 return model
                     ? $LL.chat.keyRefused.modelRefused({ providerFirst, model })
@@ -72,11 +74,12 @@
         }
     }
 
-    $: line = isNotice
-        ? model
-            ? $LL.chat.keyRefused.notice({ providerFirst, model })
-            : $LL.chat.keyRefused.noticeNoModel({ providerFirst })
-        : reasonLine();
+    $: line =
+        isNotice && keyRefused.reason !== "model_no_tools"
+            ? model
+                ? $LL.chat.keyRefused.notice({ providerFirst, model })
+                : $LL.chat.keyRefused.noticeNoModel({ providerFirst })
+            : reasonLine();
 </script>
 
 {#if $deleted}
