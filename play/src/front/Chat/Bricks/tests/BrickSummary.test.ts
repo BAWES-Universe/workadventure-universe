@@ -141,4 +141,31 @@ describe("the owner's private Brick summary", () => {
         expect([...slots.keys()]).toEqual(["b"]);
         expect(slots.get("b")?.refresh).toBe(true);
     });
+
+    it("keeps only the latest jobs card live and restores the previous one on deletion", () => {
+        const job = (stamp: number) => ({ msgtype: "m.text", "universe.brick_jobs": { at: stamp } });
+        const older = message("older", job(at + 1));
+        const latest = message("newer", job(at));
+        const entries = [older, message("balance"), latest, message("words", { msgtype: "m.text" }), message("after")];
+        const slots = brickSummarySlots(true, me, [member(me), member(bot)], mine, entries);
+        expect(get(slots).get("older")).toMatchObject({ jobs: at + 1, live: false });
+        expect(get(slots).get("newer")).toMatchObject({ jobs: at, live: true });
+        expect(get(slots).get("balance")?.jobs).toBeUndefined();
+        latest.isDeleted.set(true);
+        expect(get(slots).get("older")?.live).toBe(true);
+        expect(get(slots).has("newer")).toBe(false);
+    });
+
+    it("retains both markers on one reply, excluding jobs carried with extra data", () => {
+        const pair = [member(me), member(bot)];
+        const raw = { ...card, "universe.brick_jobs": { at } };
+        const entries = [message("owner", raw), message("theirs", raw, other)];
+        const slots = get(brickSummarySlots(true, me, pair, mine, entries));
+        expect([...slots.keys()]).toEqual(["owner"]);
+        expect(slots.get("owner")).toMatchObject({ usage: at, jobs: at, live: true });
+        expect(
+            readBrickSummary(bot, { ...card, "universe.brick_jobs": { at, name: "private" } })?.jobs
+        ).toBeUndefined();
+        expect(get(brickSummarySlots(false, me, pair, mine, entries)).size).toBe(0);
+    });
 });

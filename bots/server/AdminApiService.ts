@@ -1572,6 +1572,18 @@ export class AdminApiService {
         }
     }
 
+    /** The owner's first delivered explanation is kept on the Brick across devices. */
+    async jobsIntroduction(botId: string, personId: string, action: 'read' | 'set'): Promise<'new' | 'told' | 'unknown'> {
+        try {
+            const { data } = await this.brickCall<{ status?: unknown; toldAt?: unknown }>('post', `api/bricks/${encodeURIComponent(botId)}/usage/side-by-side`, { personId, action });
+            if (data?.status !== 'ok') return 'unknown';
+            if (action === 'read' && data.toldAt === null) return 'new';
+            return typeof data.toldAt === 'string' && Number.isFinite(Date.parse(data.toldAt)) ? 'told' : 'unknown';
+        } catch {
+            return 'unknown';
+        }
+    }
+
     async usageCostFacts(botId: string, personId: string): Promise<CostFacts> {
         try {
             this.requireSecureOrbit();
