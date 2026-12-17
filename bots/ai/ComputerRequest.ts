@@ -24,7 +24,7 @@ const mentionsNewJob = (words: string): boolean => /(?:^| )(?:new|another) (?:co
 
 // An order for a new job is CLEAR only when everything after it is task content or a known safety clause (“don't pay without asking”, “wait for my OK before paying”). Anything else (a retraction, a
 // hedge, a timing, a question, “forget about it”, “maybe”, “when the old one finishes”) makes it no clear order: nothing starts on it, and with a job on record the card asks (the card costs little).
-const STRICT = /(?:^| )(?:if|unless|only|would|could|should|too|not|never|without|do not|don t|dont|didn t|won t|can t|no|nope|nah|forget|forgot|leave|bother|skip|ignore|kidding|kid|joking|jk|lol|maybe|perhaps|probably|possibly|later|tomorrow|tonight|today|soon|now|yet|when|once|after|before|until|till|or|wait|actually|instead|think|sorry|mistake|stop|cancel|hold|pause|anyway|اذا|لو|ما|لا|بدون|انسي|انسى|بلاش|يمكن|ممكن|بعدين|لاحقا|بكره|بكرة|باجر|الليلة|لما|عندما|بعد|قبل|او|لحظة|استني|استنى|اقصد|غلطت|مزح|امزح|خلاص|مو)(?= |$)/;
+const STRICT = /(?:^| )(?:if|unless|only|would|could|should|too|not|never|without|do not|don t|dont|didn t|won t|can t|no|nope|nah|forget|forgot|leave|bother|skip|ignore|kidding|kid|joking|jk|lol|maybe|perhaps|probably|possibly|later|tomorrow|tonight|today|soon|now|yet|when|once|after|before|until|till|or|wait|actually|instead|think|sorry|mistake|stop|cancel|hold|pause|anyway|اذا|لو|ما|لا|بدون|انسي|انسى|بلاش|يمكن|ممكن|بعدين|لاحقا|بكره|بكرة|باجر|الليلة|لما|عندما|بعد|قبل|او|لحظة|استني|استنى|اقصد|غلطت|مزح|امزح|خلاص|مو|old|previous|existing|current|nothing|none|rid|scrap|disregard|belay|nvm|undo|hang|changed|oops|my bad|القديمه|القديمة|القديم|القديمة|خلها|غيرت)(?= |$)/;
 const SAFETY = [
     /(?:^| )(?:and |but |just )?(?:don t|do not|never) (?:pay|buy|purchase|book|charge|spend|send|submit|confirm)(?: \S+){0,4} (?:without|before|until|unless) (?:asking me|asking|checking with me|checking|confirming|my (?:ok|okay|approval|confirmation|go ahead|yes)|i (?:say|confirm|approve|ok))(?= |$)/g,
     /(?:^| )(?:and |but )?wait for my (?:ok|okay|approval|confirmation|go ahead|yes)(?: before (?:paying|buying|booking|spending|charging|submitting))?(?= |$)/g,
@@ -44,20 +44,22 @@ function takesItBack(clause: string): boolean {
     return rest === '' || BARE_NEGATION.test(rest);
 }
 
-type Clause = { words: string; question: boolean; blank: boolean };
+type Clause = { words: string; question: boolean; blank: boolean; sentence: number };
 /** The person's own clauses, in order, with quoted words left out and split at the clause breaks; `question` marks the ones that ended a question. */
 function orderClauses(message: string): Clause[] {
     const own = message.replace(/["“”«»][^"“”«»]*["“”«»]/g, ' ');
     const out: Clause[] = [];
+    let number = 0;
     for (const sentence of own.split(/(?<=[.!?؟])\s+|\n+/)) {
         const raw = sentence.trim();
         if (!raw) continue;
+        number += 1;
         const question = /[?؟]$/.test(raw);
         for (const clause of raw.replace(/[.!?؟]+$/, '').split(CLAUSE_BREAK)) {
             const words = plainWords(clause).trim();
             // A clause with no words but something in it (an emoji: 🤔 🙃 🙅) says something, and nothing says it is task content; a thumbs up or a folded-hands emoji is a courtesy
             const blank = words === '' && /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(clause.replace(COURTESY_EMOJI, ''));
-            out.push({ words, question, blank });
+            out.push({ words, question, blank, sentence: number });
         }
     }
     return out;
@@ -75,18 +77,22 @@ const TASK_VERBS = [
     'احجز', 'احجزلي', 'تحجز', 'ابحث', 'تبحث', 'دور', 'تدور', 'افتح', 'تفتح', 'ادفع', 'تدفع', 'ارسل', 'ترسل', 'ابعث', 'تبعث', 'اكتب', 'تكتب', 'قارن', 'تقارن', 'اختار', 'تختار', 'ادخل', 'تدخل', 'حمل', 'تحمل',
     'نزل', 'تنزل', 'اشتر', 'تشتري', 'جيب', 'تجيب', 'لاقي', 'تلاقي', 'شوف', 'تشوف', 'رتب', 'ترتب', 'حط', 'تحط', 'استخدم', 'تستخدم', 'املا', 'تملا', 'كمل', 'تكمل', 'استمر', 'تستمر', 'قولي', 'خبرني', 'اعطني', 'لاقيلي',
 ];
-const TASK_OPENS = new RegExp(`^(?:(?:and|then|also|plus|to|so|in order to|after that|please|ثم|بعدين|وبعدين) )*(?:و)?(?:${TASK_VERBS.join('|')}|with|for|from|using|including|via|مع|[0-9٠-٩]+)(?= |$)`);
-/** Whether a stretch of the person's words, after an order for a new job, is only courtesy, a known safety clause or task content (the allowlist above); it is never a question, a retraction or a hedge. */
-function isTaskContent(words: string, blank = false): boolean {
+const JOIN = '(?:(?:and|then|also|plus|to|so|in order to|after that|please|ثم|بعدين|وبعدين) )*(?:و)?';
+const TASK_OPENS = new RegExp(`^${JOIN}(?:${TASK_VERBS.join('|')})(?= |$)`);
+// “with / for / from / using / including / via / a number” only CONTINUE the order's own sentence (“…to book the Hilton, with breakfast for two adults”); a sentence of its own that opens with one
+// (“For the record I changed my mind.”, “Using the old one is fine.”, “2 seconds.”) is not task content
+const CONTINUES = new RegExp(`^${JOIN}(?:with|for|from|using|including|via|مع|[0-9٠-٩]+)(?= |$)`);
+/** Whether a stretch of the person's words, after an order for a new job, is only courtesy, a known safety clause or task content (the allowlist above); it is never a question, a retraction or a hedge. `continues`: it is part of the order's own sentence. */
+function isTaskContent(words: string, blank = false, continues = true): boolean {
     if (blank) return false;
     const rest = withoutSafety(words).replace(COURTESY, ' ').replace(/\s+/g, ' ').trim();
     if (rest === '') return true;
-    return TASK_OPENS.test(rest + ' ') && !STRICT.test(' ' + rest + ' ') && !takesItBack(rest);
+    return (TASK_OPENS.test(rest + ' ') || (continues && CONTINUES.test(rest + ' '))) && !STRICT.test(' ' + rest + ' ') && !takesItBack(rest);
 }
 
 /** An order given at clause `at`, with `rest` of that clause after it, stands only if the rest and EVERYTHING after it is courtesy, a known safety clause or task content: no question, retraction, hedge or timing, and nothing the list does not know. */
 const stands = (clauses: Clause[], at: number, rest: string): boolean =>
-    isTaskContent(rest) && clauses.slice(at + 1).every((next) => !next.question && isTaskContent(next.words, next.blank));
+    isTaskContent(rest) && clauses.slice(at + 1).every((next) => !next.question && isTaskContent(next.words, next.blank, next.sentence === clauses[at].sentence));
 
 /** Whether the message holds a CLEAR order for a new job: a clause of its own that opens with it (“Start a new job: find flights to Dubai”), not a question, quote or refusal, and not taken back or hedged. */
 function ordersNewJob(message: string): boolean {

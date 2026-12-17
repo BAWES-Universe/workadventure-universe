@@ -1572,6 +1572,29 @@ describe('an order for a new job stays clear only when what follows is courtesy,
         expect(memory.pendingNewJob).toBeUndefined();
     });
 
+    // Opus read #17 on f1158b1a: a later sentence that opens with an allowed word but takes the order back, or points at the old job or at nothing
+    it.each([
+        'Start a new job to book the Hilton. For the record I changed my mind.', 'Start a new job to book the Hilton. With that said the old one is fine.', 'Start a new job to book the Hilton. Using the old one is fine.',
+        'Start a new job to book the Hilton. Via the old job.', 'Start a new job to book the Hilton. For next week.', 'Start a new job to book the Hilton. Including nothing.', 'Start a new job to book the Hilton, for nothing',
+        'Start a new job to book the Hilton. 2 seconds.', 'Start a new job to book the Hilton. Then use the old one.', 'Start a new job to book the Hilton. Then pick the old one first.',
+        'Start a new job to book the Hilton. Then check the old one first.', 'Start a new job to book the Hilton. And get rid of it.', 'Start a new job to book the Hilton. Then pay nothing.',
+        'Start a new job to book the Hilton. Then book nothing.', 'Start a new job to book the Hilton. Then select none.', 'ابدا مهمة جديدة تحجز الهيلتون. واستخدم القديمة',
+        'Start a new job to book the Hilton. The dates are Jan 5 to 8.', 'Start a new job to book the Hilton. With breakfast for two adults.',
+    ])('“%s” asks: a sentence of its own needs a task verb, and old or nothing is no task', async message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(false);
+        const { run, admin, memory } = await script(message);
+        await run(start);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(memory.pendingNewJob).toMatchObject({ ask: true, title: 'Book the Hilton' });
+    });
+
+    it.each([
+        'Start a new job to book the Hilton, with breakfast, for two adults, from Friday, using my saved card', 'Start a new job to book the Hilton for 3 nights, including breakfast',
+        'Start a new job to book the Hilton. Then pay with my saved card.',
+    ])('“%s” stays a clear order: those words continue the order’s own sentence, or open with a task verb', message => {
+        expect(computerRequest(undefined, message).clearNewJob).toBe(true);
+    });
+
     it('a question is no order for a new job', () => {
         expect(computerRequest(undefined, 'Start a new job to book the Hilton?').clearNewJob).toBe(false);
         expect(computerRequest(undefined, 'Can you start a new job to book the Hilton?').clearNewJob).toBe(false);
