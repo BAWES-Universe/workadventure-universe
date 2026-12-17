@@ -1,8 +1,0 @@
-/* One selected resource. Browsers without typed image-set keep the original PNG. */
-.join-map-background {
-    background-image: url("../images/map-exemple.png");
-    background-image: image-set(
-        url("../images/map-exemple.webp") type("image/webp"),
-        url("../images/map-exemple.png") type("image/png")
-    );
-}
