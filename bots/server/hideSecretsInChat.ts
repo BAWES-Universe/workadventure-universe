@@ -1220,9 +1220,7 @@ function hidePiece(text: string): string {
     const maskWith = maybeHidden(text, withHeaders);
     const maskWithout = maybeHidden(text, without);
     if (maskWith && maskWithout) {
-        let more = false;
-        for (let i = 0; i < maskWith.length && !more; i++) more = maskWithout[i] === 1 && maskWith[i] === 0;
-        if (!more) return withHeaders;
+        // (the marks say where a stretch MAY be hidden, so that one reading's marks cover the other's proves nothing about what they really hid: the text is always laid out from both, and hides what either may have hidden)
         const either = Uint8Array.from(maskWith);
         for (let i = 0; i < either.length; i++) if (maskWithout[i]) either[i] = 1;
         return hiddenWhere(text, either);
