@@ -3,9 +3,9 @@ import { locale } from "../../../i18n/i18n-svelte";
 import { wordsFor } from "../../../i18n/dailyPublishing";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { activeCoWebsiteStore } from "../../Stores/CoWebsiteStore";
+import GalleryWindow from "../Discover/GalleryWindow.svelte";
 import { loadPersonal } from "./api";
 import { dayDone, type ShareResult } from "./calendar";
-import DailyPublishing from "./DailyPublishing.svelte";
 
 type Listener = (result: ShareResult, creditedDate?: string) => Promise<void>;
 let onShare: Listener | undefined;
@@ -21,7 +21,7 @@ export function mount(panel: HTMLElement) {
     if (panel.classList.contains("your-artifacts")) {
         const target = panel.querySelector<HTMLElement>(":scope > .list");
         if (!target) return;
-        const shell = new DailyPublishing({
+        const shell = new GalleryWindow({
             target,
             anchor: target.firstElementChild ?? undefined,
             props: { visible: visible() },

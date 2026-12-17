@@ -104,7 +104,7 @@ export class ArtifactRequestError extends Error {
     }
 }
 
-async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${path}`, {

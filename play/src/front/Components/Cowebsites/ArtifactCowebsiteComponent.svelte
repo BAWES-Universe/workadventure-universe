@@ -31,6 +31,10 @@
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
+    import DiscoverShare from "../../Artifacts/Discover/DiscoverShare.svelte";
+    import { discoverShare } from "../../Artifacts/Discover/shareState";
+    import { publishWarning, statusTitle } from "../../Artifacts/Discover/share";
+    import { discoverWords } from "../../../i18n/discoverShare";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import {
@@ -103,6 +107,8 @@
     let restoreFailed = false;
     /** The owner's Share list is open (one list drops down at a time). */
     let shareOpen = false;
+    const discovery = discoverShare(id);
+    let discoverTimer: ReturnType<typeof setInterval> | undefined;
     /** The Download list is open: only a document with a table has one, any other downloads its file at once. */
     let downloadOpen = false;
     let downloadButton: HTMLButtonElement | undefined;
@@ -301,6 +307,8 @@
     });
 
     onDestroy(() => {
+        discovery.connect(false, { kind: "none" }, $locale);
+        if (discoverTimer) clearInterval(discoverTimer);
         payments.destroy();
         destroyed = true;
         if (copiedTimer) clearTimeout(copiedTimer);
@@ -368,6 +376,23 @@
                 : $LL.chat.artifacts.justYou();
         return `${by} · ${state}`;
     })();
+    $: discovery.connect(visible && !!opened?.you.owner && phase === "ready", publishState, $locale);
+    $: discoverCopy = discoverWords($locale);
+    $: ownerStatus = opened?.you.owner ? $discovery.status : undefined;
+    $: discoverLine =
+        ownerStatus && ownerStatus.on
+            ? statusTitle(ownerStatus, $discovery.shelves, $locale.startsWith("ar") ? "ar" : "en", discoverCopy)
+            : "";
+    $: discoverWarning = publishWarning(ownerStatus || undefined, discoverCopy);
+    // Reuse this window's visitor refresh cadence. A failed read may retry, a write never does.
+    $: watchDiscover(visible && !!opened?.you.owner && (shareOpen || ownerStatus?.state === "checking"));
+    function watchDiscover(watch: boolean) {
+        if (watch && !discoverTimer) discoverTimer = setInterval(() => void discovery.read(), VISITOR_POLL_MS);
+        if (!watch && discoverTimer) {
+            clearInterval(discoverTimer);
+            discoverTimer = undefined;
+        }
+    }
     $: ownerName = opened?.artifact.owner?.name ?? makerName;
     $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
@@ -930,6 +955,7 @@
     function toggleShare() {
         shareOpen = !shareOpen;
         if (!shareOpen) return;
+        void discovery.read();
         // (A failure of Unpublish is told in the menu that is open, and moves to the window when it closes: it is put away
         // by the next thing the owner opens or does, not by closing it)
         unpublishFailed = false;
@@ -1054,6 +1080,7 @@
 
     /** The Publish changes sheet: what changed since the last publish is read from the versions. */
     function openSheet() {
+        void discovery.read();
         if (!isLatest) return;
         sheetOpen = true;
         shareOpen = false;
@@ -1345,7 +1372,7 @@
     bind:clientHeight={panelHeight}
     data-testid="artifactPanel"
 >
-    <OpenHereRow name={title} {line}>
+    <OpenHereRow name={title} line={discoverLine && !shareOpen ? discoverLine : line}>
         <span slot="icon"><OpenHereItemIcon {badge} /></span>
         {#if phase === "ready" && opened && !previewing}
             <button
@@ -1364,7 +1391,7 @@
                     type="button"
                     class="open-here-action"
                     class:picked={shareOpen}
-                    title={$LL.chat.artifacts.share()}
+                    title={discoverLine || $LL.chat.artifacts.share()}
                     aria-label={$LL.chat.artifacts.share()}
                     aria-expanded={shareOpen}
                     data-testid="artifactShare"
@@ -1494,7 +1521,7 @@
         {:else}
             <div class="old-note" data-testid="artifactNotPublished">
                 <span
-                    >{#if everPublished}{$LL.chat.artifacts.notPublishedBar()}{:else}<b
+                    >{#if discoverWarning}{discoverWarning}{:else if everPublished}{$LL.chat.artifacts.notPublishedBar()}{:else}<b
                             >{$LL.chat.artifacts.notPublishedYet()}</b
                         >{/if}</span
                 >
@@ -1825,6 +1852,9 @@
                     <div class="sec">{$LL.chat.artifacts.whoSees()}</div>
                     <p class="p">{$LL.chat.artifacts.whoSeesBody()}</p>
                 {/if}
+                {#if discoverWarning}
+                    <p class="menu-note" data-testid="discoverPublishWarning">{discoverWarning}</p>
+                {/if}
                 <p class="menu-note">{$LL.chat.artifacts.onlyYouPublish({ maker: makerName })}</p>
                 <div class="acts">
                     <button type="button" class="glass" data-testid="artifactPreview" on:click={startPreview}
@@ -1868,6 +1898,9 @@
                 >
             {:else if shareOpen}
                 <b class="menu-title" id="artifact-open-scope-{id}">{$LL.chat.artifacts.whoCanOpen()}</b>
+                {#if !sharedByLinkNow && ownerStatus?.on}
+                    <p class="menu-note">{discoverCopy.kept}</p>
+                {/if}
                 <div class="choices" role="radiogroup" aria-labelledby="artifact-open-scope-{id}">
                     {#if inItsChat}
                         <button
@@ -1933,8 +1966,7 @@
                         on:click={() => setSharing("link")}
                     >
                         <span class="menu-text"
-                            ><b>{$LL.chat.artifacts.openLink()}</b><small>{$LL.chat.artifacts.openLinkHelp()}</small
-                            ></span
+                            ><b>{$LL.chat.artifacts.openLink()}</b><small>{discoverCopy.openHelp}</small></span
                         >
                         <span class="radio" />
                     </button>
@@ -1999,6 +2031,7 @@
                         <div class="publish-box" data-testid="artifactNotPublished">
                             <b>{$LL.chat.artifacts.notPublishedYet()}</b>
                             <small>{$LL.chat.artifacts.firstBody()}</small>
+                            {#if discoverWarning}<small>{discoverWarning}</small>{/if}
                             {#if isLatest}
                                 <button
                                     type="button"
@@ -2093,7 +2126,27 @@
                 {:else if openScope === "me" && inItsChat}
                     <p class="menu-note" data-testid="artifactJustYouNote">{$LL.chat.artifacts.justYouNote()}</p>
                 {/if}
+                {#if opened?.you.owner}
+                    <DiscoverShare
+                        controller={discovery}
+                        publication={publishState}
+                        changing={publishing || unpublishing || !!pendingShare}
+                        publishedAt={publishState.kind === "published"
+                            ? $LL.chat.artifacts.publishedCheck({ when: lastPublished })
+                            : ""}
+                        publicTitle={publishState.kind === "published" && shown?.number === publishState.version
+                            ? shown.title ?? title
+                            : undefined}
+                    />
+                {/if}
             {:else}
+                {#if opened}
+                    {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
+                        <svelte:component this={actions.default} {id} version={opened.version.number} />
+                    {:catch}
+                        <!-- History stays available when the gallery chunk cannot load. -->
+                    {/await}
+                {/if}
                 <b class="menu-title">{$LL.chat.artifacts.history()}</b>
                 {#if versionsFailed}
                     <p class="menu-note">{$LL.chat.artifacts.cantReach()}</p>

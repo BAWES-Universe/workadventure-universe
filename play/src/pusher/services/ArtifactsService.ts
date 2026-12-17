@@ -231,6 +231,38 @@ export class ArtifactsService {
         return !!this.baseUrl && !!this.token;
     }
 
+    /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
+    async discoverRequest(
+        path: string,
+        body: object,
+        viewer: ArtifactViewer,
+        answer: z.ZodTypeAny,
+        privacy?: { dnt: boolean; gpc: boolean }
+    ): Promise<unknown> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}${path}`,
+                { ...body, viewer },
+                // Same timeout as DailyPublishingController. Do not follow a redirect with our credential.
+                {
+                    headers: {
+                        Authorization: this.token,
+                        ...(privacy?.dnt ? { DNT: "1" } : {}),
+                        ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
+                    },
+                    maxRedirects: 0,
+                    timeout: 10_000,
+                }
+            );
+            return answer.parse(response.data);
+        } catch (error) {
+            const status = isAxiosError(error) ? error.response?.status : undefined;
+            if (status && status >= 400 && status < 500) throw new ArtifactsError("refused", status);
+            throw new ArtifactsError("unavailable", 502);
+        }
+    }
+
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
     async open(id: string, viewer: ArtifactViewer, version?: number): Promise<OpenedArtifact> {
         const answer = await this.call(

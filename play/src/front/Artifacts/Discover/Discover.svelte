@@ -1,0 +1,352 @@
+<script lang="ts">
+    import { onDestroy, tick } from "svelte";
+    import { locale } from "../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../i18n/discover";
+    import { SEARCH_MAX } from "../../../common/Discover";
+    import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
+    import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
+    import { openCard } from "./target";
+    import Card from "./Card.svelte";
+    import { IconSearch, IconX } from "@wa-icons";
+
+    export let visible: boolean;
+    export let focus: { artifactId?: string } | undefined = undefined;
+
+    let view: HTMLElement;
+    let input = "";
+    let query = fresh();
+    let shelves: Shelf[] = [];
+    let page = emptyPage();
+    let picks: DiscoverCard[] = [];
+    let loading = false;
+    let error: "offline" | "gone" | undefined;
+    let pages = 1;
+    let scroll = 0;
+    let turn = 0;
+    let wasVisible = false;
+    let lastFocus: typeof focus;
+    let opening = false;
+    const formats = [
+        ["app", "apps"],
+        ["page", "pages"],
+        ["brick_template", "templates"],
+        ["markdown", "docs"],
+        ["svg", "pictures"],
+    ] as const;
+    $: words = discoverWords($locale);
+    let lang: "ar" | "en";
+    $: lang = $locale.startsWith("ar") ? "ar" : "en";
+    $: shelf = shelves.find((item) => item.id === query.shelf);
+    $: heading = query.search
+        ? words.results.replace("{query}", () => query.search)
+        : query.shelf === "picks"
+        ? words.picks
+        : shelf?.label[lang];
+    $: show(visible, focus);
+
+    function container() {
+        return view?.closest<HTMLElement>(".list") ?? view?.parentElement;
+    }
+    function remember() {
+        scroll = container()?.scrollTop ?? 0;
+    }
+    function show(active: boolean, destination: typeof focus) {
+        if (!active) {
+            turn++;
+            wasVisible = false;
+            return;
+        }
+        if (destination !== lastFocus) {
+            lastFocus = destination;
+            input = "";
+            query = { ...fresh(), artifactId: destination?.artifactId };
+            pages = 1;
+            scroll = 0;
+        } else if (wasVisible) return;
+        wasVisible = true;
+        void read(false);
+    }
+
+    onDestroy(() => turn++);
+    async function read(more: boolean) {
+        const request = ++turn;
+        const selected = query;
+        const start = more ? page.next : undefined;
+        const depth = more ? 1 : pages;
+        loading = true;
+        error = undefined;
+        if (!more) {
+            page = emptyPage();
+            picks = [];
+        }
+        try {
+            const [rows, first, chosen] = await Promise.all([
+                more ? shelves : getShelves(),
+                readPage(selected, start),
+                !more && home(selected) ? getPage("picks", "").catch(() => undefined) : undefined,
+            ]);
+            if (request !== turn) return;
+            let current = first;
+            // Restore the same number of pages using fresh cursors. A withdrawn or replaced version
+            // must disappear before the person sees the list again.
+            for (let i = 1; i < depth && current.next; i++) {
+                // eslint-disable-next-line no-await-in-loop -- Only this page contains the next cursor.
+                current = append(current, await readPage(selected, current.next));
+                if (request !== turn) return;
+            }
+            // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
+            shelves = rows;
+            if (!more) picks = chosen?.items ?? [];
+            if (more) pages++;
+            // eslint-disable-next-line require-atomic-updates -- A newer request invalidates this entire turn.
+            page = more ? append(page, current) : current;
+            await tick();
+            const list = container();
+            if (!more && list && request === turn) list.scrollTop = scroll;
+        } catch (failure) {
+            if (request === turn)
+                error = (failure as { status?: number })?.status === 404 && selected.artifactId ? "gone" : "offline";
+        } finally {
+            if (request === turn) loading = false;
+        }
+    }
+    function select(next: Query) {
+        input = next.search;
+        query = next;
+        pages = 1;
+        scroll = 0;
+        void read(false);
+    }
+    function search() {
+        select({ ...fresh(), search: input.trim() });
+    }
+    function filter(format?: Format) {
+        select({ ...query, format });
+    }
+    async function open(card: DiscoverCard) {
+        if (opening) return;
+        const request = turn;
+        opening = true;
+        error = undefined;
+        remember();
+        try {
+            await openCard(card);
+        } catch (failure) {
+            if (request !== turn) return;
+            if ((failure as { status?: number })?.status === 404) {
+                page.items = page.items.filter((item) => item.listingId !== card.listingId);
+                picks = picks.filter((item) => item.listingId !== card.listingId);
+                error = "gone";
+            } else error = "offline";
+        } finally {
+            // eslint-disable-next-line require-atomic-updates -- A second tap returns until this open finishes.
+            opening = false;
+        }
+    }
+</script>
+
+<section class="gallery ph-no-capture" bind:this={view} dir={lang === "ar" ? "rtl" : "ltr"} aria-label={words.title}>
+    <form role="search" on:submit|preventDefault={search}>
+        <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
+        <input
+            data-testid="discoverSearch"
+            aria-label={words.search}
+            placeholder={words.search}
+            maxlength={SEARCH_MAX}
+            autocomplete="off"
+            bind:value={input}
+        />
+        {#if input || query.search}<button type="button" aria-label={words.cancel} on:click={() => select(fresh())}
+                ><IconX font-size="16" /></button
+            >{/if}
+    </form>
+    <div class="chips" role="group" aria-label={words.shelves}>
+        {#if query.search}
+            <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
+            {#each formats as choice (choice[0])}
+                <button type="button" aria-pressed={query.format === choice[0]} on:click={() => filter(choice[0])}
+                    >{words[choice[1]]}</button
+                >
+            {/each}
+        {:else}
+            {#each shelves as item (item.id)}
+                <button
+                    type="button"
+                    data-testid="discoverShelf"
+                    aria-pressed={query.shelf === item.id && !query.artifactId}
+                    on:click={() => select({ ...fresh(), shelf: item.id })}>{item.label[lang]}</button
+                >
+            {/each}
+        {/if}
+    </div>
+    {#if error}
+        <div class="notice" role="alert">
+            {words[error]}
+            <button type="button" on:click={() => (error === "gone" ? select(fresh()) : read(!!page.next))}
+                >{words.retry}</button
+            >
+        </div>
+    {/if}
+    {#if home(query) && picks.length}
+        <div class="title">
+            <h3>{words.picks}</h3>
+            <small>{words.pickedBy}</small>
+            <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
+        </div>
+        <div class="rail">
+            {#each picks as card (card.listingId)}
+                <Card {card} onOpen={open} />
+            {/each}
+        </div>
+    {/if}
+    {#if page.items.length}
+        {#if heading}<h3>{heading}</h3>{/if}
+        <div class="grid">
+            {#each page.items as card (card.listingId)}
+                <Card {card} onOpen={open} />
+            {/each}
+        </div>
+    {:else if !loading && !error}
+        <p role="status">{query.search ? words.noResults : words.empty}</p>
+    {/if}
+    {#if loading}
+        <div class="loading" role="status" aria-busy="true" />
+    {:else if page.next && !error}
+        <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
+    {/if}
+    {#if shelf?.slug === "games" && !query.search}
+        <button
+            type="button"
+            class="more"
+            on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
+            >{words.gameTemplates}</button
+        >
+    {/if}
+</section>
+
+<style>
+    .gallery {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+        color: #fff;
+        container-type: inline-size;
+    }
+    button,
+    input {
+        font: inherit;
+        color: inherit;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+        border: 0;
+        background: none;
+    }
+    button {
+        cursor: pointer;
+    }
+    button:focus-visible,
+    form:focus-within {
+        outline: 2px solid #c5b2ff;
+        outline-offset: 1px;
+    }
+    form {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        background: #17151f;
+        border: 1px solid #ffffff26;
+        border-radius: 24px;
+        color: #bbb6ca;
+    }
+    form button {
+        width: 38px;
+        height: 38px;
+        display: grid;
+        place-items: center;
+        flex: none;
+    }
+    input {
+        flex: 1;
+        color: white;
+        outline: none;
+        font-size: 14px;
+    }
+    input::placeholder {
+        color: #b7b2c4;
+    }
+    .chips,
+    .rail {
+        display: flex;
+        gap: 7px;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #665a88 transparent;
+        padding: 3px 2px;
+    }
+    .chips button,
+    .more {
+        border-radius: 24px;
+        background: #17151f;
+        border: 1px solid #ffffff26;
+        padding: 6px 13px;
+        font-size: 13px;
+        min-height: 32px;
+        white-space: nowrap;
+        flex: none;
+    }
+    .chips button[aria-pressed="true"] {
+        background: #fff;
+        color: #100c1b;
+        font-weight: 600;
+    }
+    .title,
+    .notice {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .gallery h3 {
+        font-family: inherit;
+        text-transform: none;
+        margin: 4px 0 0;
+        font-weight: 700;
+        font-size: 16px;
+        line-height: 1.3;
+    }
+    small,
+    p {
+        font-size: 13px;
+        color: #b9b3ca;
+    }
+    .title button,
+    .notice button {
+        font-size: 13px;
+        font-weight: 600;
+        color: #d7c7ff;
+        margin-inline-start: auto;
+    }
+    .rail {
+        gap: 10px;
+    }
+    .rail :global(article) {
+        flex: 0 0 clamp(132px, 42%, 168px);
+    }
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 10px;
+    }
+    @container (min-width:420px) {
+        .grid {
+            grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+        }
+    }
+    .loading {
+        height: 3px;
+        border-radius: 3px;
+        background: linear-gradient(90deg, transparent, #b698ff, transparent);
+    }
+</style>
