@@ -4,6 +4,7 @@
     import ProfilePins from "./ProfilePins.svelte";
 
     export let userId: string;
+    export let read: typeof loadProfile = loadProfile;
     export let words: Words;
     export let onOpen: (item: Item) => void;
 
@@ -12,7 +13,7 @@
 </script>
 
 {#key attempt}
-    {#await loadProfile(userId)}
+    {#await read(userId)}
         <progress aria-label={words.profilePins} />
     {:then result}
         {#if result.pins.length}
