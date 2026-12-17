@@ -16,6 +16,8 @@ export type WaitingFor = "details" | "signin" | "upload" | "pay" | "submit" | "a
 
 export interface ComputerJob {
     id: string;
+    /** A retry names the specific job it continues, never inferred from its title. */
+    continuesJobId?: string;
     title: string;
     status: JobStatus;
     queuedFor: QueuedFor | null;
@@ -24,6 +26,8 @@ export interface ComputerJob {
     stepLabel: string | null;
     waitingFor: WaitingFor | null;
     control: "brick" | "person";
+    /** Orbit can reserve a job for the person while the screen is still changing hands. Older replies omit this. */
+    screenHeldByPerson?: boolean;
     /** What Brick is ready to put in at the hand-over, and where: the one tap approves exactly this. */
     ready: { what: string; where: string } | null;
     /** When a paused job was paused (ISO), and why. Null for every job that is not paused. */
@@ -31,6 +35,8 @@ export interface ComputerJob {
     pausedWhy: PausedWhy | null;
     /** The job ran and was paused before, and now waits in line to carry on by itself ("Do this first" put it back). */
     pausedBefore: boolean;
+    /** The names of the chat files copied onto the computer for this job ("with 1 file"). Absent or empty for every job that has none. */
+    files?: string[];
 }
 
 /** How the last job ended, when the person should hear it: nobody answered its handover, or this month's computer time ran out. */
@@ -47,6 +53,7 @@ export interface ComputerCheck {
 }
 
 export interface BrickComputerView {
+    screenChangingHands?: boolean;
     /** False on a server with no computers: the page says they are not open yet. */
     available: boolean;
     on: boolean;
@@ -89,6 +96,7 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
     const where = ready ? text(ready.where, 150) : null;
     return {
         id: row.id,
+        ...(typeof row.continuesJobId === "string" && row.continuesJobId ? { continuesJobId: row.continuesJobId } : {}),
         title: text(row.title) ?? "",
         status: row.status as JobStatus,
         queuedFor:
@@ -101,10 +109,21 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
                 ? (row.waitingFor as WaitingFor)
                 : null,
         control: row.control === "person" ? "person" : "brick",
+        ...(row.screenHeldByPerson === undefined ? {} : { screenHeldByPerson: row.screenHeldByPerson === true }),
         ready: what && where ? { what, where } : null,
         ...pausedOf(row),
         pausedBefore: row.pausedBefore === true || (typeof row.pauses === "number" && row.pauses > 0),
+        ...filesOf(row.files),
     };
+}
+
+/** The names of the files the job was started with: plain words only, at most a few (the bar says how many, never what is inside). */
+function filesOf(value: unknown): { files: string[] } | Record<string, never> {
+    if (!Array.isArray(value)) return {};
+    const names = value
+        .flatMap((name) => (typeof name === "string" && name.trim() !== "" ? [name.trim().slice(0, 255)] : []))
+        .slice(0, 4);
+    return names.length > 0 ? { files: names } : {};
 }
 
 /** A job is paused only while it sits in line marked paused; anything else Orbit says about a pause is ignored. */
@@ -124,6 +143,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
     const month = row.month as Record<string, unknown> | null | undefined;
     const files = (row.files ?? {}) as Record<string, unknown>;
     return {
+        ...(row.screenChangingHands === true ? { screenChangingHands: true } : {}),
         available: row.available === true,
         on: row.on === true,
         machine:
@@ -163,7 +183,10 @@ function parseCheck(value: unknown): ComputerCheck | null {
  */
 export const personHasScreen = (view: BrickComputerView | undefined): boolean =>
     !!view?.job &&
+    !view.screenChangingHands &&
+    view.job.status === "waiting" &&
     view.job.control === "person" &&
+    view.job.screenHeldByPerson !== false &&
     view.check?.state !== "blocked" &&
     view.check?.state !== "restarting";
 

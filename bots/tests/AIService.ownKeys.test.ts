@@ -9,9 +9,11 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const mockCaptureMessage = vi.fn();
 vi.mock("@sentry/node", () => ({
+    captureMessage: (...args: unknown[]) => mockCaptureMessage(...args),
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
-        callback({ end: vi.fn(), setAttribute: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
+        callback({ end: vi.fn(), setAttribute: vi.fn(), setStatus: vi.fn(), spanContext: vi.fn(() => ({ spanId: "s", traceId: "t" })) })
     ),
     startInactiveSpan: vi.fn(),
     getCurrentScope: vi.fn(() => ({ setConversationId: vi.fn() })),
@@ -271,6 +273,105 @@ describe("AIService – finding a bot's AI by bot id", () => {
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
             expect(mockGenerateStream.mock.calls[0][3].ownKey).toEqual({ addressTyped: true });
+        });
+
+        describe("a key whose replies keep failing (8 Dec)", () => {
+            async function* refused() {
+                yield {
+                    content: "",
+                    done: true,
+                    metadata: { tokensUsed: 0, latency: 10, error: true, errorStatus: 400, errorText: "OpenAI API error: 400 Unsupported parameter: 'max_tokens' is not supported with this model." },
+                };
+            }
+            const keyReplies = async (service: any, count: number, botId = "bot-1") => {
+                for (let i = 0; i < count; i++) await drain(service.generateBotResponseStream(botId, 42, "hello", "You are a bot.", "key-abc", "space-1", ""));
+            };
+            const warnLines = (warn: any) => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("did not answer in full"));
+
+            it("tells Sentry once on the third failed reply in a row, with the key and status and no words of the chat", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey({ model: "gpt-6.2-sol" }));
+                mockGenerateStream.mockImplementation(refused);
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await keyReplies(service, 2);
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                await keyReplies(service, 1);
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                const [text, options] = mockCaptureMessage.mock.calls[0];
+                expect(text).toBe("An AI key's replies keep failing (3 in a row, 400)");
+                expect(options).toMatchObject({ level: "error", fingerprint: ["bot-key-failing", "key-abc"], tags: { area: "bot-key-failing", key: "key-abc", status: "400" } });
+                expect(JSON.stringify(options)).not.toContain("hello");
+                // The line says why, in the provider's own words with the names it quoted
+                expect(warnLines(warn)[2]).toContain("the provider failed (400) (a request field is refused; fields: max_tokens)");
+                expect(JSON.stringify(options)).not.toContain("not supported with this model");
+                // The fourth does not tell again
+                await keyReplies(service, 1);
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                warn.mockRestore();
+            });
+
+            it("says the param and code from the provider's whole answer, though its sentence for the log is cut at 200 characters (CodeRabbit)", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey({ model: "gpt-6.2-sol" }));
+                mockGenerateStream.mockImplementation(async function* () {
+                    yield {
+                        content: "",
+                        done: true,
+                        metadata: {
+                            tokensUsed: 0,
+                            latency: 10,
+                            error: true,
+                            errorStatus: 400,
+                            errorText: `OpenAI API error: 400 {"error":{"message":"Unsupported parameter…`,
+                            refusal: "a request field is refused; param max_tokens; code unsupported_parameter",
+                        },
+                    };
+                });
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await keyReplies(service, 1);
+                expect(warnLines(warn)[0]).toContain("(a request field is refused; param max_tokens; code unsupported_parameter)");
+                warn.mockRestore();
+            });
+
+            it("a reply that works clears the run", async () => {
+                const { admin, memory } = buildMocks();
+                admin.getBotAiCredentials.mockResolvedValue(ownKey());
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const service = new AIService(memory, admin, "http://admin.local");
+                mockGenerateStream.mockImplementation(refused);
+                await keyReplies(service, 2);
+                mockGenerateStream.mockImplementation(answer);
+                await keyReplies(service, 1);
+                mockGenerateStream.mockImplementation(refused);
+                await keyReplies(service, 2);
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                warn.mockRestore();
+            });
+
+            it("is not told for a bot on a server provider, and a private Brick's alert carries no words either", async () => {
+                const { admin, memory } = buildMocks();
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                mockGenerateStream.mockImplementation(refused);
+                const service = new AIService(memory, admin, "http://admin.local");
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "deepseek-flash", "space-1", ""));
+                expect(mockCaptureMessage).not.toHaveBeenCalled();
+                warn.mockRestore();
+
+                const { admin: admin2, memory: memory2 } = buildMocks();
+                admin2.getBotAiCredentials.mockResolvedValue(ownKey());
+                admin2.isBotPrivate = vi.fn().mockResolvedValue(true);
+                const warn2 = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+                const privateService = new AIService(memory2, admin2, "http://admin.local");
+                await keyReplies(privateService, 3, "bot-2");
+                // The alert still goes (a key id, a status, a count), the words do not
+                expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+                expect(warnLines(warn2)).toEqual(Array(3).fill("[AIService] Bot bot-2 did not answer in full on deepseek-v4-flash (key-abc): the provider failed (400) (a request field is refused; fields: max_tokens)"));
+                warn2.mockRestore();
+            });
         });
 
         describe("images", () => {
@@ -580,11 +681,82 @@ describe("AIService – finding a bot's AI by bot id", () => {
 
         it("tells Orbit a reply worked", async () => {
             const { admin, memory } = buildMocks();
-            admin.getBotAiCredentials.mockResolvedValue(ownKey());
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7 }));
             mockGenerateStream.mockImplementation(answer);
             const service = new AIService(memory, admin, "http://admin.local");
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true });
+            // It names the key and model the reply went out on, so Orbit can drop a report that arrives after the Brick moved
+            expect(admin.reportAiHealth).toHaveBeenCalledWith("bot-1", { ok: true, providerId: expect.any(String), model: expect.any(String), assignment: 7 });
+        });
+
+        it("names no model when Orbit says the reply was served to someone else (it counts for the key's health, never for the owner's run)", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ forOthers: true }));
+            mockGenerateStream.mockImplementation(answer);
+            const service = new AIService(memory, admin, "http://admin.local");
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).not.toHaveProperty("model");
+        });
+
+        it("names no model either when this server's map says the asker is not the Brick's owner, even if Orbit did not flag it", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7 }));
+            mockGenerateStream.mockImplementation(answer);
+            const service = new AIService(memory, admin, "http://admin.local");
+            service.noteRoomBrick("bot-1", { ownerUuid: "someone-else", ownerName: "Someone", roomUrl: "https://play.example/_/a/b.json" });
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth).toHaveBeenCalledTimes(1);
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc" });
+        });
+
+        it("names back the number of the Brick's choice, with the key and model, in the report of a reply (Orbit #1102)", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "model-x" }));
+            const service = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            mockGenerateStream.mockImplementationOnce(() => failed(401));
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
+                { ok: true, providerId: "key-abc", model: "model-x", assignment: 7 },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc", model: "model-x", assignment: 7 },
+            ]);
+        });
+
+        it("sends no model when it is empty or too long for Orbit, so Orbit does not refuse the whole report", async () => {
+            const { admin, memory } = buildMocks();
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "" }));
+            const service = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, model: "m".repeat(256) }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(new AIService(memory, admin, "http://admin.local"), "key-abc");
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc", assignment: 7 });
+        });
+
+        it("names no number for an answer served to someone else, or from an Orbit that sends none", async () => {
+            const { admin, memory } = buildMocks();
+            const service = new AIService(memory, admin, "http://admin.local");
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ assignment: 7, forOthers: true }));
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(service, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: true, providerId: "key-abc" });
+            admin.getBotAiCredentials.mockResolvedValue(ownKey());
+            const other = new AIService(memory, admin, "http://admin.local");
+            mockGenerateStream.mockImplementationOnce(answer);
+            await reply(other, "key-abc");
+            expect(admin.reportAiHealth.mock.calls[1][1]).toEqual({ ok: true, providerId: "key-abc" });
+        });
+
+        it("names the key a reply served to someone else went out on, so Orbit drops a refusal of a lent key and never marks the owner's key", async () => {
+            const { admin, memory } = buildMocks();
+            const service = new AIService(memory, admin, "http://admin.local");
+            admin.getBotAiCredentials.mockResolvedValue(ownKey({ providerId: "key-lent", forOthers: true }));
+            mockGenerateStream.mockImplementationOnce(() => failed(401));
+            await reply(service, "key-lent");
+            expect(admin.reportAiHealth.mock.calls[0][1]).toEqual({ ok: false, rejected: true, status: 401, providerId: "key-lent" });
         });
 
         it("tells Orbit a reply failed, and that the key was rejected when the provider said 401 or 403", async () => {
@@ -598,9 +770,9 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(() => failed(403));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false, status: 500 },
-                { ok: false, rejected: true, status: 401 },
-                { ok: false, rejected: true, status: 403 },
+                { ok: false, rejected: false, status: 500, providerId: "key-abc" },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc" },
+                { ok: false, rejected: true, status: 403, providerId: "key-abc" },
             ]);
         });
 
@@ -613,8 +785,8 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(toolCall).mockImplementationOnce(() => failed(401));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false, status: 500 },
-                { ok: false, rejected: true, status: 401 },
+                { ok: false, rejected: false, status: 500, providerId: "key-abc" },
+                { ok: false, rejected: true, status: 401, providerId: "key-abc" },
             ]);
         });
 
@@ -628,7 +800,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             }
             mockGenerateStream.mockImplementationOnce(brokenOffAfterToolCall).mockImplementationOnce(answer);
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: false, status: 502 }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: false, status: 502, providerId: "key-abc" }]);
         });
 
         it("counts a reply as failed when the second try after nameless tool calls got an error, and as rejected on a 401", async () => {
@@ -641,7 +813,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             }
             mockGenerateStream.mockImplementationOnce(namelessToolCall).mockImplementationOnce(() => failed(401));
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: true, status: 401 }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: false, rejected: true, status: 401, providerId: "key-abc" }]);
         });
 
         it("still counts a reply as worked when its tool follow-up worked", async () => {
@@ -650,7 +822,7 @@ describe("AIService – finding a bot's AI by bot id", () => {
             const service = new AIService(memory, admin, "http://admin.local");
             mockGenerateStream.mockImplementationOnce(toolCall).mockImplementationOnce(answer);
             await reply(service, "key-abc");
-            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: true }]);
+            expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([{ ok: true, providerId: "key-abc" }]);
         });
 
         it("sends no status when the provider gave none (a dropped connection), and the provider's own status otherwise", async () => {
@@ -664,9 +836,9 @@ describe("AIService – finding a bot's AI by bot id", () => {
             mockGenerateStream.mockImplementationOnce(() => failed(400));
             await reply(service, "key-abc");
             expect(admin.reportAiHealth.mock.calls.map((call: any[]) => call[1])).toEqual([
-                { ok: false, rejected: false },
-                { ok: false, rejected: false, status: 429 },
-                { ok: false, rejected: false, status: 400 },
+                { ok: false, rejected: false, providerId: "key-abc" },
+                { ok: false, rejected: false, status: 429, providerId: "key-abc" },
+                { ok: false, rejected: false, status: 400, providerId: "key-abc" },
             ]);
         });
 

@@ -254,6 +254,22 @@
         return "saved";
     }
 
+    /** A key for just one repository (the permission card), removed: the GitHub sign-in is used there again. */
+    let droppingRepo: string | undefined;
+    async function dropRepoKey(repo: string) {
+        if (droppingRepo) return;
+        droppingRepo = repo;
+        try {
+            await botApiService.dropGitHubRepoKey(repo);
+        } catch (error) {
+            console.warn("Could not remove the key for one repository", error);
+            warningMessageStore.addWarningMessage(gitText.repoKeyRemoveFailed());
+        }
+        await load().catch((error) => console.error(error));
+        // eslint-disable-next-line require-atomic-updates
+        droppingRepo = undefined;
+    }
+
     /** "Switch back to GitHub sign-in": GitHub's sign-in opens; once it is done, the pasted key is gone from Universe. */
     async function switchBack() {
         if (signingIn) return;
@@ -426,6 +442,22 @@
                         testId="gitHubAddPlace"
                     />
                 {/if}
+                {#each github.repoKeys as repoKey (repoKey.repo)}
+                    <AppRow
+                        title={gitText.repoKeyTitle({ repo: repoKey.repo })}
+                        hint={repoKey.login
+                            ? gitText.repoKeyLine({ login: repoKey.login })
+                            : gitText.repoKeyLineNoLogin()}
+                        icon={IconKey}
+                        testId="gitHubRepoKey"
+                    >
+                        <PageButton
+                            disabled={droppingRepo !== undefined}
+                            testId="gitHubRepoKeyRemove"
+                            on:click={() => void dropRepoKey(repoKey.repo)}>{gitText.removeRepoKey()}</PageButton
+                        >
+                    </AppRow>
+                {/each}
             {/if}
 
             <div class="pg-box" data-testid="appBricksBox">
