@@ -105,7 +105,10 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
         const recent = await admin.deliveredChecks(botId, userId);
         // A refused or failed read is not "nothing to read": a write must never go ahead on it
         if (!recent.ok && (recent as { status?: number }).status !== 404) return { problem: busy };
-        if (!recent.ok || !Array.isArray(recent.messages) || !recent.messages.length || !recent.messages.every(validMessage)) return { problem: unavailable };
+        if (!recent.ok) return { problem: unavailable };
+        // An empty list means there is nothing to read; an answer that is not a list of valid messages is a read that failed
+        if (Array.isArray(recent.messages) && !recent.messages.length) return { problem: unavailable };
+        if (!Array.isArray(recent.messages) || !recent.messages.every(validMessage)) return { problem: busy };
         const live = recent.messages.filter((m) => m.current || m.pendingApproval);
         const messages = yes(turn.words) && live.length ? live : recent.messages;
         if (messages.length > 1 && (!runId || yes(turn.words) || bareAction(turn.words))) {
@@ -117,10 +120,12 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
     }
     const reply = await admin.deliveredChecks(botId, userId, exact);
     if (!reply.ok && (reply as { status?: number }).status !== 404) return { problem: busy };
-    if (!reply.ok || reply.messages.length !== 1) return { problem: unavailable };
+    if (!reply.ok) return { problem: unavailable };
+    if (Array.isArray(reply.messages) && !reply.messages.length) return { problem: unavailable };
+    if (!Array.isArray(reply.messages) || reply.messages.length !== 1) return { problem: busy };
     const message = reply.messages[0];
-    if (!validMessage(message) || ('eventId' in exact ? message.deliveredEventId !== exact.eventId : message.runId !== exact.runId)) return { problem: unavailable };
-    if (!message.records.every((record) => matches(record, message))) return { problem: unavailable };
+    if (!validMessage(message) || ('eventId' in exact ? message.deliveredEventId !== exact.eventId : message.runId !== exact.runId)) return { problem: busy };
+    if (!message.records.every((record) => matches(record, message))) return { problem: busy };
     return message;
 }
 

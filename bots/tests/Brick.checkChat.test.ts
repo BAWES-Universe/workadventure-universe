@@ -499,6 +499,30 @@ describe('review findings on #2282', () => {
         expect(reply.admin.changeBrickItem).not.toHaveBeenCalled();
     });
 
+    it('makes no whole-goal change when Orbit answered with something that is not a valid list of delivered checks', async () => {
+        const answers = [
+            { ok: true, messages: 'nope' },
+            { ok: true },
+            { ok: true, messages: [{ runId: 'not-a-uuid' }] },
+        ];
+        for (const answer of answers) {
+            const bad = fixture();
+            bad.chat.replyTo = undefined;
+            bad.chat.words = 'already paid';
+            bad.admin.deliveredChecks.mockResolvedValue(answer as never);
+            bad.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+            await withCheckReply(bad.chat, async () => { expect(await bad.act('close')).toHaveProperty('error'); });
+            expect(bad.admin.changeBrickItem).not.toHaveBeenCalled();
+        }
+        // An exact read that comes back with the wrong message is the same
+        const wrong = fixture();
+        wrong.chat.words = 'already paid';
+        wrong.admin.deliveredChecks.mockResolvedValue({ ok: true, messages: [{ ...wrong.delivery, deliveredEventId: '$another' }] } as never);
+        wrong.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+        await withCheckReply(wrong.chat, async () => { expect(await wrong.act('close')).toHaveProperty('error'); });
+        expect(wrong.admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
     it('lets a yes to one clear offer make one reminder, once: never a second write, another kind of task, or the same yes again', async () => {
         const { chat, admin, context } = fixture();
         const setBrickItem = vi.fn(async (_bot: string, body: Record<string, unknown>) => ({
