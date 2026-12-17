@@ -45,6 +45,13 @@
 
     $: view = $brickComputers.get(brick.id);
     $: jobs = allJobs(view);
+    // Only an open Activity follows a retry. A pending Cancel or Stop keeps its original targets.
+    $: followRetry(face, jobs);
+    function followRetry(current: Face, live: ComputerJob[]) {
+        if (current.face !== "activity" || live.some((job) => job.id === current.job.id)) return;
+        const retries = live.filter((job) => job.continuesJobId === current.job.id);
+        if (retries.length === 1) face = { face: "activity", job: retries[0] };
+    }
     // Every job has gone (stopped, finished or cancelled): the list has nothing left to show
     // (only while this sheet is the open one: with another modal above it, closing would take that one away)
     $: if (isOpen && view && face.face === "list" && jobs.length === 0) close();
@@ -99,14 +106,16 @@
             {#if face.face === "ask"}
                 <ComputerEndAsk {brick} what={face.what} onDone={asked} />
             {:else if face.face === "activity"}
-                <ComputerJobActivity
-                    {brick}
-                    {view}
-                    jobId={face.job.id}
-                    opened={face.job}
-                    onBack={() => (face = { face: "list" })}
-                    onCancel={askCancel}
-                />
+                {#key face.job.id}
+                    <ComputerJobActivity
+                        {brick}
+                        {view}
+                        jobId={face.job.id}
+                        opened={face.job}
+                        onBack={() => (face = { face: "list" })}
+                        onCancel={askCancel}
+                    />
+                {/key}
             {:else}
                 <h2 class="js-title">{$LL.chat.brick.computer.machine({ name: brick.name })}</h2>
                 <p class="js-sub">{$LL.chat.brick.computer.jobsSub({ name: brick.name })}</p>
