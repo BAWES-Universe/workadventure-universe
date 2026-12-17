@@ -414,6 +414,9 @@ describe('what a later read must ask to count as a receipt lookup', () => {
         // "unpaid" is not "paid": another invoice search stays another invoice search
         reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'unpaid invoice inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(true);
+        // An invoice status is not a payment status
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'invoice draft status inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(true);
         reads.add(JSON.stringify({ payments: [] }), 'billing', { query: 'payment status of inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(false);
     });
