@@ -17,6 +17,7 @@ import { validateQuery } from "../services/QueryValidator";
 import { VerifyDomainService } from "../services/verifyDomain/VerifyDomainService";
 import { matrixProvider } from "../services/MatrixProvider";
 import { renewedTokenMemo } from "../services/RenewedTokenMemo";
+import { timeEntry } from "./EntryTiming";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
@@ -242,7 +243,20 @@ export class AuthenticateController extends BaseHttpController {
                 localStorageCharacterTextureIds = [localStorageCharacterTextureIds];
             }
             try {
-                const authTokenData: AuthTokenData = jwtTokenManager.verifyJWTToken(token, false);
+                const authTokenData: AuthTokenData = await timeEntry(res, "token", () =>
+                    jwtTokenManager.verifyJWTToken(token, false)
+                );
+                const { refreshToken } = authTokenData;
+                // The access token the game sent is checked with the provider at most once per request.
+                let sentTokenCheck: ReturnType<typeof openIDClient.checkTokenAuth> | undefined;
+                const checkSentToken = (accessToken: string) =>
+                    (sentTokenCheck ??= timeEntry(res, "identity", () => openIDClient.checkTokenAuth(accessToken)));
+                // Start the already-required provider check while preparing the guest handover. Without a
+                // refresh token Orbit may refuse before any provider call. Keep that path in its original order.
+                const expired =
+                    authTokenData.accessToken && refreshToken && refresh !== "true"
+                        ? accessTokenHasRunOut(checkSentToken(authTokenData.accessToken))
+                        : undefined;
                 const previousGuestUuid = authTokenData.accessToken
                     ? guestIdFromToken(guestToken, authTokenData.identifier)
                     : undefined;
@@ -268,11 +282,6 @@ export class AuthenticateController extends BaseHttpController {
                         // and posts no Discord note. Otherwise one entry counted as two visits (#1233).
                         false
                     );
-                const { refreshToken } = authTokenData;
-                // The access token the game sent is checked with the provider at most once per request.
-                let sentTokenCheck: ReturnType<typeof openIDClient.checkTokenAuth> | undefined;
-                const checkSentToken = (accessToken: string) =>
-                    (sentTokenCheck ??= openIDClient.checkTokenAuth(accessToken));
                 // Renews the access token through the refresh token, once per request. Null when there is nothing to
                 // renew with or the provider refuses.
                 const renewWithProvider = async () => {
@@ -303,19 +312,19 @@ export class AuthenticateController extends BaseHttpController {
                         ? renewedTokenMemo.renew(token, authTokenData.identifier, renewWithProvider)
                         : renewWithProvider();
                 let renewalInFlight: ReturnType<typeof doRenewTokens> | undefined;
-                const renewTokens = () => (renewalInFlight ??= doRenewTokens());
+                const renewTokens = () => (renewalInFlight ??= timeEntry(res, "renewal", doRenewTokens));
 
                 // Renew an access token that ran out before asking Orbit, not after: Orbit can't check one that ran
                 // out, so it would answer and record a signed-in player as an unverified guest (game #1232), even
                 // in a public room where it lets them in. A renewal the caller asked for is done first too. When
                 // the renewal fails, Orbit is asked with the token the game sent, as before.
                 const renewedFirst =
-                    authTokenData.accessToken &&
-                    refreshToken &&
-                    (refresh === "true" || (await accessTokenHasRunOut(checkSentToken(authTokenData.accessToken))))
+                    authTokenData.accessToken && refreshToken && (refresh === "true" || (await expired))
                         ? await renewTokens()
                         : null;
-                const firstUserData = await fetchUserData(renewedFirst?.accessToken ?? authTokenData.accessToken);
+                const firstUserData = await timeEntry(res, "access", () =>
+                    fetchUserData(renewedFirst?.accessToken ?? authTokenData.accessToken)
+                );
                 if (firstUserData.status === "error") {
                     // A refusal stays one. After a renewal, send the renewed token along, so the client keeps the
                     // one that works.

@@ -20,6 +20,7 @@ import {
     GOOGLE_DRIVE_PICKER_CLIENT_ID,
 } from "../enums/EnvironmentVariable";
 import { validateQuery } from "../services/QueryValidator";
+import { timeEntry } from "./EntryTiming";
 import { BaseHttpController } from "./BaseHttpController";
 import { gitHubHandOverPage } from "./GitHubHandOverPage";
 
@@ -62,11 +63,8 @@ export class FrontController extends BaseHttpController {
         Mustache.parse(this.indexFile);
     }
 
-    private async getScript() {
-        if (this.script) {
-            return this.script;
-        }
-        this.script = adminService.getCapabilities().then((capabilities) => {
+    private prepareScript() {
+        return adminService.getCapabilities().then((capabilities) => {
             return (
                 "window.env = " +
                 JSON.stringify(FRONT_ENVIRONMENT_VARIABLES) +
@@ -74,7 +72,6 @@ export class FrontController extends BaseHttpController {
                 JSON.stringify(capabilities)
             );
         });
-        return this.script;
     }
 
     routes(): void {
@@ -331,11 +328,16 @@ export class FrontController extends BaseHttpController {
         const builder = new MetaTagsBuilder(installRoomUrl ?? url);
         let html = this.indexFile;
 
+        // This depends only on the environment and the server's existing capabilities promise.
+        // No network request is started. A redirect must never wait for it, even on failure.
+        const script = timeEntry(res, "script", () => this.script ?? this.prepareScript());
+        void script.catch(() => undefined); // The render path below still awaits the original result.
+
         let redirectUrl: string | undefined;
 
         if (!installRoomUrl) {
             try {
-                redirectUrl = await builder.getRedirectUrl();
+                redirectUrl = await timeEntry(res, "redirect", () => builder.getRedirectUrl());
             } catch (e) {
                 console.info(`Cannot get redirect URL "%s"`, url, e);
             }
@@ -366,8 +368,12 @@ export class FrontController extends BaseHttpController {
         const { authToken } = req.body ?? {};
 
         try {
-            const metaTagsData = await builder.getMeta(req.header("User-Agent"));
-            const mapDetails = await builder.getMapDetails();
+            // Both consume the same map. The builder remembers a result, not an in-flight request.
+            // Running these together would read it twice on an installed launch or after a failed redirect.
+            const { metaTagsData, mapDetails } = await timeEntry(res, "metadata", async () => ({
+                metaTagsData: await builder.getMeta(req.header("User-Agent")),
+                mapDetails: await builder.getMapDetails(),
+            }));
             let option = {};
             const secondaryPalette = getStringPalette(mapDetails?.primaryColor, "secondary");
             const contrastPalette = getStringPalette(mapDetails?.backgroundColor, "contrast", true);
@@ -391,7 +397,9 @@ export class FrontController extends BaseHttpController {
                 url,
                 manifestUrl:
                     manifestUrlOfPage(url) ?? "/static/images/favicons/manifest.json?url=" + encodeURIComponent(url),
-                script: await this.getScript(),
+                // Only remember a script if a page actually needs it. A rejected speculative
+                // preparation on an early return must not change any later page.
+                script: await (this.script ??= script),
                 authToken: authToken,
                 googleDrivePickerClientId: GOOGLE_DRIVE_PICKER_CLIENT_ID,
                 cssVariablesOverride,
