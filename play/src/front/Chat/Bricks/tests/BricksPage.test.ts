@@ -1293,7 +1293,11 @@ describe("the Bricks page (#1995)", () => {
 
         it("only closes the page when the chat stayed open beside it (a wide panel): the chat is not opened again", async () => {
             game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
-            openBrickPage(MADE, { backToChat: true, chatKept: true });
+            // The mock of the request also knows whether the chat stayed open beside the page (the real one decides that itself)
+            (openBrickPage as (id: string, options: { backToChat?: boolean; chatKept?: boolean }) => void)(MADE, {
+                backToChat: true,
+                chatKept: true,
+            });
             await open();
             expect(byId("brickPage")).not.toBeNull();
 
