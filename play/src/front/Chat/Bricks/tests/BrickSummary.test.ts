@@ -105,7 +105,9 @@ describe("the owner's private Brick summary", () => {
         stop();
         expect(seen).toEqual([0, 1, 0, 0, 1]);
         const gone = { id: other, membership: writable("leave") };
-        expect(get(brickSummarySlots(true, me, [member(me), member(bot), gone], mine, entries)).get("one")).toMatchObject({
+        expect(
+            get(brickSummarySlots(true, me, [member(me), member(bot), gone], mine, entries)).get("one")
+        ).toMatchObject({
             usage: at,
         });
     });
@@ -116,7 +118,9 @@ describe("the owner's private Brick summary", () => {
         const usages = get(brickSummarySlots(true, me, pair, mine, [message("old"), message("new")]));
         expect(usages.get("new")?.refresh).toBe(true);
         expect(usages.get("old")?.refresh).toBe(false);
-        const mixed = get(brickSummarySlots(true, me, pair, mine, [message("ask", asked), message("old"), message("new")]));
+        const mixed = get(
+            brickSummarySlots(true, me, pair, mine, [message("ask", asked), message("old"), message("new")])
+        );
         expect([...mixed.entries()].map(([id, slot]) => [id, slot.refresh])).toEqual([
             ["new", true],
             ["old", false],
