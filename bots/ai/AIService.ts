@@ -166,6 +166,7 @@ import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLink
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
 import { COMPUTER_TOOL, ConfirmationQueue, computerToolDefinitions, computerToolsNote, forgetSettledStarts, isComputerTool, reviewAppSteps, runComputerTool, withReviewNote, type AppStepReview } from './ComputerTools';
@@ -1934,6 +1935,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const computerTurn = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2198,6 +2200,15 @@ export class AIService {
 
             // A Brick's own computer, in its owner's direct messages and only while it is on for them (game #2000)
             const computerOn = channel === 'dm' && botId && playerId !== undefined ? await this.computerOnFor(botId, playerId, adminApiService, true) : false;
+            // Keep the original turn, including its reply identity, across awaits and tool rounds.
+            computerTurn.computerOn = computerOn;
+            // Carry-on words refuse a fresh start only when there is a job to carry on, read just now by `computerOnFor`
+            const turnUser = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.userUuid : undefined;
+            settleCarryOn(computerTurn, turnUser ? this.computerOnCache.get(`${botId}|${turnUser}`) : undefined);
+            if (!computerOn) {
+                computerTurn.destination = false;
+                computerTurn.offer = undefined;
+            }
             // The owner, in their own Brick's direct messages (#2002): Orbit says whether this person may ask it to keep reminders
             const taskSettings = !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
 
@@ -2233,6 +2244,8 @@ export class AIService {
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
                     computerOn ? computerToolsNote() : '',
+                    computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
+                    computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
                     channel === 'dm' && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
@@ -2293,6 +2306,13 @@ export class AIService {
                     if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
+            }
+            const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
+            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
+                for (let at = tools.length - 1; at >= 0; at--) {
+                    if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
+                }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
@@ -2588,14 +2608,14 @@ export class AIService {
                                 }
                             }
                         }
-                        const early = this.beginEarly(beganNow, begunCallIds, begunOpen, toolServerMap);
+                        const early = this.beginEarly(beganNow.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                         if (early.length) yield {content: '', done: false, toolSteps: early};
                     }
                     if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
 
                     // A call whose name is known has begun, though its arguments are still coming in (an artifact's whole
                     // page can take a minute): the steps line starts now instead of when they are complete.
-                    const begun = this.beginSteps(toolCallAccumulator, toolServerMap);
+                    const begun = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                     if (begun.length) yield {content: '', done: false, toolSteps: begun};
 
                     // If we have tool calls and chunk is done, execute them BEFORE yielding any content
@@ -2785,7 +2805,7 @@ export class AIService {
                         // Yield reset to clear any streamed pre-tool content from frontend
                         // before executing tools — the bubble will be finalized by the
                         // behavior with the accumulated pre-tool text.
-                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()), toolServerMap)};
+                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap)};
 
                         // Convert accumulated tool calls to array (arguments should now be complete)
                         pendingToolCalls = Array.from(toolCallAccumulator.values()).map(tc => ({
@@ -2864,7 +2884,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            });
+                            }, computerTurn);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -2893,7 +2913,7 @@ export class AIService {
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
                             const toolStepResults = toolResults
-                                .filter((tr) => showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
+                                .filter((tr) => canAnnounce(shownAs(tr)) && showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
                                 .map((tr) => {
                                     const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
@@ -3115,11 +3135,11 @@ export class AIService {
                                                 }
                                             }
                                         }
-                                        const earlyNext = this.beginEarly(beganNext, begunCallIds, begunOpen, toolServerMap);
+                                        const earlyNext = this.beginEarly(beganNext.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                                         if (earlyNext.length) yield {content: '', done: false, toolSteps: earlyNext};
                                     }
                                     if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
-                                    const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap);
+                                    const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                                     if (begunNext.length) yield {content: '', done: false, toolSteps: begunNext};
                                     if (resultChunk.done) {
                                         streamCompleted = true;
@@ -3233,7 +3253,7 @@ export class AIService {
                                 // Yield reset so the behavior creates a new bubble
                                 // for the next follow-up round's content, instead of
                                 // concatenating all rounds into the current bubble.
-                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls, toolServerMap)};
+                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap)};
                                 continue; // Back to while loop to execute new tool calls
                             }
                         }
@@ -3263,7 +3283,7 @@ export class AIService {
                             }
                             // The steps line already shows these calls: they never ran, so they end as not done (#1545)
                             const notRun = pendingToolCalls
-                                .filter((tc) => showsAsStep(tc.name, toolServerMap.has(tc.name)))
+                                .filter((tc) => canAnnounce(tc.name) && showsAsStep(tc.name, toolServerMap.has(tc.name)))
                                 .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the bot reached its step limit' }));
                             if (notRun.length) yield {content: '', done: false, toolStepResults: notRun};
                             toolCallAccumulator.clear();
@@ -4919,10 +4939,23 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             let retry = this.computerOnCache.get(key)?.retry ?? null;
             if (!retry && asksToTryAgain(said)) {
                 const fresh = await admin.computerState(botId, userId);
-                this.computerOnCache.set(key, { on: fresh.on, at: Date.now(), retry: fresh.retry });
+                this.computerOnCache.set(key, { ...fresh, at: Date.now() });
                 retry = fresh.on ? fresh.retry : null;
             }
             if (!retry || !offersTryAgain(retry, said, previousAt)) return '';
+            // The first turn after a report can be a question. Only an answer to that offer may stand for retry.
+            const request = computerRequest(memory);
+            if (request.readOnly) return '';
+            if (!request.retry) {
+                const previous = memory.conversationHistory.at(-2);
+                const latest = people.at(-1);
+                // A bare yes answers the offer only when it was SENT after the report: the room's queue can hand over a yes sent earlier and store it after the notice, so its own event time decides (as for the new-job
+                // card). With no event time the order cannot be told and nothing is carried on; the person is asked again. Orbit's and Matrix's clocks are two clocks (the same limit as the card's offers).
+                if (!request.assent || !latest || !['agent', 'error', 'pool'].includes(retry.how) ||
+                    retry.toldAt === null || latest.timestamp < retry.toldAt ||
+                    typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= retry.toldAt ||
+                    (previous && previous.timestamp >= retry.toldAt) || memory.computerControls?.asks.size) return '';
+            }
             memory.computerRetry = { id: retry.id, title: retry.title };
             return tryAgainNote(retry);
         } catch {
@@ -5152,7 +5185,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // The message this control was asked in: every control of it goes to Orbit under an id made from that message, so one sent again is done once
             ...(memory.dmEventId ? { inbound: { eventId: memory.dmEventId } } : {}),
             // The jobs that ended lately, so the jobs list never reads a finished job as "no job" (the Brick chat audit, 26 Nov)
-            ...(admin.computerState ? { endedLately: async () => (await admin.computerState(where.botId!, userId)).jobs?.ended ?? null } : {}),
+            ...(admin.computerState ? { jobsNow: async () => (await admin.computerState(where.botId!, userId)).jobs ?? null } : {}),
         });
         // What the bar says has changed: read it fresh next time
         this.computerOnCache.delete(`${where.botId}|${userId}`);
@@ -5980,7 +6013,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         /** This reply's notes to the Universe team: the steps it ran so far and its reference. */
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
-        reportSources?: StepSources
+        reportSources?: StepSources,
+        computerTurn?: ComputerRequest
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6025,6 +6059,32 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
                 const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                let acceptedTask: string | undefined;
+                if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
+                    (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
+                    const memory = this.conversationMemory?.getMemory(botId!, playerId);
+                    const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+                    const known = this.computerOnCache?.get(`${botId}|${memory?.userUuid}`);
+                    const request = computerTurn ?? computerRequest(memory, '', known?.on === true);
+                    if (!computerTurn) settleCarryOn(request, known);
+                    // “Start a new job?”: the start is not made while their words are no clear order for one and a job of theirs is on record. A fixed line and a card ask; nothing is lined up or paid
+                    // until they tap or type a yes. Asked once in a turn, however often the model calls.
+                    const asked = memory ? askBeforeNewJob(request, toolCall.name, args ?? {}) : undefined;
+                    if (asked && memory && !(request.reply && request.reply !== memory.computerConfirmations)) {
+                        if (!memory.pendingNewJob && memory.newJobAskedLine === undefined) {
+                            memory.newJobAskedLine = asked.line ?? '';
+                            if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
+                            if (asked.line) memory.computerConfirmations?.say(asked.line);
+                            const note = !asked.line ? NEW_JOB_CARD_NOTE : memory.computerConfirmations ? NEW_JOB_ASK_NOTE : newJobAskSaid(asked.line);
+                            return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
+                        }
+                        return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
+                    }
+                    const note = blockedComputerCall(request, toolCall.name, args ?? {}, memory);
+                    // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
+                    acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
+                    if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
+                }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
@@ -6432,8 +6492,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
 
                     case COMPUTER_TOOL:
+                        // A yes is scoped to the task Brick actually offered. No model-added instructions, files or retry.
+                        // …but the App-first check still needs the routing fields (`app`, `app_steps`, `app_cannot`): without them an offer that an App could do would never get past it
                         result = await this.runComputerToolCall(
-                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            acceptedTask ? acceptedOfferArgs(acceptedTask, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments) :
+                                typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId, reviewed: reviewedApps, apps: [...new Set([...(toolServerMap?.values() ?? [])].flatMap(appsOf).filter((entry) => entry.connectionId || entry.readyMade).map((entry) => entry.serverName).filter((name): name is string => !!name))] }
                         );
                         break;
@@ -7696,9 +7759,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      */
     private beginSteps(
         calls: Map<string, { id: string; name: string; arguments: string; announced?: boolean }>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, { title?: string; serverName?: string }>,
+        canAnnounce: (name: string) => boolean = () => true
     ): ToolStep[] {
-        const fresh = Array.from(calls.values()).filter((call) => call.name && !call.announced);
+        const fresh = Array.from(calls.values()).filter((call) => call.name && !call.announced && canAnnounce(call.name));
         for (const call of fresh) call.announced = true;
         return this.stepsOf(fresh, toolServerMap);
     }

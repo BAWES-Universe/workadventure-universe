@@ -1053,7 +1053,17 @@ describe('stop everything: always asks, naming every job, and ends exactly those
 });
 
 describe('passing the person\'s words on to a job', () => {
-    const note = (delivery: string) => ({ ...viewOf(working()), note: { seq: 1, delivery } });
+    const note = (delivery: string) => ({
+        ...viewOf(working(delivery === 'after_hand_back' ? { status: 'waiting', control: 'person', screenHeldByPerson: true } : {})),
+        note: { seq: 1, delivery },
+    });
+    it('never asks for a hand-back on an unconfirmed screen transition', async () => {
+        const before = working({ status: 'waiting', control: 'person', screenHeldByPerson: true });
+        const after = { ...before, screenHeldByPerson: false };
+        const c = chat(door(viewOf(before), { note: { ...viewOf(after), note: { seq: 1, delivery: 'after_hand_back' } } }).admin);
+        await c.run(TELL_JOB_TOOL, { message: 'Use 12 March instead.' });
+        expect(await c.deliver()).toEqual([lineOf(CONTROL_WORDS.toldAccepted, 'Visa form')]);
+    });
     it('says what Orbit says happened to the words: reached it now, answered its question, after hand back, when it starts', async () => {
         for (const [delivery, line] of [
             ['now', lineOf(CONTROL_WORDS.toldRunning, 'Visa form')],

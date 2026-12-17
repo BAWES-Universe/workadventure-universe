@@ -636,6 +636,16 @@ const chat: DeepPartial<Translation["chat"]> = {
         unreadChats: "رسائل غير مقروءة",
     },
     brick: {
+        // The card that asks before a paid start (the 17 Dec mock): a job of theirs is on record, so the new one waits for a tap or a typed yes
+        newJobCard: {
+            ask: "هل أبدأ \u00ab{title}\u00bb كمهمة جديدة؟",
+            start: "ابدأ مهمة جديدة",
+            startLine: "من البداية",
+            head: "{name} بحاجة إلى إجابتك",
+            startsWhen: "تبدأ عندما ينتهي \u00ab{running}\u00bb",
+            notNow: "ليس الآن",
+            notNowLine: "لن يبدأ شيء جديد",
+        },
         apps: {
             github: {
                 repoKeyTitle: "مفتاح {repo}",
