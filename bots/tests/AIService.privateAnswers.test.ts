@@ -912,6 +912,19 @@ describe('AIService: carrying on after an action approved on a card in a bubble 
         expect(botClient.answeringApprovalNote).not.toHaveBeenCalled();
     });
 
+    it('is never the note turn of a direct message, even if the bot client says the person is being answered with a note (Opus L2 on #2223)', async () => {
+        const given = model(['OK.']);
+        const { service, botClient, here } = await scene();
+        void here;
+        botClient.answeringApprovalNote.mockReturnValue(true);
+        // A direct message has no bubble: the turn is the person's own words, never the system's note, whatever a client passed along
+        const stream = service.generateBotResponseStream(BOT, KHALID, NOTE, 'You are Nora.', 'test-provider', BUBBLE, '', botClient as any, undefined, undefined, undefined, 'dm', undefined, undefined, undefined, false, true);
+        for await (const _chunk of stream) void _chunk;
+        expect(given.length).toBeGreaterThan(0);
+        expect(given[0].system).not.toContain('THIS TURN: the newest message is a line from the system');
+        expect(botClient.answeringApprovalNote).not.toHaveBeenCalled();
+    });
+
     it('in a group, says nothing and sends nothing at the reply limit: the limit is shown as for any reply', async () => {
         const given = model(['Barrak Ali is a Kuwaiti documentary photographer.']);
         const { botClient, adminApi, say, sentPrivately } = await scene();
