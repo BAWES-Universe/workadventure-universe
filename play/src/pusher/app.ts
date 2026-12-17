@@ -138,10 +138,18 @@ class App {
         };
 
         this.app.use(
-            "assets",
+            "/assets",
             express.static(path + "/assets", {
                 ...staticOptions,
                 maxAge: "1y",
+                immutable: true,
+                setHeaders(res, file) {
+                    // Vite emits [name]-[hash].[ext] with Rollup's eight-character hash.
+                    // Keep files without that fingerprint on the existing fallback policy.
+                    if (!/-[\w-]{8}\.\w+$/.test(file)) {
+                        res.setHeader("Cache-Control", "public, max-age=3600");
+                    }
+                },
             })
         );
 
