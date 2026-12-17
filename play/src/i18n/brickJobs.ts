@@ -7,5 +7,7 @@ export const brickJobsWords = (locale: string | undefined) => (locale === "ar-SA
 
 // Keep all state, order and progress decisions in ComputerJobWords, including when the owner changes language.
 const arabicRows = i18nObject("ar-SA", { chat: { brick: { computer: jobRows } } });
-export const jobRowWords = (locale: string | undefined, texts: TranslationFunctions) =>
+/** Only the few words a jobs row needs. The Arabic set has exactly these, and the full set has them too. */
+export type JobRowWords = typeof arabicRows;
+export const jobRowWords = (locale: string | undefined, texts: TranslationFunctions): JobRowWords =>
     locale === "ar-SA" ? arabicRows : texts;
