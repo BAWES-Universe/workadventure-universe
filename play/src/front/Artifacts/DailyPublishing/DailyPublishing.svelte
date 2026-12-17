@@ -62,9 +62,13 @@
         clearTimeout(timer);
     }
 
-    async function refresh() {
+    // `recheck`: ask again whether the person is still in a team. Until the answer comes, the earlier one is not trusted, so a
+    // window that comes back to the front shows no Library (and none of its content) until the server has said so again. A result
+    // the person has just earned by a successful action (shared) is not a reason to doubt: it keeps the Library they are in.
+    async function refresh(recheck = true) {
         clearTimeout(timer);
         const turn = ++request;
+        if (recheck) access = "unknown";
         signedIn = localUserStore.isLogged();
         if (!signedIn) {
             clear();
@@ -112,7 +116,7 @@
     // Library and Discover own their destination and focusing the selected card.
     // Only a publish response for the current local day may announce completion.
     export async function shared(result: ShareResult, creditedDate?: string) {
-        const task = refresh();
+        const task = refresh(false);
         const turn = request;
         await task;
         if (turn === request && me) share = { result, earned: creditedDate === me.today && dayDone(me) };

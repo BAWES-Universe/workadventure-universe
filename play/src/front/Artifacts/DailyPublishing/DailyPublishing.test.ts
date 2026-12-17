@@ -217,6 +217,39 @@ describe("Sara’s week", () => {
         expect(text()).not.toContain("Falcon Studio");
     });
 
+    it("coming back to the window does not trust the earlier answer: no Library until the server says so again, and a share does not doubt it", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
+        vi.mocked(loadTeam).mockResolvedValue(falcon);
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(tabNames()).toContain(words.library));
+        click(words.library);
+        await vi.waitFor(() => expect(text()).toContain("Tuesday quiz"));
+
+        // The window is shown again and the answer is slow. (The window-focus listener itself sits in onMount, which this test setup
+        // does not run; it asks through the same refresh as this does.)
+        let answer: (me: Personal) => void = () => undefined;
+        vi.mocked(loadPersonal).mockReturnValue(new Promise<Personal>((resolve) => (answer = resolve)));
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await tick();
+        expect(loadPersonal).toHaveBeenCalledTimes(2);
+        expect(tabNames()).not.toContain(words.library);
+        expect(text()).not.toContain("Tuesday quiz");
+        answer(sara);
+        await vi.waitFor(() => expect(tabNames()).toContain(words.library));
+
+        // A successful share refreshes without doubting: the Library stays while the answer is on its way
+        vi.mocked(loadPersonal).mockReturnValue(
+            new Promise<Personal>(() => {
+                /* never answers */
+            })
+        );
+        void shell.shared({ destination: "team", team: "Falcon Studio", open: vi.fn() });
+        await tick();
+        expect(tabNames()).toContain(words.library);
+    });
+
     it("never announces completion from a different project or a previous award", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
