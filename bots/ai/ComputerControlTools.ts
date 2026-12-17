@@ -1008,7 +1008,13 @@ async function seeJobs(words: string, args: Record<string, unknown>, context: Co
     const incomplete = !!snapshot && jobs.some((job) => !snapshot.live.some((one) => one.id === job.id) && !snapshot.ended.some((one) => one.id === job.id));
     if (snapshot && !incomplete && snapshot.live.every((job) => job.id) && (changed || snapshot.live.length !== jobs.length)) {
         // A job whose pause reason the controls list knows keeps it: the jobs read says only that it is paused
-        const known = { ...snapshot, live: snapshot.live.map((one) => ({ ...one, pausedWhy: one.pausedWhy ?? jobs.find((job) => job.id === one.id)?.pausedWhy ?? null })) };
+        const known = {
+            ...snapshot,
+            live: snapshot.live.map((one) => {
+                const why = jobs.find((job) => job.id === one.id)?.pausedWhy;
+                return { ...one, pausedWhy: one.pausedWhy ?? (why === 'allowance' || why === 'rule' ? why : null) };
+            }),
+        };
         const result: Record<string, unknown> = { note: computerJobsNote(known) };
         // The one the person named is still resolved among the jobs that are still live and still the same attempt (same id): its steps are read, and never attached to a new id
         const still = jobs.filter((job) => snapshot.live.some((one) => one.id === job.id));
