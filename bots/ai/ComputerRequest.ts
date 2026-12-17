@@ -132,7 +132,7 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
 export type ComputerRequest = ReturnType<typeof computerRequest>;
 
 /**
- * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry, or one working, waiting or in line. With none, “Resume templates please”
+ * Carry-on words refuse a fresh paid start only when there is a job to carry on: a failed one Orbit names for a retry or lists among the ended ones, or one working, waiting or in line. With none, “Resume templates please”
  * or “Book a hotel and continue to checkout” is ordinary new work. When the jobs could not be read, the words alone decide (the safe side: one rephrase, no second payment).
  */
 export function settleCarryOn(
@@ -140,7 +140,9 @@ export function settleCarryOn(
     state: { on: boolean; read?: boolean; retry?: unknown; jobs?: { live: readonly unknown[]; ended?: readonly unknown[] } | null } | undefined
 ): void {
     const known = state?.read === true && state.jobs != null;
-    request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0)));
+    // A job that ended and did not finish is one to carry on too, whether or not Orbit names it for a retry: whether an object follows “continue” must not decide it
+    const unfinished = known && (state!.jobs!.ended ?? []).some((job) => (job as { status?: unknown } | null)?.status !== 'done');
+    request.carriesOn = request.carryWords && (!known || (state!.on && (!!state!.retry || state!.jobs!.live.length > 0 || unfinished)));
 }
 
 /** Withhold the same known-invalid tools and their speculative progress before arguments arrive. */

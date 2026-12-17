@@ -722,6 +722,10 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
         expect(settle({ on: true, read: true, retry: null, jobs: { live: [], ended: [] } })).toBe(false);
         expect(settle({ on: true, read: true, retry: { id: 'x' }, jobs: { live: [], ended: [] } })).toBe(true);
         expect(settle({ on: true, read: true, retry: null, jobs: { live: [{}], ended: [] } })).toBe(true);
+        // a failed or stopped job on record is one to carry on even when Orbit names no retry; a finished one is not
+        expect(settle({ on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'failed' }] } })).toBe(true);
+        expect(settle({ on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'stopped' }] } })).toBe(true);
+        expect(settle({ on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'done' }] } })).toBe(false);
         expect(settle({ on: false, read: true, retry: null, jobs: { live: [], ended: [] } })).toBe(false);
         expect(settle({ on: false, read: true, retry: { id: 'x' }, jobs: { live: [{}], ended: [] } })).toBe(false);
         expect(settle({ on: true, read: false })).toBe(true);

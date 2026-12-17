@@ -202,6 +202,37 @@ describe('AIService – a reply keeps its own steps', () => {
         expect(JSON.stringify(mockGenerateStream.mock.calls[0]).includes('This is a question about existing work')).toBe(told);
     });
 
+    it.each([
+        ['a failed job is on record (Orbit names none to retry)', { retry: null, live: [], ended: [{ title: 'Booking', status: 'failed', files: [], why: 'Site unavailable' }] }, false],
+        ['a job is working', { retry: null, live: [{ title: 'Booking', id: 'j1', status: 'running', control: 'brick', waitingFor: null, queuedFor: null, stepDone: 0, stepTotal: null, stepLabel: null }], ended: [] }, false],
+        ['there is no job at all', { retry: null, live: [], ended: [] }, true],
+        ['only finished jobs are on record', { retry: null, live: [], ended: [{ title: 'Booking', status: 'done', files: [], why: null }] }, true],
+    ])('a chat turn of "Continue the booking" when %s: a fresh computer start is refused unless there is nothing to carry on', async (_name, jobs, starts) => {
+        const { admin, memory } = buildMocks();
+        const now = Date.now();
+        memory.getMemory.mockReturnValue({
+            userUuid: 'test-uuid', dmRoomId: '!dm:matrix.test',
+            conversationHistory: [{ sender: 'person', timestamp: now, message: 'Continue the booking' }],
+        });
+        admin.appsOfferableFor = vi.fn().mockResolvedValue([]);
+        admin.brickOffersFor = vi.fn().mockResolvedValue({ topics: [] });
+        admin.brickItemSettings = vi.fn().mockResolvedValue({ status: 404 });
+        admin.instantTools = vi.fn().mockResolvedValue({ ready: false, tools: [] });
+        admin.computerState = vi.fn().mockResolvedValue({ on: true, read: true, retry: jobs.retry, jobs: { live: jobs.live, ended: jobs.ended } });
+        admin.startComputerJob = vi.fn().mockResolvedValue({ ok: true, job: { id: 'new', status: 'running' } });
+        admin.controlComputerJobs = vi.fn();
+        const service = new AIService(memory, admin, 'http://admin.local');
+        service.noteBrick('bot-1', { isDefault: false, ownerId: 'owner-id', ownerUuid: 'test-uuid' });
+        const fresh = async function* () {
+            yield { content: '', done: false, toolCalls: [{ id: 'fresh', name: 'use_computer', arguments: '{"job":"Book the hotel"}' }] };
+            yield { content: '', done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+        };
+        answersWith(fresh, says('Done.'));
+        await reply(service, 'Continue the booking');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(starts ? 1 : 0);
+        if (!starts) expect(JSON.stringify(seen[1])).toContain('not_sent');
+    });
+
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {
         const { admin, memory } = buildMocks();
         answersWith(calls('call_a', 'Let me look.', 'Find my spot first.'), calls('call_b', '', 'Check again.'), says('I am by the door.'));
