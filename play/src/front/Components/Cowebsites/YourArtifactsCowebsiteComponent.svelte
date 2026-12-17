@@ -47,11 +47,12 @@
     }, []);
 
     // Coming back to this tab: what was published, shared or changed in the meantime is read again from the top (the rows on
-    // show stay until the new ones arrive)
+    // show stay until the new ones arrive). Also while the next page is still on its way: the read from the top takes its place
+    // (the list drops the answer of a read that another one replaced), so that page cannot be added to rows that are out of date.
     let wasVisible = visible;
     $: if (visible !== wasVisible) {
         wasVisible = visible;
-        if (visible && $list.loaded && !$list.loading) list.refresh().catch((error) => console.error(error));
+        if (visible && $list.loaded) list.refresh().catch((error) => console.error(error));
     }
 
     function more() {

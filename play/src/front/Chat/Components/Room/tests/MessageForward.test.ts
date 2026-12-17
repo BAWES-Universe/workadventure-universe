@@ -31,6 +31,7 @@ import { closeForward, forwardRequest } from "../../../Forward/forwardStore";
 import MessageActionMenu from "../MessageActions/MessageActionMenu.svelte";
 import MessageMoreMenu from "../MessageActions/MessageMoreMenu.svelte";
 import MessageOptions from "../MessageOptions.svelte";
+import { showFloatingUi } from "../../../../Utils/svelte-floatingui-show";
 import MessageForwarded from "../Message/MessageForwarded.svelte";
 import { availableActions, hasAnyAction } from "../MessageActions/availableActions";
 
@@ -145,6 +146,90 @@ describe("Forward on a message's menus", () => {
         await tick();
         expect(q("forwardMessageButton")).toBeNull();
         expect(q("messageMoreButton")).not.toBeNull();
+    });
+
+    it("closes an open More menu when Forward moves between the bar and the menu, so the next opening has the right rows", async () => {
+        const destroy = vi.fn();
+        vi.mocked(showFloatingUi).mockReturnValue(destroy);
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }, { mine: true }),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        expect(showFloatingUi).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(showFloatingUi).mock.calls[0][2]).toMatchObject({ withForward: true });
+        expect(destroy).not.toHaveBeenCalled();
+        // The chat gets wider: Forward is an arrow in the bar again, and More must not stay open without it
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives the keyboard focus to the More button when the menu it was in is closed, and leaves focus alone otherwise", async () => {
+        vi.mocked(showFloatingUi).mockReturnValue(vi.fn());
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("text", { body: "hello" }, { mine: true }),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        const menu = document.createElement("div");
+        menu.className = "more-menu";
+        const row = document.createElement("button");
+        menu.append(row);
+        document.body.append(menu);
+        row.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        await tick();
+        expect(document.activeElement).toBe(q("messageMoreButton"));
+
+        // Focus somewhere else stays where it is
+        q("messageMoreButton")?.click();
+        await tick();
+        const other = document.createElement("input");
+        document.body.append(other);
+        other.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: false });
+        await tick();
+        expect(document.activeElement).toBe(other);
+    });
+
+    it("gives the keyboard focus to Forward when More goes away with Forward's move, as for a file with no other row", async () => {
+        vi.mocked(showFloatingUi).mockReturnValue(vi.fn());
+        shown = new MessageOptions({
+            target: document.body,
+            props: {
+                message: message("file", FILE),
+                messageRef: document.createElement("div"),
+                forwardInBar: false,
+            },
+        });
+        await tick();
+        q("messageMoreButton")?.click();
+        await tick();
+        const menu = document.createElement("div");
+        menu.className = "more-menu";
+        const row = document.createElement("button");
+        menu.append(row);
+        document.body.append(menu);
+        row.focus();
+        (shown as unknown as MessageOptions).$set({ forwardInBar: true });
+        await tick();
+        await tick();
+        expect(q("messageMoreButton")).toBeNull();
+        expect(document.activeElement).toBe(q("forwardMessageButton"));
     });
 
     it("is the first row of More when asked, and opens the same sheet", async () => {
