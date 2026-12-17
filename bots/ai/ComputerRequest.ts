@@ -7,6 +7,7 @@ export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to tr
 // The person's own words for “not the old job”: a new or another job or task, “start a new one”, “forget the old one”
 const NEW_JOB = / (?:(?:a |another |one more )?new (?:computer )?(?:job|task)|another (?:computer )?(?:job|task)|start (?:a )?new one|forget (?:the|that) old (?:one|job|task)|مهم[ةه] جديد[ةه]|شغل[ةه]? جديد[ةه]?|مهم[ةه] ثاني[ةه]|انسي (?:المهم[ةه] )?القديم[ةه]?) /;
 
+export const CONDITIONAL_NOTE = 'They asked to stop, pause or cancel only if something holds. Nothing was stopped, paused or cancelled. Read the job with computer_jobs, say what it shows, and ask whether to do it now.';
 export const READ_ONLY_NOTE =
     'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
 
@@ -19,14 +20,21 @@ const statusPhrases = [
     / (?:وين وصلنا|وين وصلت|وين وصل|شنو صار|شنو لقيت|شلون الوضع|شنو الوضع|شصار|وش صار|ايش صار|ما الذي حدث|ما حالة|حالة المهمة) /,
     / (?:هل انتهيت|هل خلص|خلصت|ليش وقف|ليش فشل|كم باقي|في جديد|في تحديث|بعدك شغال|وين الشغل|ما اخر المستجدات) /,
 ];
-const observation = /^(?:how (?:is|s|are|did|was)|where (?:is|s)|what (?:is|s|was|does)|did|have|has|is|are|was|when|why|which|هل|متي|ليش|لماذا|كيف|وين) /;
+const observation = /^(?:whether|if|how (?:is|s|are|did|was)|where (?:is|s)|what (?:is|s|was|does)|did|have|has|is|are|was|when|why|which|هل|متي|ليش|لماذا|كيف|وين) /;
 const shortStatus = /^(?:(?:give|show|tell|send) me (?:an? |the )?)?(?:(?:current|job|computer|render|queue|quick) )?(?:updates?|status|progress|eta|done|finished|ready|why|what s new|what is new|تحديث|خلص|ها)(?: please| (?:on|for|of) .+)?$/;
 const negated = / (?:don t|dont|do not|never|without|didn t ask you to|stop trying to|لا|بدون|ما ابي) (?:please |just )?(?:try|retry|re try|run|start|continue|resume|restart|cancel|pause|stop|do|تعيد|تكمل|تحاول|تبدا|تشغل|المحاولة) /;
 const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تمام)(?: please| لو سمحت)?$/;
 
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
+// “Pause it if the upload is complete” is a condition on the job, not an order to pause now. Only the person's courtesy (“if you can”) leaves the order immediate.
+const conditionalInterrupt = / (?:if|when|once|after|unless|whenever|اذا|لما|عندما|بعد ما|لو(?! سمحت)) (?!ما خلص|(?:you can|you could|possible|that s ok|that s okay|that s fine|ممكن|تقدر) ?$)/;
+
 function interrupt(command: string): string | undefined {
+    return conditionalInterrupt.test(' ' + command + ' ') ? undefined : interruptVerb(command);
+}
+
+function interruptVerb(command: string): string | undefined {
     if (/^(?:pause|hold|(?:[ات]?وقف(?:ه|ها)?|ايقاف)(?: المهمة)? م[ؤو]قتا|علقها|علق)(?: |$)/.test(command) || /^stop (?:it )?for now(?: please)?$/.test(command)) return PAUSE_JOB_TOOL;
     if (/^(?:stop|[ات]?وقف(?:ه|ها)?|ايقاف)(?: |$)/.test(command)) return STOP_COMPUTER_TOOL;
     if (/^(?:cancel|[ات]لغي?(?:ها|ه)?|الغاء)(?: |$)/.test(command)) return CANCEL_JOB_TOOL;
@@ -38,13 +46,14 @@ function interrupt(command: string): string | undefined {
 function asksForWork(command: string): boolean {
     if (statusPhrases.some(pattern => pattern.test(' ' + command + ' '))) return false;
     if (/ (?:updates?|status|progress|eta|how far|what happened|how it|what you|the latest|latest news|where we|where you|حالة المهمة|تحديث|التقدم) /.test(' ' + command + ' ')) return false;
-    return /^(?:get me|fetch|find|collect|look up|open|start a new job|search|research|compare|book|download|check prices|create|build|write|prepare|send|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل) .+/.test(command);
+    return /^(?:get me|fetch|find|collect|look up|open|start a new job|search|make(?! sure| certain)|research|compare|book|download|check prices|create|build|write|prepare|send|جيب لي|جيبلي|هات|اجمع|افتح|ابحث|دور|قارن|احجز|نزل|اكتب|جهز|ارسل) .+/.test(command);
 }
 
 // Only the DM delivery callback can tag an offer. Reconstructed history, tool output and pasted text have no tag.
-const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; answeredBy?: string }>();
+const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: string; at: number; answeredBy?: string }>();
 
-export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined): void {
+/** `at`: when the offer reached the person's chat (the delivery callback's own clock); only a yes sent after it can accept it. */
+export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = Date.now()): void {
     if (!room || line?.sender !== 'bot' || line.fromReview) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
@@ -52,7 +61,7 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
     const task = /^(?:(?:do you )?want me to|shall i|should i|would you like me to) (?:start|run) a new (?:computer )?job to (.+)\?$/i.exec(offer)?.[1]
         ?? /^(?:تبيني|هل تريد ان|هل تريدني ان) (?:أ|ا)بدأ مهمة جديدة (.+)[؟?]$/.exec(offer)?.[1];
     if (task && !asksToTryAgain(task) && !/ (?:retry|try again|again|or|او|عيدها|مرة ثانية) /.test(plainWords(task))) {
-        deliveredOffers.set(line, { room, task });
+        deliveredOffers.set(line, { room, task, at });
     }
 }
 
@@ -61,6 +70,9 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     if (!previous || memory?.conversationHistory.at(-1)?.sender !== 'person' || memory.computerControls?.asks.size) return;
     const offer = deliveredOffers.get(previous);
     if (!offer || offer.room !== memory.dmRoomId) return;
+    // The room's queue can hold a yes that was sent while the offer was still being written, and hand it over after the offer went out. Only a yes whose own event time is after the
+    // offer's delivery accepts it; when the order cannot be told (no event time), nothing is accepted and the person is asked again
+    if (typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= offer.at) return;
     // Identical consecutive replies can share one history line. Only a replay of the same DM may reuse its offer.
     if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
     offer.answeredBy = memory.dmEventId;
@@ -69,7 +81,7 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
 
 function browserDestination(words: string): boolean {
     if (!/ (?:show|display|open|put|load|see|render|update|افتح|اعرض|ورني|حط) /.test(words)) return false;
-    return / (?:in|into|on|to|inside) (?:(?:the|my|your|this|that) )?browser /.test(words)
+    return / (?:in|into|on|to|inside) (?:(?:the|my|your|this|that|a|an) )?(?:(?:new|another|separate|different|fresh) )?browser /.test(words)
         || / (?:show|open|update|display) (?:me )?(?:the|my|your) browser (?:tab )?$/.test(words)
         || / (?:in|into|on|to|inside) (?!(?:(?:a|an|the) )?(?:new|another|separate|different|fresh|blank) )(?!a tab )[^ ]+(?: (?!in |on |into |to |inside )[^ ]+)* tab /.test(words)
         || / (?:in|on) (?:this|that|the|my|your) tab | (?:in|on) (?:a |the )?tab (?:named|called) .+ /.test(words)
@@ -78,7 +90,7 @@ function browserDestination(words: string): boolean {
 
 export function statusOnly(message: string, command = finalCommand(message)): boolean {
     const words = plainWords(message);
-    const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |tell me |check |give me |show me |the |an? |لو سمحت )+/, '');
+    const ask = words.trim().replace(/^(?:please |just |hey |can you |could you |would you |do you know |let me know |i want to know |i d like to know |i wonder |tell me |check |see |find out |give me |show me |the |an? |لو سمحت )+/, '');
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
     // (Arabic is lowered to its plain letters first, so انسى is انسي here)
     // “…, never mind”: whatever came before is taken back, so nothing is left to start, carry on or stop
@@ -102,6 +114,18 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     return /^(?:why |did it |is it |are you |have you |has it |how s it |how is it |what s the latest|when will it )/.test(ask);
 }
 
+/**
+ * What `use_computer` is run with once the person accepted an offer: the job and its details are the offered task, word for word; of the model's own arguments only the ones
+ * that route the job (`app`, `app_steps`, `app_cannot`, for the order of choosing: answer, App, computer) pass. Its instructions, files and retry arguments never do.
+ */
+export function acceptedOfferArgs(task: string, args: Record<string, unknown> | null | undefined): Record<string, unknown> {
+    const routing: Record<string, unknown> = {};
+    if (typeof args?.app === 'string') routing.app = args.app;
+    if (typeof args?.app_steps === 'number') routing.app_steps = args.app_steps;
+    if (typeof args?.app_cannot === 'string') routing.app_cannot = args.app_cannot;
+    return { ...routing, job: task, details: task };
+}
+
 /** Take the person's own words before tool rounds, never appended file contents or model arguments. */
 export function computerRequest(memory: BotPlayerMemory | undefined, fallback = '', computerOn = true) {
     const message = memory?.conversationHistory?.filter((line) => line.sender === 'person').at(-1)?.message ?? fallback;
@@ -114,12 +138,14 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     // Repeating an artifact request may still use the artifact tools. It cannot authorize a paid computer start.
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
+    // “Pause it if the upload is complete”: the person has not said to stop now. No stop, pause or cancel runs on that sentence; the job is read and they are asked.
+    const conditionalControl = !fresh && !control && !!interruptVerb(command) && conditionalInterrupt.test(' ' + command + ' ');
     // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
     // ...unless the person says it is a NEW job (“Start a new job to book a hotel and continue to checkout”): that is the explicit word for a fresh start, and it leaves the old job alone
     const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ') && !NEW_JOB.test(' ' + words + ' ');
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
-        computerOn, control, offer, requestedArtifact,
+        computerOn, control, conditionalControl, offer, requestedArtifact,
         reply: memory?.computerConfirmations,
         readOnly,
         // The words only: whether there is something to carry on is settled once the person's jobs are read (`settleCarryOn`); until then it is assumed, the safe side
@@ -153,6 +179,7 @@ export function settleCarryOn(
 export function unavailableForRequest(request: ComputerRequest, name: string, offeredRetry = false): boolean {
     // A negative reply can still answer a waiting question. It never starts work.
     if (request.decline && name !== TELL_JOB_TOOL && name !== COMPUTER_JOBS_TOOL && isComputerTool(name)) return true;
+    if (request.conditionalControl && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== TELL_JOB_TOOL;
     if (request.offer && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== COMPUTER_TOOL;
     if (request.control && isComputerTool(name)) return name !== COMPUTER_JOBS_TOOL && name !== request.control;
     if (name === COMPUTER_TOOL && request.assent && !request.offer && !offeredRetry) return true;
@@ -174,6 +201,7 @@ export function blockedComputerCall(
     }
     if (!isComputerTool(name) || name === COMPUTER_JOBS_TOOL) return;
     if (request.reply && request.reply !== memory?.computerConfirmations) return 'That reply is over. No action was taken.';
+    if (request.conditionalControl && name !== TELL_JOB_TOOL) return CONDITIONAL_NOTE;
     if (request.readOnly) return READ_ONLY_NOTE;
     if (request.carriesOn && name === COMPUTER_TOOL) return CARRY_ON_NOTE;
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';

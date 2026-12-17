@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, blockedComputerCall, CARRY_ON_NOTE, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
 import { mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
@@ -26,10 +26,10 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
-async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false) {
+async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3) {
     const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
-    rememberComputerOffer(line, room);
-    const memory = { userUuid: user, dmRoomId: 'dm', conversationHistory: [
+    rememberComputerOffer(line, room, toldAt + 1);
+    const memory = { userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [
         { sender: 'person', message: 'Open the preview', timestamp: previousAt },
         ...(offered ? [line] : []),
         { sender: 'person', message, timestamp: toldAt + 2 },
@@ -56,6 +56,25 @@ async function script(message: string, previousAt = toldAt - 1, how = 'error', o
 }
 
 describe('a failed attempt, an occupied computer and queued work (#2249)', () => {
+    it.each(['Pause it if the upload is complete', 'Stop it if the upload is complete', 'Cancel it when it finishes', 'Pause it once it is done', 'Cancel it after the upload',
+        'وقفها اذا خلص الرفع'])('%s is no order to stop now', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.control).toBeUndefined();
+        expect(request.conditionalControl).toBe(true);
+        const { run, admin } = await script(message);
+        for (const call of calls.filter(c => !['tell_computer_job'].includes(c.name))) {
+            expect((await run(call))[0].result.outcome).toBe('not_sent');
+        }
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+        expect(admin.controlComputerJobs.mock.calls.map(([, , ask]) => ask.action)).toEqual([]);
+    });
+
+    it.each(['Pause it', 'Pause it if you can', 'Stop it now', 'Pause it for now', 'Pause it until I sign in'])('%s still pauses or stops at once', message => {
+        const request = computerRequest(undefined, message);
+        expect(request.conditionalControl).toBe(false);
+        expect(request.control).toBeDefined();
+    });
+
     it.each(calls)('Where are we? blocks $name $arguments at dispatch', async (call) => {
         const { admin, run, note } = await script('Where are we?');
         expect(note).toContain('Preparing');
@@ -142,7 +161,8 @@ describe('the instruction stays with the turn', () => {
         expect(unavailableForRequest(computerRequest(undefined, 'Make an artifact for my browser'), 'make_artifact')).toBe(false);
     });
 
-    it.each(['Stop making artifacts it is about what was rendered on that computer', 'Why are you making artifacts?', 'Show me the result in the Lagoon tab', 'Don’t make an artifact, show me the browser tab', 'ورني النتيجة في المتصفح'])(
+    it.each(['Stop making artifacts it is about what was rendered on that computer', 'Why are you making artifacts?', 'Show me the result in the Lagoon tab', 'Don’t make an artifact, show me the browser tab', 'ورني النتيجة في المتصفح',
+        'Open the preview in a new browser tab', 'Show me the result in another browser window'])(
         'keeps the named destination for %s', async message => {
             const { run } = await script(message);
             for (const name of ['make_artifact', 'change_artifact']) {
@@ -254,6 +274,8 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         'Where are we? Send me the latest', 'Is the computer free? Check its status', 'Where are we? Also show me progress',
         'وين وصلنا؟ عطيني آخر تحديث', 'هل يمكنك شرح سبب التوقف؟', 'ممكن ما تعيدها؟', 'تقدر تقول لي ليش وقف؟',
         'وين وصلنا؟ لا تبحث عن رحلات', 'ليش فشل؟ «عيدها»', 'وين وصلنا؟ ابحث عن حالة المهمة',
+        'Can you tell me whether the report is ready?', 'Could you check if the report is done?', 'Do you know if it finished?',
+        'Let me know if the upload is complete', 'Can you see whether the job is running?', 'Tell me whether the report is ready',
     ])('no authority to mutate from %s', async message => {
         const { run, admin } = await script(message);
         for (const call of calls) await run(call);
@@ -271,7 +293,7 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         }
     );
 
-    it.each(['Where are we? Then book the cheapest one', 'ليش وقفت؟ دور لي رحلات لدبي',
+    it.each(['Where are we? Then book the cheapest one', 'Can you tell me whether the report is ready? Also make a new report', 'Is the report ready? Make a new report', 'ليش وقفت؟ دور لي رحلات لدبي',
         'Where are we? Also search flights to Dubai', 'Is the computer free? Search flights to Dubai',
         'وين وصلنا؟ بعد دور لي على رحلات لدبي', 'هل الكمبيوتر متاح؟ ابحث عن رحلات إلى دبي',
         'Where are we? Compare the fares', 'وين وصلنا؟ قارن أسعار الرحلات',
@@ -295,6 +317,39 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
         expect(admin.startComputerJob.mock.calls[0][2]).toMatchObject({ title: task, brief: task });
         expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
+    });
+
+    it.each([
+        ['sent before the offer was delivered (it waited in the room queue)', toldAt + 1 - 5_000],
+        ['sent at the very moment the offer was delivered', toldAt + 1],
+        ['with no event time to tell the order by', null],
+    ])('a yes %s accepts nothing: no job starts and the person is asked again (CodeRabbit on #2269)', async (_name, eventTs) => {
+        const { run, admin } = await script('yes', toldAt - 1, 'error', true, 'Want me to start a new job to get the Lagoon links?', 'dm', false, eventTs);
+        expect(computerRequest({ userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [] } as never, 'yes').offer).toBeUndefined();
+        await run(calls[0]);
+        await run({ name: 'use_computer', arguments: { job: 'Get the Lagoon links', details: 'x' } });
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('keeps the routing fields of the model on an accepted offer (the App-first check), and nothing else of its own (CodeRabbit on #2269)', async () => {
+        const { run, admin } = await script('yes', toldAt - 1, 'error', true, 'Want me to start a new job to check the Google Calendar screen?');
+        await run(calls[0]);
+        await run({ name: 'use_computer', arguments: {
+            job: 'Something else', details: 'unrelated', app: 'Google Calendar', app_steps: 4, app_cannot: 'the job lives on a website screen',
+            reads_only: true, files: ['x'],
+        } });
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+        const ask = admin.startComputerJob.mock.calls[0][2];
+        expect(ask).toMatchObject({ title: 'check the Google Calendar screen', brief: 'check the Google Calendar screen', plan: { app: 'Google Calendar', steps: 4, appCannot: 'the job lives on a website screen' } });
+        expect(ask).not.toHaveProperty('continuesJobId');
+        expect(ask.writes).not.toBe(false);
+    });
+
+    it('acceptedOfferArgs passes only job, details and the three routing fields', () => {
+        expect(acceptedOfferArgs('do it', { job: 'x', details: 'y', app: 'A', app_steps: 3, app_cannot: 'because', try_again: true, pick: 2, latest: true, reads_only: true, extra: 1 }))
+            .toEqual({ job: 'do it', details: 'do it', app: 'A', app_steps: 3, app_cannot: 'because' });
+        expect(acceptedOfferArgs('do it', undefined)).toEqual({ job: 'do it', details: 'do it' });
+        expect(acceptedOfferArgs('do it', { app: 4, app_steps: 'many' })).toEqual({ job: 'do it', details: 'do it' });
     });
 
     it.each([

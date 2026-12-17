@@ -690,6 +690,8 @@ function madeAs(kind: unknown): string {
 /** The line a tool result becomes in the model's next round. */
 export function formatArtifactResult(name: string, result: Record<string, unknown>): string {
     if (typeof result.error === 'string') return `${name}: ${result.error}`;
+    // A write the turn refused (nothing was made or changed) is told as the refusal it is, never as a card that was made
+    if (result.outcome === 'not_sent' && typeof result.note === 'string') return `${name}: Nothing was made or changed. ${result.note}`;
     switch (name) {
         case MAKE_ARTIFACT_TOOL:
             return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.`;

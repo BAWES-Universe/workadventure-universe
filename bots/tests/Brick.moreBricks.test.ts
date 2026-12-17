@@ -408,11 +408,13 @@ describe('A reply that made a Brick, or suggests one', () => {
         });
         const reply = await service.reply(BRICK, person, 'What did you find?', [], { roomId: ROOM });
         reply!.keep!(eventId);
-        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first' });
+        // The yes carries its own event time, after the offer's delivery (the Matrix event clock the DM reply service passes on)
+        const later = Date.now() + 60_000;
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$first', eventTs: later });
         const request = () => computerRequest(memory.getMemory(BRICK, service.playerIdFor(ALICE)));
         expect(request().offer).toBe(eventId ? 'get their links' : undefined);
         expect(unavailableForRequest(request(), 'use_computer')).toBe(!eventId);
-        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$different' });
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$different', eventTs: later });
         expect(request().offer).toBeUndefined();
         await service.reply(BRICK, person, 'ok', [], { roomId: ROOM });
         expect(request().offer).toBeUndefined();

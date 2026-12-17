@@ -1003,8 +1003,16 @@ async function seeJobs(words: string, args: Record<string, unknown>, context: Co
             prior.queuedFor !== one.queuedFor || prior.stepLabel !== one.stepLabel ||
             (prior.stepDone ?? 0) !== one.stepDone || prior.stepTotal !== one.stepTotal;
     });
-    if (snapshot && snapshot.live.every((job) => job.id) && (changed || snapshot.live.length !== jobs.length)) {
-        return { note: computerJobsNote(snapshot) };
+    // The jobs read keeps at most ten rows and drops the ones it cannot render, so a shorter or empty list is no proof that work went away. A job of the controls list that is missing from
+    // it is a change only when the same read says it ended; otherwise the read is incomplete and the controls list stays the account of what is live (CodeRabbit on 52e8b7c4)
+    const incomplete = !!snapshot && jobs.some((job) => !snapshot.live.some((one) => one.id === job.id) && !snapshot.ended.some((one) => one.id === job.id));
+    if (snapshot && !incomplete && snapshot.live.every((job) => job.id) && (changed || snapshot.live.length !== jobs.length)) {
+        // A job whose pause reason the controls list knows keeps it: the jobs read says only that it is paused
+        const known = { ...snapshot, live: snapshot.live.map((one) => ({ ...one, pausedWhy: one.pausedWhy ?? jobs.find((job) => job.id === one.id)?.pausedWhy ?? null })) };
+        const result: Record<string, unknown> = { note: computerJobsNote(known) };
+        // The one the person named is still resolved among the jobs that are still live and still the same attempt (same id): its steps are read, and never attached to a new id
+        const still = jobs.filter((job) => snapshot.live.some((one) => one.id === job.id));
+        return await namedJob(words, args, context, result, still, door, shown);
     }
     const read = snapshot?.ended ?? (context.endedLately ? await context.endedLately().catch(() => null) : null);
     const ended = read ? endedNotLive(read, jobs) : null;
@@ -1022,6 +1030,11 @@ async function seeJobs(words: string, args: Record<string, unknown>, context: Co
                 ? 'Nothing is working, waiting or in line on your computer right now, and no job ended lately. Say so in one plain sentence.'
                 : 'Nothing is working, waiting or in line on your computer right now. Say so in one plain sentence, and never say that no job ran.',
     };
+    return await namedJob(words, args, context, result, jobs, door, shown);
+}
+
+/** The job the person named (by its words or the number they were shown), with the steps it took so far when Orbit keeps them. */
+async function namedJob(words: string, args: Record<string, unknown>, context: ComputerControlContext, result: Record<string, unknown>, jobs: ComputerControlJob[], door: (ask: Omit<ComputerControlAsk, 'isGuest'>) => Promise<ComputerControlAnswer>, shown?: ControlState['shown']): Promise<Record<string, unknown>> {
     if ((!words && (args.pick === undefined || args.pick === null)) || !jobs.length) return result;
     const hasPick = args.pick !== undefined && args.pick !== null;
     const chosen = hasPick ? pickedJob(args, words, jobs, shown) : undefined;

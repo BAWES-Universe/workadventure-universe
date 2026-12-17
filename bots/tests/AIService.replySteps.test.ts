@@ -231,6 +231,10 @@ describe('AIService – a reply keeps its own steps', () => {
         await reply(service, 'Continue the booking');
         expect(admin.startComputerJob).toHaveBeenCalledTimes(starts ? 1 : 0);
         if (!starts) expect(JSON.stringify(seen[1])).toContain('not_sent');
+        // The provider is not even offered a tool it cannot use this turn; the one that passes words to a waiting job stays (CodeRabbit on #2269)
+        const offered = ((mockGenerateStream.mock.calls[0][4] ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+        expect(offered.includes('use_computer')).toBe(starts);
+        expect(offered).toContain('tell_computer_job');
     });
 
     it('gives step three what step one found, with what the model said and thought, after the person\'s message', async () => {

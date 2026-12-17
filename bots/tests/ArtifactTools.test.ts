@@ -448,3 +448,15 @@ describe('in a reply other people read (game #1993)', () => {
         expect(describeArtifactError(older)).not.toContain('other people');
     });
 });
+
+describe('a write the turn refused is told as a refusal (CodeRabbit on #2269)', () => {
+    it.each(['make_artifact', 'change_artifact'])('%s with a not_sent note says nothing was made and never that a card exists', name => {
+        const line = formatArtifactResult(name, { success: false, outcome: 'not_sent', note: 'This is a question about existing work.' });
+        expect(line).toBe(`${name}: Nothing was made or changed. This is a question about existing work.`);
+        expect(line).not.toMatch(/Made|id undefined|card/);
+    });
+    it('a saved artifact keeps its normal line', () => {
+        expect(formatArtifactResult('make_artifact', { title: 'T', id: 'a1', version: 1, kind: 'page' })).toContain('Made "T" (id a1)');
+    });
+});
+

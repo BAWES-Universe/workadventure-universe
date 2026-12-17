@@ -38,6 +38,8 @@ export interface LiveJobNow extends Attempt {
     stepLabel: string | null;
     /** When it was started (ms), or null while it has not. */
     startedAt: number | null;
+    /** Why a paused job is paused, when it is known (the controls read says it; the jobs read may not): the allowance used up, or a spending limit they set. */
+    pausedWhy?: 'allowance' | 'rule' | null;
 }
 
 export interface EndedJobNow extends Attempt {
@@ -110,6 +112,7 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
             stepTotal: count(job.stepTotal),
             stepLabel: text(job.stepLabel),
             startedAt: time(job.startedAt),
+            ...(job.pausedWhy === 'allowance' || job.pausedWhy === 'rule' ? { pausedWhy: job.pausedWhy } : {}),
         });
     }
     const ended: EndedJobNow[] = [];
@@ -201,6 +204,9 @@ function liveLine(job: LiveJobNow, now: number): string {
     if (job.status === 'queued') {
         // A job known to have run (a pause, then resume) says so; any other is only not working right now
         const again = job.startedAt !== null || job.stepDone > 0;
+        // A job paused by the allowance or by a spending limit is not paused "until they say resume": resuming it is blocked by that cause, and the person is told which
+        if (job.queuedFor === 'paused' && job.pausedWhy === 'allowance') return `- ${name}: paused: this month's computer time is used up.`;
+        if (job.queuedFor === 'paused' && job.pausedWhy === 'rule') return `- ${name}: paused: it reached the spending limit they set.`;
         const words = again ? (QUEUED_AGAIN_WORDS[job.queuedFor ?? ''] ?? 'waiting for a free computer after it ran part of the way: it carries on by itself') : (QUEUED_WORDS[job.queuedFor ?? ''] ?? 'waiting for a free computer, not working right now: it goes on by itself');
         return `- ${name}: ${words}.`;
     }
