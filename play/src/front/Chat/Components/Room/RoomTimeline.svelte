@@ -134,7 +134,7 @@
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import BrickFirstChat from "../../Bricks/BrickFirstChat.svelte";
-    import { firstChatBrick, firstChatStarters } from "../../Bricks/BrickFirstChat";
+    import { firstChatBrick, firstChatStarters, hasSentMessage, keepShownApps } from "../../Bricks/BrickFirstChat";
     import { firstChatWelcome } from "../../../../i18n/brickFirstChat";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
@@ -670,6 +670,8 @@
         brickAnswers
     );
     $: welcome = firstChat ? firstChatWelcome($locale) : undefined;
+    // The first message the person wrote in their Brick's chat answers the Apps the first chat showed: they are kept as suggested then, once
+    $: if (ownBrick && $messages.length > 0 && hasSentMessage($messages)) void keepShownApps(ownBrick.id);
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
     $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;

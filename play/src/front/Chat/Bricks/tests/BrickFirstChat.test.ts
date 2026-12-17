@@ -16,6 +16,9 @@ import {
     firstChatBrick,
     firstChatStarters,
     hasComputer,
+    hasSentMessage,
+    keepShownApps,
+    rememberShownApps,
 } from "../BrickFirstChat";
 import BrickFirstChat from "../BrickFirstChat.svelte";
 
@@ -29,6 +32,7 @@ const deps = vi.hoisted(() => ({
     connect: vi.fn(),
     refresh: vi.fn(),
     more: vi.fn(),
+    keepFirstChatApps: vi.fn(),
 }));
 
 // Vitest loads the server build by default. Trigger the component's client read.
@@ -132,6 +136,35 @@ describe("the first chat, before any message", () => {
         expect(firstChatWords("fr-FR").save).toBe("Enregistrer");
     });
 
+    it("keeps exactly the Apps that were shown, once, and never fails the chat over it", async () => {
+        const keep = vi.fn().mockResolvedValue(undefined);
+        await keepShownApps("brick-x", keep);
+        expect(keep).not.toHaveBeenCalled();
+        rememberShownApps("brick-x", ["mail", "dates"]);
+        rememberShownApps("brick-y", ["notes"]);
+        await keepShownApps("brick-x", keep);
+        await keepShownApps("brick-x", keep);
+        expect(keep).toHaveBeenCalledExactlyOnceWith("brick-x", ["mail", "dates"]);
+        // Nothing shown any more (all connected): nothing is kept
+        rememberShownApps("brick-y", []);
+        await keepShownApps("brick-y", keep);
+        expect(keep).toHaveBeenCalledOnce();
+        rememberShownApps("brick-z", ["mail"]);
+        await expect(keepShownApps("brick-z", vi.fn().mockRejectedValue(new Error("down")))).resolves.toBeUndefined();
+    });
+
+    it("counts only a message of the person's own that the chat server has", () => {
+        expect(hasSentMessage([])).toBe(false);
+        expect(hasSentMessage([{ isMyMessage: false, id: "$a" }])).toBe(false);
+        expect(hasSentMessage([{ isMyMessage: true, id: "~!room:txn" }])).toBe(false);
+        expect(
+            hasSentMessage([
+                { isMyMessage: true, id: "~!room:txn" },
+                { isMyMessage: true, id: "$b" },
+            ])
+        ).toBe(true);
+    });
+
     it("renames only the original default Brick and follows the same clean name and length rules as Orbit", () => {
         expect(asksForName(card)).toBe(true);
         expect(asksForName({ ...card, isDefault: false })).toBe(false);
@@ -221,8 +254,10 @@ describe("real first chat controls", () => {
         deps.connect.mockResolvedValue({ status: "connected", appId: "my-calendar" });
         deps.letBrickUseApp.mockResolvedValue(undefined);
         deps.refresh.mockResolvedValue(undefined);
+        deps.keepFirstChatApps.mockResolvedValue(undefined);
     });
     afterEach(() => {
+        rememberShownApps(card.id, []);
         view?.$destroy();
         target.remove();
         vi.restoreAllMocks();
@@ -321,6 +356,34 @@ describe("real first chat controls", () => {
         expect(deps.refresh).toHaveBeenCalledWith(true);
         expect(button("Email")).toBeUndefined();
         expect(button("My Calendar")).toBeDefined();
+    });
+
+    it("keeps the shown Apps as suggested only once the person taps one, never because they were shown", async () => {
+        await show();
+        expect(button("Email")).toBeDefined();
+        expect(deps.keepFirstChatApps).not.toHaveBeenCalled();
+        // The chat is closed and opened again while still empty: they are shown again, and still nothing is kept
+        view.$destroy();
+        await show();
+        expect(button("Email")).toBeDefined();
+        expect(deps.keepFirstChatApps).not.toHaveBeenCalled();
+
+        button("Email").click();
+        await settle();
+        expect(deps.keepFirstChatApps).toHaveBeenCalledExactlyOnceWith(card.id, ["mail", "dates"]);
+        // The one that is left is not kept a second time when the person goes on
+        button("My Calendar").click();
+        await settle();
+        expect(deps.keepFirstChatApps).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the shown Apps as suggested when the person opens More Apps, and the chat still works if that fails", async () => {
+        deps.keepFirstChatApps.mockRejectedValueOnce(new Error("Orbit is down"));
+        await show();
+        button(en.more).click();
+        await settle();
+        expect(deps.keepFirstChatApps).toHaveBeenCalledExactlyOnceWith(card.id, ["mail", "dates"]);
+        expect(deps.more).toHaveBeenCalledOnce();
     });
 
     it("uses the ready-made path for a calendar and never grants after a cancelled sign-in", async () => {

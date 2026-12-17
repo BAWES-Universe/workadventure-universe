@@ -7,7 +7,15 @@
     import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { changeMyBrick, myBricksStore } from "./MyBricksStore";
     import type { BrickCard } from "./Brick";
-    import { asksForName, cleanFirstName, firstApps, hasComputer, type FirstApp } from "./BrickFirstChat";
+    import {
+        asksForName,
+        cleanFirstName,
+        firstApps,
+        hasComputer,
+        keepShownApps,
+        rememberShownApps,
+        type FirstApp,
+    } from "./BrickFirstChat";
     import { brickComputers } from "./Computer/BrickComputerStore";
     import { connectFromCard } from "./Apps/ChatConnect";
     import { connectApp } from "./Apps/ConnectApp";
@@ -61,9 +69,22 @@
     onMount(() => {
         void readOffers();
     });
+    // What is shown is remembered, to be kept as suggested once the person answers: by tapping one (below), or by writing
+    let answered = false;
+    const keepShown = () => {
+        answered = true;
+        void keepShownApps(brickId);
+    };
+    $: brickId = brick.id;
+    $: if (!answered)
+        rememberShownApps(
+            brickId,
+            offers.rows.map((row) => row.offer.app)
+        );
 
     async function start({ offer }: FirstApp) {
         if (connecting || !current()) return;
+        keepShown();
         connecting = offer.app;
         problem = undefined;
         try {
@@ -159,7 +180,14 @@
                 <span class="action">{row.offer.state === "connected" ? words.allow : words.connect}</span>
             </button>
         {/each}
-        <button class="more" type="button" on:click={() => openAppsPage()}>{words.more}</button>
+        <button
+            class="more"
+            type="button"
+            on:click={() => {
+                keepShown();
+                openAppsPage();
+            }}>{words.more}</button
+        >
     </div>
     {#if problem}<p role="alert">{words[problem]}</p>{/if}
 </div>

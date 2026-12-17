@@ -933,7 +933,7 @@ describe("More Bricks in a Brick's chat", () => {
 
 describe('POST /api/bots/:botId/brick-changed and /brick-offer', () => {
     const SESSION = `orb_sess_v2_${'a'.repeat(64)}`;
-    const adminApiService = { validateSessionToken: vi.fn(), answerBrickOffer: vi.fn() };
+    const adminApiService = { validateSessionToken: vi.fn(), answerBrickOffer: vi.fn(), claimBrickOffer: vi.fn() };
     const brickChanged = vi.fn();
     let server: Server;
     let base: string;
@@ -955,6 +955,7 @@ describe('POST /api/bots/:botId/brick-changed and /brick-offer', () => {
         vi.clearAllMocks();
         adminApiService.validateSessionToken.mockResolvedValue({ userId: 'u1', uuid: 'uuid-alice', email: 'a@b.c' });
         adminApiService.answerBrickOffer.mockResolvedValue(true);
+        adminApiService.claimBrickOffer.mockResolvedValue({ show: true, topic: 'x' });
     });
 
     const post = (path: string, body: unknown = {}, headers: Record<string, string> = { Authorization: `Bearer ${SESSION}` }) =>
@@ -978,6 +979,27 @@ describe('POST /api/bots/:botId/brick-changed and /brick-offer', () => {
     it('keeps "Not now" for the person the session names, never for a name in the request', async () => {
         expect((await post(`${BRICK}/brick-offer`, { topic: 'recipes', userId: 'uuid-bob' })).status).toBe(204);
         expect(adminApiService.answerBrickOffer).toHaveBeenCalledWith(BRICK, 'uuid-alice', 'recipes', 'not_now');
+    });
+
+    it('keeps the Apps the first chat showed under the same topic offer_app uses, for the person the session names', async () => {
+        const answer = await post(`${BRICK}/app-offers-seen`, { keys: ['google-calendar', 'gmail', 'gmail'], userId: 'uuid-bob' });
+        expect(answer.status).toBe(204);
+        expect(adminApiService.claimBrickOffer.mock.calls).toEqual([
+            [BRICK, 'uuid-alice', 'app google calendar'],
+            [BRICK, 'uuid-alice', 'app gmail'],
+        ]);
+    });
+
+    it('refuses what is not a short list of App keys, and says so when one could not be kept while keeping the others', async () => {
+        for (const keys of [undefined, [], 'gmail', [1], ['a b'], ['a', 'b', 'c', 'd', 'e', 'f'], ['x'.repeat(81)]]) {
+            expect((await post(`${BRICK}/app-offers-seen`, { keys })).status).toBe(400);
+        }
+        expect((await post(`not a bot!/app-offers-seen`, { keys: ['gmail'] })).status).toBe(400);
+        expect(adminApiService.claimBrickOffer).not.toHaveBeenCalled();
+        adminApiService.claimBrickOffer.mockRejectedValueOnce(new Error('Orbit is down'));
+        const answer = await post(`${BRICK}/app-offers-seen`, { keys: ['gmail', 'notion'] });
+        expect(answer.status).toBe(502);
+        expect(adminApiService.claimBrickOffer).toHaveBeenCalledTimes(2);
     });
 
     it('answers the game even when "Not now" could not be kept, instead of leaving it waiting', async () => {

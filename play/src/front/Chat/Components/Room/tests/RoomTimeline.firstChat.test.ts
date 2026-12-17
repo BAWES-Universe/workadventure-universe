@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
-import type { Room } from "matrix-js-sdk";
+import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import type * as BotStatusStoreModule from "../../../Bots/BotStatusStore";
 import type * as BotApiServiceModule from "../../../../external-modules/bots/services/BotApiService";
@@ -60,25 +60,21 @@ vi.mock("../DirectChat/DirectPartnerStore", async (importOriginal) => {
 });
 vi.mock("../../../Bricks/MyBricksStore", async (importOriginal) => {
     const { readable } = await import("svelte/store");
+    const brick = {
+        id: "brick-1",
+        name: "Brick",
+        description: null,
+        isDefault: true,
+        enabled: true,
+        characterTextureId: "brick-orange",
+        createdAt: "",
+        hello: null,
+    };
     return {
         ...(await importOriginal<typeof MyBricksStoreModule>()),
-        myBricksByChatId: readable(
-            new Map([
-                [
-                    "@bot_0b7c1d2e-1111-4222-8333-944455556666:domain",
-                    {
-                        id: "brick-1",
-                        name: "Brick",
-                        description: null,
-                        isDefault: true,
-                        enabled: true,
-                        characterTextureId: "brick-orange",
-                        createdAt: "",
-                        hello: null,
-                    },
-                ],
-            ])
-        ),
+        myBricksByChatId: readable(new Map([["@bot_0b7c1d2e-1111-4222-8333-944455556666:domain", brick]])),
+        myBricksStore: readable([brick]),
+
         loadMyBricks: () => Promise.resolve(),
         loadMyBricksAfterPending: () => Promise.resolve(true),
     };
@@ -93,6 +89,11 @@ vi.mock("../../../Connection/Matrix/MatrixMedia", () => ({
 }));
 vi.mock("../../../Connection/Matrix/MatrixChatUser", () => ({ chatUserFactory: () => undefined }));
 // The Brick's own status is the one thing a test moves: it comes online while the chat is open
+// What Orbit offers the first chat, and what the game keeps as suggested
+const offered = vi.hoisted(() => ({
+    answer: { apps: [] as unknown[] },
+    keep: (_brickId: string, _keys: string[]) => Promise.resolve(),
+}));
 vi.mock("../../../Bots/BotStatusStore", async (importOriginal) => {
     const { writable: store } = await import("svelte/store");
     const real = await importOriginal<typeof BotStatusStoreModule>();
@@ -110,7 +111,8 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", async (impor
     const real = await importOriginal<typeof BotApiServiceModule>();
     // No Orbit here: no App is offered, and no status is read
     Object.assign(real.botApiService, {
-        getBrickAppOffers: () => Promise.resolve({ apps: [] }),
+        getBrickAppOffers: () => Promise.resolve(offered.answer),
+        keepFirstChatApps: (brickId: string, keys: string[]) => offered.keep(brickId, keys),
         getDmStatus: () => Promise.resolve({}),
     });
     return real;
@@ -166,6 +168,35 @@ function emptyBrickChat(id: string): MatrixChatRoom {
     return room;
 }
 
+const app = (key: string, name: string) => ({
+    key,
+    name,
+    kind: "listed",
+    connected: false,
+    connectionId: null,
+    usable: false,
+});
+
+function textEvent(id: string, sender: string) {
+    const content = { msgtype: "m.text", body: "Morning" };
+    return {
+        getId: () => id,
+        getDate: () => new Date(1000),
+        localTimestamp: 5,
+        getSender: () => sender,
+        getType: () => "m.room.message",
+        getContent: () => content,
+        getOriginalContent: () => content,
+        getUnsigned: () => ({}),
+        isDecryptionFailure: () => false,
+        isRedacted: () => false,
+        replacingEventId: () => undefined,
+        replyEventId: undefined,
+        on: () => {},
+        off: () => {},
+    } as unknown as MatrixEvent;
+}
+
 function open(room: MatrixChatRoom) {
     const target = document.createElement("div");
     document.body.appendChild(target);
@@ -210,6 +241,49 @@ describe("the timeline of the first chat with the owner's own Brick", () => {
         await vi.waitFor(() => expect(target.querySelector('[data-testid="brickFirstChat"]')).not.toBeNull());
         await tick();
         expect(target.querySelector('[data-testid="brickHello"]')?.textContent).toContain("مساعدك الخاص");
+        view.$destroy();
+        target.remove();
+    });
+
+    it("keeps the shown Apps as suggested only when the person writes, once, and never for a local copy", async () => {
+        setLocale("en-US");
+        status.set("online");
+        offered.answer = { apps: [app("mail", "Email"), app("dates", "My Calendar"), app("notes", "My Notes")] };
+        const keep = vi.fn((_brickId: string, _keys: string[]) => Promise.resolve());
+        offered.keep = keep;
+        const room = emptyBrickChat("!kept:matrix.test");
+        // Matrix lets the room's own writer through: the messages of the room come from its events
+        (room as unknown as { mediaGroups: unknown }).mediaGroups = {
+            hasJoined: () => false,
+            addLive: (message: unknown) => message,
+            takeFresh: () => undefined,
+        };
+        Object.assign(room, {
+            trackTranscript: () => undefined,
+            showLiveMessage: (message: MatrixChatMessage) => room.messages.push(message),
+        });
+        const { target, view } = open(room);
+        await vi.waitFor(() => expect(target.querySelectorAll('[data-testid="firstApp"]')).toHaveLength(2));
+        await tick();
+        // Shown, not answered: the chat is still empty, so nothing is kept and the rows stay for the next visit
+        expect(keep).not.toHaveBeenCalled();
+
+        // A message of theirs that is only a local copy so far is no answer
+        room["handleNewMessage"](textEvent("~!kept:matrix.test:txn1", ME), true);
+        await tick();
+        await tick();
+        expect(keep).not.toHaveBeenCalled();
+
+        // The message the chat server has: exactly the Apps that were shown are kept
+        room["handleNewMessage"](textEvent("$real1", ME), true);
+        await vi.waitFor(() => expect(keep).toHaveBeenCalledTimes(1));
+        expect(keep).toHaveBeenCalledWith("brick-1", ["mail", "dates"]);
+
+        // Once: a second message keeps nothing again
+        room["handleNewMessage"](textEvent("$real2", ME), true);
+        await tick();
+        await tick();
+        expect(keep).toHaveBeenCalledTimes(1);
         view.$destroy();
         target.remove();
     });

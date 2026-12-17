@@ -1669,6 +1669,17 @@ export class BotApiService {
         return await this.appsCall(`/api/bricks/${encodeURIComponent(brickId)}/apps/offerable`, { cache: "no-store" });
     }
 
+    /**
+     * The Apps the first chat showed, kept as suggested (same topic as offer_app): Orbit's first-chat list never shows them again. Throws when
+     * it could not be kept; the chat works the same, and they may show once more.
+     */
+    async keepFirstChatApps(brickId: string, keys: string[]): Promise<void> {
+        await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/app-offers-seen`, {
+            method: "POST",
+            body: JSON.stringify({ keys }),
+        });
+    }
+
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");

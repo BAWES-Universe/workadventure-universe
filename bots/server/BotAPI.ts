@@ -8,6 +8,7 @@ import type { IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
 import jwt from 'jsonwebtoken';
 import { BotManager } from './BotManager';
+import { topicOf } from '../ai/AppTools';
 import { AdminApiService, BotConfigRefused } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import type { BotConfiguration } from './AdminApiService';
@@ -1327,6 +1328,35 @@ export class BotAPI {
                 else res.status(502).json({ error: 'Could not keep that' });
             } catch (error) {
                 console.error(`[BotAPI] Error keeping "Not now" for bot ${botId}:`, error);
+                res.status(502).json({ error: 'Could not keep that' });
+            }
+        });
+
+        // The Apps the first chat showed (game #2288), kept as suggested once the person wrote their first message or tapped one of them: Orbit's
+        // first-chat list leaves out every App topic it has a row for, and the Brick's own offer_app writes the same topic ("app <key>"). The person
+        // is the one the Orbit session names. A key Orbit does not know is its row only, never an error for the others.
+        this.app.post('/api/bots/:botId/app-offers-seen', requireSession, async (req: BotAPIRequest, res: Response) => {
+            const { botId } = req.params;
+            const keys: unknown = req.body?.keys;
+            if (
+                !/^[A-Za-z0-9_-]{1,64}$/.test(botId) ||
+                !req.sessionUuid ||
+                !Array.isArray(keys) ||
+                keys.length === 0 ||
+                keys.length > 5 ||
+                !keys.every((key) => typeof key === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(key))
+            ) {
+                res.status(400).json({ error: 'Not a list of Apps' });
+                return;
+            }
+            try {
+                const kept = await Promise.all(
+                    [...new Set(keys as string[])].map((key) => this.adminApiService.claimBrickOffer(botId, req.sessionUuid as string, topicOf(key)).then(() => true, () => false))
+                );
+                if (kept.every(Boolean)) res.status(204).end();
+                else res.status(502).json({ error: 'Could not keep that' });
+            } catch (error) {
+                console.error(`[BotAPI] Error keeping the Apps the first chat showed for bot ${botId}:`, error);
                 res.status(502).json({ error: 'Could not keep that' });
             }
         });
