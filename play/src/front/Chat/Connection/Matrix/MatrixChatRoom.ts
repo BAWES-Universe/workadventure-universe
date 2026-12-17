@@ -769,7 +769,8 @@ export class MatrixChatRoom
                 ?.stoppedTyping();
         if (senderID && get(botsChatIds).includes(senderID)) return;
         // A gallery of files is told about whole, with no one event: files carry no mentions
-        const mentionsMe = event !== undefined && mentionsUser(event.getContent(), this.matrixRoom.client.getSafeUserId());
+        const mentionsMe =
+            event !== undefined && mentionsUser(event.getContent(), this.matrixRoom.client.getSafeUserId());
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && mentionsMe) {
             this.countMention();
         }
