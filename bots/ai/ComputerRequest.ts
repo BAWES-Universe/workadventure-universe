@@ -3,7 +3,10 @@ import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import type { BotPlayerMemory, ConversationMessage } from '../memory/ConversationMemory';
 
-export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, or ask whether to try it again.';
+export const CARRY_ON_NOTE = 'They wrote about carrying on but did not ask to try the failed job again. No new computer job was started. Pass their words to a waiting job, answer from the record, ask whether to try it again, or offer to start a new job.';
+// The person's own words for “not the old job”: a new or another job or task, “start a new one”, “forget the old one”
+const NEW_JOB = / (?:(?:a |another |one more )?new (?:computer )?(?:job|task)|another (?:computer )?(?:job|task)|start (?:a )?new one|forget (?:the|that) old (?:one|job|task)|مهم[ةه] جديد[ةه]|شغل[ةه]? جديد[ةه]?|مهم[ةه] ثاني[ةه]|انسي (?:المهم[ةه] )?القديم[ةه]?) /;
+
 export const READ_ONLY_NOTE =
     'This is a question about existing work. Use computer_jobs and the current job record only. Do not start, retry, change jobs, pass on a message or make a substitute artifact.';
 
@@ -112,7 +115,8 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const readOnly = !fresh && (rejected || statusOnly(message, command));
     const control = !fresh && !readOnly ? interrupt(command) : undefined;
     // A carry-on word anywhere that is not a retry: no computer job starts (a fresh one could pay for the same work twice), but the turn is no read-only talk, so artifacts and chat go on
-    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ');
+    // ...unless the person says it is a NEW job (“Start a new job to book a hotel and continue to checkout”): that is the explicit word for a fresh start, and it leaves the old job alone
+    const carryWords = !fresh && !readOnly && !control && !retryCommand(command) && talksOfCarryingOn(' ' + words + ' ') && !NEW_JOB.test(' ' + words + ' ');
     const offer = yes && computerOn ? acceptedOffer(memory) : undefined;
     return {
         computerOn, control, offer, requestedArtifact,

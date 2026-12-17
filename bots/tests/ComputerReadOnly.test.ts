@@ -716,6 +716,32 @@ describe('carry-on words need a job to carry on (#2249 seventh read)', () => {
             expect(admin.startComputerJob).not.toHaveBeenCalled();
         });
 
+    it.each([
+        'Start a new job to book a hotel and continue to checkout', 'Forget the old one. Book a hotel and continue to checkout', 'Book a hotel and continue to checkout as a new task',
+        'ابدأ مهمة جديدة واحجز فندق وكمل الدفع', 'Start new one: book a hotel and continue to checkout',
+    ])('"%s" says it is a new job: with a failed job on record it still starts one', async message => {
+        const request = computerRequest(undefined, message);
+        expect(request.carriesOn).toBe(false);
+        const { run, admin } = await script(message);
+        const [row] = await run({ name: 'use_computer', arguments: { job: message } });
+        expect(row.result.outcome).not.toBe('not_sent');
+        expect(admin.startComputerJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('the same words without “new” still refuse, and the note offers a new job', async () => {
+        const { run, admin } = await script('Book a hotel and continue to checkout');
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'x' } });
+        expect(row.result.note).toBe(CARRY_ON_NOTE);
+        expect(CARRY_ON_NOTE).toMatch(/offer to start a new job/);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it('a failed job behind a newer finished one is still a job to carry on', () => {
+        const r = computerRequest(undefined, 'Resume the booking');
+        settleCarryOn(r, { on: true, read: true, retry: null, jobs: { live: [], ended: [{ status: 'done' }, { status: 'done' }, { status: 'failed' }] } });
+        expect(r.carriesOn).toBe(true);
+    });
+
     it('a job that is only working, or only failed, is enough; an unreadable state and a missing read keep the words in charge', () => {
         const ask = () => computerRequest(undefined, 'Resume the booking');
         const settle = (state: Parameters<typeof settleCarryOn>[1]) => { const r = ask(); settleCarryOn(r, state); return r.carriesOn; };
