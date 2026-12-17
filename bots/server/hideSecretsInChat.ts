@@ -955,6 +955,27 @@ function shellWordEnd(text: string, from: number): number {
 /** What may follow the closing quote of a header value with no harm: marks that end a sentence or close a span (`"X-T: a".`, `"X-T: a")`, a Markdown mark). */
 const AFTER_HEADER_VALUE = /^[.,;:!?)\]}>`*_]+$/;
 
+/** The rules that name a code by the words before it: group 1 is the words, the code follows them. */
+const CODE_AFTER_LABEL_RULES = [CODE_LIST, CODE_AFTER_WORD, CODE_AFTER_BARE, CODE_IN_SENTENCE, CODE_LETTERS, PIN_AFTER_WORD, OTP_SIX];
+
+/**
+ * Where the words that name a code begin, when they end the value of a header (`-H "X-T: your verification code:" 482913`: the value runs to the quote, and the code is after it). The words stay with the
+ * code rules, which read them as they did before the header was there; the rest of the value is hidden. -1 when no such words end the value.
+ */
+function codeLabelEndingValue(text: string, valueFrom: number, valueEnd: number): number {
+    const from = Math.max(valueFrom, valueEnd - 80);
+    const window = text.slice(from, Math.min(text.length, valueEnd + 40));
+    let found = -1;
+    for (const rule of CODE_AFTER_LABEL_RULES) {
+        for (const match of window.matchAll(new RegExp(rule.source, rule.flags))) {
+            const labelFrom = from + (match.index ?? 0);
+            // (the words reach the closing quote or go past it, and begin inside the value)
+            if (labelFrom < valueEnd && labelFrom + match[1].length >= valueEnd && (found < 0 || labelFrom < found)) found = labelFrom;
+        }
+    }
+    return found;
+}
+
 /**
  * Hides the values of the headers whose name is in a quote (`-H "X-T: …"`), to the quote that closes them, and what is glued to that quote (`"X-T: a"'b'` is one word to the shell: the
  * value is `a` and `b`). `close` is the quote that ends the value; a mark that only ends a sentence after it stays.
@@ -976,7 +997,12 @@ function quotedHeaderSpans(text: string, pattern: RegExp, close: string): Array<
         }
         // (a value that is empty, or already hidden, is left as it is unless something is glued to its quote: `"X-T: "'a'`, `"Authorization: [hidden]"a`)
         if (!glued && (found[3] === '' || found[3] === HIDDEN)) continue;
-        spans.push([found.index + found[1].length, end]);
+        const valueFrom = found.index + found[1].length;
+        // Words that name a login code and end the value stay, when a code follows the quote (a code word is no secret, and the code rules need it to read the code after it): the part before them is hidden
+        const label = glued ? -1 : codeLabelEndingValue(text, valueFrom, valueEnd);
+        if (label >= 0) {
+            if (label > valueFrom) spans.push([valueFrom, label]);
+        } else spans.push([valueFrom, end]);
         own.lastIndex = end;
     }
     return spans;
@@ -1158,9 +1184,6 @@ function hidePiece(text: string): string {
     let out = text;
     out = replaceAll(out, PRIVATE_KEY);
     out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
-    // The codes are read on the text as it came, before a header takes its value away: a label that ends a header's value (`-H "X-T: your verification code:" 482913`) is the label of the code after its quote, and
-    // goes with the value. (Read again at the end, as before: the passes between may have changed what the words next to a code are.)
-    out = hideLoginCodes(out);
     for (const [pattern, close] of HEADER_QUOTED) out = applySpans(out, extendOverPasswords(out, quotedHeaderSpans(out, pattern, close)));
     out = applySpans(out, extendOverPasswords(out, bareHeaderSpans(out)));
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);

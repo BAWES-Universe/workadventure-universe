@@ -2300,6 +2300,15 @@ describe('CodeRabbit on #2210 (review of 17 Dec): link queries, codes after a he
         }
     });
 
+    it('a quoted password that holds a code keeps its digits for the password rule: the code rules do not take them first (CodeRabbit on 03e5adf27)', () => {
+        for (const text of ['password: "your verification code 482913 tailsecret more" done', 'my password: "security code: 482913 tailsecret more" done', 'passwd: "OTP: 482913 tailsecret more" done']) {
+            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 9), streamedAt(text, 1000)]) {
+                expect(out, text).not.toMatch(/tailsecret|482913/);
+                expect(out.endsWith(' done'), text).toBe(true);
+            }
+        }
+    });
+
     it('a bare header whose blanks after the colon are cut by the 32,000-character piece keeps its value hidden', () => {
         // (the header begins the text, so the cut is not moved back to it: the piece ends in the blanks after the colon, and the next one is read with the label)
         for (const lead of ['-H X-T:', 'curl -H X-T:', '-H "Accept: x" -H X-T:', 'curl --header X-Auth:']) {
