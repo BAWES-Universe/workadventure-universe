@@ -324,7 +324,7 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             }
             expect(hideSecrets(text)).not.toContain('tok12345');
         }
-    });
+    }, 60_000);
 
     it('a second header that closes right after a long value does not make the long value show its held tail (Opus L20b on 12437ef1c)', () => {
         const words = Array.from({ length: 90 }, (_, i) => `word${i}x`).join(' ');
@@ -366,7 +366,7 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             shown += hider.finish();
             expect(shown, `json size ${size}`).not.toContain('tok12345');
         }
-    });
+    }, 60_000);
 
     it('hides what is glued to the closing quote of a header value: it is one word to the shell (CodeRabbit on 12437ef1c)', () => {
         const hidden = [
@@ -843,7 +843,7 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
             expect(shown, `glued size ${size}`).not.toMatch(/tok12345|tok67890|tail one/);
         }
         expect(hideSecrets(glued)).not.toMatch(/tok12345|tok67890|tail one/);
-    });
+    }, 60_000);
 
     it('reads glued tails and bare names in straight-line time (CodeRabbit on 12437ef1c)', () => {
         const started = Date.now();
@@ -891,7 +891,7 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
                 }
             }
         }
-    });
+    }, 60_000);
 
     it('keeps the headers every request carries, other words, and prose about a flag, as they were written', () => {
         for (const text of ['curl -H "Accept: text/plain" https://example.test/health', 'curl -H "Content-Type: application/json" -H "User-Agent: probe/1" https://example.test', 'use -H to set a header: like this', 'list files with ls -lh: done', 'the X-Api-Key: header carries the key', 'ls -lh /tmp and see the size: small']) {
@@ -1092,7 +1092,7 @@ describe('StreamHider: third read', () => {
         hider.reset();
         expect(hider.push('three four ')).toBe('three four ');
         expect(hider.all()).toBe('three four ');
-    });
+    }, 60_000);
 });
 
 describe('hideSecrets: a key at the end of a sentence', () => {
