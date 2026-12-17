@@ -40,6 +40,15 @@ export function replyProblem(facts: ReplyFacts): string | undefined {
     return `no words and no tool call: ${why}, ${facts.outputTokens} tokens used${limit}, ${facts.reasoningTokens} on thinking`;
 }
 
+/**
+ * The numbers of a make or change that was cut off at the reply's length limit: how much of the limit was used, and how much of that went on
+ * thinking. Never the file's text or the conversation.
+ */
+export function cutOffWriteProblem(facts: { outputTokens: number; reasoningTokens: number; maxTokens?: number }): string {
+    const limit = facts.maxTokens ? ` of ${facts.maxTokens} allowed` : '';
+    return `${facts.outputTokens} tokens used${limit}, ${facts.reasoningTokens} on thinking`;
+}
+
 /** "OpenAI API error: 400 " in front of what the provider said. */
 const API_ERROR_PREFIX = /^[A-Za-z0-9 ._-]{0,40}\bAPI error:\s*\d{3}\s*/i;
 
