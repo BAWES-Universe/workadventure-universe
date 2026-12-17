@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import { leaveChat } from "../ChatBack";
+import { leaveChatForBricksPage } from "../ChatBack";
 import { bricksPageOpenStore, navChat } from "../Stores/ChatStore";
 import type { NumberedUsageRequest, UsageRequest } from "./UsageLink";
 
@@ -20,7 +20,7 @@ export function takeUsagePageRequest(): void {
 }
 
 export function openUsagePage(request: UsageRequest = { receiptId: undefined }): void {
-    leaveChat();
+    leaveChatForBricksPage();
     navChat.switchToChat();
     bricksPageOpenStore.set(true);
     requested.set({ ...request, request: ++requests });

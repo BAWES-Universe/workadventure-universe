@@ -60,6 +60,8 @@
     let pageOfId: string | undefined;
     // Opened from the Brick's chat (its profile's Settings row): the page says "Chat with {name}" and Back returns there
     let pageFromChat = false;
+    // The chat stayed open beside the page (a wide panel): Back has no chat to open again
+    let pageChatKept = false;
     let undoing = new Set<string>();
     // The Usage page, open over the list. A link in a Brick's answer ("What it used") asks for it, with one receipt open.
     let usageOpen = false;
@@ -98,7 +100,9 @@
         usageOpen = false;
         goalsOpen = false;
         pageOfId = $brickPageRequest;
-        pageFromChat = takeBrickPageRequest().backToChat;
+        const taken = takeBrickPageRequest();
+        pageFromChat = taken.backToChat;
+        pageChatKept = taken.chatKept;
     }
 
     $: list = $LL.mapEditor.edit.bots.page.list;
@@ -215,6 +219,10 @@
         if (!pageFromChat || !brickId) return;
         pageFromChat = false;
         bricksPageOpenStore.set(false);
+        if (pageChatKept) {
+            pageChatKept = false;
+            return;
+        }
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 
