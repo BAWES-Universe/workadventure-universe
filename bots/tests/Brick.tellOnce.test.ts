@@ -206,10 +206,11 @@ describe('a check that was told it already said it stays quiet', () => {
         expect(outcome).toMatchObject({ result: { kind: 'nothing_new', progress: { statusLine: 'Waiting on the bank' } } });
     });
 
-    it('drops an id the run never saw, so an invented one records nothing and is not taken for a repeat', async () => {
+    it('drops an id the run never saw, and a message that named one is never taken for only repeats', async () => {
+        // inv_00042 is a repeat, inv_77777 was not in the tools' answers as written (it may be a new thing the model copied badly): the id is left
+        // out of the records, but the message is NOT silenced, because it may be about that thing
         const outcome = await modelEnds(tell([failed('inv_00042'), failed('inv_77777')]), checkpoint);
-        // inv_00042 is a repeat, inv_77777 was never in the tools' answers: it is left out, so the message is only about a repeat and stays quiet
-        expect(outcome).toMatchObject({ result: { kind: 'nothing_new', records: { held: [failed('inv_00042')] } } });
+        expect(outcome).toMatchObject({ result: { kind: 'tell', records: { raised: [failed('inv_00042')] } } });
         const invented = await modelEnds(tell([failed('inv_77777')]), checkpoint);
         expect(invented).toMatchObject({ result: { kind: 'tell' } });
         expect((invented as { result: { records?: unknown } }).result.records).toEqual({ raised: [], held: [], complete: true });
