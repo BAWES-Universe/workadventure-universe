@@ -152,6 +152,8 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import ComputerPictureCard from "../../Bricks/Computer/ComputerPictureCard.svelte";
+    import { barGivesWay } from "../../Bricks/Computer/ComputerPictureCard";
     import Message from "./Message.svelte";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
     import KeptQuietNote from "./KeptQuietNote.svelte";
@@ -243,6 +245,9 @@
     // True while the reader is at the newest message (see TimelinePin). While it is, the list stays on the newest
     // message whatever changes size: a picture or GIF that finishes loading, older history coming in above, the sheet.
     let pinnedToBottom = true;
+    // Brick's screen card (a card with Stop and Watch is drawn, and it is on screen): the computer bar gives way to it
+    let computerCardShowing = false;
+    let computerCardOnScreen = false;
     let lastScrollTop = 0;
     // Messages can change height long after they are drawn (pictures, GIFs, link cards, reactions), and none of that
     // re-renders this list, so the sizes are watched instead.
@@ -1626,7 +1631,7 @@
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->
                 <CallBarHost picture={$roomPicture} />
             {/if}
-            {#if ownBrick}
+            {#if ownBrick && !barGivesWay(computerCardShowing, computerCardOnScreen)}
                 <BrickComputerBar brick={ownBrick} />
             {/if}
             {#if liveElsewhere && proximityRoom}
@@ -1861,6 +1866,15 @@
                         {/if}
                     </li>
                 {/each}
+                {#if ownBrick}
+                    <!-- Brick's screen while its computer works: the last item of the list, not a message (nothing is sent or kept) -->
+                    <ComputerPictureCard
+                        brick={ownBrick}
+                        root={messageListRef}
+                        bind:showing={computerCardShowing}
+                        bind:onScreen={computerCardOnScreen}
+                    />
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
