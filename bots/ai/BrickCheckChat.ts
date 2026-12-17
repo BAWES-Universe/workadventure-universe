@@ -103,6 +103,8 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
         exact = { eventId: replyTo };
     } else {
         const recent = await admin.deliveredChecks(botId, userId);
+        // A refused or failed read is not "nothing to read": a write must never go ahead on it
+        if (!recent.ok && (recent as { status?: number }).status !== 404) return { problem: busy };
         if (!recent.ok || !Array.isArray(recent.messages) || !recent.messages.length || !recent.messages.every(validMessage)) return { problem: unavailable };
         const live = recent.messages.filter((m) => m.current || m.pendingApproval);
         const messages = yes(turn.words) && live.length ? live : recent.messages;
@@ -114,6 +116,7 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
         exact = { runId: selected.runId };
     }
     const reply = await admin.deliveredChecks(botId, userId, exact);
+    if (!reply.ok && (reply as { status?: number }).status !== 404) return { problem: busy };
     if (!reply.ok || reply.messages.length !== 1) return { problem: unavailable };
     const message = reply.messages[0];
     if (!validMessage(message) || ('eventId' in exact ? message.deliveredEventId !== exact.eventId : message.runId !== exact.runId)) return { problem: unavailable };

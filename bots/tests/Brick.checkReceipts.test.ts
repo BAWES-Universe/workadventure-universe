@@ -10,6 +10,9 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 import { BrickRunner, dueRunOf, type BrickRunnerApi, type DueRun, type TaskOutcome } from '../server/BrickRunner';
 import { RECEIPT_PREFIX, RECEIPT_TTL_SECONDS, RedisReceipts, receiptOf, type PendingReceipt } from '../server/BrickReceipts';
 import { CheckReads } from '../server/BrickCheckReads';
+import { decideCheck } from '../server/BrickCheckDecision';
+import { MAX_RAISED } from '../server/BrickCheckRecords';
+import { readFinish } from '../server/BrickTaskRun';
 import type { EvidenceRedis } from '../server/ComputerEvidenceStore';
 
 const at = '2026-12-06T08:00:00.000Z';
@@ -248,6 +251,51 @@ describe('the receipt lookup a later read must make', () => {
         expect(reads.needsReceiptLookup(bill)).toBe(true);
         reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'inv_1001' });
         expect(reads.needsReceiptLookup(bill)).toBe(true);
+    });
+});
+
+describe('what a later read must ask to count as a receipt lookup', () => {
+    it('is not met by an invoice lookup of another kind, and is met by a payment-status or receipt lookup, even one that finds nothing', () => {
+        const bill = [{ source: 'billing', ref: 'inv_1001', state: 'unpaid' }];
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_1001' }] }), 'billing', { query: 'unpaid' });
+        reads.add(JSON.stringify({ invoice: { id: 'inv_1001', pdf: 'x' } }), 'billing', { query: 'invoice inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(true);
+        // An id that itself holds a word proves nothing
+        const odd = new CheckReads();
+        const payment = [{ source: 'billing', ref: 'payment_1001', state: 'failed' }];
+        odd.add(JSON.stringify({ items: [{ id: 'payment_1001' }] }), 'billing', { query: 'unpaid' });
+        odd.add(JSON.stringify({ item: { id: 'payment_1001' } }), 'billing', { query: 'payment_1001' });
+        expect(odd.needsReceiptLookup(payment)).toBe(true);
+        reads.add(JSON.stringify({ payments: [] }), 'billing', { query: 'payment status of inv_1001' });
+        expect(reads.needsReceiptLookup(bill)).toBe(false);
+    });
+});
+
+describe('a page that says there is more', () => {
+    it('is complete when the token it gave was followed, and stays incomplete without a token to follow', () => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_00042' }], has_more: true, nextPageToken: 'page-two' }), 'billing', { query: 'unpaid' });
+        expect(reads.incomplete).toBe(true);
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_00043' }] }), 'billing', { query: 'unpaid', pageToken: 'page-two' });
+        expect(reads.incomplete).toBe(false);
+        const none = new CheckReads();
+        none.add(JSON.stringify({ invoices: [], hasMore: true }), 'billing', {});
+        none.add(JSON.stringify({ invoices: [] }), 'billing', { pageToken: 'nothing' });
+        expect(none.incomplete).toBe(true);
+    });
+});
+
+describe('references dropped at the limit', () => {
+    it('are never taken for repeats: a 51st distinct reference after fifty repeats is reported', () => {
+        const rows = Array.from({ length: MAX_RAISED + 1 }, (_, i) => ({ source: 'billing', ref: 'inv_' + String(10000 + i), state: 'failed' }));
+        const task = run({ kind: 'watch', checkpoint: { lastCompleteAt: at, told: rows.slice(0, MAX_RAISED).map((one) => ({ ...one, toldState: one.state, toldAt: at, settlement: 'open', remindAt: null })) } });
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: rows.map((one) => ({ id: one.ref })) }), 'billing', {});
+        const args = { result: 'tell_them', message: 'All of them.', raised: rows };
+        const parsed = readFinish(args, 'watch');
+        if ('error' in parsed) throw new Error(parsed.error);
+        expect(decideCheck(task, parsed.result, reads, args, false)).not.toMatchObject({ kind: 'nothing_new' });
     });
 });
 

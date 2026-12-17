@@ -16,7 +16,10 @@ type Display = { name: string | null; detail: string };
 
 /** Whether the model listed a row that is not a well formed reference (it was left out when the lists were read). */
 function droppedRows(list: unknown): boolean {
-    return Array.isArray(list) && (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null));
+    if (!Array.isArray(list)) return false;
+    if (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null)) return true;
+    // Distinct references past the limit are dropped too: a thing nobody could keep is never "a repeat"
+    return new Set(list.map((row) => keyOf(refOf(row)!))).size > MAX_RAISED;
 }
 
 /** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */

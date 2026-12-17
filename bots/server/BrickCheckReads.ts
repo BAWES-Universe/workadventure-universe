@@ -6,6 +6,8 @@ const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
 type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; states: Map<string, string> };
 const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** What a lookup for a later receipt asks about (the reference itself taken out first, so an id that holds a word proves nothing). */
+const RECEIPT_WORDS = /receipt|payment|paid|settle|refund|revers|charge|transaction|status|فاتورة|إيصال|دفع|سداد/i;
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
@@ -29,13 +31,18 @@ function inspect(text: string, { ids, payments, next, states }: Read): 'ok' | 'p
         const row = value as Record<string, unknown>;
         if (row.error || row.permission === 'denied' || row.access === 'denied' || row.isError === true || row.success === false || row.successful === false || row.ok === false ||
             row.status === 'denied' || row.status === 'forbidden' || row.status === 'permission_denied' || (row.url && row.summary && !row.content)) return 'failed';
-        if (row.truncated === true || row.partial === true || row.has_more === true || row.hasMore === true) partial = true;
+        if (row.truncated === true || row.partial === true) partial = true;
         // A page token is a continuation, not a failure: it is pending until a later read of the same App follows it
+        let followable = false;
         for (const token of [row.nextPageToken, row.next_page_token]) {
             if (!token) continue;
-            if (typeof token === 'string' && token.length <= 2000) next.push(token);
-            else partial = true;
+            if (typeof token === 'string' && token.length <= 2000) {
+                next.push(token);
+                followable = true;
+            } else partial = true;
         }
+        // "There is more" with a token to follow it is pending like any page token; with none it can never be read
+        if ((row.has_more === true || row.hasMore === true) && !followable) partial = true;
         for (const [key, nested] of Object.entries(row)) {
             // Never mine message bodies, arbitrary substrings, titles or senders for identifiers.
             if (ID_FIELD.test(key)) {
@@ -149,7 +156,8 @@ export class CheckReads {
             if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
-            return first >= 0 && !same.slice(first + 1).some((read) => read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0);
+            // A later read that names the thing AND asks about receipts or payment status: an invoice lookup of any other kind shows no later receipt
+            return first >= 0 && !same.slice(first + 1).some((read) => read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 && RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' ')));
         });
     }
 }

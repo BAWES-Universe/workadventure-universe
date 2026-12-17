@@ -480,6 +480,25 @@ describe('review findings on #2282', () => {
         expect(none.admin.changeBrickItem).toHaveBeenCalled();
     });
 
+    it('makes no whole-goal change when Orbit refused the read of the delivered checks, unlike when there is none', async () => {
+        for (const refusal of [{ ok: false, status: 429, error: 'Too many requests' }, { ok: false, status: 503, error: 'Unavailable' }]) {
+            const failed = fixture();
+            failed.chat.replyTo = undefined;
+            failed.chat.words = 'already paid';
+            failed.admin.deliveredChecks.mockResolvedValue(refusal as never);
+            failed.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+            await withCheckReply(failed.chat, async () => { expect(await failed.act('close')).toHaveProperty('error'); });
+            expect(failed.admin.changeBrickItem).not.toHaveBeenCalled();
+        }
+        // A refusal on the exact read of a reply is the same
+        const reply = fixture();
+        reply.chat.words = 'already paid';
+        reply.admin.deliveredChecks.mockResolvedValue({ ok: false, status: 429, error: 'Too many requests' } as never);
+        reply.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+        await withCheckReply(reply.chat, async () => { expect(await reply.act('close')).toHaveProperty('error'); });
+        expect(reply.admin.changeBrickItem).not.toHaveBeenCalled();
+    });
+
     it('lets a yes to one clear offer make one reminder, once: never a second write, another kind of task, or the same yes again', async () => {
         const { chat, admin, context } = fixture();
         const setBrickItem = vi.fn(async (_bot: string, body: Record<string, unknown>) => ({
