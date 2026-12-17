@@ -11,6 +11,7 @@ import { viteStaticCopy } from "vite-plugin-static-copy";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { scopePdfViewerCss } from "./src/front/FileViewer/scopePdfViewerCss";
+import { matrixCrypto } from "./scripts/matrixCrypto";
 
 // The folder of the PDF reader package, wherever npm put it (here or hoisted to the repository root).
 const pdfjsDir = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
@@ -53,6 +54,7 @@ export default defineConfig(({ mode }) => {
             assetsInclude: ["**/*.tflite", "**/*.wasm"],
         },
         plugins: [
+            matrixCrypto(),
             // Serves the noise filter's AudioWorklet as plain JavaScript in dev (it can't load Vite's client there).
             noiseSuppressionAudioWorkletVitePlugin(),
             nodePolyfills({
