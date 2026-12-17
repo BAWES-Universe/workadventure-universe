@@ -72,14 +72,22 @@
         if (gone) return;
         // Closing takes the top modal away: while another one sits above this sheet (a verification prompt), that would be the wrong one, so it waits until this sheet is the open one again
         if (!back) {
-            if (isOpen) close();
+            if (isOpen) closeOnce();
             else closeWhenShown = true;
         } else face = back.face === "activity" && ended ? { face: "list" } : back;
     }
     let closeWhenShown = false;
+    // Both ways of closing (now, or when the sheet is shown again) can come in one update, the second from a question made again as the sheet comes back: the sheet
+    // is closed once, since a second close would take away the modal below it
+    let closing = false;
+    function closeOnce() {
+        if (closing) return;
+        closing = true;
+        close();
+    }
     $: if (closeWhenShown && isOpen) {
         closeWhenShown = false;
-        close();
+        closeOnce();
     }
 </script>
 

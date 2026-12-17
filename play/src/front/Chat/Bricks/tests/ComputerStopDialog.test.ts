@@ -653,6 +653,32 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(close).toHaveBeenCalledTimes(1);
         });
 
+        it("closes a covered sheet once when it is shown again after its question ended and was drawn again (CodeRabbit on #2267)", async () => {
+            game.getBrickComputer.mockResolvedValue(two);
+            await loadBrickComputer(BRICK);
+            const close = vi.fn();
+            const sheet = new ComputerJobsSheet({
+                target,
+                props: { isOpen: true, brick, start: { face: "ask", what: { stop: true } }, close },
+            });
+            piece = sheet;
+            await settle();
+            const slow = held();
+            game.brickComputerAction.mockReturnValue(slow.promise);
+            byId("computerEndAskEnd")?.click();
+            await settle();
+            // Another modal covers it for longer than its outro, so the question under it is destroyed
+            sheet.$set({ isOpen: false });
+            await vi.waitFor(() => expect(document.querySelector('[data-testid="computerJobsSheet"]')).toBeNull());
+            // The Stop is answered meanwhile: the sheet waits to be the open one
+            slow.answer(resting);
+            await settle();
+            expect(close).not.toHaveBeenCalled();
+            sheet.$set({ isOpen: true });
+            await settle();
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
         it("keeps the keyboard inside the sheet while it says Stopping… (the tapped button is gone) (opus read Low)", async () => {
             await openAsked();
             const slow = held();
@@ -740,12 +766,12 @@ describe("Stop inside the Watch dialog (#2252)", () => {
             expect(document.activeElement).toBe(inSheet("computerEndAskWorking"));
             slow.answer(resting);
             await settle();
-            await new Promise<void>((resolve) => {
-                setTimeout(resolve, 400);
+            // The sheet leaves after its outro and the keyboard is given back when it has: wait for that, not for a fixed time
+            await vi.waitFor(() => {
+                expect(get(brickScreenStore)).toBeUndefined();
+                expect(sheetOpen()).toBe(false);
+                expect(document.activeElement).toBe(opener);
             });
-            expect(get(brickScreenStore)).toBeUndefined();
-            expect(sheetOpen()).toBe(false);
-            expect(document.activeElement).toBe(opener);
         });
 
         it("moves nothing when the host itself goes right after Watch closed (Opus read, I1)", async () => {

@@ -741,6 +741,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private handledOrder: string[] = [];
     /** Waits between join attempts when the homeserver refuses or times out. */
     private joinRetryDelaysMs = [1000, 4000];
+    /** Waits between tries of the plain note that takes the place of a key-refused card that was taken back. */
+    private plainNoteRetryDelaysMs = [1000, 4000];
 
     constructor(
         private config: MatrixAppServiceConfig,
@@ -1951,9 +1953,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Returns whether the note reached the chat. */
-    private async sendNote(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config?: BotConfiguration | null): Promise<boolean> {
+    private async sendNote(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config?: BotConfiguration | null, txnId?: string): Promise<boolean> {
         const content = statusNoteContent(state, language, await this.botName(botId, config));
-        return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)).then(
+        return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content, txnId)).then(
             () => true,
             (error) => {
                 console.warn(`[MatrixDmBridge] Could not send a ${state} note in ${roomId}:`, error?.message ?? error);
@@ -1973,7 +1975,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * as far as the homeserver allows) and `plainNote` says the plain "Couldn't answer" in its place, as for anyone but the owner. That narrows the time the owner's provider,
      * model and reason could be read by a third person to the join-to-redaction gap; it cannot close it, because Matrix offers no send that checks its audience.
      */
-    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string, plainNote: () => Promise<boolean>): Promise<boolean> {
+    private async sendKeyRefused(botId: string, roomId: string, failure: KeyFailure, matrixUserId: string, plainNote: (txnId?: string) => Promise<boolean>): Promise<boolean> {
         const card = { reason: failure.reason, provider: failure.provider, model: failure.model };
         // A send counts only when the homeserver gave back an event id: a send held back (the Brick is being purged, or a room is being cleared) gives none
         const send = (content: Record<string, unknown>, what: string): Promise<string | null> =>
@@ -1996,7 +1998,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
             });
             // The notice (when it was due) stays owed: it goes to the next refusal, if the room is theirs alone by then
             if (failure.noticeNow) failure.noticeFailed?.();
-            return plainNote();
+            // The card is gone and the plain note is all this person is left with, so a note that did not get out is tried again a few times. Every try uses ONE transaction
+            // id, so a send whose answer was lost and is sent again is one event in the room, not two. A homeserver that stays down through all of them leaves the same as any
+            // plain note that cannot be sent: the next message of the chat (the batch is let go) tries again. The card is never put back: what it said is not for this room now.
+            const txnId = `key-refused-plain-${cardId}`;
+            for (let attempt = 0; ; attempt++) {
+                if (await plainNote(txnId)) return true;
+                if (attempt >= this.plainNoteRetryDelaysMs.length) return false;
+                await new Promise((resolve) => setTimeout(resolve, this.plainNoteRetryDelaysMs[attempt]));
+            }
         }
         if (!failure.noticeNow) return sent;
         // The notice is a second send, a round trip after the card: the members are asked again right before it, and a room that is no longer theirs alone
@@ -2467,7 +2477,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
             if (!forOwner) failure?.noticeFailed?.();
-            const plainNote = () => this.sendNote(botId, event.room_id, 'trouble', language, config);
+            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, 'trouble', language, config, txnId);
             const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender, plainNote) : await plainNote();
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;

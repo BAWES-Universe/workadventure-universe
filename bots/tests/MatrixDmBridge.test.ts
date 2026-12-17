@@ -3509,6 +3509,41 @@ describe('MatrixDmBridge', () => {
             expect(plainNotes()).toEqual(['trouble']);
         });
 
+        it('tries the plain note again, under one transaction id, when it did not get out after the card was taken back (CodeRabbit on #2267)', async () => {
+            (bridge as any).plainNoteRetryDelaysMs = [0, 0];
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage
+                .mockImplementationOnce(async () => {
+                    client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                    return '$card';
+                })
+                .mockRejectedValueOnce(new Error('Synapse is busy'))
+                .mockRejectedValueOnce(new Error('Synapse is busy'));
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            // The card, then three tries of the note: two refused, the third in
+            const notes = client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.[BOT_STATUS_KEY]?.state === 'trouble' && !call[2]['universe.key_refused']);
+            expect(notes).toHaveLength(3);
+            expect(new Set(notes.map((call: any[]) => call[3]))).toEqual(new Set(['key-refused-plain-$card']));
+        });
+
+        it('stops after the last try when the homeserver stays down, and never puts the card back', async () => {
+            (bridge as any).plainNoteRetryDelaysMs = [0, 0];
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage
+                .mockImplementationOnce(async () => {
+                    client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                    return '$card';
+                })
+                .mockRejectedValue(new Error('Synapse is down'));
+            await bridge.onEvent(message('hello?'));
+            const notes = client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.[BOT_STATUS_KEY]?.state === 'trouble' && !call[2]['universe.key_refused']);
+            expect(notes).toHaveLength(3);
+            expect(refusedCards()).toHaveLength(1);
+        });
+
         it('keeps the card when the room is still the two after it went in, and when the members cannot be looked at just then', async () => {
             await bridge.onEvent(invite());
             deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
