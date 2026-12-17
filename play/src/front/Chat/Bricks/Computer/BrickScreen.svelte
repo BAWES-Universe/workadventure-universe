@@ -4,7 +4,7 @@
     // exactly that; paying and submitting are always yours. Watching only looks: it never wakes a computer, and a computer
     // that is resting has no screen to show.
     import { onDestroy, onMount } from "svelte";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
     import PanelHeader from "../../../Components/MapEditor/EditMode/PanelHeader.svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
@@ -13,14 +13,32 @@
         brickComputers,
         brickTakeOver,
         followBrickComputer,
+        followJobActivity,
+        jobActivities,
+        jobBackgrounds,
         loadBrickComputer,
     } from "./BrickComputerStore";
-    import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
+    import {
+        canWatch,
+        holdsComputer,
+        jobsStopEnds,
+        latestStepOf,
+        personHasScreen,
+        sentenceStart,
+    } from "./BrickComputer";
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
-    import { IconAlertTriangle, IconCircleCheck, IconHandFinger, IconId, IconLoader2 } from "@wa-icons";
+    import {
+        IconAlertTriangle,
+        IconCircleCheck,
+        IconClock,
+        IconDeviceDesktopAnalytics,
+        IconHandFinger,
+        IconId,
+        IconLoader2,
+    } from "@wa-icons";
 
     export let brick: BrickRef;
     export let onClose: () => void;
@@ -64,6 +82,32 @@
     }
     $: noteReady(readyKey);
     $: if (filledFor && (filledFor !== job?.id || (readyKey && tappedRound !== round))) filledFor = undefined;
+
+    // Background activity (game #2170, mock approved 16 Dec): while the job runs and the person only watches, Orbit's Activity says whether the step in hand has
+    // no browser page to show (commands, installs, long runs). Then the screen, which would be a blank tab, is covered by the last step the computer reported and
+    // when, or by "No current progress." when it reported none. Orbit not saying (an older Orbit or runner) leaves the screen as it always was.
+    $: followedJob = watching && !inControl && job?.status === "running" ? job.id : undefined;
+    let activityFor: string | undefined;
+    let stopActivity: (() => void) | undefined;
+    function followActivityOf(jobId: string | undefined) {
+        if (jobId === activityFor) return;
+        stopActivity?.();
+        stopActivity = undefined;
+        activityFor = jobId;
+        if (jobId) stopActivity = followJobActivity(brick.id, jobId);
+    }
+    $: followActivityOf(followedJob);
+    onDestroy(() => stopActivity?.());
+    $: background = followedJob !== undefined && $jobBackgrounds.get(followedJob) === true;
+    $: latest = followedJob ? latestStepOf($jobActivities.get(followedJob)) : undefined;
+    function timeOf(at: string | null | undefined): string {
+        if (!at) return "";
+        const when = new Date(at);
+        return Number.isNaN(when.getTime())
+            ? ""
+            : when.toLocaleTimeString($locale || undefined, { hour: "numeric", minute: "2-digit" });
+    }
+    $: latestTime = timeOf(latest?.at);
 
     // The computer's own page opens the screen (see BrickScreenView); this page only follows what the job is doing
     onMount(() => followBrickComputer(brick.id));
@@ -234,6 +278,26 @@
                     active={watching}
                 />
             {/key}
+            {#if background}
+                <div class="bs-bg" role="status" data-testid="brickScreenBackground">
+                    <span class="bs-bg-ic"><IconDeviceDesktopAnalytics font-size="30" /></span>
+                    <span class="bs-bg-cap">{$LL.chat.brick.computer.screenBackground()}</span>
+                    {#if latest}
+                        <span class="bs-bg-step" data-testid="brickScreenBackgroundStep">{latest.label}</span>
+                        {#if latestTime}
+                            <span class="bs-bg-at" data-testid="brickScreenBackgroundAt"
+                                ><IconClock font-size="14" />{$LL.chat.brick.computer.screenBackgroundAt({
+                                    time: latestTime,
+                                })}</span
+                            >
+                        {/if}
+                    {:else}
+                        <span class="bs-bg-step" data-testid="brickScreenBackgroundNone"
+                            >{$LL.chat.brick.computer.screenBackgroundNone()}</span
+                        >
+                    {/if}
+                </div>
+            {/if}
         {:else if stopping}
             <!-- The job ended under the Stop that is on its way: never a blank screen, the person is told what is happening -->
             <div class="bs-msg" role="status" data-testid="brickScreenStopping">
@@ -439,7 +503,50 @@
         padding: 14px 12px 12px;
         color: #fff;
     }
+    /* The panel that stands in for a screen with no browser page: over the screen, which stays connected under it */
+    .bs-bg {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 16px;
+        text-align: center;
+        background: rgb(var(--u-ink));
+    }
+    .bs-bg-ic {
+        display: grid;
+        place-items: center;
+        width: 60px;
+        height: 60px;
+        margin-bottom: 4px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #c4b5fd;
+    }
+    .bs-bg-cap {
+        font-size: 13px;
+        color: rgba(196, 181, 253, 0.9);
+    }
+    .bs-bg-step {
+        max-width: 100%;
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+    }
+    .bs-bg-at {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: rgba(244, 242, 250, 0.64);
+    }
     .bs-screen {
+        position: relative;
         flex: 1;
         min-height: 0;
         overflow: hidden;
