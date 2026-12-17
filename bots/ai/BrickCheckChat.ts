@@ -185,26 +185,43 @@ function bareAction(words: string): string | undefined {
     return undefined;
 }
 
-/** A name or an ordinal in the person's words, never a guessed position from the tool. */
+/**
+ * A name or an ordinal in the person's words, never a guessed position from the tool. A name counts only as a whole word (the "gas" in "Las Vegas"
+ * is not the Gas bill), and one explicit "item 2" is the person's own pointer: a name that points elsewhere makes the words unclear.
+ */
 function namedItem(turn: Turn, names: (string | null)[], index: number): boolean {
     const words = turn.words.toLowerCase();
-    const matches = names.flatMap((name, i) => name && words.includes(name.toLowerCase()) ? [i] : []);
-    if (matches.length) return matches.length === 1 && matches[0] === index;
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = names.flatMap((name, i) => name && new RegExp(`(?<![\\p{L}\\p{N}])${escape(name.toLowerCase())}(?![\\p{L}\\p{N}])`, 'u').test(words) ? [i] : []);
     const ordinals = [...words.matchAll(/(?:\bitem\s*|#)(\d+)\b/g)];
-    return ordinals.length === 1 && Number(ordinals[0][1]) === index + 1;
+    const byNumber = ordinals.length === 1 ? Number(ordinals[0][1]) - 1 : null;
+    if (matches.length && byNumber !== null && !(matches.length === 1 && matches[0] === byNumber)) return false;
+    if (matches.length) return matches.length === 1 && matches[0] === index;
+    return byNumber === index;
 }
 
-/** A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. */
-export async function itemAnswerOnly(admin: Reader, botId: string, userId: string): Promise<boolean> {
+/**
+ * A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. A yes that names ONE still
+ * valid offer may run the tool that makes what was offered (`offerTool`); anything unclear (which one, an ask-first card, a check that could not be read) runs nothing.
+ */
+export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, offerTool = false): Promise<boolean> {
     const turn = current(botId, userId);
     if (!turn) return false;
     if (turn.ambiguous) return true;
     if (yes(turn.words)) {
         // Also cover a model jumping straight to a task write or issuing several tool calls together.
         const resolved = await readCheck(admin, botId, userId);
-        return resolved !== unavailable;
+        // Only a tool that makes the offered thing (a reminder, a watch) may follow one clear offer: changing the whole check never may
+        return resolved !== unavailable && !(offerTool && resolved.offer === 'one');
     }
-    return (turn.selected?.delivery.raisedCount ?? 0) > 0 && !!bareAction(turn.words);
+    if (!bareAction(turn.words)) return false;
+    // A bare "already paid" with no earlier read is read here first: it must never close the whole goal because the model skipped the read.
+    if (!turn.selected) {
+        const resolved = await readCheck(admin, botId, userId);
+        if (resolved === unavailable) return false;
+        if (!turn.selected || turn.ambiguous) return true;
+    }
+    return (turn.selected?.delivery.raisedCount ?? 0) > 0;
 }
 
 // A tool argument alone is not evidence that the person asked for an action. Fail closed on an unclear instruction.

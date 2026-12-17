@@ -171,7 +171,7 @@ it('fires just the chosen occurrence at its time, with no model call, and does n
     const { fire, model, say, api } = dispatch(task, { kind: 'failed', error: 'no model here' });
     await fire();
     expect(model).not.toHaveBeenCalled();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Reminder: Item from 8:00 AM', 'brick-run:occ-1',
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Reminder: Item from 8:00 AM', expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
         { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Item from 8:00 AM' }] } });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', { outcome: 'spoke', raised: [old], result: 'Reminder: Item from 8:00 AM' });
     expect(api.report).toHaveBeenCalledWith('occ-1', { attempt: 1, outcome: 'spoke', state: 'done', raised: [old], result: 'Reminder: Item from 8:00 AM' });
@@ -199,7 +199,7 @@ it('keeps private names in the chat field in order, with no labels in the stored
     const result = decide({ ...proposed, raised: [{ ...news, name: 'Design' }, { ...old, name: 'Postline' }] }, task);
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     await fire();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', proposed.message, 'brick-run:occ-1',
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', proposed.message, expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
         { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }, { name: 'Postline' }] } });
     expect(JSON.stringify([vi.mocked(api.report).mock.calls, vi.mocked(api.keepDelivered).mock.calls])).not.toMatch(/Postline|Design/);
 });
@@ -291,7 +291,7 @@ it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal resu
     vi.mocked(api.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' });
     api.keepAsked = vi.fn(async () => true);
     await fire();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-run:occ-1',
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), kind === 'ask' ? 'brick-run:occ-1' : expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
         { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] } });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({
         outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],

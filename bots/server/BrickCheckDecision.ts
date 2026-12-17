@@ -14,6 +14,11 @@ const line = (raw: unknown, max: number) => typeof raw === 'string' ? hideSecret
 
 type Display = { name: string | null; detail: string };
 
+/** Whether the model listed a row that is not a well formed reference (it was left out when the lists were read). */
+function droppedRows(list: unknown): boolean {
+    return Array.isArray(list) && (list.length > MAX_RAISED * 2 || list.some((row) => refOf(row) === null));
+}
+
 /** Only the actual chat delivery uses these fields. We never add display strings to the record or to progress. */
 function displayFor(args: Record<string, unknown>) {
     const display = new Map<string, Display>();
@@ -111,37 +116,61 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     };
     const { records: _original, ...bare } = result;
     const facts = result.records || raised.length || held.size ? { records } : {};
-    const unverified = named.length !== verified.length;
+    // A named thing the parser dropped (a malformed reference) is as unverified as one the reads never showed
+    const unverified = named.length !== verified.length || droppedRows(args.raised) || droppedRows(args.held);
     const quiet = !raised.length && !unverified && (named.length || held.size);
-    const uncertain = partial && !raised.length;
+    // A goal whose date passed asks on the date alone: no read is evidence for that, so no missing read can turn it into a failure.
+    const deadline = result.kind === 'ask' && result.ask === 'date_passed';
+    const uncertain = partial && !raised.length && !deadline;
     if (!schedule && (uncertain || (partial && result.kind === 'reached'))) return { kind: 'cannot', reason: INCOMPLETE };
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
     if (result.kind === 'nothing_new' && !raised.length) return { ...bare, ...facts };
-    const names = raised.map((one) => labels.get(keyOf(one))?.name ?? null);
-    const extras = raised.length ? { names } : {};
-    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...extras };
+    const nameOf = (list: RaisedRef[]) => list.map((one) => labels.get(keyOf(one))?.name ?? null);
+    if (result.kind === 'ask' || result.kind === 'reached') return { ...result, ...facts, ...(raised.length ? { names: nameOf(raised) } : {}) };
 
     // Mixed news cannot safely reuse prose about both old and new items. Compose from the fresh lines only.
+    const clean = (text: string) => text.replace(/^\s*Still open:.*$/gim, '').trim();
     const changed = raised.map((one) => {
         const label = labels.get(keyOf(one));
-        return label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ');
+        return clean(label?.detail || [label?.name ?? 'New item', one.state?.replace(/_/g, ' ')].filter(Boolean).join(' · ')) || 'New item';
     });
     const rebuild = edit || partial || result.kind === 'nothing_new';
-    const lines = rebuild ? [...(schedule && !partial ? [line(args.briefing, LINE_MAX)] : []), ...changed] : ['message' in result ? result.message : ''];
-    if (partial) lines.push(INCOMPLETE);
-    let message = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
-    if (!message) message = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+    let still = '';
     if (schedule && checkpoint) {
         const open = checkpoint.told.filter((one) => one.toldAt && one.toldState && (!one.settlement || one.settlement === 'open') &&
             !fresh.has(keyOf(one)) && !['paid', 'settled', 'resolved'].includes(one.state));
         if (open.length) {
-            const names = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
-            const still = line('Still open: ' + names.join(', '), LINE_MAX);
-            message = message.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
+            const openNames = open.map((one) => labels.get(keyOf(one))?.name ?? nameFrom(one.toldAt!, run.timeZone));
+            still = line('Still open: ' + openNames.join(', '), LINE_MAX);
         }
     }
+    let lines: string[];
+    let carried = raised;
+    if (rebuild) {
+        const head = schedule && !partial ? [clean(line(args.briefing, LINE_MAX))].filter(Boolean) : [];
+        const tail = [...(partial ? [INCOMPLETE] : []), ...(still ? [still] : [])];
+        // Whole item lines only: a thing the message could not hold is never recorded as told, so a later check still reports it
+        let room = MESSAGE_MAX - [...head, ...tail].reduce((sum, text) => sum + text.length + 1, 0);
+        let fit = 0;
+        for (const text of changed) {
+            if (text.length + 1 > room) break;
+            room -= text.length + 1;
+            fit += 1;
+        }
+        carried = raised.slice(0, fit);
+        lines = [...head, ...changed.slice(0, fit), ...(partial ? [INCOMPLETE] : [])];
+    } else {
+        lines = ['message' in result ? result.message : ''];
+    }
+    if (carried.length < raised.length) {
+        records.raised = carried;
+        records.complete = false;
+    }
+    let message = lines.filter(Boolean).join('\n').replace(/^\s*Still open:.*$/gim, '').trim();
+    if (!message) message = unverified ? 'I could not match every item to its original reference.' : 'Nothing new in this check.';
+    if (still) message = message.slice(0, MESSAGE_MAX - still.length - 1) + '\n' + still;
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou,
-        message: hideSecrets(message).slice(0, MESSAGE_MAX), ...facts, ...extras,
+        message: hideSecrets(message).slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: nameOf(carried) } : {}),
     };
 }

@@ -432,3 +432,77 @@ describe('uncertain replies', () => {
         expect(await withCheckReply(chat, () => read())).toMatchObject({ needs: 'which' });
     });
 });
+
+describe('review findings on #2282', () => {
+    const second = '70000000-1111-4222-8333-444455556666';
+    function twoBills() {
+        const f = fixture();
+        f.delivery.raisedCount = 2;
+        f.delivery.records = [f.record, { ...f.record, id: second, index: 1 }];
+        f.field.items = [{ name: 'Gas' }, { name: 'Electricity' }];
+        f.chat.read.mockResolvedValue({ ...f.event, content: { ...f.event.content, 'universe.check': f.field } });
+        return f;
+    }
+
+    it('takes a name only as a whole word, and lets a number the person typed outrank a name that points elsewhere', async () => {
+        const { chat, admin, read, act } = twoBills();
+        chat.words = 'I already paid item 2, the Las Vegas bill';
+        await withCheckReply(chat, async () => {
+            await read();
+            // "gas" inside "Vegas" is no Gas bill
+            expect(await act('done', { item: 1 })).toMatchObject({ needs: 'which' });
+            expect(await act('done', { item: 2 })).toMatchObject({ changed: true });
+        });
+        expect(admin.changeCheckRecord.mock.calls.map((call) => ((call as unknown[])[2] as { recordId: string }).recordId)).toEqual([second]);
+        const clash = twoBills();
+        clash.chat.words = 'I already paid item 1, the electricity bill';
+        await withCheckReply(clash.chat, async () => {
+            await clash.read();
+            expect(await clash.act('done', { item: 1 })).toMatchObject({ needs: 'which' });
+            expect(await clash.act('done', { item: 2 })).toMatchObject({ needs: 'which' });
+        });
+        expect(clash.admin.changeCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it('reads the check before a bare reply, so the model cannot close the whole goal by skipping the read', async () => {
+        const { chat, admin, act } = fixture();
+        chat.replyTo = undefined;
+        chat.words = 'already paid';
+        await withCheckReply(chat, async () => { expect(await act('close')).toHaveProperty('error'); });
+        expect(admin.changeBrickItem).not.toHaveBeenCalled();
+        // The same words about no delivered check at all are an ordinary message
+        const none = fixture();
+        none.chat.replyTo = undefined;
+        none.chat.words = 'already paid';
+        none.admin.deliveredChecks.mockResolvedValue({ ok: true, messages: [] });
+        none.admin.changeBrickItem.mockResolvedValue({ ok: true, item: { id: check } } as never);
+        await withCheckReply(none.chat, async () => { await none.act('close'); });
+        expect(none.admin.changeBrickItem).toHaveBeenCalled();
+    });
+
+    it('lets a yes to one clear offer run the tool that makes the offered thing, and nothing while the offer is unclear', async () => {
+        const { chat, admin, event, context } = fixture();
+        const workdays = vi.fn(async () => ({ ok: true }));
+        Object.assign(admin, { keepBrickWorkdays: workdays });
+        chat.words = 'yes';
+        await withCheckReply(chat, async () => {
+            const result = await runTaskTool('keep_workdays', { days: ['sun', 'mon'] }, context);
+            expect(JSON.stringify(result)).not.toContain('Ask which item');
+        });
+        expect(workdays).toHaveBeenCalledTimes(1);
+        // Whole-check changes still never follow a yes
+        const one = fixture();
+        one.chat.words = 'yes';
+        await withCheckReply(one.chat, async () => { expect(await one.act('close')).toHaveProperty('error'); });
+        expect(one.admin.changeBrickItem).not.toHaveBeenCalled();
+        // Two offers: no tool runs
+        event.content.body = 'Shall I read it? Shall I archive it?';
+        const unclear = vi.fn(async () => ({ ok: true }));
+        Object.assign(admin, { keepBrickWorkdays: unclear });
+        await withCheckReply(chat, async () => {
+            expect(JSON.stringify(await runTaskTool('keep_workdays', { days: ['sun'] }, context))).toContain('Ask which item');
+        });
+        expect(unclear).not.toHaveBeenCalled();
+    });
+});
+

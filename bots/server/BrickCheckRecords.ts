@@ -130,8 +130,10 @@ export function refsOf(raw: unknown): RaisedRef[] {
     const kept = new Map<string, RaisedRef>();
     for (const item of raw.slice(0, MAX_RAISED * 2)) {
         const one = refOf(item);
-        if (one) kept.set(`${one.source}\u0000${one.ref}`, one);
-        if (kept.size >= MAX_RAISED) break;
+        if (!one) continue;
+        // A thing already kept still takes its later state when the list is full: only a NEW thing is left out
+        const key = `${one.source}\u0000${one.ref}`;
+        if (kept.has(key) || kept.size < MAX_RAISED) kept.set(key, one);
     }
     return [...kept.values()];
 }

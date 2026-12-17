@@ -4,14 +4,14 @@ import { onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 /** Same scratch-space bound as the original tell-once guard. An overflow makes the read partial. */
 const SEEN_MAX = 600_000;
 type Payment = { at: number; state: string };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[] };
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
  * Inspect structured answers (including JSON inside App text blocks). Never infer a receipt from a sender,
  * subject or a nearby amount. A later timestamp and the same invoice/payment reference are both required.
  */
-function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'failed' {
+function inspect(text: string, { ids, payments, next }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
     const pending: unknown[] = [text];
@@ -28,7 +28,13 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
         const row = value as Record<string, unknown>;
         if (row.error || row.permission === 'denied' || row.access === 'denied' || row.isError === true || row.success === false || row.successful === false || row.ok === false ||
             row.status === 'denied' || row.status === 'forbidden' || row.status === 'permission_denied' || (row.url && row.summary && !row.content)) return 'failed';
-        if (row.truncated === true || row.partial === true || row.has_more === true || row.hasMore === true || row.nextPageToken || row.next_page_token) partial = true;
+        if (row.truncated === true || row.partial === true || row.has_more === true || row.hasMore === true) partial = true;
+        // A page token is a continuation, not a failure: it is pending until a later read of the same App follows it
+        for (const token of [row.nextPageToken, row.next_page_token]) {
+            if (!token) continue;
+            if (typeof token === 'string' && token.length <= 2000) next.push(token);
+            else partial = true;
+        }
         for (const [key, nested] of Object.entries(row)) {
             // Never mine message bodies, arbitrary substrings, titles or senders for identifiers.
             if (ID_FIELD.test(key)) {
@@ -36,7 +42,7 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
                     if (typeof id === 'string' || Number.isSafeInteger(id)) ids.add(String(id));
                 }
             }
-            if (typeof nested === 'object' || (typeof nested === 'string' && ['text', 'data', 'result'].includes(key))) pending.push(nested);
+            if (typeof nested === 'object' || (typeof nested === 'string' && ['text', 'data', 'result', 'content'].includes(key))) pending.push(nested);
         }
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const date = row.timestamp ?? row.created_at ?? row.date ?? row.at;
@@ -51,14 +57,34 @@ function inspect(text: string, { ids, payments }: Read): 'ok' | 'partial' | 'fai
 export class CheckReads {
     private readonly reads: Read[] = [];
     private size = 0;
-    incomplete = false;
+    private broken = false;
+    /** Page tokens an App handed out that no later read of the same App has followed yet (source, token). */
+    private readonly continuing = new Set<string>();
+
+    /** Whether anything was left unread: a failed or cut read, or a page token nobody followed. */
+    get incomplete(): boolean {
+        return this.broken || this.continuing.size > 0;
+    }
+
+    set incomplete(value: boolean) {
+        this.broken = value;
+    }
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}) };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [] };
         const status = inspect(text, read);
         this.size += text.length + read.lookup.length;
-        if (status !== 'ok' || this.size > SEEN_MAX) this.incomplete = true;
+        if (status !== 'ok') this.broken = true;
+        if (this.size > SEEN_MAX) this.broken = true;
+        // A read that worked follows the tokens it was asked with; its own token, if any, is the next one pending
+        if (status !== 'failed') {
+            for (const key of [...this.continuing]) {
+                const [from, token] = key.split('\u0000');
+                if (from === (read.source ?? '') && read.lookup.includes(JSON.stringify(token))) this.continuing.delete(key);
+            }
+            for (const token of read.next) this.continuing.add(`${read.source ?? ''}\u0000${token}`);
+        }
         // A null source denotes an App catalogue lookup. A web read is undefined.
         if (source !== null && status !== 'failed' && this.size <= SEEN_MAX) this.reads.push(read);
         return text;
@@ -90,13 +116,21 @@ export class CheckReads {
         });
     }
 
-    /** A bill found in an inbox needs a second same-source lookup or an already visible dated settlement. */
+    /** Whether a later receipt or reversal in what was read changes the state of a thing the model named: its words were written before it. */
+    changes(refs: RaisedRef[]): boolean {
+        return this.verify(refs).some(({ original, actual }) => actual.state !== original.state);
+    }
+
+    /**
+     * A bill found in an inbox needs a later same-source lookup made for THAT reference (its id is in the lookup's own arguments, and the lookup
+     * is not the first one again) or an already visible dated settlement. The id turning up once more in a list proves no receipt was asked for.
+     */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
         return this.verify(refs).some(({ actual }) => {
             if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
-            return first >= 0 && !same.slice(first + 1).some((read) => read.ids.has(actual.ref) || onlySeen([actual], read.lookup).length > 0);
+            return first >= 0 && !same.slice(first + 1).some((read) => read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0);
         });
     }
 }
