@@ -2959,7 +2959,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
                     .then(
-                        () => reply.newJobDelivered?.(),
+                        (eventId) => {
+                            // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
+                            if (eventId) reply.newJobDelivered?.();
+                        },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );
             }

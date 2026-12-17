@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { acceptedOfferArgs, blockedComputerCall, CARRY_ON_NOTE, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberAskedNewJob, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
+import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, CARRY_ON_NOTE, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, computerRequest, READ_ONLY_NOTE as READ_ONLY, rememberAskedNewJob, rememberComputerOffer, settleCarryOn, unavailableForRequest } from '../ai/ComputerRequest';
 import { AIService } from '../ai/AIService';
 import { COMPUTER_CONTROL_TOOLS, COMPUTER_JOBS_TOOL } from '../ai/ComputerControlTools';
-import { finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
+import { finalCommand, mentionsResume, mentionsRetry, plainWords, retryCommand, reportsSomeoneElse, talksOfCarryingOn } from '../ai/ComputerTryAgain';
 import { stillRunningLine } from '../ai/ComputerTryAgainWords';
+import { ConfirmationQueue, startKeyFor } from '../ai/ComputerTools';
 
 const brick = 'own-brick';
 const old = 'failed-attempt';
@@ -27,11 +28,20 @@ type Chat = {
     executeToolCalls(calls: unknown[], ...args: unknown[]): Promise<{ result: Record<string, unknown> }[]>;
 };
 
+/** The fields of a person's memory these tests read and write (not the whole `BotPlayerMemory`, which has members the fixture never needs). */
+type Fixture = {
+    userUuid: string; dmRoomId: string; dmEventTs?: number; dmEventId?: string;
+    conversationHistory: { sender: 'person' | 'bot'; message: string; timestamp: number }[];
+    pendingNewJob?: { title: string; ask?: boolean; running?: string };
+    newJobAskedLine?: string;
+    newJobAsked?: { title: string };
+    computerConfirmations?: unknown;
+};
 async function script(message: string, previousAt = toldAt - 1, how = 'error', on = true, offered = '', room = 'dm', nothingThere = false, eventTs: number | null = toldAt + 3, stateOverride?: Record<string, unknown>, askedTitle?: string) {
     const line = { sender: 'bot' as const, message: offered, timestamp: toldAt + 1 };
     if (askedTitle) rememberAskedNewJob(line, room, askedTitle, toldAt + 1);
     else rememberComputerOffer(line, room, toldAt + 1);
-    const memory = { userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [
+    const memory: Fixture = { userUuid: user, dmRoomId: 'dm', ...(eventTs === null ? {} : { dmEventTs: eventTs }), conversationHistory: [
         { sender: 'person', message: 'Open the preview', timestamp: previousAt },
         ...(offered ? [line] : []),
         { sender: 'person', message, timestamp: toldAt + 2 },
@@ -1252,15 +1262,25 @@ describe('“Start a new job?” asks before a paid start while a job is on reco
         expect(memory.pendingNewJob).toMatchObject({ title: 'Book the hotel in Dubai' });
     });
 
-    it('a start with no job title still says the running line once; an ended job alone says no line at all', async () => {
+    it('a start with no job title asks nothing and says nothing (there is no job to offer); the same turn with a title asks once; an ended job alone says no line at all', async () => {
         const said: string[] = [];
         const talk = { say: (line: string) => void said.push(line) };
         const running = await script('Also book me a hotel in Dubai');
         (running.memory as { computerConfirmations?: unknown }).computerConfirmations = talk;
-        await running.run({ name: 'use_computer', arguments: {} });
-        await running.run({ name: 'use_computer', arguments: {} });
-        expect(said).toEqual(['“Preview” is still running.']);
+        // the turn is settled once, at its start (a call that ends clears the cache of the read, which the next call of the same turn does not look at again)
+        const turn = computerRequest(running.memory as never, '', true);
+        settleCarryOn(turn, { on: true, read: true, retry: null, jobs: { live: [job], ended: [] } });
+        await running.run({ name: 'use_computer', arguments: {} }, turn);
+        await running.run({ name: 'use_computer', arguments: { job: '   ' } }, turn);
+        expect(said).toEqual([]);
+        expect(running.memory.newJobAskedLine).toBeUndefined();
         expect(running.memory.pendingNewJob).toBeUndefined();
+        expect(running.admin.startComputerJob).not.toHaveBeenCalled();
+        // the marker was not spent: a call that names the job still gets the card and the line, once
+        await running.run({ name: 'use_computer', arguments: { job: 'Book the hotel in Dubai' } }, turn);
+        await running.run({ name: 'use_computer', arguments: { job: 'Book the hotel in Dubai' } }, turn);
+        expect(said).toEqual(['“Preview” is still running.']);
+        expect(running.memory.pendingNewJob).toMatchObject({ title: 'Book the hotel in Dubai', ask: true });
         const ended = await script('Also book me a hotel in Dubai', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, failedOnly);
         (ended.memory as { computerConfirmations?: unknown }).computerConfirmations = talk;
         await ended.run(start);
@@ -1752,5 +1772,165 @@ describe('paid starts leave the right records in the queue and the charges (revi
         await run({ name: 'use_computer', arguments: { job: 'Cancel my flights' } });
         expect([...ledger.jobs.values()].map((made) => made.title)).toEqual(['Book the Hilton']);
         expect(ledger.charges).toHaveLength(1);
+    });
+});
+
+describe('CodeRabbit on c28ac7de: taps, courtesy, retractions, titles and replays', () => {
+    const asLedger = (admin: { startComputerJob: ReturnType<typeof vi.fn> }) => {
+        const jobs = new Map<string, { id: string; title: string }>();
+        admin.startComputerJob.mockImplementation(async (_brick: string, _user: string, args: { title: string; startKey: string }) => {
+            let made = jobs.get(args.startKey);
+            if (!made) {
+                made = { id: `job-${jobs.size + 1}`, title: args.title };
+                jobs.set(args.startKey, made);
+            }
+            return { ok: true, job: { id: made.id, status: 'running' }, continued: false };
+        });
+        return { jobs };
+    };
+    const doneOnly = { on: true, read: true, retry: null, jobs: { live: [], ended: [{ id: 'd', title: 'Invoice payment', status: 'done', endedAt: toldAt, endedBy: 'done', files: [] }] } };
+    const nothing = { on: true, read: true, retry: null, jobs: { live: [], ended: [] } };
+    const hilton = { name: 'use_computer', arguments: { job: 'Book the Hilton', details: 'two adults' } };
+
+    it.each(['Try again on example.edu', 'Retry on shop.travel', 'Try again on www.example.edu please', 'Try again on my-bank.gov.sa', 'Try again on example.com'])('“%s” is a retry: a site’s name with any top-level domain is no sentence end', message => {
+        expect(retryCommand(finalCommand(message))).toBe(true);
+    });
+
+    it('a tap on the card starts the card’s task and nothing the model names instead', async () => {
+        const { admin, run, memory } = await script('Start a new job');
+        memory.newJobAsked = { title: 'Book the Hilton' };
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Cancel my flights', details: 'all of them' } });
+        expect([...ledger.jobs.values()].map((made) => made.title)).toEqual(['Book the Hilton']);
+        expect(admin.startComputerJob.mock.calls[0][2]).toMatchObject({ title: 'Book the Hilton' });
+        expect(JSON.stringify(admin.startComputerJob.mock.calls[0][2])).not.toMatch(/Cancel my flights|all of them/);
+    });
+
+    it('with no tap and no yes the model’s own task is not bound to any card', async () => {
+        const { admin, run } = await script('Start a new job to book the Hilton');
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Book the Hilton', details: 'two adults' } });
+        expect([...ledger.jobs.values()].map((made) => made.title)).toEqual(['Book the Hilton']);
+        expect(admin.startComputerJob.mock.calls[0][2]).toMatchObject({ title: 'Book the Hilton' });
+    });
+
+    it('a card whose title begins with “retry” is accepted by a typed yes, which starts that title', async () => {
+        const { admin, run } = await script('yes', toldAt - 1, 'error', true, card('Retry policy review'), 'dm', false, toldAt + 3, undefined, 'Retry policy review');
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Something else' } });
+        expect([...ledger.jobs.values()].map((made) => made.title)).toEqual(['Retry policy review']);
+    });
+    function card(title: string) { return `“${title}” card`; }
+
+    it.each([
+        'Is the invoice paid? Thanks.', 'Is the invoice paid? Thank you.', 'Is the invoice paid? Thanks a lot!', 'Is the invoice paid?\nThanks', 'Is the invoice paid? شكرا',
+        'Can you tell me whether the invoice is paid?',
+    ])('“%s” stays read-only talk and starts no paid job', async message => {
+        const { admin, run } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, doneOnly);
+        const ledger = asLedger(admin);
+        const [row] = await run({ name: 'use_computer', arguments: { job: 'Pay the invoice' } });
+        expect(row.result.note).toBe(READ_ONLY);
+        expect(ledger.jobs.size).toBe(0);
+    });
+
+    it('a courtesy sentence does not hide an order: “Pay the invoice. Thanks.” still starts', async () => {
+        const { admin, run } = await script('Please pay the invoice. Thanks.', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, doneOnly);
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Pay the invoice' } });
+        expect(ledger.jobs.size).toBe(1);
+    });
+
+    it.each([
+        'Start a new job to find flights. Scratch that. Thanks.', 'Start a new job to find flights. Forget it. Thank you.', 'Start a new job to find flights. Never mind. Thanks!',
+        'ابدا مهمة جديدة تدور رحلات. انسي. شكرا',
+    ])('“%s” takes the order back: no start, even when the jobs are known and empty', async message => {
+        const { admin, run } = await script(message, toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, nothing);
+        const ledger = asLedger(admin);
+        await run({ name: 'use_computer', arguments: { job: 'Find flights' } });
+        expect(ledger.jobs.size).toBe(0);
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    it.each(['Pause it. Scratch that. Thanks.', 'Stop it. Never mind. Thanks.', 'Cancel it. Forget it. Thank you.'])('“%s” runs no stop, pause or cancel', async message => {
+        const { admin, run } = await script(message);
+        await run({ name: 'pause_computer_job', arguments: { job: 'current' } });
+        await run({ name: 'cancel_computer_job', arguments: { job: 'current' } });
+        expect(admin.controlComputerJobs).not.toHaveBeenCalled();
+    });
+
+    it('a retraction followed by new words is not a retraction: “Pause it. Scratch that. Thanks, pause it.” still pauses', async () => {
+        const request = computerRequest({ userUuid: user, dmRoomId: 'dm', conversationHistory: [{ sender: 'person', message: 'Scratch that. Thanks, pause it.', timestamp: toldAt }] } as never, '', true);
+        expect(request.readOnly).toBe(false);
+    });
+
+    it('only a job that is RUNNING is said to be running: a paused one is asked about with no line of its own', () => {
+        const state = (status: string) => ({ on: true, read: true, retry: null, jobs: { live: [{ title: 'Preview', status }], ended: [] } });
+        const person = { userUuid: user, dmRoomId: 'dm', conversationHistory: [{ sender: 'person', message: 'Also book me a hotel in Dubai', timestamp: toldAt }] } as never;
+        for (const status of ['paused', 'queued', 'waiting']) {
+            const request = computerRequest(person, '', true);
+            settleCarryOn(request, state(status) as never);
+            expect(request.runningTitle).toBeUndefined();
+            expect(request.askFirst).toBe(true);
+            expect(askBeforeNewJob(request, 'use_computer', { job: 'Book the hotel' })).toMatchObject({ title: 'Book the hotel', running: undefined, line: undefined });
+        }
+        const request = computerRequest(person, '', true);
+        settleCarryOn(request, { on: true, read: true, retry: null, jobs: { live: [{ title: 'Draft', status: 'queued' }, { title: 'Preview', status: 'running' }], ended: [] } } as never);
+        expect(request.runningTitle).toBe('Preview');
+    });
+
+    it('a paused job gets the card alone, with no “is still running” line', async () => {
+        const paused = { on: true, read: true, retry: null, jobs: { live: [{ ...job, status: 'paused' }], ended: [] } };
+        const said: string[] = [];
+        const { run, memory, admin } = await script('Also book me a hotel in Dubai', toldAt - 1, 'error', true, '', 'dm', false, toldAt + 3, paused);
+        (memory as { computerConfirmations?: unknown }).computerConfirmations = { say: (line: string) => void said.push(line) };
+        await run({ name: 'use_computer', arguments: { job: 'Book the hotel in Dubai' } });
+        expect(said).toEqual([]);
+        expect(memory.newJobAskedLine).toBe('');
+        expect(memory.pendingNewJob).toMatchObject({ title: 'Book the hotel in Dubai', ask: true });
+        expect(memory.pendingNewJob?.running).toBeUndefined();
+        expect(admin.startComputerJob).not.toHaveBeenCalled();
+    });
+
+    describe('a start replayed like a retried reply', () => {
+        const freshReply = (memory: { computerConfirmations?: unknown; computerStarts?: unknown }) => {
+            memory.computerConfirmations = new ConfirmationQueue();
+            memory.computerStarts = undefined;
+        };
+        const keyOf = (admin: { startComputerJob: ReturnType<typeof vi.fn> }, call: number) => admin.startComputerJob.mock.calls[call][2].startKey as string;
+
+        it('a clear order makes its key from the event (not a random one), and the same event again sends the same key: one job', async () => {
+            const { admin, run, memory } = await script('Start a new job to book the Hilton');
+            Object.assign(memory, { dmEventId: '$event-1' });
+            const ledger = asLedger(admin);
+            freshReply(memory);
+            await run(hilton);
+            freshReply(memory);
+            await run(hilton);
+            expect(admin.startComputerJob).toHaveBeenCalledTimes(2);
+            const expected = startKeyFor(brick, 'dm', '$event-1', 0, toldAt + 3);
+            expect(keyOf(admin, 0)).toBe(expected);
+            expect(keyOf(admin, 1)).toBe(expected);
+            expect(ledger.jobs.size).toBe(1);
+            // a new message is a new event, so a new key
+            Object.assign(memory, { dmEventId: '$event-9' });
+            freshReply(memory);
+            await run(hilton);
+            expect(keyOf(admin, 2)).toBe(startKeyFor(brick, 'dm', '$event-9', 0, toldAt + 3));
+            expect(keyOf(admin, 2)).not.toBe(expected);
+        });
+
+        it('a valid yes does the same', async () => {
+            const { admin, run, memory } = await script('yes', toldAt - 1, 'error', true, '“Preview” is still running.', 'dm', false, toldAt + 3, undefined, 'Book the Hilton');
+            Object.assign(memory, { dmEventId: '$event-2' });
+            const ledger = asLedger(admin);
+            freshReply(memory);
+            await run(hilton);
+            freshReply(memory);
+            await run(hilton);
+            expect(keyOf(admin, 0)).toBe(startKeyFor(brick, 'dm', '$event-2', 0, toldAt + 3));
+            // the offer is spent by the first start: the replay either sends nothing or sends the same key, and never makes a second job
+            for (let call = 1; call < admin.startComputerJob.mock.calls.length; call++) expect(keyOf(admin, call)).toBe(keyOf(admin, 0));
+            expect(ledger.jobs.size).toBe(1);
+        });
     });
 });

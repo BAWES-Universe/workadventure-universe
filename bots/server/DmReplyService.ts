@@ -884,7 +884,10 @@ export class DmReplyService extends BaseBehavior {
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
-        const newJob = playerMemory?.pendingNewJob;
+        // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
+        // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
+        const pendingJob = playerMemory?.pendingNewJob;
+        const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
         let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets

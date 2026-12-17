@@ -39,7 +39,8 @@ export interface LiveJobNow extends Attempt {
     /** When it was started (ms), or null while it has not. */
     startedAt: number | null;
     /** Why a paused job is paused, when it is known (the controls read says it; the jobs read may not): the allowance used up, or a spending limit they set. */
-    pausedWhy?: 'allowance' | 'rule' | null;
+    /** Why Orbit paused it: the month's time ran out, a spending rule, or the person themselves. Absent from an older Orbit, which says only that it is paused. */
+    pausedWhy?: 'allowance' | 'rule' | 'person' | null;
 }
 
 export interface EndedJobNow extends Attempt {
@@ -112,7 +113,7 @@ export function computerJobsNowOf(raw: unknown): ComputerJobsNow | null {
             stepTotal: count(job.stepTotal),
             stepLabel: text(job.stepLabel),
             startedAt: time(job.startedAt),
-            ...(job.pausedWhy === 'allowance' || job.pausedWhy === 'rule' ? { pausedWhy: job.pausedWhy } : {}),
+            ...(job.pausedWhy === 'allowance' || job.pausedWhy === 'rule' || job.pausedWhy === 'person' ? { pausedWhy: job.pausedWhy } : {}),
         });
     }
     const ended: EndedJobNow[] = [];

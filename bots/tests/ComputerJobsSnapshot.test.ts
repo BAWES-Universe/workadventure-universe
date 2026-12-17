@@ -78,4 +78,22 @@ describe('the jobs read after the controls list', () => {
         const person = [row('a', 'Visa form', { status: 'queued', queuedFor: 'paused', pausedWhy: 'person' }), row('b', 'Taxi booking')];
         expect(String((await run(person, snapshot).result).note)).toContain('only when they say resume');
     });
+
+    it('a pause the person made after Orbit paused it for the allowance or a rule is theirs: the fresh read’s own reason wins over the controls list’s old one (CodeRabbit on c28ac7de)', async () => {
+        const advanced = live('b', 'Taxi booking', { stepDone: 4 });
+        for (const old of ['allowance', 'rule']) {
+            const controls = [row('a', 'Visa form', { status: 'queued', queuedFor: 'paused', pausedWhy: old, stepLabel: 'Page 3' }), row('b', 'Taxi booking')];
+            const snapshot: ComputerJobsNow = { live: [live('a', 'Visa form', { status: 'queued', queuedFor: 'paused', startedAt: 1, pausedWhy: 'person' }), advanced], ended: [] };
+            const note = String((await run(controls, snapshot).result).note);
+            expect(note).toContain('only when they say resume');
+            expect(note).not.toContain('computer time is used up');
+            expect(note).not.toContain('it reached the spending limit they set');
+        }
+    });
+
+    it('a read that gives no reason (an older Orbit) still keeps the one the controls list knows', async () => {
+        const controls = [row('a', 'Visa form', { status: 'queued', queuedFor: 'paused', pausedWhy: 'allowance', stepLabel: 'Page 3' }), row('b', 'Taxi booking')];
+        const snapshot: ComputerJobsNow = { live: [live('a', 'Visa form', { status: 'queued', queuedFor: 'paused', startedAt: 1 }), live('b', 'Taxi booking', { stepDone: 4 })], ended: [] };
+        expect(String((await run(controls, snapshot).result).note)).toContain('computer time is used up');
+    });
 });

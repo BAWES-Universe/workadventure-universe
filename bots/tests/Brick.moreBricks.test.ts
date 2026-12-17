@@ -21,6 +21,7 @@ import { computerRequest, unavailableForRequest } from '../ai/ComputerRequest';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { AdminApiService } from '../server/AdminApiService';
 import { BotAPI } from '../server/BotAPI';
+import { HIDDEN } from '../server/hideSecretsInChat';
 import { BotRegistry } from '../server/BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from '../server/brickChanges';
 import { BRICK_NOT_MADE_TEXT, DmReplyService, brickMadeText } from '../server/DmReplyService';
@@ -441,6 +442,25 @@ describe('A reply that made a Brick, or suggests one', () => {
         // A yes that was sent before the card was delivered accepts nothing
         await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$early', eventTs: 1 });
         expect(request('yes').offer).toBeUndefined();
+    });
+
+    it('hides a credential in the card’s title and in the running job’s title once, so the card, a typed yes and a tap all carry the same words (CodeRabbit on c28ac7de)', async () => {
+        const { service, generate, memory } = makeReplies(brickConfig);
+        const key = 'sk-ant-api03-Ab12Cd34Ef56Gh78';
+        const token = 'ghp_1234567890abcdefghijABCDEFGHIJ1234';
+        generate.mockImplementationOnce(async function* () {
+            memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingNewJob = { title: `Log in with ${key}`, ask: true, running: `Check ${token}` };
+            yield { content: 'It is still running.', done: false };
+            yield { content: '', done: true, metadata: {} };
+        });
+        const reply = await service.reply(BRICK, person, 'Also log in', [], { roomId: ROOM });
+        expect(reply!.newJob).toEqual({ title: `Log in with ${HIDDEN}`, ask: true, running: `Check ${HIDDEN}` });
+        expect(JSON.stringify(reply)).not.toContain(key);
+        expect(JSON.stringify(reply)).not.toContain(token);
+        reply!.keep!('$delivered');
+        reply!.newJobDelivered!();
+        await service.reply(BRICK, person, 'yes', [], { roomId: ROOM, eventId: '$yes', eventTs: Date.now() + 60_000 });
+        expect(computerRequest(memory.getMemory(BRICK, service.playerIdFor(ALICE)), 'yes').offer).toBe(`Log in with ${HIDDEN}`);
     });
 
     it.each(['$delivered', undefined])('only the next answer to a delivered computer offer can start it (%s)', async eventId => {
@@ -1285,6 +1305,15 @@ describe('the card that starts a job afresh when Orbit would not carry it on', (
         await bridge.onEvent(message('And the flights'));
         expect(client.sendMessage).toHaveBeenCalled();
         expect(delivered).not.toHaveBeenCalled();
+        // a send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
+        client.sendMessage.mockReset();
+        client.sendMessage.mockResolvedValue(undefined);
+        await bridge.onEvent(message('And the hotels'));
+        expect(client.sendMessage).toHaveBeenCalled();
+        expect(delivered).not.toHaveBeenCalled();
+        client.sendMessage.mockResolvedValue('$sent');
+        await bridge.onEvent(message('And the taxis'));
+        expect(delivered).toHaveBeenCalledTimes(1);
     });
 
     it('passes a tap on it to the reply as the job to start afresh, and reads nothing from a card without a title', async () => {

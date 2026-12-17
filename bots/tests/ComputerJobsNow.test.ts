@@ -171,6 +171,13 @@ describe('the note a Brick gets about its computer jobs', () => {
         expect(agoWords(min(-60 * 24 * 3), NOW)).toBe('3 days ago');
     });
 
+    it.each(['allowance', 'rule', 'person'])('keeps the reason a job is paused for (%s) and drops any other word', (why) => {
+        const row = { id: 'a', title: 'Visa form', status: 'queued', queuedFor: 'paused', control: 'brick', stepDone: 0 };
+        expect(computerJobsNowOf({ live: [{ ...row, pausedWhy: why }], ended: [] })?.live[0]).toMatchObject({ pausedWhy: why });
+        expect(computerJobsNowOf({ live: [{ ...row, pausedWhy: 'because' }], ended: [] })?.live[0]).not.toHaveProperty('pausedWhy');
+        expect(computerJobsNowOf({ live: [row], ended: [] })?.live[0]).not.toHaveProperty('pausedWhy');
+    });
+
     it('Orbit’s `jobs` is read only as far as it is well formed, and an Orbit that sends none says nothing', () => {
         expect(computerJobsNowOf(undefined)).toBeNull();
         expect(computerJobsNowOf({ live: [] })).toBeNull();

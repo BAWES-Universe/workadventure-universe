@@ -197,7 +197,8 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
 
 /** The card that asks “Start a new job?” was delivered with this line: a typed yes after it (sent after it, as always) starts that job, like the tap. The job is the card's own title. */
 export function rememberAskedNewJob(line: ConversationMessage | undefined, room: string | undefined, task: string, at = Date.now()): void {
-    if (!room || line?.sender !== 'bot' || line.fromReview || !task.trim() || asksToTryAgain(task)) return;
+    // The card's title is the model's own name for a FRESH job (“Retry policy review”): only the person's words can ask to try something again, never a title, so it is no reason to leave the offer out
+    if (!room || line?.sender !== 'bot' || line.fromReview || !task.trim()) return;
     deliveredOffers.set(line, { room, task: task.trim(), at });
 }
 
@@ -234,8 +235,10 @@ const STATUS_REMARK = /^(?!(?:get|make|be|keep|have|set|put|do|go|let|stay|start
 // “If not, book it” is an order, whatever stands in front of it
 const IF_NOT = /^(?:if not|if so|otherwise|else|if it didn t|if it did not|اذا لا|ان لا|لو لا|اذا ما)(?: |$)/;
 
+// A sentence that is only a courtesy (“Thanks.”) is neither an order nor a question: it changes nothing about how the rest is read (CodeRabbit on c28ac7de)
+const COURTESY_SENTENCE = /^(?:(?:ok|okay|many) )?(?:thanks|thank you|thx|ty|cheers|much appreciated|appreciated|thanks a lot|thanks so much|thank you so much|please|pls|شكرا|شكرا لك|شكرا جزيلا|مشكور|يعطيك العافيه|يعطيك العافية|تسلم)$/;
 function askedOnly(message: string): boolean {
-    const sentences = message.split(/(?<=[.!?؟])\s+|\n+/).map((one) => one.trim()).filter(Boolean);
+    const sentences = message.split(/(?<=[.!?؟])\s+|\n+/).map((one) => one.trim()).filter(Boolean).filter((one) => !COURTESY_SENTENCE.test(plainWords(one).trim()));
     return sentences.length > 0 && sentences.every((sentence) => {
         const words = plainWords(sentence).trim().replace(/^(?:(?:and|so|also|ok|okay|hey|hi|please|just(?! checking| wondering)|then|و) )+/, '');
         if (!words) return false;
@@ -276,7 +279,9 @@ export function statusOnly(message: string, command = finalCommand(message)): bo
     if (negated.test(words) || / (?:لاتعيد|لاتحاول|لاتكمل) /.test(words)) return true;
     // (Arabic is lowered to its plain letters first, so انسى is انسي here)
     // “…, never mind”: whatever came before is taken back, so nothing is left to start, carry on or stop
-    if (/ (?:never mind|forget it|forget that|scratch that|انسي|انسيها|انسها|انساها|بلاش) $/.test(words)) return true;
+    // A courtesy after the retraction (“Scratch that. Thanks.”) takes nothing back
+    const beforeCourtesy = ' ' + words.replace(COURTESY, ' ').replace(/\s+/g, ' ').trim() + ' ';
+    if (/ (?:never mind|forget it|forget that|scratch that|انسي|انسيها|انسها|انساها|بلاش) $/.test(beforeCourtesy)) return true;
     if (/^\s*["'“‘«`>]/.test(message) && / (?:retry|try again|start|cancel|stop|pause|resume|كمل|عيدها) /.test(words)) return true;
     if (interrupt(command) || leadingInterrupt(message, command) || retryCommand(command)) return false;
     // Check the fallback before ordinary work. “Search again” must not silently start from scratch.
@@ -389,7 +394,9 @@ export function settleCarryOn(
     const live = known && state!.jobs!.live.length > 0;
     // The jobs could not be read (Orbit is down, an older Orbit): a job may be on record, and a paid start is the one thing that cannot be taken back, so it is treated as one is (the card asks unless the order is clear)
     const exists = state?.on === true && (!known || live || unfinished || !!state!.retry);
-    request.runningTitle = live ? String((state!.jobs!.live[0] as { title?: unknown } | null)?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined : undefined;
+    // Only a job that is RUNNING is said to be running: a waiting, paused or queued one stays in the decision to ask, with no line of its own
+    const running = live ? (state!.jobs!.live.find((job) => (job as { status?: unknown } | null)?.status === 'running') as { title?: unknown } | undefined) : undefined;
+    request.runningTitle = String(running?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || undefined;
     request.carriesOn = request.carriesOn || (request.refusedNewJob && !request.control && !request.conditionalControl && !request.offer && exists);
     request.askFirst = request.canAsk && !request.readOnly && !request.clearNewJob && !request.carriesOn && exists;
 }
@@ -404,7 +411,7 @@ export function askBeforeNewJob(request: ComputerRequest, name: string, args: Re
     const running = request.runningTitle;
     // A job is running: the fixed line the mock shows. With only an ended job on record there is no line of its own (the card asks alone, and the model says in a sentence that nothing started);
     // with no job title either there is nothing to ask about, and the carry-on words, if any, keep their refusal
-    if (!running && !title) return undefined;
+    if (!title) return undefined;
     const line = running ? stillRunningLine(quotedTitle(running), /\p{Script=Arabic}/u.test(request.askText)) : undefined;
     return { title: title || undefined, running, line };
 }

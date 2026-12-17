@@ -269,8 +269,9 @@ export function retryCommand(said: string): boolean {
 /** Keep clause boundaries and question marks until we know whether the person is asking for an action. */
 export function finalCommand(text: string): string {
     if (/(?:^|[\s,،.?!؟:])["“‘«`'>]|["”»`]/u.test(text)) return '';
+    // A dot with a letter on each side is part of a site's name (example.edu, shop.travel, any top-level domain), never the end of a sentence: a sentence's own dot is followed by a space or the end
     // "Stop it if not" refers to the preceding completion question. Do not relax negation for other actions.
-    const input = text.replace(/\b([a-z0-9-]+)\.(com|net|org|io|co|ai|app|dev|me|uk|sa|ae|kw)\b/gi, '$1 $2').replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
+    const input = text.replace(/\b([a-z0-9-]+)\.(?=[a-z][a-z0-9-]*\b)/gi, '$1 ').replace(/([?؟]\s*stop (?:it|the job)) if not(?=[.!?\s]*$)/i, '$1')
         // “never mind” takes back everything before it (“Stop it. Never mind” stops nothing); it is no negation of what follows
         .replace(/^[\s\S]*\bnever mind\b[,.!]?\s*/i, '')
         .replace(/[,،]\s*(please|لو سمحت|من فضلك)(?=[?؟.!\s]*$)/i, ' $1');

@@ -1007,7 +1007,8 @@ async function seeJobs(words: string, args: Record<string, unknown>, context: Co
     // it is a change only when the same read says it ended; otherwise the read is incomplete and the controls list stays the account of what is live (CodeRabbit on 52e8b7c4)
     const incomplete = !!snapshot && jobs.some((job) => !snapshot.live.some((one) => one.id === job.id) && !snapshot.ended.some((one) => one.id === job.id));
     if (snapshot && !incomplete && snapshot.live.every((job) => job.id) && (changed || snapshot.live.length !== jobs.length)) {
-        // A job whose pause reason the controls list knows keeps it: the jobs read says only that it is paused
+        // A job whose pause reason the controls list knows keeps it ONLY when the jobs read gives none (an older Orbit says just that it is paused). A reason the read DOES give wins, the person's own
+        // included: a job they paused themselves is not "paused because the month's time ran out" because it once was (CodeRabbit on c28ac7de)
         const known = {
             ...snapshot,
             live: snapshot.live.map((one) => {

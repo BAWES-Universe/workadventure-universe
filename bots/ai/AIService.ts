@@ -4734,8 +4734,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (!request.retry) {
                 const previous = memory.conversationHistory.at(-2);
                 const latest = people.at(-1);
+                // A bare yes answers the offer only when it was SENT after the report: the room's queue can hand over a yes sent earlier and store it after the notice, so its own event time decides (as for the new-job
+                // card). With no event time the order cannot be told and nothing is carried on; the person is asked again. Orbit's and Matrix's clocks are two clocks (the same limit as the card's offers).
                 if (!request.assent || !latest || !['agent', 'error', 'pool'].includes(retry.how) ||
                     retry.toldAt === null || latest.timestamp < retry.toldAt ||
+                    typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= retry.toldAt ||
                     (previous && previous.timestamp >= retry.toldAt) || memory.computerControls?.asks.size) return '';
             }
             memory.computerRetry = { id: retry.id, title: retry.title };
@@ -5861,7 +5864,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                     }
                     const note = blockedComputerCall(request, toolCall.name, args ?? {}, memory);
-                    acceptedTask = request.offer;
+                    // A typed yes, or a tap on the card (its title is `newJobAsked`), starts the task the card showed and nothing else: the model's own `job` and `details` never reach the start
+                    acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
                 switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
