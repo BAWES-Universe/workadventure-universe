@@ -4,6 +4,7 @@ import { botApiService } from "../../../external-modules/bots/services/BotApiSer
 import {
     parseBrickComputer,
     parseJobActivity,
+    parseJobBackground,
     parseJobAnswer,
     holdsComputer,
     inLine,
@@ -322,6 +323,9 @@ export async function noteToComputerJob(brickId: string, jobId: string, words: s
 /** Each job's Activity, as last read: the steps it has done so far, oldest first. A job not read yet has no entry. */
 const activities = writable<Map<string, ComputerStep[]>>(new Map());
 export const jobActivities: Readable<Map<string, ComputerStep[]>> = { subscribe: activities.subscribe };
+/** Whether the step each job is on has no browser page (game #2170), as its Activity said last. A job whose Orbit did not say has no entry: Watch shows its screen as it always did. */
+const backgrounds = writable<Map<string, boolean>>(new Map());
+export const jobBackgrounds: Readable<Map<string, boolean>> = { subscribe: backgrounds.subscribe };
 const activityAsked = new Map<string, number>();
 const activityShown = new Map<string, number>();
 
@@ -330,10 +334,19 @@ export async function loadJobActivity(brickId: string, jobId: string): Promise<C
     const sentAs = (activityAsked.get(jobId) ?? 0) + 1;
     activityAsked.set(jobId, sentAs);
     try {
-        const steps = parseJobActivity(await botApiService.getBrickComputerJobActivity(brickId, jobId));
+        const answer = await botApiService.getBrickComputerJobActivity(brickId, jobId);
+        const steps = parseJobActivity(answer);
         if (!steps || sentAs < (activityShown.get(jobId) ?? 0)) return steps;
         activityShown.set(jobId, sentAs);
         activities.update((all) => new Map(all).set(jobId, steps));
+        const background = parseJobBackground(answer);
+        backgrounds.update((all) => {
+            if (all.get(jobId) === background) return all;
+            const next = new Map(all);
+            if (background === undefined) next.delete(jobId);
+            else next.set(jobId, background);
+            return next;
+        });
         return steps;
     } catch (error) {
         console.warn("Could not read a computer job's Activity", error);

@@ -229,7 +229,37 @@ describe('a job that runs', () => {
         const { orbit, seen } = fakeOrbit([events]);
         await runJob(orbit);
         const progress = seen.actions.filter((a) => a.action === 'progress');
-        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Typing the dates' });
+        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Typing the dates', background: false });
+    });
+
+    it('says whether the step in hand ran in a terminal (no browser page to show), with the label it belongs to (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Opening the form' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'Rendering the sunset' },
+            { type: 'tool', state: 'completed', tool: 'terminal' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Rendering the sunset', background: true });
+        // A step that has no page says so only with its own label: the earlier browser step said false
+        expect(progress.some((a) => a.background === false && a.label === 'Opening the form')).toBe(true);
+    });
+
+    it('sends no `background` before any step has been named, so Orbit keeps it unsaid', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'completed', tool: 'click' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        expect(progress.length).toBeGreaterThan(0);
+        expect(progress.every((a) => !('background' in a))).toBe(true);
     });
 
     it('asks to renew its room once, by the clock Orbit gives, and not again for each turn', async () => {

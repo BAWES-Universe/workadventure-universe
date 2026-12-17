@@ -218,6 +218,7 @@ export { default as IconHeart } from "~icons/tabler/heart";
 export { default as IconPlugConnected } from "~icons/tabler/plug-connected";
 // A Brick's computer (game #2000)
 export { default as IconDeviceDesktop } from "~icons/tabler/device-desktop";
+export { default as IconDeviceDesktopAnalytics } from "~icons/tabler/device-desktop-analytics";
 export { default as IconClipboardText } from "~icons/tabler/clipboard-text";
 export { default as IconTicket } from "~icons/tabler/ticket";
 export { default as IconFileSpreadsheet } from "~icons/tabler/file-spreadsheet";
