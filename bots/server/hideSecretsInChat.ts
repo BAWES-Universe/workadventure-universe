@@ -672,6 +672,8 @@ class HeaderValueWatch {
     private tailEscaped = false;
     /** The value of a header whose name is not quoted may begin after blanks that have not all come yet: they are skipped before the word is read. */
     private leading = false;
+    /** The last thing read in the word was the quote that closed a value or a glued quote (a command separator right after it ends the word). */
+    private tailAfterQuote = false;
     /** The text of the flag and the name up to the value, for a next piece of a long text. */
     label = '';
     /** Where the flag of each header value that was read begins, and where its word ends (the latest few; an open one has no end yet): a live show whose window begins inside one is read from its flag. */
@@ -697,6 +699,7 @@ class HeaderValueWatch {
 
     private beginWord(at: number, leading = false): void {
         this.leading = leading;
+        this.tailAfterQuote = !leading;
         this.entry = { flag: this.openAt, close: Number.MAX_SAFE_INTEGER };
         // (only a stream that shows a text as it grows needs the values to be remembered: a read of a whole text, or of one piece of it, never asks for them)
         if (this.remember) {
@@ -729,6 +732,7 @@ class HeaderValueWatch {
                 this.tailQuote = '';
                 this.tailEscaped = false;
                 this.tailAt = read.closing + 1;
+                this.tailAfterQuote = true;
                 continue;
             }
             if (this.leading) {
@@ -739,6 +743,13 @@ class HeaderValueWatch {
             if (this.tailAt >= text.length) return -1;
             const ch = text[this.tailAt];
             if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') return this.tailAt;
+            if (ENDS_COMMAND.has(ch)) {
+                if (this.tailAfterQuote) return this.tailAt;
+                // (what follows it has not come yet: the word may go on)
+                if (this.tailAt + 1 >= text.length) return -1;
+                if (isBlank(text[this.tailAt + 1])) return this.tailAt;
+            }
+            this.tailAfterQuote = false;
             if (ch === '\\') {
                 if (this.tailAt + 1 >= text.length) return -1;
                 // (a backslash and a line end, CRLF included, is a continuation: the word goes on; a CR that ends the text may be the first half of one)
@@ -920,16 +931,23 @@ function hideJwts(text: string): string {
     return out + text.slice(at);
 }
 
+/** The marks that end a command in a shell (`;`, `|`, `&`): they end the word of a header's value when they follow a closing quote or have a blank (or the end of the text) after them; glued inside an unquoted word they stay in it (hide when unsure). */
+const ENDS_COMMAND = new Set([';', '|', '&']);
+const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 const CURLY_CLOSE: Record<string, string> = { '“': '”', '‘': '’' };
 /**
  * Where the shell word that begins at `from` ends: at the first blank that is not inside a quote and not escaped. Quotes of any kind are read to the quote that closes them (a backslash escapes the next
  * character in a double quote and in an ANSI-C `$'…'`), so what is glued to a closing quote is part of the word. A quote that is never closed ends at the end of the text (hide the rest when unsure).
  */
-function shellWordEnd(text: string, from: number): number {
+function shellWordEnd(text: string, from: number, closedBefore = false): number {
     let at = from;
+    // (the character before `at` closed a quote: a command separator right after it is no part of the word)
+    let afterQuote = closedBefore;
     while (at < text.length) {
         const ch = text[at];
         if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') break;
+        if (ENDS_COMMAND.has(ch) && (afterQuote || at + 1 >= text.length || isBlank(text[at + 1]))) break;
+        afterQuote = false;
         if (ch === '\\') {
             at += text[at + 1] === '\r' && text[at + 2] === '\n' ? 3 : 2;
             continue;
@@ -946,6 +964,7 @@ function shellWordEnd(text: string, from: number): number {
             at++;
             while (at < text.length && text[at] !== close) at += escapes && text[at] === '\\' ? 2 : 1;
             at++;
+            afterQuote = true;
             continue;
         }
         at++;
@@ -993,7 +1012,7 @@ function quotedHeaderSpans(text: string, pattern: RegExp, close: string): Array<
         let end = valueEnd;
         let glued = false;
         if (text[valueEnd] === close) {
-            const tailEnd = shellWordEnd(text, valueEnd + 1);
+            const tailEnd = shellWordEnd(text, valueEnd + 1, true);
             if (tailEnd > valueEnd + 1 && !AFTER_HEADER_VALUE.test(text.slice(valueEnd + 1, tailEnd))) {
                 end = tailEnd;
                 glued = true;
@@ -1183,13 +1202,40 @@ function extendOverPasswords(text: string, spans: Array<[number, number]>): Arra
     return out;
 }
 
-/** One piece of text with every credential hidden. */
+/**
+ * One piece of text with every credential hidden. The header rule hides a header's value first, and what it takes away is no longer there for the rules after it (the words that name a code or a password and end the
+ * value, the digit a quoted password needs, a label that has its token after the closing quote). So a piece that holds a header is read twice, with the header rule and without it, each on the text as it came,
+ * and a stretch is hidden if either reading hides it (a text with no header is read once, as before).
+ */
 function hidePiece(text: string): string {
-    let out = text;
-    out = replaceAll(out, PRIVATE_KEY);
-    out = replaceAll(out, AUTH_LINE, (g) => `${g[1]}: `);
+    let base = replaceAll(text, PRIVATE_KEY);
+    base = replaceAll(base, AUTH_LINE, (g) => `${g[1]}: `);
+    let out = base;
     for (const [pattern, close] of HEADER_QUOTED) out = applySpans(out, extendOverPasswords(out, quotedHeaderSpans(out, pattern, close)));
     out = applySpans(out, extendOverPasswords(out, bareHeaderSpans(out)));
+    if (out === base) return hideBeyondHeaders(base);
+    const withHeaders = hideBeyondHeaders(out);
+    const without = hideBeyondHeaders(base);
+    if (without === withHeaders) return withHeaders;
+    const maskWith = maybeHidden(text, withHeaders);
+    const maskWithout = maybeHidden(text, without);
+    if (maskWith && maskWithout) {
+        let more = false;
+        for (let i = 0; i < maskWith.length && !more; i++) more = maskWithout[i] === 1 && maskWith[i] === 0;
+        if (!more) return withHeaders;
+        const either = Uint8Array.from(maskWith);
+        for (let i = 0; i < either.length; i++) if (maskWithout[i]) either[i] = 1;
+        return hiddenWhere(text, either);
+    }
+    // The readings cannot be laid over the text (it holds a hidden mark of its own): the one that shows less is kept, with everything from where they first differ to where they last differ hidden in it
+    const showing = (read: string): number => read.split(HIDDEN).join('').length;
+    const [shows, other] = showing(without) <= showing(withHeaders) ? [without, withHeaders] : [withHeaders, without];
+    return hiddenBetweenDifferences(shows, other);
+}
+
+/** The rules that come after the header rule: `out` is the text with its headers hidden, or as it came. */
+function hideBeyondHeaders(text: string): string {
+    let out = text;
     out = replaceAll(out, BEARER_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, BASIC_RUN, (g) => `${g[1]} `);
     out = replaceAll(out, URL_LOGIN, (g) => g[1], undefined, '@');

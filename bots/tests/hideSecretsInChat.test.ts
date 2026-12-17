@@ -2292,10 +2292,12 @@ describe('CodeRabbit on #2210 (review of 17 Dec): link queries, codes after a he
     it('a code whose label ends the value of a custom header is hidden with the header: the label is the code label of the words after the quote', () => {
         for (const label of ['your verification code:', 'your verification code is', 'security code:', 'Backup codes:']) {
             const code = label.startsWith('Backup') ? '4k8d-9fh2 7m2q-5zx1' : '482913';
-            const text = `curl -H "X-T: ${label}" ${code} done`;
-            for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 1000)]) {
-                expect(out, text).not.toMatch(/482913|4k8d|7m2q/);
-                expect(out.endsWith(' done'), text).toBe(true);
+            // (a value of its own in front of the label: it is hidden as well as the code, so the test does not pass by leaving the whole value alone when a label is found)
+            for (const text of [`curl -H "X-T: ${label}" ${code} done`, `curl -H "X-T: dummyvalue9 ${label}" ${code} done`]) {
+                for (const out of [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 1000)]) {
+                    expect(out, text).not.toMatch(/482913|4k8d|7m2q|dummyvalue9/);
+                    expect(out.endsWith(' done'), text).toBe(true);
+                }
             }
         }
     });
@@ -2334,4 +2336,59 @@ describe('CodeRabbit on #2210 (review of 17 Dec): link queries, codes after a he
         expect(shown).toContain('plain words that carry nothing');
         hider.finish();
     }, 60_000);
+
+    describe('CodeRabbit on #2210 (review of 17 Dec, 9b7b9dbec): what the header rule takes away is still read by the rules after it', () => {
+        const everyWay = (text: string): string[] => [hideSecrets(text), streamedAt(text, 1), streamedAt(text, 7), streamedAt(text, 1000)];
+
+        it('a quoted password that holds a header, whose only digit is in the header value, is hidden whole', () => {
+            for (const text of [`password: "alpha beta -H 'X-T: abc9def' gamma delta" end`, `my password is "alpha beta -H 'X-Token: ab12' gamma delta" ok`]) {
+                for (const out of everyWay(text)) {
+                    expect(out, text).not.toMatch(/alpha|beta|gamma|delta|abc9def|ab12/);
+                    expect(out.endsWith(' end') || out.endsWith(' ok'), text).toBe(true);
+                }
+            }
+        });
+
+        it('a bare header whose value is the word that names a login code does not take the code after it away from the code rules', () => {
+            for (const text of ['curl -H X-Otp: otp 482913 now', 'curl -H X-Foo: otp: 482913 now', 'curl -H Authorization: your otp is 482913 now']) {
+                for (const out of everyWay(text)) {
+                    expect(out, text).not.toContain('482913');
+                    expect(out.endsWith(' now'), text).toBe(true);
+                }
+            }
+        });
+
+        it('a word that names a secret and ends a header value keeps naming the token after the closing quote', () => {
+            for (const label of ['the api token', 'access token:', 'secret', 'api key is']) {
+                const text = `curl -H "X-Foo: ${label}" Zq9k2xLm4n8pQrst done`;
+                for (const out of everyWay(text)) {
+                    expect(out, text).not.toContain('Zq9k2xLm4n8pQrst');
+                    expect(out.endsWith(' done'), text).toBe(true);
+                }
+            }
+            for (const text of ['curl -H X-Foo: apikey: Zq9k2xLm4n8pQrst done']) for (const out of everyWay(text)) expect(out, text).not.toContain('Zq9k2xLm4n8pQrst');
+        });
+
+        it('a command separator after a header value stays in sight with the command that follows it, whole and streamed', () => {
+            const cases: Array<[string, string]> = [
+                ['curl -H "X-Key: abc123def456";echo done', ';echo done'],
+                ['curl -H "X-Key: abc123def456" ;echo done', ';echo done'],
+                ['curl -H "X-Key: abc123def456"|jq . done', '|jq . done'],
+                ['curl -H "X-Key: abc123def456"&&echo done', '&&echo done'],
+                ["curl -H 'X-Key: abc123def456'; echo done", '; echo done'],
+                ['curl -H X-Key: abc123def456; echo done', '; echo done'],
+                ["curl -H \"X-Key: abc123def456\"'tail99';echo done", ';echo done'],
+            ];
+            for (const [text, kept] of cases) {
+                for (const out of everyWay(text)) {
+                    expect(out, text).not.toMatch(/abc123def456|tail99/);
+                    expect(out.endsWith(kept), `${text} -> ${out}`).toBe(true);
+                }
+            }
+            // (a mark inside the quotes, an escaped one, or one glued inside a word with no quote before it is part of the value: when in doubt it is hidden)
+            for (const text of ['curl -H "X-Key: a;b123def456" done', 'curl -H "X-Key: abc123def456"\\;tail99 done', 'curl -H X-Key: abc123;def456 done']) {
+                for (const out of everyWay(text)) expect(out, text).not.toMatch(/b123def456|tail99|def456|abc123/);
+            }
+        });
+    });
 });
