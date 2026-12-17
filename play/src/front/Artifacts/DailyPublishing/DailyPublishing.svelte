@@ -17,6 +17,9 @@
     const tabs = ["discover", "library", "yours"] as const;
     let tab: (typeof tabs)[number] = "yours";
     let me: Personal | undefined;
+    // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
+    // person with no team, an answer that failed or has not come yet), and what it shows is gone the moment that stops being true.
+    let access: "unknown" | "member" | "none" = "unknown";
     let error = false;
     let starting = false;
     let chatError = false;
@@ -38,12 +41,23 @@
     $: dates = current ? monthGrid(current) : [];
     $: first = me?.days[0]?.date.slice(0, 7);
     $: weekly = me?.week.filter((key) => days.has(key)) ?? [];
+    // First: closing the window forgets who the person is for Library, and the two lines after it must see that in the same turn.
     $: if (visible) void refresh();
     else clear();
+    $: shown = tabs.filter((name) => name !== "library" || access === "member");
+    $: if (access === "none" && tab === "library") leaveLibrary();
+
+    function leaveLibrary() {
+        tab = "yours";
+        dayKey = "";
+        profile = false;
+        share = undefined;
+    }
 
     function clear() {
         request++;
         me = undefined;
+        access = "unknown";
         share = undefined;
         clearTimeout(timer);
     }
@@ -54,6 +68,7 @@
         signedIn = localUserStore.isLogged();
         if (!signedIn) {
             clear();
+            access = "none";
             return;
         }
         error = false;
@@ -67,11 +82,15 @@
         }, midnight.getTime() - now.getTime());
         try {
             const result = await loadPersonal();
-            if (turn === request) me = result;
+            if (turn === request) {
+                me = result;
+                access = result.teams.length ? "member" : "none";
+            }
         } catch {
             if (turn === request) {
                 error = true;
                 me = undefined;
+                access = "none";
             }
         }
     }
@@ -149,7 +168,7 @@
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs as name (name)}
+        {#each shown as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -176,10 +195,10 @@
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        <slot name="library" />
-        {#if me}
-            {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
-        {:else if !signedIn}<p>{words.signedOut}</p>{/if}
+        {#if access === "member"}
+            <slot name="library" />
+            {#if me}{#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}{/if}
+        {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
         <h3>{label(selected.date, $locale, { dateStyle: "full" })}</h3>
@@ -314,7 +333,8 @@
     }
     nav {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
         padding: 4px;
         background: #19152a;
         border-radius: 16px;
