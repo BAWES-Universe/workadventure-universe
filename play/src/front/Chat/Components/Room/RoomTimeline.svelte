@@ -676,7 +676,11 @@
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)
             ? {
-                  key: `${room.id}|${ownBrick.id}|${ownBrick.name}|${ownBrick.hello ?? ""}|${$locale}`,
+                  // The greeting of the first chat is another message than the ordinary one: when the chat becomes (or stops being) a first chat,
+                  // for instance as the Brick comes online, the hello is made again in its words
+                  key: `${room.id}|${ownBrick.id}|${ownBrick.name}|${ownBrick.hello ?? ""}|${$locale}|${
+                      welcome ? "first" : ""
+                  }`,
                   make: () =>
                       brickHelloMessage(
                           room.id,
@@ -1727,7 +1731,8 @@
                                 <Message message={shownHello.message} plain />
                             </li>
                         {/key}
-                        {#if firstChat && brickCard}
+                        <!-- The name and the Apps are asked while this is a first chat, whether or not the starters card was closed: its closed state is its own -->
+                        {#if firstChat}
                             {#key room.id + firstChat.id}
                                 <li class="last:pb-3"><BrickFirstChat brick={firstChat} /></li>
                             {/key}
@@ -1971,7 +1976,7 @@
                             botName={ownBrick.name}
                             headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
                                 ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
-                                : (welcome?.suggests(ownBrick.name) ?? $LL.chat.brick.suggests({ name: ownBrick.name }))}
+                                : welcome?.suggests(ownBrick.name) ?? $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

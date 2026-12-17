@@ -5,7 +5,7 @@ import type { AppOffer, BrickCard } from "./Brick";
 import type { BrickComputerView } from "./Computer/BrickComputer";
 import { STARTER_APPS } from "./BrickHello";
 
-/** Only a signed-in owner's empty direct room, never a pending room, a guest, or a Brick that has its own hello. */
+/** Only a signed-in owner's empty direct room with their first (default) Brick, never a pending room, a guest, another Brick, or a Brick that has its own hello. */
 export function firstChatBrick(
     brick: BrickCard | undefined,
     empty: boolean,
@@ -13,7 +13,9 @@ export function firstChatBrick(
     peers: number,
     ready: boolean
 ): BrickCard | undefined {
-    return brick?.enabled && !brick.hello?.trim() && empty && direct && peers === 1 && ready ? brick : undefined;
+    return brick?.enabled && brick.isDefault && !brick.hello?.trim() && empty && direct && peers === 1 && ready
+        ? brick
+        : undefined;
 }
 
 export const asksForName = (brick: BrickCard) => brick.isDefault && brick.name === "Brick";

@@ -6,7 +6,7 @@ import type { BrickCard } from "../Brick";
 import { NAME_MAX } from "../../../external-modules/bots/roomBricksModel";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
-import { i18nObject } from "../../../../i18n/i18n-util";
+import { i18nObject, locales } from "../../../../i18n/i18n-util";
 import { firstChatWelcome, firstChatWords } from "../../../../i18n/brickFirstChat";
 import { brickHello, brickStartersCard } from "../BrickHello";
 import {
@@ -107,6 +107,29 @@ describe("the first chat, before any message", () => {
         expect(firstChatBrick(card, true, true, 1, false)).toBeUndefined();
         expect(firstChatBrick({ ...card, enabled: false }, true, true, 1, true)).toBeUndefined();
         expect(firstChatBrick({ ...card, hello: "My first words" }, true, true, 1, true)).toBeUndefined();
+        // Another Brick of the owner, with no words of its own yet, is not the one that is asked its name and given Apps here
+        expect(firstChatBrick({ ...card, isDefault: false }, true, true, 1, true)).toBeUndefined();
+    });
+
+    it("has its own words for every language the game is translated into, English only for one it is not", () => {
+        const english = firstChatWords("en-US");
+        for (const language of locales.filter((candidate) => candidate !== "en-US")) {
+            const words = firstChatWords(language);
+            expect(words, language).not.toBe(english);
+            for (const key of Object.keys(english) as (keyof typeof english)[]) {
+                if (key === "saved") {
+                    expect(words.saved("Zed"), `${language} ${key}`).toContain("Zed");
+                    expect(words.saved("Zed"), `${language} ${key}`).not.toBe(english.saved("Zed"));
+                } else if (key === "names") {
+                    expect(words.names, `${language} ${key}`).toHaveLength(english.names.length);
+                    expect(words.names, `${language} ${key}`).not.toEqual(english.names);
+                } else {
+                    expect(words[key], `${language} ${key}`).not.toBe(english[key]);
+                }
+            }
+        }
+        expect(firstChatWords("xx-XX")).toBe(english);
+        expect(firstChatWords("fr-FR").save).toBe("Enregistrer");
     });
 
     it("renames only the original default Brick and follows the same clean name and length rules as Orbit", () => {
