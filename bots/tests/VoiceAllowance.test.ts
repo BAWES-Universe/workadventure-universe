@@ -698,6 +698,23 @@ describe('what a person has left', () => {
         expect(b.lefts).toEqual([`room_7:on:11|${RESET}`]);
     });
 
+    it('refreshes on a new visit even if an allowance request from the old one is pending', async () => {
+        const b = bot();
+        let finish!: () => void;
+        b.orbit.voiceRepliesLeft.mockImplementationOnce(() => new Promise((resolve) => {
+            finish = () => resolve({ left: 3, resetsAt: RESET });
+        }));
+        await b.connect();
+        await flush();
+        b.calls.spaceUserLeft(SPACE, 'room_7');
+        await b.connect();
+        await flush();
+        expect(b.lefts).toEqual(['room_7:on:25|']);
+        finish();
+        await flush();
+        expect(b.lefts).toEqual(['room_7:on:25|']);
+    });
+
     it('is forgotten when the person leaves, so a later visit starts from what Orbit says then', async () => {
         const b = bot();
         await b.connect();

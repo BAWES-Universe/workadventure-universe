@@ -632,6 +632,56 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.game.drafts).toEqual([]);
     });
 
+    it('keeps the room for a known returning speaker and waits for their own ordered acknowledgement', () => {
+        const t = talking({ room: true });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.partial', text: 'old words' });
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(1);
+        const people = t.sent.filter((m) => m.type === 'room.people').at(-1)?.people;
+        expect(people?.find((p) => p.participantId === 'room_7')).not.toHaveProperty('languages');
+        const request = t.sent.filter((m) => m.type === 'mode.set').filter((m) => m.participantId === 'room_7').at(-1)!;
+        expect(request.requestId).toBeTruthy();
+        const ack = { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        t.game.drafts.length = 0;
+        t.fromWorker({ ...ack, requestId: 'other' });
+        t.fromWorker({ ...ack, epoch: t.epoch + 1 });
+        t.say({ type: 'user.turn', outcome: 'final', text: 'old words', audioMs: 400 });
+        expect(t.game.drafts).toEqual([]);
+        t.say({ type: 'user.partial', participantId: 'room_8', turnId: '1-2', text: 'uninterrupted' });
+        t.fromWorker(ack);
+        t.say({ type: 'user.turn', outcome: 'final', turnId: '1-3', text: 'fresh words', audioMs: 400 });
+        expect(t.game.drafts.map(([id, d]) => [id, d.text])).toEqual([['room_8', 'uninterrupted'], ['room_7', 'fresh words']]);
+    });
+
+    it('ignores an acknowledgement from an earlier return to the same room', () => {
+        const t = talking({ room: true });
+        const rejoin = () => {
+            t.calls.spaceUsers(SPACE, [t.person('room_8')]);
+            t.calls.spaceUsers(SPACE, [t.person('room_8'), t.person('room_7')]);
+            const request = t.sent.filter((m) => m.type === 'mode.set').at(-1)!;
+            return { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        };
+        const before = rejoin();
+        const now = rejoin();
+        t.fromWorker(before);
+        t.say({ type: 'user.partial', text: 'too early' });
+        t.fromWorker(now);
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'current' });
+        expect(t.game.drafts.map(([, d]) => d.text)).toEqual(['current']);
+    });
+
+    it('renews the room when a returning id has no known UUID', () => {
+        const t = setup();
+        const guest = t.person('room_7', { uuid: '' });
+        t.calls.spaceUsers(SPACE, [guest, t.person('room_8')]);
+        t.calls.handlePrivateEvent(t.livekit('invite'));
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, guest);
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(2);
+    });
+
     it('shows words heard through the LiveKit room the same way', () => {
         const t = talking({ room: true });
         t.say({ type: 'user.partial', text: 'in the meeting' });
