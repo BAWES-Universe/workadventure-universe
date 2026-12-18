@@ -8,6 +8,7 @@
  * - Usage tracking
  */
 
+import { beginResearch, creditResearch, ownResearch, rememberResearch, researchKind, researchOf, skippedResearch, wasSkipped } from './Research';
 import { createHash } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
@@ -2917,6 +2918,9 @@ export class AIService {
                                 .filter((tr) => canAnnounce(shownAs(tr)) && showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
                                 .map((tr) => {
                                     const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
+                                    if (wasSkipped(tr.result)) return { ...ended, skipped: true as const };
+                                    const research = channel === 'dm' && !forOthers ? researchOf(tr.result) : undefined;
+                                    if (research) return { ...ended, research };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
                                     if (channel !== 'dm' || forOthers || !toolServerMap.has(tr.name)) return ended;
                                     const shows = stepDetails(pendingToolCalls.find((call) => call.id === tr.id)?.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
@@ -5012,6 +5016,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const listing = await this.instantFor(botId, playerId, undefined, admin);
             const tool = InstantOffers.toolNamed(listing, name);
             if (!tool) return { success: false, outcome: 'not_sent', error: 'That Instant App is not available right now.', note: 'Nothing ran. Say so in one plain sentence and carry on another way. Do not try it again in this reply.' };
+            const attempt = tool.kind === 'research' ? beginResearch(turn, tool.toolkit) : undefined;
+            if (tool.kind === 'research' && !attempt) return skippedResearch();
             // One task for this turn: its receipt is opened before its first run, and its key goes with every run. A task whose receipt was
             // closed is not used again (a reply written again runs under a task of its own)
             let task = turn.tasks[turn.tasks.length - 1];
@@ -5031,6 +5037,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // Every step landed so far counts, also those of runs that started after this one (this run is not in the list yet)
                 const mixed = mixedTaskNote(mine.ended, ran.ended);
                 if (mixed && typeof ran.result.note === 'string') ran = { ...ran, result: { ...ran.result, note: ran.result.note + mixed } };
+                if (attempt) {
+                    attempt.outcome = ran.stop ? 'unknown' : ran.ended === 'failed' ? 'failed' : ran.ended === 'worked' ? 'worked' : 'unknown';
+                    if (!ran.notSent) rememberResearch(ran.result, creditResearch(researchKind(name) ?? 'search', attempt, opened?.link));
+                }
                 mine.ended.push(ran.ended);
             } finally {
                 mine.running--;
@@ -6647,6 +6657,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 break;
                             }
                             if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                            // A personal search uses the same reservation as a credit-backed search. Never bypass the App's own gate.
+                            const ownSearch = !forOthers && channel === 'dm' && botId && playerId !== undefined && this.ownBricks?.has(botId)
+                                ? ownResearch(toolCall.name, mcpServerConfig) : undefined;
+                            const ownTurn = ownSearch ? this.conversationMemory?.getMemory(botId!, playerId!)?.instantTurn : undefined;
+                            const attempt = ownSearch && ownTurn ? beginResearch(ownTurn, ownSearch.app) : undefined;
+                            if (ownSearch && !attempt) {
+                                release?.();
+                                result = skippedResearch();
+                                break;
+                            }
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
@@ -6662,6 +6682,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             }
                             if (memory && result && typeof result === 'object' && !Array.isArray(result) && (result as { outcome?: unknown }).outcome === 'uncertain') {
                                 (memory.sharedUncertain ??= new Set()).add(repeatKey);
+                            }
+                            if (attempt && ownSearch) {
+                                const outcome = outcomeOf(result);
+                                attempt.outcome = outcome === 'succeeded' ? 'worked' : outcome === 'failed' ? 'failed' : 'unknown';
+                                if (outcome !== 'notSent') rememberResearch(result, { kind: ownSearch.kind, payer: 'own', ...(attempt.fallback ? { fallback: true } : {}) });
                             }
                             // A call that proved it made nothing doesn't count toward the limit
                             if (release && ['failed', 'notSent'].includes(outcomeOf(result))) release();
@@ -7790,7 +7815,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         calls: ToolCall[],
         announcedIds: Set<string>,
         openIds: Set<string>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, Partial<ToolServerEntry>>
     ): ToolStep[] {
         const fresh = calls.filter((call) => call.id && call.name && !announcedIds.has(call.id));
         for (const call of fresh) {
@@ -7813,11 +7838,18 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /** The calls a reset starts, as the steps line shows them: tool servers' tools and our own work tools (#1545). */
     private stepsOf(
         calls: Array<{ id: string; name: string; arguments?: unknown }>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, Partial<ToolServerEntry>>
     ): ToolStep[] {
         return calls
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
-            .map((call) => describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName));
+            .map((call) => {
+                const entry = toolServerMap.get(call.name);
+                const lookup = ownResearch(call.name, entry);
+                if (lookup || (!entry && isInstantTool(call.name) && researchKind(call.name))) {
+                    return { id: call.id, doing: 'Searching', done: 'Web search', kind: 'search' as const, group: 'research', search: true };
+                }
+                return describeStep(call, entry?.title, entry?.serverName);
+            });
     }
 
     /**

@@ -13,6 +13,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import axios from 'axios';
 import { AdminApiService, type InstantListing, type InstantRunAnswer } from '../server/AdminApiService';
+import { researchOf, wasSkipped } from '../ai/Research';
 import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
 import {
@@ -980,6 +981,9 @@ describe('in a Brick’s owner chat (AIService)', () => {
         const [a, b] = await Promise.all([ai.runInstantToolCall(first, { query: 'a' }, where), ai.runInstantToolCall(second, { query: 'b' }, where)]);
         expect(orbit.instantRun).toHaveBeenCalledTimes(1);
         expect(a.success).toBe(true);
+        expect(researchOf(a)).toEqual({ kind: 'sources', payer: 'credit', receipt: 'act_1' });
+        expect(researchOf({ ...a })).toBeUndefined();
+        expect(wasSkipped(b)).toBe(true);
         expect(b).toMatchObject({ outcome: 'not_sent', reason: 'research_already_requested' });
         expect(await ai.runInstantToolCall(second, { query: 'c' }, where)).toMatchObject({ outcome: 'not_sent' });
         expect(orbit.instantRun).toHaveBeenCalledTimes(1);
@@ -993,6 +997,7 @@ describe('in a Brick’s owner chat (AIService)', () => {
         const fallback = await ai.runInstantToolCall(second, { query: 'b' }, where);
         expect(instantRun).toHaveBeenCalledTimes(status === 'failed' ? 2 : 1);
         expect(fallback.success).toBe(status === 'failed');
+        expect(researchOf(fallback)).toEqual(status === 'failed' ? { kind: 'web', payer: 'credit', receipt: 'act_1', fallback: true } : undefined);
         expect(await ai.runInstantToolCall(first, { query: 'c' }, where)).toMatchObject({ outcome: 'not_sent' });
     });
     /** A new message from the person, through the real start of a reply: it clears what the last turn kept (its tool calls), as a new turn does. */

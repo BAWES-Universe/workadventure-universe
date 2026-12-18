@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { researchAnswer } from '../ai/Research';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -687,6 +688,8 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        let searched = false;
+        const ownDm = !!person.uuid && person.isGuest === false && config.brick?.ownerUuid === person.uuid && !config.brick.deleted;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
@@ -732,7 +735,8 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (chunk.toolSteps?.some((step) => step.search)) searched = true;
+                    if (interim) await hooks.onInterimMessage?.(searched ? researchAnswer(interim) : interim, usedReviewNotes);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -745,7 +749,16 @@ export class DmReplyService extends BaseBehavior {
                     continue;
                 }
                 if (chunk.toolStepResults) {
-                    if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
+                    // A private receipt still belongs to the owner when ordinary tool details are hidden.
+                    // Only the closed research labels are sent in that case, never arguments or the result body.
+                    const research = chunk.toolStepResults.filter((step) => step.research);
+                    if (research.length) searched = true;
+                    if (ownDm && research.length && !showSteps) {
+                        steps ??= new ReplySteps();
+                        steps.start(research.map(({ id }) => ({ id, doing: 'Searching', done: 'Web search', group: 'research', kind: 'search' })));
+                    }
+                    const results = ownDm ? chunk.toolStepResults : chunk.toolStepResults.map(({ research, ...step }) => step);
+                    if (steps?.finish(results)) await showStepsNow();
                     continue;
                 }
                 if (chunk.usedReviewNotes) {
@@ -909,7 +922,7 @@ export class DmReplyService extends BaseBehavior {
             admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
             words: replyText, question: text, lines, turn: playerMemory?.pendingBricks, instant: playerMemory?.instantTurn,
         });
-        replyText = withJobLines(usage.words, usage.lines);
+        replyText = withJobLines(searched ? researchAnswer(usage.words) : usage.words, usage.lines);
         if (usage.kept) historyText = withJobLines(usage.kept, usage.lines);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');

@@ -44,8 +44,8 @@ type ToolDefinition = { type: 'function'; function: { name: string; description:
 /** A tool's own description, with the one rule that matters at the call: it runs for the owner and is paid from their credit, once for each thing asked (a job that needs several runs, like two emails, gets one for each). */
 const DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it only when it really helps, never to test it, and once for each thing asked: never again for the same thing, while a request that needs several runs (two emails, three events) gets one run for each.';
 
-/** A research App's tail: a thin answer may be searched again with other words or another research App (Orbit stops a question at its limit). */
-const RESEARCH_DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it when it helps, never to test it, and never twice with the same words.';
+/** Search choices are enforced per question by the dispatcher as well as explained to the model. */
+const RESEARCH_DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it when it helps, never to test it. Use a second research App only after a confirmed failure, never twice with the same words.';
 
 /** Only an App Orbit says is a research one may be searched again; any other kind, or none, keeps "once for each thing asked". */
 const tailFor = (tool: InstantToolInfo): string => (tool.kind === 'research' ? RESEARCH_DESCRIPTION_TAIL : DESCRIPTION_TAIL);
@@ -89,23 +89,16 @@ export function researchAppsOf(listing: InstantListing | null): Array<{ app: str
     return apps;
 }
 
-/** What the Brick is told about its research Apps: which, what each is good at, how to use them, and the one-line nudge for an App new to its owner. */
+/** What the Brick is told about its research Apps: which, what each is good at, how to use them, and when it makes sense to suggest a personal account. */
 function researchNote(listing: InstantListing | null): string[] {
     const apps = researchAppsOf(listing);
     if (apps.length === 0) return [];
-    const fresh = apps.filter((one) => one.firstUse);
-    const yourOwn = fresh.length === 1 ? `${fresh[0].app} account` : 'account of that App';
     return [
         `Research Apps: ${apps.map((one) => withStrength(one.app, one.strength)).join(', ')}. They are on for your owner with nothing to set up or connect: when a question needs facts from the web (news, prices, places, opening hours, people, companies, studies), search right away with the App whose strength fits best, then answer from what you found. Do not ask first, and never offer to connect or switch on anything for these.`,
         'If your owner has their own search App on for you (another research or web search App among your tools), use it first; these are for when they do not.',
-        'Try them in the order given unless another one fits the question better. Research Apps are the one exception to once for each thing asked: when the answer is thin or off the point, you may try another research App or other words once or twice, never twice with the same words; stop when you have enough, and if one says you have done as many look-ups as one question may have, answer from what you have.',
-        'In your reply, say which App you searched with, by its name, and give the sources as links.',
-        ...(fresh.length > 0
-            ? [
-                  `The first time in this chat that you use ${fresh.map((one) => one.app).join(' or ')}, end that reply with one short line in their language saying that with their own free ${yourOwn} there is no Universe limit, with [Apps](#apps) after it. Once for each of these Apps, never for any other, and never more than one such line in a reply.`,
-              ]
-            : []),
-        'When they ask what else you could use: name these research Apps with what each is good at, and say any other research service can be added with Add your own app on [Apps](#apps).',
+        'Choose one research App in the order given unless another fits better. Try a different research App only after a confirmed failure. Never call both together. A weak answer, a refusal, a pending result, or as many look-ups as one question may have are all reasons to stop.',
+        'Never name an App in the reply. Give the sources as links. The activity line identifies the search and who paid.',
+        'If an App the job requires is missing, suggest connecting their own account with Add your own app on [Apps](#apps). Do not suggest it after a successful search.',
     ];
 }
 
@@ -129,9 +122,8 @@ export function researchStandingNote(research: NonNullable<InstantListing['resea
 
 /**
  * What a Brick with Instant Apps is told with its instructions. Research Apps are on for its owner with nothing to set up (Orbit's list for
- * this Brick, cheapest first): the Brick searches right away when a question needs it, picks the App whose strength fits, may try another
- * when the answer is thin (Orbit stops a question at its limit), and the first time it uses an App it says once, in one line, that the
- * owner's own free account of it has no Universe limit. Never a price, an amount or how much credit is left.
+ * this Brick, cheapest first): the Brick searches right away when a question needs it, picks one App whose strength fits and can try another
+ * only when the first actually failed. Never a price, an amount or how much credit is left.
  */
 export function instantToolsNote(listing: InstantListing | null = null): string {
     // Orbit sends a research standing with no tools today; if other Apps ever come with it, the Brick still gets both notes
@@ -543,6 +535,8 @@ export const newInstantTask = (): InstantTask => ({ key: `instant-${randomUUID()
 /** What one chat turn ran: its tasks in order (a reply written again after a receipt was closed runs under a new one). The turn holds its own, so
  * a newer turn starting while it ends never ends the wrong tasks. */
 export interface InstantTurn {
+    /** A retry stays with this question, even if it needs a new receipt. */
+    research?: import('./Research').ResearchAttempt;
     tasks: InstantTask[];
     /** The turn's end came. A run still in flight that lands after it ends its own task itself, since nothing else will. */
     over?: boolean;
@@ -550,8 +544,9 @@ export interface InstantTurn {
     owed?: InstantTask[];
 }
 
-/** The words a receipt carries for what ran: "Exa search". Only the person it belongs to reads them. */
+/** The words a receipt carries for what ran. Only the person it belongs to reads them. */
 export const instantReceiptTitle = (tool: InstantToolInfo): string => {
+    if (tool.kind === 'research') return 'Web search';
     const words = tool.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     return (words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Instant App').slice(0, 100);
 };

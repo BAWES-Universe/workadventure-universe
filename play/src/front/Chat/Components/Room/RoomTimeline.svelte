@@ -113,6 +113,9 @@
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import { userIsConnected } from "../../../Stores/MenuStore";
+    import { APP_OWNER, ownerSender, type AppOwner } from "../../Bots/AppActivity";
+    import { openUsagePage } from "../../Bricks/OpenUsage";
+    import { myUsageStore, myUsageFailed, refreshMyUsage } from "../../Bricks/UsageStore";
     import { brickSummarySlots } from "../../Bricks/BrickSummary";
     import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
@@ -649,6 +652,22 @@
             return false;
         }
     }
+    const privateSender = writable<string | undefined>(undefined);
+    setContext<AppOwner>(APP_OWNER, {
+        sender: privateSender,
+        usage: myUsageStore,
+        failed: myUsageFailed,
+        refresh: refreshMyUsage,
+        open: openUsagePage,
+    });
+    $: appOwner = ownerSender(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId
+    );
+    $: privateSender.set($appOwner);
+
     $: summarySlots = brickSummarySlots(
         matrixRoom?.type === "direct" && $userIsConnected,
         myChatID,

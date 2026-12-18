@@ -2790,6 +2790,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         .then(async () => {
                             // A step can name what was made from a review's notes (a file's name): asked right before each notice or change is sent, so someone who joined meanwhile reads none of it
                             if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
+                            // Research activity is sent only to the signed-in owner, including every edit of this notice.
+                            if (field.steps.some((step) => step.research) && (person.isGuest || !person.uuid || config.brick?.ownerUuid !== person.uuid || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId))) return;
                             const content = { msgtype: 'm.notice', body: text, [STEPS_KEY]: field };
                             if (!stepsEventId) {
                                 stepsEventId = await out.sendMessage(botUserId, event.room_id, content);
