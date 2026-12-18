@@ -8,7 +8,7 @@ import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { buildReplyBlocks, onlyAddsPictures, parseReplyBlocks, type ReplyCard } from '../../libs/shared-utils/src/ReplyCards';
 import { lampShortlist } from '../../libs/shared-utils/src/ReplyCards/fixtures';
 
-const found = vi.hoisted(() => ({ answers: [] as unknown[], stall: false, before: undefined as undefined | (() => void) }));
+const found = vi.hoisted(() => ({ answers: [] as unknown[], stall: false, before: undefined as undefined | (() => void | Promise<unknown>) }));
 vi.mock('../services/CardPictures', () => ({
     CardPictureFinder: class {
         async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>, signal?: AbortSignal) {
@@ -16,7 +16,7 @@ vi.mock('../services/CardPictures', () => ({
                 await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
                 return;
             }
-            found.before?.();
+            await found.before?.();
             for (let index = 0; index < items.length; index++) await onResult(index, found.answers[index] ?? { miss: 'budget' });
         }
     },
@@ -258,6 +258,41 @@ describe('a Brick card reply on Matrix', () => {
             found.before = undefined;
         }
         expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+    });
+
+    it('sends no edit when a third person joined the chat before the edit (the edit repeats the words in a new event for everyone in the room)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        // the homeserver now lists a third member; the bridge was not told by an event
+        found.before = () => client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, BOB]);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:chat_not_theirs'));
+        } finally {
+            found.before = undefined;
+            log.mockRestore();
+        }
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+    });
+
+    it('sends no edit once the clearing of the chat has begun, even if that clearing failed and released its gate (the chat still looks theirs alone)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        // A clearing of the room is asked for while the pictures are looked for: it counts from that moment, whatever becomes of it. The room's members and the
+        // Brick's gate look exactly as before (that is what a failed clearing leaves)
+        found.before = () => (bridge as any).purgeRoom(BOT, BOT_USER, ROOM).catch(() => undefined);
+        client.getMessagesPage.mockRejectedValue(new Error('down'));
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await new Promise((resolve) => setTimeout(resolve, 300));
+        } finally {
+            found.before = undefined;
+        }
+        expect((bridge as any).clearEpochs.get(ROOM)).toBeGreaterThan(0);
         expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
     });
 

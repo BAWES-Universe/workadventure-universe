@@ -786,7 +786,7 @@ describe('A note in a Brick\'s direct message', () => {
         expect(reportsDelivered).not.toHaveBeenCalled();
     });
 
-    it('a third person who joined while the pictures of its cards were stored never gets the note\'s key or draft words in the picture update', async () => {
+    it('a third person who joined while the pictures of its cards were stored gets no picture update at all (no note key, no draft words, no repeated words)', async () => {
         const { bridge, client, deps } = makeBridge();
         const BOB = '@bob:matrix.test';
         const built = buildReplyBlocks([
@@ -812,14 +812,10 @@ describe('A note in a Brick\'s direct message', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Show me lamps and tell the team'));
         await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
-        // The one replacement event is waited for, so the checks below always read it (an edit that never came would pass them all)
+        // Bob is in the room now: the edit repeats the words in a new event for everyone there, so none goes (the person has the words and the tiles already)
+        await new Promise((resolve) => setTimeout(resolve, 150));
         const edits = () => [...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'));
-        await vi.waitFor(() => expect(edits()).toHaveLength(1));
-        for (const edit of edits()) {
-            const sent = JSON.stringify(edit);
-            expect(sent).not.toContain('key-1');
-            expect(sent).not.toContain('Links inside pages do not open');
-        }
+        expect(edits()).toHaveLength(0);
     });
 
     it('an answer with no note sends plain words, as before', async () => {

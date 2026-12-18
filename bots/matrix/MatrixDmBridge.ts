@@ -677,6 +677,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private purgedBots = new Set<string>();
     /** Rooms being cleared right now per Brick (a chat closed for a gone Brick is cleared without its purge having begun): it says nothing meanwhile. */
     private clearingRooms = new Map<string, number>();
+    /** How many times the clearing of a room has begun in this process (never taken back): a picture edit made for words sent before it must not go out after it. */
+    private clearEpochs = new Map<string, number>();
     /** Profile writes started for a Brick and not finished yet, so a purge can wait for them before it clears the profile. */
     private profileWork = new Map<string, Set<Promise<unknown>>>();
     /** Where a room's history was last read to by a purge that ran out of pages, so the next try goes on from there. */
@@ -1777,6 +1779,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * redactions are all in, and a link that cannot be dropped keeps the room joined so the next try finds it again.
      */
     private purgeRoom(botId: string, userId: string, roomId: string): Promise<void> {
+        // From the moment a room's clearing is asked for, what was made for words sent before it never goes out (even when this try fails and is run again)
+        this.clearEpochs.set(roomId, (this.clearEpochs.get(roomId) ?? 0) + 1);
         // One at a time per room: a chat being closed and a purge reaching the same room share the one run
         const running = this.roomPurges.get(roomId);
         if (running) return running;
@@ -2915,6 +2919,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
             // pictures are looked for after the words went out and added by one quiet edit of this same message (addCardPictures)
             const cardsField = reply.text && reply.cards ? this.cardsField(reply.text, reply.cards) : {};
+            // Which clearing of this room the words belong to: a clearing that begins after this point (even one that fails) ends the picture edit for them
+            const clearEpoch = this.clearEpochs.get(event.room_id) ?? 0;
             // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The picture update that follows
             // carries only the words and the cards, never a note field
@@ -2949,7 +2955,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The edit repeats the words in a new room-wide event, so a reply made from someone's files (its words are for who they were meant for) gets none: a join
             // that Matrix took but this server has not yet seen cannot be caught by any check made here, and the tiles are enough
             if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
-                void this.addCardPictures(botUserId, botId, event.room_id, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
+                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
@@ -4236,6 +4242,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botUserId: string,
         botId: string,
         roomId: string,
+        matrixUserId: string,
+        clearEpoch: number,
         wordsEventId: string,
         body: string,
         blocks: ReplyBlocks,
@@ -4244,7 +4252,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ): Promise<void> {
         let stored = 0;
         let outcomeReason = 'update_failed';
+        // The edit repeats the words in a new room-wide event, so it goes only while the chat is still theirs alone: not cleared (or being cleared, even by a try that failed),
+        // not of a Brick being deleted, and the room holds the person and the Brick only (asked of the homeserver again right before it goes, as for every send to that person)
+        const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
+        const aloneNow = async () => stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && stillOurs();
         try {
+            if (!(await aloneNow())) {
+                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+                return;
+            }
             const editFor = (withBlocks: ReplyBlocks) => ({
                 msgtype: 'm.text',
                 body: `* ${body}`,
@@ -4265,7 +4281,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const outcome = await addPictures({ body, blocks }, cards.wanted, {
                 store: async (picture, signal) => {
                     // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the edit that would use it is refused by then, and the file would stay
-                    if (this.saysNothing(botId) || this.roomPurges.has(roomId)) return null;
+                    if (!stillOurs()) return null;
                     return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
                 },
             });
@@ -4282,6 +4298,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return;
             }
             // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing
+            if (!(await aloneNow())) {
+                outcomeReason = 'chat_not_theirs';
+                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+                return;
+            }
             const sent = await send(content);
             if (sent === undefined) outcomeReason = 'edit_suppressed';
             else stored = 0;

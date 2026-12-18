@@ -277,6 +277,17 @@ describe('an App\'s own tool that is named show_cards', () => {
     });
 });
 
+describe('an App\'s own tool with the built-in\'s exact name', () => {
+    it('never had files taken from its answer: every universe_* name is read as an App answer (data), before and after the card tool', () => {
+        const { service, memory } = serviceWithMemory();
+        const held = memory as unknown as { pendingMedia?: Array<{ url: string }> };
+        const withLink = { success: true, image: 'https://shop.example/photo.jpg' };
+        service['preQueueToolResults']([{ id: 'app-1', name: 'universe_show_cards', result: withLink }], new Set(), 'b1', 1, true);
+        service['preQueueToolResults']([{ id: 'app-2', name: 'universe_other_tool', result: withLink }], new Set(), 'b1', 1, true);
+        expect(held.pendingMedia ?? []).toEqual([]);
+    });
+});
+
 describe('a Brick that answers someone who is not its owner', () => {
     /** The names of the tools the model is handed for one reply, with `forOthers` set as Orbit says for the asker. */
     const handedToModel = async (forOthers: boolean) => {
