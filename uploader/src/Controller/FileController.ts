@@ -1,4 +1,3 @@
-import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { v4 } from "uuid";
 //import {HttpRequest, HttpResponse} from "uWebSockets.js";
 //import {Readable} from 'stream'
@@ -6,6 +5,7 @@ import { AxiosError } from "axios";
 import { Express, NextFunction, Request, Response } from "express";
 import multer from "multer";
 import * as Sentry from "@sentry/node";
+import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { uploaderService, CdnNotConfiguredError } from "../Service/UploaderService";
 import { getCdnProvider, isCdnConfigured } from "../Service/StorageProviderService";
 import { ByteLenghtBufferException } from "../Exception/ByteLenghtBufferException";
@@ -105,72 +105,83 @@ export class FileController {
   }
 
   uploadAudioMessage() {
-    this.App.post("/upload-audio-message", async (request, response) => {
-      // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
-      // check a session against, so nobody gets in.
-      if (!SECRET_KEY) {
-        response.status(503).json({ message: "uploads-not-configured" });
-        return;
-      }
-      if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
-        response.status(401).json({ message: "not-logged" });
-        return;
-      }
+    this.App.post("/upload-audio-message", (request, response) => {
+      // The handler is async; nothing that goes wrong in it may be left unhandled
+      this.receiveAudioMessage(request, response).catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
+      });
+    });
+  }
 
-      const { audio } = await chatFileLimits();
-      const uploadAudio = multer({
-        storage: multer.memoryStorage(),
-        limits: { fileSize: audio + 1, files: 1 },
-      }).single("file");
-      uploadAudio(request, response, (err: unknown) => {
-        (async () => {
-          if (err instanceof multer.MulterError) {
-            if (err.code === "LIMIT_FILE_SIZE") {
-              return response.status(413).json({
-                message: "file-too-big",
-                maxFileSize: audio,
-              });
-            }
-            return response.status(400).send("Invalid upload.");
-          }
-          if (err) {
-            throw err;
-          }
-          if (!request.file) {
-            return response.status(400).send("No files were uploaded.");
-          }
+  private async receiveAudioMessage(request: Request, response: Response): Promise<void> {
+    // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
+    // check a session against, so nobody gets in.
+    if (!SECRET_KEY) {
+      response.status(503).json({ message: "uploads-not-configured" });
+      return;
+    }
+    if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
+      response.status(401).json({ message: "not-logged" });
+      return;
+    }
 
-          const extension = validateAudioMessage(
-            request.file.originalname,
-            request.file.mimetype,
-            request.file.buffer
-          );
-          if (extension === undefined) {
-            return response
-              .status(415)
-              .json({ message: "unsupported-audio-file" });
+    const { audio } = await chatFileLimits();
+    const uploadAudio = multer({
+      storage: multer.memoryStorage(),
+      limits: { fileSize: audio + 1, files: 1 },
+    }).single("file");
+    uploadAudio(request, response, (err: unknown) => {
+      (async () => {
+        if (err instanceof multer.MulterError) {
+          if (err.code === "LIMIT_FILE_SIZE") {
+            return response.status(413).json({
+              message: "file-too-big",
+              maxFileSize: audio,
+            });
           }
+          return response.status(400).send("Invalid upload.");
+        }
+        if (err) {
+          throw err;
+        }
+        if (!request.file) {
+          return response.status(400).send("No files were uploaded.");
+        }
 
-          // The extension is part of the id so that the download serves an audio Content-Type.
-          const audioMessageId = `${v4()}.${extension}`;
+        const extension = validateAudioMessage(
+          request.file.originalname,
+          request.file.mimetype,
+          request.file.buffer
+        );
+        if (extension === undefined) {
+          return response
+            .status(415)
+            .json({ message: "unsupported-audio-file" });
+        }
 
-          await uploaderService.uploadTempFile(
-            audioMessageId,
-            request.file.buffer,
-            60
-          );
+        // The extension is part of the id so that the download serves an audio Content-Type.
+        const audioMessageId = `${v4()}.${extension}`;
 
-          return response.status(200).json({
-            id: audioMessageId,
-            path: `/download-audio-message/${audioMessageId}`,
-          });
-        })().catch((e) => {
-          console.error(e);
-          Sentry.captureException(e);
-          if (!response.headersSent) {
-            response.status(500).send("Internal server error");
-          }
+        await uploaderService.uploadTempFile(
+          audioMessageId,
+          request.file.buffer,
+          60
+        );
+
+        return response.status(200).json({
+          id: audioMessageId,
+          path: `/download-audio-message/${audioMessageId}`,
         });
+      })().catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
       });
     });
   }

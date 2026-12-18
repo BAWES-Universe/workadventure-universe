@@ -8,8 +8,12 @@ import { readXlsxLook, type CellStyle, type SheetLook } from "./spreadsheetStyle
 const READ_BEYOND_SHOWN = 2;
 /** The most a repeated column or row of an OpenDocument sheet is let to count: one more than the reader goes on to use. */
 const OPEN_DOCUMENT_LIMITS = {
-    get columns() { return fileLimits.tableColumns + 1; },
-    get rows() { return fileLimits.tableRows + READ_BEYOND_SHOWN + 1; },
+    get columns() {
+        return fileLimits.tableColumns + 1;
+    },
+    get rows() {
+        return fileLimits.tableRows + READ_BEYOND_SHOWN + 1;
+    },
 };
 /**
  * A sheet's text can be many times its zip, and every cell it holds takes about eight times its text in memory once read
@@ -155,7 +159,7 @@ function applyMerges(
     merges: SheetJs.Range[] | undefined,
     rows: SheetCell[][],
     lastRow: number,
-    lastColumn: number
+    lastColumn: number,
 ): void {
     if (!merges) return;
     let visits = 0;
@@ -197,7 +201,7 @@ function viewOfSheet(
     name: string,
     sheet: SheetJs.WorkSheet,
     workbook: WorkbookBudget,
-    look: SheetLook | undefined
+    look: SheetLook | undefined,
 ): SheetView {
     const reference = sheet["!ref"];
     // A sheet with no cells is drawn like Excel draws it: the grid of one empty cell, A1.
@@ -299,7 +303,7 @@ function tagWithLimitedRepeats(tag: string): string {
         (whole, name: string, kind: "columns" | "rows", quote: string, text: string) => {
             const limited = String(Math.min(repeatCountOf(text, kind), OPEN_DOCUMENT_LIMITS[kind]));
             return limited === text ? whole : `${name}${quote}${limited}${quote}`;
-        }
+        },
     );
 }
 
@@ -435,7 +439,7 @@ function scanOpenDocument(xml: string): { hidden: Set<string>; cutRows: Map<stri
             if (!selfClosing) {
                 rowsOf.cut = Math.min(
                     rowsOf.cut + Math.max(0, repeated - OPEN_DOCUMENT_LIMITS.rows),
-                    Number.MAX_SAFE_INTEGER
+                    Number.MAX_SAFE_INTEGER,
                 );
                 rowsOf.before = Math.min(rowsOf.before + repeated, Number.MAX_SAFE_INTEGER);
             }
@@ -475,7 +479,7 @@ async function prepareOpenDocument(bytes: ArrayBuffer): Promise<OpenDocument> {
     if (!content) return { data: new Uint8Array(bytes), hidden: new Set(), cutRows: new Map() };
     const text = asReaderSees(await content.async("string"));
     const spaced = text.replace(SPACE_RUN, (whole, run: string) =>
-        Number(run) > MAX_SPACE_RUN ? `<text:s text:c="${MAX_SPACE_RUN}"/>` : whole
+        Number(run) > MAX_SPACE_RUN ? `<text:s text:c="${MAX_SPACE_RUN}"/>` : whole,
     );
     const scanned = scanOpenDocument(spaced);
     const { hidden, cutRows } = scanned;

@@ -1,5 +1,5 @@
-import { AUDIO_MESSAGE_MAX_FILE_SIZE } from "./AudioMessageValidator";
 import { ADMIN_API_URL, UPLOAD_MAX_FILESIZE } from "../Enum/EnvironmentVariable";
+import { AUDIO_MESSAGE_MAX_FILE_SIZE } from "./AudioMessageValidator";
 
 const MB = 1024 * 1024;
 const SERVICE_MB = 50; // Synapse homeserver.yaml.template max_upload_size

@@ -97,7 +97,7 @@ describe("chat file uploads, who may upload and delete", () => {
 
   // Orbit changed a limit and the uploader has read it (uploads never wait for that read themselves)
   async function orbitSays(values: Record<string, number>) {
-    config.mockReset().mockImplementation(async () => Response.json({ values }));
+    config.mockReset().mockImplementation(() => Promise.resolve(Response.json({ values })));
     await resetChatFileLimits();
     void chatFileLimits();
     await limitsSettled();
@@ -229,7 +229,7 @@ describe("chat file uploads, who may upload and delete", () => {
     await orbitSays({ personFileMb: 20 });
     config.mockClear();
     ageChatFileLimits(11_000);
-    config.mockImplementation(async () => Response.json({ values: { personFileMb: 1 } }));
+    config.mockImplementation(() => Promise.resolve(Response.json({ values: { personFileMb: 1 } })));
     // This upload still runs on the old limit; the read it starts lands in the background
     expect((await post([{ name: "a.txt", contents: "x".repeat(1048577) }], { Authorization: token })).status).toBe(200);
     await limitsSettled();

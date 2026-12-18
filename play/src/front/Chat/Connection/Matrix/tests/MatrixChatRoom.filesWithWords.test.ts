@@ -90,7 +90,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
             length: files.length,
             item: (i: number) => files[i],
             [Symbol.iterator]: () => files[Symbol.iterator](),
-        } as unknown as FileList);
+        }) as unknown as FileList;
 
     beforeEach(() => {
         uploadContent = vi.fn((file: File) => Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` }));
@@ -103,7 +103,10 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         const chat = build();
         vi.spyOn(chat, "mediaUploadCeiling").mockResolvedValue(64);
         const larger = new File([new Uint8Array(65)], "sample.bin");
-        await expect(chat.sendFilesWithWords(listOf(picture(), larger), "")).rejects.toMatchObject({ reason: "tooBig", maxFileSize: 64 });
+        await expect(chat.sendFilesWithWords(listOf(picture(), larger), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 64,
+        });
         expect(uploadContent).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
         await chat.sendFilesWithWords(listOf(picture()), "");
@@ -115,7 +118,10 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         vi.spyOn(chat, "includesBrick").mockReturnValue(true);
         const file = new File(["sample"], "sample.bin");
         Object.defineProperty(file, "size", { value: 20 * 1024 * 1024 });
-        await expect(chat.sendFilesWithWords(listOf(file), "")).rejects.toMatchObject({ reason: "tooBig", maxFileSize: 10 * 1024 * 1024 });
+        await expect(chat.sendFilesWithWords(listOf(file), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 10 * 1024 * 1024,
+        });
         expect(uploadContent).not.toHaveBeenCalled();
     });
 
@@ -221,7 +227,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         uploadContent.mockImplementation((file: File) =>
             file.name === "b.png"
                 ? Promise.reject(new Error("too big"))
-                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` }),
         );
         await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png"), picture("c.png")), "these");
         expect(sendMessage.mock.calls.map(([, content]) => content["universe.send_total"])).toEqual([2, 2]);
@@ -231,7 +237,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         uploadContent.mockImplementation((file: File) =>
             file.name === "a.png"
                 ? Promise.resolve({ content_uri: "mxc://matrix.test/a.png" })
-                : Promise.reject(new Error("too big"))
+                : Promise.reject(new Error("too big")),
         );
         const failed = await build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png")), "these");
         expect(failed).toEqual([1]);
@@ -244,12 +250,12 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         uploadContent.mockImplementation((file: File) =>
             file.name === "b.png"
                 ? Promise.reject(new Error("too big"))
-                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+                : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` }),
         );
 
         const failed = await build().sendFilesWithWords(
             listOf(picture("a.png"), picture("b.png"), picture("c.png")),
-            "these"
+            "these",
         );
 
         expect(failed).toEqual([1]);
@@ -262,7 +268,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
 
     it("answers no failed files when all went", async () => {
         await expect(build().sendFilesWithWords(listOf(picture("a.png"), picture("b.png")), "these")).resolves.toEqual(
-            []
+            [],
         );
     });
 
@@ -270,7 +276,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         uploadContent.mockImplementationOnce(() => Promise.reject(new Error("offline")));
 
         await expect(build().sendFilesWithWords(listOf(picture(), picture("b.png")), "look")).rejects.toThrow(
-            "offline"
+            "offline",
         );
         expect(sendMessage).not.toHaveBeenCalled();
         // the retry sends the same words once
@@ -385,7 +391,7 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
             uploadContent.mockImplementation((file: File) =>
                 file.name === "b.png"
                     ? Promise.reject(new Error("too big"))
-                    : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
+                    : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` }),
             );
 
             await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
