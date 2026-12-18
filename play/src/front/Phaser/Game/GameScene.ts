@@ -1163,35 +1163,36 @@ export class GameScene extends DirtyScene {
             console.warn("All scripts loaded");
         });*/
 
+        const measure = analyticsClient.measureJoin(this.sceneReadyToStartPromise, localUserStore.isLogged());
         Promise.all([
             this.connectionAnswerPromiseDeferred.promise.then(() => {
                 debug("Loading process: Websocket connection ready");
-                reportJoinStep("connection");
+                reportJoinStep("connection", measure);
             }),
             Promise.allSettled(scriptPromises).then((results) => {
                 debug("Loading process: Scripts loaded");
-                reportJoinStep("scripts");
+                reportJoinStep("scripts", measure);
                 return results;
             }),
             this.CurrentPlayer.getTextureLoadedPromise().then(() => {
                 debug("Loading process: Current player texture ready");
-                reportJoinStep("woka");
+                reportJoinStep("woka", measure);
             }) as Promise<unknown>,
             this.gameMapFrontWrapper.initializedPromise.promise.then(() => {
                 debug("Loading process: Game map initialized");
-                reportJoinStep("map");
+                reportJoinStep("map", measure);
             }),
             // Wait at most 5 seconds for the chat connection to be established
             // If not, we can still proceed starting the scene without chat fully loaded
             raceTimeout(gameManager.getChatConnection(), 5_000)
                 .then(() => {
                     debug("Loading process: Chat connection ready");
-                    reportJoinStep("chat");
+                    reportJoinStep("chat", measure);
                 })
                 .catch((e) => {
                     if (e instanceof TimeoutError) {
                         debug("Loading process: Chat connection timeout. Continuing loading while chat loads.");
-                        reportJoinStep("chat");
+                        reportJoinStep("chat", measure);
                         return;
                     } else {
                         throw e;
