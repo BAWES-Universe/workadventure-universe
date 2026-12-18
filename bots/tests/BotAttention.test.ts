@@ -348,16 +348,26 @@ describe('spoken addresses in a group', () => {
         const a = new BotAttention('Salma', 0);
         a.personJoined(SPACE, 1);
         a.personJoined(SPACE, 2);
-        for (const text of ['So Salma what next', 'Yes, Selma', 'Can you hear me Salma?', 'يا سَلْمَى', 'طيب يا سلمى', 'Hola Selma']) {
+        for (const text of ['So Salma what next', 'Yes, Salma', 'Selma, are you there', 'Can you hear me Salma?', 'يا سَلْمَى', 'طيب يا سلمى', 'Hola Selma']) {
             expect(a.hears(SPACE, 1, text, true), text).toBe(true);
             expect(a.hears(SPACE, 1, text), text).toBe(false);
         }
-        for (const text of ['we asked Salma', 'did Salma answer', 'Salman', 'ask Selma', 'they say سلمى', 'sell me', 'yes Samla', 'so what did Salma say']) {
+        for (const text of ['we asked Salma', 'did Salma answer', 'Salman', 'ask Selma', 'they say سلمى', 'sell me', 'yes Samla', 'so what did Salma say', 'so Selma what did you say', 'yes Selma']) {
             expect(a.hears(SPACE, 1, text, true), text).toBe(false);
         }
         const b = new BotAttention('سلمى', 0);
         b.personJoined(SPACE, 2);
         expect(b.hears(SPACE, 1, 'Hey Salma', true)).toBe(true);
         expect(b.hears(SPACE, 1, 'Samira', true)).toBe(false);
+    });
+
+    it('does not take a looser spelling after a filler as a call, because the line may be for someone else', () => {
+        const a = new BotAttention('Sam', 0);
+        a.personJoined(SPACE, 1);
+        a.personJoined(SPACE, 2);
+        // Said to the person next to them: the recognizer's "Sem" must not start a Brick answer
+        for (const text of ['so Sem, can you pass that', 'well Sem I think so']) expect(a.hears(SPACE, 1, text, true), text).toBe(false);
+        // Opening the line, after a calling word, or spelled exactly, it is still a call
+        for (const text of ['Sem, are you there', 'Hey Sem', 'so Sam can you pass that']) expect(a.hears(SPACE, 1, text, true), text).toBe(true);
     });
 });
