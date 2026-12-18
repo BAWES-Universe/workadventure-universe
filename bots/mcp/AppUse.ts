@@ -98,13 +98,17 @@ const TIMEOUT_MS = 8_000;
 
 /**
  * Deploy ADMIN_API_URL as the final HTTPS address, including on internal networks.
- * Neither request will follow redirects with the bot service token.
+ * App requests must not follow redirects with the bot service token.
  */
-function orbitBase(address: string): string | undefined {
+export function orbitBase(address: string): string | undefined {
     if (!/^https:\/\//i.test(address)) return undefined;
-    const url = new URL(address);
-    if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(address)) return undefined;
-    return url.href.replace(/\/+$/, '');
+    try {
+        const url = new URL(address);
+        if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(address)) return undefined;
+        return url.href.replace(/\/+$/, '');
+    } catch {
+        return undefined;
+    }
 }
 
 /** The body Orbit takes: only what it was given, so nothing is sent as "undefined". */

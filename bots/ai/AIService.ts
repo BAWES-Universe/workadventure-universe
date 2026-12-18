@@ -6621,7 +6621,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             }
                             // A fresh model id must not repeat a write that may already have run. Include the grant
                             // and caller, and hash only the arguments the App receives. A visitor's extra fields are dropped.
-                            const protect = forOthers || (!mcpServerConfig.readyMade && !mcpServerConfig.keyApp && verdict.heading !== 'looksUp');
+                            const protect = forOthers || (!mcpServerConfig.readyMade && verdict.heading !== 'looksUp');
                             const sentArgs = forOthers && mcpServerConfig.sharedJob
                                 ? Object.fromEntries(Object.entries(parsedArgs ?? {}).filter(([name]) => mcpServerConfig.sharedJob?.inputs.includes(name)))
                                 : (parsedArgs ?? {});
@@ -6657,8 +6657,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     ...(forOthers ? { forOthers: true } : {}),
                                     ...(runsAs ? { requesterKey: runsAs } : {}),
                                 });
-                                // Only a confirmed failure gives the quantity back.
-                                if (repeatKey && settleOutcomeOf(answer) === 'unknown') attempts.uncertain.add(repeatKey);
+                                // Key Apps return selected fields. MCP returns a content array on success.
+                                const uncertain = mcpServerConfig.keyApp ? outcomeOf(answer) === 'uncertain' : settleOutcomeOf(answer) === 'unknown';
+                                if (repeatKey && uncertain) attempts.uncertain.add(repeatKey);
                                 if (release && ['failed', 'notSent'].includes(outcomeOf(answer))) release();
                                 return answer;
                             };
