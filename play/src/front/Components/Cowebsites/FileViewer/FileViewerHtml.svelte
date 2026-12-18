@@ -1,7 +1,8 @@
 <script lang="ts">
     import LL from "../../../../i18n/i18n-svelte";
     import { formatFileSize, textEncodingOf } from "../../../FileViewer/fileKinds";
-    import { MAX_HTML_PAGE_BYTES, runSharedPage } from "../../../FileViewer/sharedHtml";
+    import { MB, fileLimits } from "../../../FileViewer/FileLimits";
+    import { runSharedPage } from "../../../FileViewer/sharedHtml";
     import FileViewerText from "./FileViewerText.svelte";
     import { IconCode, IconPlayerPlayFilled, IconWorld } from "@wa-icons";
 
@@ -9,12 +10,13 @@
     export let bytes: ArrayBuffer;
     export let visible: boolean;
 
+    const pageLimit = fileLimits.htmlPageMb * MB;
     let code = false;
     let page: string | undefined;
     $: if (!visible || code) page = undefined;
 
     function run() {
-        if (!visible || bytes.byteLength > MAX_HTML_PAGE_BYTES) return;
+        if (!visible || bytes.byteLength > pageLimit) return;
         const data = new Uint8Array(bytes);
         page = new TextDecoder(textEncodingOf(data)).decode(data);
     }
@@ -33,9 +35,9 @@
 
 {#if code}
     <FileViewerText {bytes} {name} kind="code" on:download on:failed />
-{:else if bytes.byteLength > MAX_HTML_PAGE_BYTES}
+{:else if bytes.byteLength > pageLimit}
     <div class="prompt" data-testid="htmlLimit">
-        <p>{$LL.chat.fileViewer.htmlLimit({ size: formatFileSize(MAX_HTML_PAGE_BYTES) })}</p>
+        <p>{$LL.chat.fileViewer.htmlLimit({ size: formatFileSize(pageLimit) })}</p>
         <button type="button" on:click={() => (code = true)}>{$LL.chat.fileViewer.htmlShowCode()}</button>
     </div>
 {:else if page !== undefined}

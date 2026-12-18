@@ -1,8 +1,7 @@
-/**
- * The current chat upload size (MessageInputBar.svelte, UPLOAD_MAX_FILESIZE) is the initial
- * page budget. This is a separate setting from upload, source-code preview and artifacts.
- */
-export const MAX_HTML_PAGE_BYTES = 10 * 1024 * 1024;
+import { DEFAULT_FILE_LIMITS, MB } from "./FileLimits";
+
+/** The fallback for an unavailable Orbit, independent of artifacts and Code. */
+export const MAX_HTML_PAGE_BYTES = DEFAULT_FILE_LIMITS.htmlPageMb * MB;
 
 /**
  * A dedicated message boundary and Svelte action. Run a shared page only on request. The fixed outer document has a

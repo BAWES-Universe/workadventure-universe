@@ -468,6 +468,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         featureComingSoon: "قريبًا!",
         maxFileCount: "الحد الأقصى {count} ملفات في المرة الواحدة.",
         unsafeFileType: 'لا يمكن رفع "{name}" لأنه من نوع ملف غير آمن.',
+        overSendLimit: "حجم «{name}» هو {actual} ميغابايت ({bytes} بايت). تقبل هذه المحادثة ملفات حتى {size} ميغابايت. اختر ملفًا أصغر.",
         fileTooLarge: '"{name}" كبير جدًا. الحد الأقصى هو {size} ميغابايت.',
     },
     loginTokenError: "حدث خطأ. يرجى إعادة الاتصال", // An error occurred. Please try to reconnect

@@ -7,6 +7,7 @@
     import { sentLabel, type SharedItem } from "../../../Chat/Components/Room/Details/SharedItems";
     import { sharedSender } from "../../../Chat/Components/Room/Details/sharedSender";
     import { audioFileKind, audioFileTitle } from "../../../Chat/Components/Room/Message/audioFileTitle";
+    import { fileLimits, MB } from "../../../FileViewer/FileLimits";
     import { formatFileSize } from "../../../FileViewer/fileKinds";
     import { openHereFloatsStore } from "../../../Stores/CoWebsiteStore";
     import {
@@ -51,7 +52,7 @@
     const SPEEDS = [1, 1.5, 2];
     const SCRUB_BARS = 72;
     /** A longer file has no shape on its scrubber (reading it would take a while): a plain line then. */
-    const MAX_SHAPE_BYTES = 10 * 1024 * 1024;
+    const MAX_SHAPE_BYTES = fileLimits.waveformMb * MB;
     /** Previous this far into a song goes back to its start, as in music apps. */
     const RESTART_AFTER_SECONDS = 3;
     /** The list's heading and two and a half songs: less room than this and the whole window scrolls instead. */

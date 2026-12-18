@@ -42,6 +42,9 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { fileLimits, mediaCeiling, refreshFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { UploadFailure } from "../../Components/Room/UploadFailure";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
@@ -1366,6 +1369,21 @@ export class MatrixChatRoom
         }
     }
 
+    private async attachmentLimit() {
+        const [, transport] = await Promise.all([refreshFileLimits(), this.mediaUploadCeiling()]);
+        return sendLimit(this.includesBrick(), transport);
+    }
+
+    mediaUploadCeiling(): Promise<number | undefined> {
+        return mediaCeiling(() => this.matrixRoom.client.getMediaConfig());
+    }
+
+    includesBrick(): boolean {
+        return !!this.members && get(this.members).some((member) =>
+            botIdFromChatId(member.id) !== undefined && ["join", "invite"].includes(get(member.membership))
+        );
+    }
+
     /**
      * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
      * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
@@ -1384,6 +1402,10 @@ export class MatrixChatRoom
         const caption = words.trim();
         // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
         const replyTo = get(selectedChatMessageToReply)?.id;
+        // A limit or the membership may have changed since the files appeared in the tray.
+        const limit = await this.attachmentLimit();
+        if (list.some((file) => file.size > limit.bytes)) throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        if (list.length > limit.count) throw new UploadFailure("refused", 400, "too-many-files");
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
@@ -1459,15 +1481,25 @@ export class MatrixChatRoom
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
         if (!progress) {
+            await refreshFileLimits();
+            if (noteText.trim().length > fileLimits.forwardNoteChars) throw new Error("forward_note_limit");
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
                 contents.push(forwardTextContent(material, note));
             } else {
                 const field = forwardedField(note, material.words);
-                for (const [index, copy] of material.files.entries()) {
-                    // Read and uploaded one after the other, before anything is sent
+                const limit = sendLimit(this.includesBrick(), await this.mediaUploadCeiling());
+                if (material.files.length > fileLimits.forwardFiles) throw new UploadFailure("refused", 400, "too-many-files");
+                // The destination can have a different limit from the original chat. Validate
+                // every copy before the first upload, including the actual decrypted size.
+                const copies: File[] = [];
+                for (const copy of material.files) {
                     // eslint-disable-next-line no-await-in-loop
                     const file = await fileFromAddress(copy.url, copy.name);
+                    if (file.size > limit.bytes) throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+                    copies.push(file);
+                }
+                for (const [index, file] of copies.entries()) {
                     const voice =
                         index === 0 && material.voice
                             ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }

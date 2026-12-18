@@ -1,14 +1,16 @@
 import type * as SheetJs from "xlsx";
-import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "./textFiles";
+import { MAX_TABLE_COLUMNS } from "./textFiles";
+import { fileLimits } from "./FileLimits";
 import { assertUnpackedWithin, zipUnpackedSize } from "./zipSize";
 import { readXlsxLook, type CellStyle, type SheetLook } from "./spreadsheetStyles";
 
-/** A spreadsheet is read in memory; a file far bigger than any sheet people share is offered as a download instead. */
-export const MAX_SPREADSHEET_BYTES = 30 * 1024 * 1024;
 /** Rows read after the ones that are shown, to tell a sheet that ends there from one that goes on. */
 const READ_BEYOND_SHOWN = 2;
 /** The most a repeated column or row of an OpenDocument sheet is let to count: one more than the reader goes on to use. */
-const OPEN_DOCUMENT_LIMITS = { columns: MAX_TABLE_COLUMNS + 1, rows: MAX_TABLE_ROWS + READ_BEYOND_SHOWN + 1 };
+const OPEN_DOCUMENT_LIMITS = {
+    get columns() { return fileLimits.tableColumns + 1; },
+    get rows() { return fileLimits.tableRows + READ_BEYOND_SHOWN + 1; },
+};
 /**
  * A sheet's text can be many times its zip, and every cell it holds takes about eight times its text in memory once read
  * (measured: a million cells, 26 MB of text, 215 MB of memory). At this much unpacked a sheet takes about 400 MB to read,
@@ -22,8 +24,6 @@ const MAX_UNPACKED_SPREADSHEET_BYTES = 50 * 1024 * 1024;
  */
 const MAX_OPEN_DOCUMENT_CELLS = 2_000_000;
 
-/** Like Excel, which draws the first 1,024 characters of a cell, a cell is drawn up to this long. */
-const MAX_CELL_CHARS = 1024;
 /**
  * A sheet can point many cells at one very long text (a shared string), so the cells drawn share a budget of text. A sheet
  * of ordinary cells is far below it.
@@ -59,7 +59,7 @@ export interface SheetCell {
 
 export interface SheetView {
     name: string;
-    /** Up to MAX_TABLE_ROWS rows from the top of the sheet, each up to MAX_TABLE_COLUMNS cells from column A. */
+    /** Up to fileLimits.tableRows rows from the top of the sheet, each up to fileLimits.tableColumns cells from column A. */
     rows: SheetCell[][];
     columnCount: number;
     /** How many rows the sheet has in all, or undefined when the file does not say. */
@@ -109,12 +109,12 @@ const SHORT_CELL_CHARS = 16;
 
 /** The cell with its text cut to what is drawn, taken from what is left of the sheet's text budget. */
 function limitedCell(cell: SheetCell, budget: { left: number; cut: boolean }): SheetCell {
-    const room = Math.max(0, Math.min(MAX_CELL_CHARS, budget.left));
+    const room = Math.max(0, Math.min(fileLimits.cellChars, budget.left));
     if (cell.text.length <= room) {
         budget.left -= cell.text.length;
         return cell;
     }
-    if (cell.text.length <= SHORT_CELL_CHARS) return cell;
+    if (cell.text.length <= Math.min(SHORT_CELL_CHARS, fileLimits.cellChars)) return cell;
     // Never end on the first half of a character the file writes as two code units (an emoji, for one).
     const end = room > 0 && isHighSurrogate(cell.text.charCodeAt(room - 1)) ? room - 1 : room;
     budget.left -= end;
@@ -135,7 +135,7 @@ function usedExtent(XLSX: typeof SheetJs, sheet: SheetJs.WorkSheet): { row: numb
         const cell = XLSX.utils.decode_cell(address);
         row = Math.max(row, cell.r);
         // The reader keeps rows beyond the ones that are shown; they do not count.
-        if (cell.r < MAX_TABLE_ROWS) column = Math.max(column, cell.c);
+        if (cell.r < fileLimits.tableRows) column = Math.max(column, cell.c);
     }
     return { row, column };
 }
@@ -220,15 +220,15 @@ function viewOfSheet(
     // unknown when it claims none: a file that gives no size cannot be counted without reading all of it.
     const used = usedExtent(XLSX, sheet);
     const lastKnownRow = Math.max(range.e.r, used.row);
-    const stoppedEarly = lastKnownRow + 1 > MAX_TABLE_ROWS;
-    const readAll = lastKnownRow + 1 <= MAX_TABLE_ROWS + READ_BEYOND_SHOWN - 1;
+    const stoppedEarly = lastKnownRow + 1 > fileLimits.tableRows;
+    const readAll = lastKnownRow + 1 <= fileLimits.tableRows + READ_BEYOND_SHOWN - 1;
     const fullReference = sheet["!fullref"];
     const claimedRows = fullReference ? XLSX.utils.decode_range(fullReference).e.r + 1 : undefined;
     const totalRows = readAll ? lastKnownRow + 1 : claimedRows;
-    const lastRow = Math.min(lastKnownRow, MAX_TABLE_ROWS - 1);
+    const lastRow = Math.min(lastKnownRow, fileLimits.tableRows - 1);
     // The columns are the ones that hold cells: the size a file claims can reach column XFD over a sheet of three.
     const usedColumns = Math.max(used.column, look?.lastFilledColumn ?? -1) + 1;
-    const lastColumn = Math.min(Math.max(usedColumns, 1), MAX_TABLE_COLUMNS) - 1;
+    const lastColumn = Math.min(Math.max(usedColumns, 1), fileLimits.tableColumns) - 1;
     // Like Excel, a sheet always starts at A1, even when its first cells are further down or to the right.
     workbook.gridLeft -= (lastRow + 1) * (lastColumn + 1);
     if (workbook.gridLeft < 0) throw new Error("The file is too big to show");
@@ -253,7 +253,7 @@ function viewOfSheet(
         columnCount: lastColumn + 1,
         totalRows,
         rowsCut: stoppedEarly,
-        columnsCut: usedColumns > MAX_TABLE_COLUMNS,
+        columnsCut: usedColumns > fileLimits.tableColumns,
         textCut: budget.cut,
         styled: look !== undefined && look.cells.size > 0,
         columnWidths: look ? look.columnWidths.slice(0, lastColumn + 1) : [],
@@ -427,7 +427,7 @@ function scanOpenDocument(xml: string): { hidden: Set<string>; cutRows: Map<stri
                 : {
                       cells: 0,
                       repeated: Math.min(repeated, OPEN_DOCUMENT_LIMITS.rows),
-                      built: rowsOf.before < MAX_TABLE_ROWS + READ_BEYOND_SHOWN,
+                      built: rowsOf.before < fileLimits.tableRows + READ_BEYOND_SHOWN,
                       sheet: rowsOf.name,
                   };
             // Every repeat moves the rows after it, and every repeat cut away is part of the sheet's length, empty
@@ -512,7 +512,7 @@ export async function readSpreadsheet(bytes: ArrayBuffer): Promise<SheetView[]> 
     const workbook = XLSX.read(opened.data, {
         type: "array",
         // Only the rows that are shown are read, so a sheet of a million rows opens as fast as a small one.
-        sheetRows: MAX_TABLE_ROWS + READ_BEYOND_SHOWN,
+        sheetRows: fileLimits.tableRows + READ_BEYOND_SHOWN,
         cellFormula: false,
         cellHTML: false,
         cellStyles: false,

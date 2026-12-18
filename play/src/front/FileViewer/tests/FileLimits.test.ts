@@ -14,13 +14,53 @@ describe("Orbit file settings", () => {
         expect(bytes <= sendLimit(true).bytes).toBe(false);
     });
     it("enforces transport and decoding ceilings, without silently replacing ordinary changes", () => {
-        const selected = parseFileLimits({ values: { personFileMb: 1000, brickFileMb: 11, waveformMb: 200, filesPerSend: 100, codeLines: 2, tableRows: -1, cellChars: "2", wordMb: 60 } });
-        expect(selected).toMatchObject({ personFileMb: 50, brickFileMb: 11, waveformMb: 10, filesPerSend: 10, codeLines: 2, tableRows: 1000, cellChars: 1024, wordMb: 60 });
+        const selected = parseFileLimits({
+            values: {
+                personFileMb: 1000,
+                brickFileMb: 11,
+                waveformMb: 200,
+                filesPerSend: 100,
+                codeLines: 2,
+                tableRows: -1,
+                cellChars: "2",
+                wordMb: 60,
+            },
+        });
+        expect(selected).toMatchObject({
+            personFileMb: 20,
+            brickFileMb: 11,
+            waveformMb: 10,
+            filesPerSend: 10,
+            codeLines: 2,
+            tableRows: 1000,
+            cellChars: 1024,
+            wordMb: 60,
+        });
+        expect(parseFileLimits({ values: { forwardChats: 1, forwardNoteChars: 5, forwardFiles: 3 } })).toMatchObject({
+            forwardChats: 1,
+            forwardNoteChars: 5,
+            forwardFiles: 3,
+        });
         expect(sendLimit(false, 2 * MB)).toEqual({ bytes: 2 * MB, count: 10 });
     });
     it("reads changes before the next use and keeps HTML independent of text and artifacts", async () => {
-        const read = vi.fn().mockResolvedValueOnce(Response.json({ values: { personFileMb: 23, brickFileMb: 4, tableRows: 1, tableColumns: 1, htmlPageMb: 18, textPreviewMb: 2 } }))
-            .mockResolvedValueOnce(Response.json({ values: { personFileMb: 23, brickFileMb: 9, filesPerSend: 4, htmlPageMb: 24 } }));
+        const read = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    values: {
+                        personFileMb: 23,
+                        brickFileMb: 4,
+                        tableRows: 1,
+                        tableColumns: 1,
+                        htmlPageMb: 18,
+                        textPreviewMb: 2,
+                    },
+                })
+            )
+            .mockResolvedValueOnce(
+                Response.json({ values: { personFileMb: 23, brickFileMb: 9, filesPerSend: 4, htmlPageMb: 24 } })
+            );
         vi.stubGlobal("fetch", read);
         await refreshFileLimits("https://example.test");
         expect(sendLimit(false).bytes).toBe(23 * MB);
@@ -33,17 +73,31 @@ describe("Orbit file settings", () => {
         expect(sendLimit(false).bytes).toBe(23 * MB);
         expect(fileLimits.htmlPageMb).toBe(24);
         expect(decodeText(new Uint8Array(MB + 1)).truncated).toBe(true);
-        expect(read).toHaveBeenCalledWith("https://example.test/api/file-limits", expect.objectContaining({ credentials: "omit", cache: "no-store" }));
+        expect(read).toHaveBeenCalledWith(
+            "https://example.test/api/file-limits",
+            expect.objectContaining({ credentials: "omit", cache: "no-store" })
+        );
     });
     it("uses the agreed fallback on outage and retries on the next action without logging the cause", async () => {
-        const warn = vi.spyOn(console,"warn").mockImplementation(() => {});
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         try {
-            vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("private")).mockResolvedValueOnce(Response.json({ values: { personFileMb: 8 } })));
+            vi.stubGlobal(
+                "fetch",
+                vi
+                    .fn()
+                    .mockRejectedValueOnce(new Error("private"))
+                    .mockResolvedValueOnce(Response.json({ values: { personFileMb: 8 } }))
+            );
             await refreshFileLimits("https://example.test");
             expect(sendLimit(false).bytes).toBe(20 * MB);
             expect(warn).toHaveBeenCalledWith("CHAT_FILE_LIMITS_UNAVAILABLE");
             await refreshFileLimits("https://example.test");
             expect(sendLimit(false).bytes).toBe(8 * MB);
-        } finally { warn.mockRestore(); }
+            await refreshFileLimits("https://example.test");
+            expect(sendLimit(false).bytes).toBe(8 * MB);
+            expect(parseFileLimits({ values: { personFileMb: "bad" } }, fileLimits).personFileMb).toBe(8);
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

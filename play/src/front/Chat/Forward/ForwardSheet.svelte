@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { currentFileLimits, refreshFileLimits } from "../../FileViewer/FileLimits";
     import LL from "../../../i18n/i18n-svelte";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { requestChatPerson } from "../Stores/ChatPeopleLookup";
@@ -17,14 +18,7 @@
     import { createSendRows, type SendRow } from "../../Artifacts/sendToRows";
     import SendTargetRow from "../../Artifacts/SendTargetRow.svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
-    import {
-        MAX_FORWARD_CHATS,
-        MAX_FORWARD_NOTE,
-        canForwardInto,
-        forwardEach,
-        wordsTooLong,
-        type ForwardingTarget,
-    } from "./forward";
+    import { canForwardInto, forwardEach, wordsTooLong, type ForwardingTarget } from "./forward";
     import type { ForwardRequest } from "./forwardStore";
     import { IconLoader } from "@wa-icons";
 
@@ -158,10 +152,24 @@
     // Ticked chats that are still in the list, and may take it
     $: chosen = selectedIds.map((id) => byId.get(id)).filter((row): row is SendRow => !!row && !blocked(row, views));
     // The words alone, and the words with the note as it will be sent (the field and the plain copy hold both)
+    void refreshFileLimits();
+    $: overFiles = material.files.length > $currentFileLimits.forwardFiles;
+    $: overChats = chosen.length > $currentFileLimits.forwardChats;
     const tooLong = wordsTooLong(material);
-    $: noteTooLong = !tooLong && wordsTooLong(material, sentNote ?? note);
+    $: noteTooLong =
+        !tooLong &&
+        ((sentNote ?? note).trim().length > $currentFileLimits.forwardNoteChars ||
+            wordsTooLong(material, sentNote ?? note));
     $: waiting = access === "checking";
-    $: canSend = chosen.length > 0 && !sending && !tooLong && !noteTooLong && !waiting && access !== "unavailable";
+    $: canSend =
+        chosen.length > 0 &&
+        !overFiles &&
+        !overChats &&
+        !sending &&
+        !tooLong &&
+        !noteTooLong &&
+        !waiting &&
+        access !== "unavailable";
 
     function keepTicked(ids: string[], all: Map<string, SendRow>, shown: Map<string, RowView>): string[] {
         const kept = ids.filter((id) => all.has(id) && !shown.get(id)?.blocked);
@@ -174,7 +182,7 @@
             selectedIds = selectedIds.filter((id) => id !== row.id);
             return;
         }
-        if (chosen.length >= MAX_FORWARD_CHATS) {
+        if (chosen.length >= $currentFileLimits.forwardChats) {
             limitHit = true;
             return;
         }
@@ -215,11 +223,15 @@
             ids.map((id) => [id, byId.get(id)?.entry.room as unknown as ForwardingTarget | undefined])
         );
         try {
-            const outcome = await forwardEach(ids, async (id) => {
-                const room = rooms.get(id);
-                if (!room?.sendForwardOrThrow) throw new Error("This chat cannot take a forward");
-                await room.sendForwardOrThrow(material, noteToSend);
-            });
+            const outcome = await forwardEach(
+                ids,
+                async (id) => {
+                    const room = rooms.get(id);
+                    if (!room?.sendForwardOrThrow) throw new Error("This chat cannot take a forward");
+                    await room.sendForwardOrThrow(material, noteToSend);
+                },
+                $currentFileLimits.forwardChats
+            );
             const nameList = (list: string[]) => list.map((id) => names.get(id) ?? "").join(", ");
             if (outcome.sent.length > 0 && outcome.failed.length === 0) {
                 showChatDoneToast($LL.chat.forward.sent({ who: nameList(outcome.sent) }));
@@ -298,12 +310,16 @@
                 </p>
             {/if}
         </div>
-        {#if limitHit}
+        {#if limitHit || overChats}
             <p class="fw-note-line" role="status" data-testid="forwardLimit">
-                {$LL.chat.forward.limit({ count: MAX_FORWARD_CHATS })}
+                {$LL.chat.forward.limit({ count: $currentFileLimits.forwardChats })}
             </p>
         {/if}
-        {#if tooLong}
+        {#if overFiles}
+            <p class="fw-bad" role="alert">
+                {$LL.chat.fileAttachment.maxFileCount({ count: $currentFileLimits.forwardFiles })}
+            </p>
+        {:else if tooLong}
             <p class="fw-bad" role="alert" data-testid="forwardTooLong">{$LL.chat.forward.tooLong()}</p>
         {:else if noteTooLong}
             <p class="fw-bad" role="alert" data-testid="forwardNoteTooLong">{$LL.chat.forward.noteTooLong()}</p>
@@ -328,7 +344,7 @@
                         type="text"
                         autocomplete="off"
                         enterkeyhint="send"
-                        maxlength={MAX_FORWARD_NOTE}
+                        maxlength={$currentFileLimits.forwardNoteChars}
                         placeholder={$LL.chat.forward.messageLabel()}
                         aria-label={$LL.chat.forward.messageLabel()}
                         data-testid="forwardNote"

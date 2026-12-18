@@ -237,6 +237,13 @@ describe("what is read from an event", () => {
 });
 
 describe("forwarding to several chats", () => {
+    it("honors a smaller fan-out on new forwards", async () => {
+        const send = vi.fn(async () => {});
+        const result = await forwardEach(["a", "b"], send, 1);
+        expect(result).toEqual({ sent: ["a"], failed: ["b"], partial: [] });
+        expect(send).toHaveBeenCalledOnce();
+    });
+
     it("goes to each chat in the order given, once", async () => {
         const order: string[] = [];
         const outcome = await forwardEach(["a", "b", "a", "c"], (id) => {

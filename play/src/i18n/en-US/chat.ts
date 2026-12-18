@@ -710,6 +710,7 @@ const chat: BaseTranslation = {
         dropToAddHere: "Drop to add to this chat",
         maxFileCount: "Maximum {count} files at a time.",
         unsafeFileType: '"{name}" has an unsafe file type and cannot be uploaded.',
+        overSendLimit: "“{name}” is {actual} MB ({bytes} bytes). This chat accepts files up to {size} MB. Choose a smaller file.",
         fileTooLarge: '"{name}" is too large. Maximum size is {size} MB.',
         photosNotSent: "{count:number} photo{{s}} {{wasn't|weren't}} sent.",
         filesNotSent: "{count:number} file{{s}} {{wasn't|weren't}} sent.",

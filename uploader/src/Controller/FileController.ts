@@ -1,3 +1,4 @@
+import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { v4 } from "uuid";
 //import {HttpRequest, HttpResponse} from "uWebSockets.js";
 //import {Readable} from 'stream'
@@ -43,20 +44,8 @@ import {
 } from "../Service/UploadReceipt";
 import { HttpResponseDevice } from "./HttpResponseDevice";
 
-// Files a person may drop in chat at once, and the size of each (the front applies the same limits). multer stops
-// reading a body that is over them, so a refused upload is never held in memory or stored.
-const MAX_FILES_PER_UPLOAD = 10;
-const maxFileSize = parseInt(UPLOAD_MAX_FILESIZE);
 // What the uploader names a stored file: a UUID, with the file's extension (up to 16 characters, as MimeType.ts keeps) kept.
 const CHAT_FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    files: MAX_FILES_PER_UPLOAD,
-    fileSize: maxFileSize,
-  },
-}).any();
 
 /** True when the request carries the bot server's service token (our own services). */
 function isFromBotService(request: Request): boolean {
@@ -301,17 +290,27 @@ export class FileController {
       response.status(401).json({ message: "not-logged" });
     };
 
-    const readFiles = (
+    const readFiles = async (
       request: Request,
       response: Response,
       next: NextFunction
     ) => {
+      const service = isFromBotService(request);
+      const limits = service ? serviceFileLimits() : await chatFileLimits();
+      response.locals.uploadLimits = limits;
+      // The multipart purpose may come after its file. Check the whole batch against its
+      // destination before writing any object. Busboy signals LIMIT_FILE_SIZE at equality.
+      const upper = Math.max(limits.person, limits.brick);
+      const upload = multer({
+        storage: multer.memoryStorage(),
+        limits: { files: limits.files, fileSize: service ? upper : upper + 1 },
+      }).any();
       upload(request, response, (err: unknown) => {
         if (err instanceof multer.MulterError) {
           if (err.code === "LIMIT_FILE_SIZE") {
             response
               .status(413)
-              .json({ message: "file-too-big", maxFileSize: UPLOAD_MAX_FILESIZE });
+              .json({ message: "file-too-big", maxFileSize: service ? UPLOAD_MAX_FILESIZE : upper });
             return;
           }
           if (err.code === "LIMIT_FILE_COUNT") {
@@ -343,8 +342,9 @@ export class FileController {
         ? (S3_CDN_BOT_GENS_BUCKET || undefined)
         : (S3_CDN_USER_REFS_BUCKET || S3_CDN_BOT_GENS_BUCKET || undefined);
 
-      // Check file count cap
-      if (!request.files || (request.files as Express.Multer.File[]).length > 10) {
+      const limits: UploadLimits = response.locals.uploadLimits;
+      const maxFileSize = purposeOf(request.body.purpose) === "guest-brick" ? limits.brick : limits.person;
+      if (!request.files || (request.files as Express.Multer.File[]).length > limits.files) {
         return response.status(400).json({ message: "too-many-files" });
       }
       const files = request.files as Express.Multer.File[];
@@ -366,6 +366,9 @@ export class FileController {
           throw new NotLoggedUser();
         }
 
+        if (files.some((file) => file.buffer.byteLength > maxFileSize)) {
+          throw new ByteLenghtBufferException("file-too-big");
+        }
         for (const file of files) {
           // This is needed because of a bug in busboy. Remove this when https://github.com/expressjs/multer/pull/1158 is merged
           const filename = Buffer.from(file.originalname, "latin1").toString(
@@ -386,9 +389,6 @@ export class FileController {
           // Always check file size locally, regardless of ADMIN_API_URL
           if (!ENABLE_CHAT_UPLOAD) {
             throw new DisabledChat("Upload is disabled");
-          }
-          if (file.buffer.byteLength > maxFileSize) {
-            throw new ByteLenghtBufferException(`file-too-big`);
           }
           const fileUuid = await uploaderService.uploadFile(
             filename,
@@ -449,7 +449,7 @@ export class FileController {
           response.status(413);
           return response.json({
             message: err.message,
-            maxFileSize: UPLOAD_MAX_FILESIZE,
+            maxFileSize: isBotUpload ? UPLOAD_MAX_FILESIZE : maxFileSize,
           });
         } else if (err instanceof AxiosError) {
           const status = err.response?.status;
