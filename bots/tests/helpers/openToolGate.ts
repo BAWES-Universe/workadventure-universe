@@ -6,5 +6,7 @@ export function openToolGate<T extends AIService>(service: T): T {
         decide: async () => ({ kind: 'run' }),
         offers: async () => true,
     } as never;
+    // These tests exercise the reply after the gate and Orbit have allowed the call.
+    service['appUse'] ??= async () => ({ allowed: true });
     return service;
 }

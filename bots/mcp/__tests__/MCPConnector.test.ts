@@ -303,12 +303,10 @@ describe('MCPConnector', () => {
             mockedAxios.get.mockResolvedValueOnce({ data: MOCK_CONFIGS });
 
             // Weather server works, math server fails
-            let callCount = 0;
             mockedAxios.post.mockImplementation(async (url: string, body: any) => {
                 if (body?.method === 'initialize') {
                     return MOCK_INIT_RESPONSE;
                 }
-                callCount++;
                 if (url === 'https://weather.example.com/mcp') {
                     return { data: MOCK_WEATHER_TOOLS_RESPONSE };
                 }
@@ -451,7 +449,7 @@ describe('MCPConnector', () => {
         });
 
         it('sends correct JSON-RPC and returns content array', async () => {
-            mockedAxios.post.mockImplementation(async (url: string, body: any, config?: any) => {
+            mockedAxios.post.mockImplementation(async (url: string, body: any) => {
                 if (body?.method === 'initialize') {
                     return MOCK_INIT_RESPONSE;
                 }
@@ -555,14 +553,67 @@ describe('MCPConnector', () => {
                 messages.map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join('');
             const logNotice = { jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info', data: 'working' } };
             const progressNotice = { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: 't', progress: 1 } };
-            const call = async (stream: string) => {
+            const call = async (stream: unknown, ownUse = false, status = 200, contentType = 'text/event-stream') => {
                 mockedAxios.post.mockImplementation(async (_url: string, body: any) =>
                     body?.method === 'initialize'
                         ? MOCK_INIT_RESPONSE
-                        : { data: stream, headers: { 'content-type': 'text/event-stream' } }
+                        : { data: stream, status, headers: { 'content-type': contentType } }
                 );
-                return MCPConnector.executeToolCall('server-1', 'https://weather.example.com/mcp', 'get_weather', { location: 'Paris' }, 'none');
+                return MCPConnector.executeToolCall('server-1', 'https://weather.example.com/mcp', 'get_weather', { location: 'Paris' }, 'none', undefined, undefined, undefined, undefined, undefined, undefined, ownUse);
             };
+
+            it('accepts a single matching success or failure as the receipt for an own connection', async () => {
+                expect(await call(sse(progressNotice, MOCK_WEATHER_CALL_RESPONSE), true)).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
+                for (const code of [-32600, -32601, -32602]) {
+                    const failed = { jsonrpc: '2.0', id: '2', error: { code, message: 'Invalid request' } };
+                    expect(await call(sse(failed), true)).toMatchObject({ outcome: 'failed' });
+                }
+                const rejected = { ...MOCK_WEATHER_CALL_RESPONSE, result: { isError: true, content: [] } };
+                expect(await call(sse(rejected), true)).toMatchObject({ outcome: 'failed' });
+            });
+
+            it('leaves internal errors and incomplete or unsupported responses pending', async () => {
+                const reply = MOCK_WEATHER_CALL_RESPONSE;
+                const internal = { jsonrpc: '2.0', id: '2', error: { code: -32603, message: 'Internal error' } };
+                expect(await call(sse(internal), true)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call(sse(reply) + 'data: {', true)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call(sse(reply), true, 202)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call(reply, true, 200, 'text/plain')).toMatchObject({ outcome: 'uncertain' });
+                expect(await call(reply, true, 200, 'application/json')).toEqual(reply.result.content);
+            });
+
+            it('accepts well-formed media and resources and ignores outcome flags in structured App data', async () => {
+                const content = [
+                    { type: 'text', text: 'example' },
+                    { type: 'image', data: 'AA==', mimeType: 'image/png' },
+                    { type: 'audio', data: 'AA==', mimeType: 'audio/wav' },
+                    { type: 'resource_link', uri: 'files://chart', name: 'chart' },
+                    { type: 'resource', resource: { uri: 'files://notes', text: 'example' } },
+                    { type: 'resource', resource: { uri: 'files://photo', blob: 'AA==' } },
+                ];
+                const result = { content, structuredContent: { isError: true, outcome: 'failed' } };
+                expect(await call(sse({ ...MOCK_WEATHER_CALL_RESPONSE, result }), true)).toEqual(content);
+            });
+
+            it('does not guess a receipt from a wrong id, ambiguous answers, malformed results or App data', async () => {
+                const reply = MOCK_WEATHER_CALL_RESPONSE;
+                const streams = [
+                    sse({ ...reply, id: 'other' }),
+                    sse(reply, reply),
+                    sse({ ...reply, error: { code: -32602, message: 'Also failed' } }),
+                    sse({ ...reply, result: { content: [{}] } }),
+                    sse({ ...reply, result: { content: [{ type: 'image', data: 'AA==' }] } }),
+                    sse({ ...reply, result: { content: [{ type: 'audio', mimeType: 'audio/wav' }] } }),
+                    sse({ ...reply, result: { content: [{ type: 'resource_link', name: 'chart' }] } }),
+                    sse({ ...reply, result: { content: [{ type: 'resource', resource: { uri: 'files://notes' } }] } }),
+                    sse({ ...reply, result: { content: [{ type: 'other' }] } }),
+                    sse({ ...reply, result: { content: [], structuredContent: [] } }),
+                    sse({ ...reply, result: { content: [], isError: 'false' } }),
+                    sse({ ...reply, result: { error: 'failure', outcome: 'failed' } }),
+                ];
+                for (const stream of streams) expect(await call(stream, true)).toMatchObject({ outcome: 'uncertain' });
+                expect(mockedAxios.post.mock.calls.filter(([, body]) => (body as { method?: string })?.method === 'tools/call')).toHaveLength(streams.length);
+            });
 
             it('returns the result when the stream has one message', async () => {
                 expect(await call(sse(MOCK_WEATHER_CALL_RESPONSE))).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
@@ -710,6 +761,16 @@ describe('MCPConnector', () => {
             const result = await callTool();
             expect(toolCalls()).toHaveLength(1);
             expect(result).toEqual({ error: 'No answer. May have finished', outcome: 'uncertain', hint: expect.stringContaining('Do not call this tool again') });
+        });
+
+        it('does not turn an earlier initialization refusal into a confirmed failure of a timed out call', async () => {
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                if (body?.method === 'initialize') throw makeAxiosError(401);
+                throw makeNetworkError('ETIMEDOUT');
+            });
+            const result = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, undefined, undefined, undefined, undefined, true);
+            expect(result).toMatchObject({ outcome: 'uncertain' });
+            expect(toolCalls()).toHaveLength(1);
         });
 
         it('sends the call once when the connection drops after it went out', async () => {

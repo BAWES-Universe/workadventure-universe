@@ -38,7 +38,7 @@ import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession,
 import { AppActionSorter } from '../mcp/AppActionSorter';
 import { ToolPolicySource } from '../mcp/ToolPolicy';
 import type { ToolApprovals } from '../mcp/ToolApprovals';
-import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownerNoteText, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type SettleOutcome } from '../mcp/AppUse';
+import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownUseOutcomeOf, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type AppUseSettlement } from '../mcp/AppUse';
 import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
@@ -207,7 +207,7 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 const INSTANT_RUN_CASE = '\u0000instant-run';
 
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
-/** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
+/** Retry delivery of the same outcome only. The App call itself is never repeated here. */
 export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
 const PERSON_BACK_WAIT_MS = 1500;
@@ -547,35 +547,30 @@ export class AIService {
         this.approvals = approvals;
     }
 
-    /** Where the check before every use of an App on a connection is asked (#2001). */
+    /** Every tool server is checked, including Apps set up directly on a bot. */
     useAppUse(check: AppUseCheck): void {
         this.appUse = check;
     }
 
-    /** Where what a try at a shared job came to is told (#2006), and where the owner is told once that the day's uses ran out. */
+    /** Orbit takes own connection receipts and shared job outcomes. Only a shared job may need an owner notice. */
     useAppSettle(settle: AppUseSettle, tellOwner?: (botId: string, note: OwnerNote) => Promise<void>): void {
         this.appSettle = settle;
         this.ownerNotes = tellOwner;
     }
 
-    /**
-     * Tells Orbit what a shared try came to. Never throws. When Orbit does not take it, only the telling is tried again, a few times a
-     * little later and with the same call id and outcome (Orbit takes a repeat of it as the same word): the App is never called again for
-     * it. A try nobody could tell Orbit about stays counted, which is the safe side.
-     */
-    private async settleShared(use: { botId: string; callId: string }, serverId: string, result: unknown): Promise<SettleOutcome> {
-        const outcome = settleOutcomeOf(result);
+    /** Retry just the report with the same call id. Orbit accepts it once, even if its first acknowledgement was lost. */
+    private async settleUse(use: { botId: string; callId: string }, serverId: string, outcome: AppUseSettlement): Promise<void> {
         const settle = this.appSettle;
-        if (!settle) return outcome;
+        if (!settle) return;
         const tell = async (): Promise<boolean> => {
             try {
                 return (await settle(use.botId, serverId, use.callId, outcome)) !== false;
-            } catch (error) {
-                console.warn('[AIService] Could not settle a shared try:', error instanceof Error ? error.message : error);
+            } catch {
+                console.warn('[AIService] Could not report the App outcome');
                 return false;
             }
         };
-        if (await tell()) return outcome;
+        if (await tell()) return;
         const later = (index: number): void => {
             if (index >= SETTLE_RETRY_MS.length) return;
             setTimeout(() => {
@@ -585,7 +580,6 @@ export class AIService {
             }, SETTLE_RETRY_MS[index]).unref?.();
         };
         later(0);
-        return outcome;
     }
 
     /** Who a line about a shared App is about: the App's name, and its owner when the Brick knows them. */
@@ -683,6 +677,7 @@ export class AIService {
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
         // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
+        let ownUse = false;
         const visitor = use?.forOthers === true;
         // The owner's note that this ask took the day's last use, held until the try is settled
         let heldNote: OwnerNote | undefined;
@@ -704,40 +699,45 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds) ?? REQUEST_TIMEOUT
                 );
             }
-            // An App on a connection is checked with Orbit on every use, right before it runs: a lend taken back, a day's uses
-            // spent or a switch turned off stops it at once. No answer is a no.
-            // Someone else asking for a job its owner shared (#2006) is told so here: what comes back is held to what was picked, and what
-            // the try came to is told to Orbit, which only gives the use back for a failure it can be sure of
-            if (entry.connectionId) {
-                const answer: AppUseAnswer = use && this.appUse ? await this.appUse(use.botId, entry.serverId, { ...use, tool: toolName, argumentNames: Object.keys(args ?? {}) }) : { allowed: false, reason: 'unavailable' };
-                // A refused ask used nothing, so the owner is told at once. When this ask took the day's last use, the owner is told once it is known
-                // that the use stays taken: a use given back because the job never ran leaves the day open, and nothing is said then
-                if (!answer.allowed) this.tellOwner(use?.botId ?? '', answer.ownerNote);
-                else if (answer.shared && use) heldNote = answer.ownerNote;
-                else if (!visitor) this.tellOwner(use?.botId ?? '', answer.ownerNote);
-                if (!answer.allowed) {
-                    const context = this.appContextOf(entry, use?.botId ?? '');
-                    const reason = answer.reason ?? 'gone';
-                    // A refusal only someone asking for a shared job can meet names the App; the owner's own refusals read as before
-                    const sharedReason = reason === 'not_shared' || reason === 'busy' || reason === 'already_asked' || (reason === 'limit_reached' && use?.requesterKey && !use.forOwner && answer.resetsAt);
-                    return {
-                        error: reason === 'already_asked' ? alreadyAskedLine(answer.earlier, context) : appNotUsedLine(reason, sharedReason ? context : {}),
-                        outcome: 'not_sent',
-                    };
-                }
-                shared = answer.shared;
-                // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
-                // sent, so the use is given back.
-                if (visitor && !shared && use) {
-                    const refused = { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
-                    await this.settleShared(use, entry.serverId, refused);
-                    return refused;
-                }
+            // The server id also names Apps added directly to a Brick, which have no connection id.
+            // Ask about every execution, including an approved card or a goal. Only Orbit decides which receipt it needs.
+            if (!use?.botId || !entry.serverId || !use.callId?.trim() || !toolName.trim() || !this.appUse || (entry.botId && entry.botId !== use.botId)) {
+                return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             }
-            // A ready-made App is reached only through Orbit, which holds the key its link needs: with no route through Orbit (no address for it, or no
-            // check of who asks, as on a call a person approved on a card) its stored link is never called, whatever else is known about it
-            if (entry.readyMade && !(entry.orbitUrl && use)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
-            let sharedTry = !!shared && !!use;
+            let answer: AppUseAnswer;
+            try {
+                answer = await this.appUse(use.botId, entry.serverId, { ...use, tool: toolName, argumentNames: Object.keys(args ?? {}) });
+            } catch {
+                return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            }
+            // A refused ask used nothing, so the owner is told at once. When this ask took the day's last use, the owner is told once it is known
+            // that the use stays taken: a use given back because the job never ran leaves the day open, and nothing is said then
+            if (!answer.allowed) this.tellOwner(use.botId, answer.ownerNote);
+            else if (answer.shared) heldNote = answer.ownerNote;
+            else if (!visitor) this.tellOwner(use.botId, answer.ownerNote);
+            if (!answer.allowed) {
+                const context = this.appContextOf(entry, use.botId);
+                const reason = answer.reason ?? 'gone';
+                // A refusal only someone asking for a shared job can meet names the App; the owner's own refusals read as before
+                const sharedReason = reason === 'not_shared' || reason === 'busy' || reason === 'already_asked' || (reason === 'limit_reached' && use?.requesterKey && !use.forOwner && answer.resetsAt);
+                return {
+                    error: reason === 'already_asked' ? alreadyAskedLine(answer.earlier, context) : appNotUsedLine(reason, sharedReason ? context : {}),
+                    outcome: 'not_sent',
+                };
+            }
+            shared = answer.shared;
+            ownUse = answer.ownUse === true;
+            if (ownUse && (shared || entry.readyMade || !this.appSettle)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
+            // sent, so the use is given back.
+            if (visitor && !shared) {
+                const refused = { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'failed' } : 'failed');
+                return refused;
+            }
+            // A ready-made App is reached only through Orbit, never at its stored address.
+            if (entry.readyMade && !entry.orbitUrl) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            let pending = !!shared || ownUse;
             try {
                 const rawResult = await MCPConnector.executeToolCall(
                     entry.serverId,
@@ -751,9 +751,10 @@ export class AIService {
                     abortSignal,
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
-                    entry.readyMade && entry.orbitUrl && use
+                    entry.readyMade && entry.orbitUrl
                         ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
-                        : undefined
+                        : undefined,
+                    ownUse
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
                 const refused = signInRefusalOf(rawResult);
@@ -761,11 +762,12 @@ export class AIService {
                     const adminApiToken = this.adminApiService?.['adminApiToken'];
                     if (adminApiToken) MCPConnector.noteRefused(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, refused);
                 }
-                // What the try came to is told to Orbit before anything else is done with it: a use is given back only for a failure that is sure
-                if (sharedTry && use) {
-                    sharedTry = false;
-                    const settled = await this.settleShared(use, entry.serverId, rawResult);
-                    if (settled !== 'failed') this.tellOwner(use.botId, heldNote);
+                // Report before processing any files. A later upload failure cannot change a confirmed App outcome.
+                if (pending) {
+                    const outcome: AppUseSettlement = ownUse ? { ownUse: true, outcome: ownUseOutcomeOf(rawResult) } : settleOutcomeOf(rawResult);
+                    pending = false;
+                    await this.settleUse(use, entry.serverId, outcome);
+                    if (shared && outcome !== 'failed') this.tellOwner(use.botId, heldNote);
                 }
                 // Process MCP resource blobs (base64 binary data) by uploading to CDN
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
@@ -777,9 +779,9 @@ export class AIService {
                 return narrowed;
             } catch (afterSend) {
                 // Something broke after the use was taken and before Orbit was told what it came to: it may have run, so the try stays counted
-                if (sharedTry && use) {
-                    await this.settleShared(use, entry.serverId, { error: 'unknown' });
-                    this.tellOwner(use.botId, heldNote);
+                if (pending) {
+                    await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'unknown' } : 'unknown');
+                    if (shared) this.tellOwner(use.botId, heldNote);
                 }
                 throw afterSend;
             }
@@ -790,7 +792,7 @@ export class AIService {
             console.error(`[AIService] Error executing MCP tool ${toolName}: ${kind}`);
             Sentry.captureException(sanitizedError(mcpError, `MCP tool ${toolName} failed (${kind})`), { tags: { area: 'bot-tools' } });
             // It may have run (the use stays counted): never run again
-            if (shared) return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
+            if (shared || ownUse) return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
             return { error: `MCP tool error: ${mcpError.message || 'Unknown error'}` };
         }
     }

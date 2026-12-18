@@ -1,5 +1,5 @@
 /**
- * The check right before a Brick or bot uses an App that sits on a connection (game #2001, Orbit `POST
+ * The check right before a Brick or bot uses an App, including one set up directly on the bot (game #2001, Orbit `POST
  * /api/bots/:id/mcp-servers/:serverId/use`): a person's own App, one lent to a universe, or a universe's own App.
  *
  * It is asked on EVERY use, not once per chat, so an App taken back, a lend whose uses ran out or a switch turned off stops
@@ -34,6 +34,8 @@ export type AppUseRefusal =
 export interface AppUseAnswer {
     allowed: boolean;
     reason?: AppUseRefusal;
+    /** Orbit recorded this own connection before dispatch. Report its outcome under the same bot, server and call. */
+    ownUse?: true;
     /**
      * Someone else asking for a job its owner shared (#2006): which fields of the answer may be given back (null: the whole answer).
      * Set only on an allowed ask like that. The try is on Orbit's books, so what it came to is told back (see `settleAppUse`).
@@ -151,7 +153,9 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
-                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
+                const ownUse = response.data.ownUse;
+                if (ownUse !== undefined && (ownUse !== true || response.data.shared !== undefined)) return { allowed: false, reason: 'unavailable' };
+                return { allowed: true, ...(ownUse === true ? { ownUse: true as const } : {}), ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
             }
             const reason = response.data?.reason;
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;
@@ -164,8 +168,8 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
                 ...(earlier ? { earlier } : {}),
                 ...(note ? { ownerNote: note } : {}),
             };
-        } catch (error) {
-            console.warn('[AppUse] Orbit could not be asked about an App:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[AppUse] Orbit could not be asked about an App');
             return { allowed: false, reason: 'unavailable' };
         }
     };
@@ -250,17 +254,27 @@ export function settleOutcomeOf(result: unknown): SettleOutcome {
     return 'unknown';
 }
 
-/** Where a shared try is settled: Orbit, with BOT_SERVICE_TOKEN. Never throws; false when Orbit could not be told (the try stays counted, which is the safe side). */
-export type AppUseSettle = (botId: string, serverId: string, callId: string, outcome: SettleOutcome) => Promise<boolean>;
+/** Own connections have a separate receipt. Only the connector's content array is a confirmed success. */
+export type OwnUseOutcome = 'ok' | 'failed' | 'unknown';
+
+export function ownUseOutcomeOf(result: unknown): OwnUseOutcome {
+    if (Array.isArray(result)) return 'ok';
+    if (settleOutcomeOf(result) === 'failed') return 'failed';
+    return 'unknown';
+}
+
+/** Keep the shared-job quota report distinct from a receipt for an own connection. */
+export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOutcome };
+export type AppUseSettle = (botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>;
 
 export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseSettle {
-    return async (botId, serverId, callId, outcome) => {
+    return async (botId, serverId, callId, settlement) => {
         const where = side();
         if (!where || !where.serviceToken) return false;
         try {
             await axios.post(
                 `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
-                { callId, outcome },
+                typeof settlement === 'string' ? { callId, outcome: settlement } : { callId, ownUse: true, outcome: settlement.outcome },
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
@@ -269,8 +283,8 @@ export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken:
                 }
             );
             return true;
-        } catch (error) {
-            console.warn('[AppUse] Orbit could not be told what a shared try came to:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[AppUse] Orbit could not be told how the App call ended');
             return false;
         }
     };

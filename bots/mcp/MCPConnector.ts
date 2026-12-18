@@ -279,16 +279,17 @@ function buildAuthHeaders(
  * replies to `requestId`; failing that, the first message with a result or an error; failing that, the first one.
  */
 function parseMcpResponse(response: any, requestId?: string): any {
-    const contentType = response.headers?.['content-type'] || '';
+    const contentType = String(response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     const data = response.data;
 
     if (
-        contentType.includes('text/event-stream') ||
+        contentType === 'text/event-stream' ||
         (typeof data === 'string' && (data.trimStart().startsWith('event:') || data.trimStart().startsWith('data:')))
     ) {
         // Streams may end their lines with \r\n; a blank line separates messages either way
         const text = (typeof data === 'string' ? data : String(data)).replace(/\r\n?/g, '\n');
         const parsedMessages: any[] = [];
+        let incomplete = false;
         for (const msg of text.split('\n\n')) {
             const dataLines: string[] = [];
             for (const line of msg.trim().split('\n')) {
@@ -296,28 +297,71 @@ function parseMcpResponse(response: any, requestId?: string): any {
                     dataLines.push(line.slice(5).replace(/^ /, ''));
                 }
             }
-            if (dataLines.length > 0) {
+            const frame = dataLines.join('\n');
+            if (frame) {
                 try {
-                    parsedMessages.push(JSON.parse(dataLines.join('\n')));
+                    const message = JSON.parse(frame);
+                    if (!isRpcObject(message)) incomplete = true;
+                    parsedMessages.push(message);
                 } catch {
-                    continue;
+                    incomplete = true;
                 }
             }
         }
         const isAnswer = (m: any) => m && typeof m === 'object' && ('result' in m || 'error' in m);
         const answer =
+            (requestId !== undefined ? parsedMessages.find((m) => isAnswer(m) && m.id === requestId) : undefined) ??
             (requestId !== undefined ? parsedMessages.find((m) => isAnswer(m) && String(m.id) === requestId) : undefined) ??
             parsedMessages.find(isAnswer) ??
             parsedMessages[0];
         if (answer !== undefined) {
             // The server may say, along the way, that its tools changed (#1654)
             const listChanged = parsedMessages.some((m) => m && typeof m === 'object' && m.method === 'notifications/tools/list_changed');
-            return { data: answer, headers: response.headers, status: response.status, ...(listChanged ? { listChanged } : {}) };
+            const ambiguous = incomplete || contentType !== 'text/event-stream' || parsedMessages.filter((m) => m?.id === requestId).length !== 1;
+            return { data: answer, headers: response.headers, status: response.status, ...(listChanged ? { listChanged } : {}), ambiguous };
         }
         return response; // fallback to raw
     }
 
     return response;
+}
+
+function isRpcObject(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Keep these evidence checks in step with Orbit's lib/app-adapter/link-json.ts. */
+function validToolContent(part: unknown): boolean {
+    if (!isRpcObject(part)) return false;
+    switch (part.type) {
+        case 'text':
+            return typeof part.text === 'string';
+        case 'image':
+        case 'audio':
+            return typeof part.data === 'string' && typeof part.mimeType === 'string';
+        case 'resource_link':
+            return typeof part.uri === 'string' && typeof part.name === 'string';
+        case 'resource':
+            return isRpcObject(part.resource) && typeof part.resource.uri === 'string' &&
+                (typeof part.resource.text === 'string' || typeof part.resource.blob === 'string');
+        default:
+            return false;
+    }
+}
+
+/** The normal MCP reader accepts bare data and falls back to a stream's first answer. Neither proves how this particular call ended. */
+function confirmsToolCall(message: unknown, requestId: string): boolean {
+    if (!isRpcObject(message) || message.jsonrpc !== '2.0' || message.id !== requestId || 'method' in message) return false;
+    if ('error' in message) {
+        const error = message.error;
+        if ('result' in message || !isRpcObject(error) || typeof error.message !== 'string') return false;
+        // Invalid request, unknown method and invalid parameters are refusals. An internal fault could follow execution.
+        return error.code === -32600 || error.code === -32601 || error.code === -32602;
+    }
+    const result = message.result;
+    return isRpcObject(result) && Array.isArray(result.content) && result.content.every(validToolContent) &&
+        (!('isError' in result) || typeof result.isError === 'boolean') &&
+        (!('structuredContent' in result) || isRpcObject(result.structuredContent));
 }
 
 // Connection errors raised before a single byte of the request went out
@@ -345,6 +389,8 @@ interface JsonRpcOutcome {
     retryable: boolean;
     /** The server said, in its answer, that its list of tools changed */
     listChanged?: boolean;
+    /** A matching tool answer or an HTTP sign-in refusal on the call itself. An initialization failure alone proves neither. */
+    confirmed?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
 }
@@ -741,7 +787,10 @@ async function sendJsonRpc(
         });
 
         const parsed = parseMcpResponse(response, requestId);
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
+        const type = String(response.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+        const supported = !type || type === 'application/json' || (type === 'text/event-stream' && parsed.ambiguous === false);
+        const confirmed = method === 'tools/call' && response.status === 200 && supported && !parsed.ambiguous && confirmsToolCall(parsed.data, requestId);
+        return { data: parsed.data, confirmed, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         if (axios.isCancel(error)) {
             if (signal?.aborted) {
@@ -778,7 +827,7 @@ async function sendJsonRpc(
                 mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
             }
             const neverRan = requestNeverRan(error, sessionId !== undefined);
-            return { data: null, neverRan, retryable: neverRan, ...(typeof status === 'number' ? { status } : {}) };
+            return { data: null, neverRan, retryable: neverRan, confirmed: isSignInRefusal(answered), ...(typeof status === 'number' ? { status } : {}) };
         } else {
             // The error's words can quote what was asked of the tool: only the method and the kind of error are kept
             const kind = error instanceof Error ? error.name : 'Error';
@@ -1293,7 +1342,9 @@ export class MCPConnector {
         signal?: AbortSignal,
         timeoutMs?: number,
         /** A ready-made App: who is asking and which call this is, for Orbit's link route (#2001). */
-        link?: OrbitLink
+        link?: OrbitLink,
+        /** Orbit needs a confirmed outcome for this own connection. Never infer it from the App's data. */
+        ownUse = false
     ): Promise<any> {
         // Patience covers the whole call, the retry below included
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -1339,7 +1390,7 @@ export class MCPConnector {
         }
 
         // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
-        if (!response && isSignInRefusal(attempt.status)) {
+        if (!response && isSignInRefusal(attempt.status) && (!ownUse || attempt.confirmed)) {
             const refusal = { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
             // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
             // the call is told it did not run, but the server is not marked or kept from its other tools because of it.
@@ -1359,6 +1410,10 @@ export class MCPConnector {
             return outcome === 'not_sent'
                 ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
                 : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+        }
+
+        if (ownUse && !attempt.confirmed) {
+            return { error: EMPTY_ANSWER_ERROR, outcome: 'uncertain' satisfies ToolCallOutcome, hint: MAY_HAVE_RUN_HINT };
         }
 
         if (response.error) {
