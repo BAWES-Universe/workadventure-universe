@@ -26,6 +26,8 @@ node --import tsx --input-type=module -e "import {syntheticClips} from './eval/f
 
 ## Replaying observations
 
+An authorized collector can use `capture(pcm, label, variant, connect, signal)` from [capture.ts](capture.ts) with the same PCM per arm. Supply a connector factory for the permitted adapter, model and request settings. The hook paces frames through worker recognition, waits for asynchronous results, and returns private, unannotated hypotheses in memory. It has no credentials or default connector. Skip unsupported strict requests. Label the hypotheses independently. For the checked comparison, keep the same non-strict observations and apply the candidate transcript rule through the hearing hook. The collector supplies cancellation and tracks usage separately. See the asynchronous connector test in [checks.ts](checks.ts).
+
 ```sh
 npm run --silent eval:voice -- tune baseline /private/baseline/set.jsonl example-adapter example-model none
 npm run --silent eval:voice -- held-out fake /private/synthetic/set.jsonl scripted synthetic scripted

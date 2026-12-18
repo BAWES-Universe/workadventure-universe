@@ -8,6 +8,7 @@ import { externalClips, validate, variants, type Sample, type Trace } from './co
 import { syntheticClips } from './fixtures.ts';
 import { fakeDecision, replay, requestFor, workerReplay } from './replay.ts';
 import { score } from './score.ts';
+import { capture } from './capture.ts';
 
 function match(value: object | undefined, fields: Record<string, unknown>) {
     assert.ok(value);
@@ -22,6 +23,38 @@ const trace = solo.sample.traces.current!;
 const marker = 'private-synthetic-marker';
 
 describe('voice evaluation', () => {
+    it('feeds the same PCM through each asynchronous connector without leaking labels', async () => {
+        const pcm = solo.pcm.slice(0, 320);
+        for (const variant of variants) {
+            const chunks: number[] = [];
+            const data = await capture(pcm, solo.sample, variant, settings => {
+                assert.deepEqual(settings, requestFor(solo.sample, variant));
+                assert.deepEqual(Object.keys(settings).sort(), ['checked', 'hints', 'strict']);
+                return events => ({
+                    pauseMs: 20,
+                    push(samples) {
+                        chunks.push(...samples);
+                        if (chunks.length === 320) events.partial('one');
+                    },
+                    finish: () => { setImmediate(() => events.final('two')); },
+                    close() {},
+                });
+            }, AbortSignal.timeout(5000));
+            assert.deepEqual(chunks.slice(0, 320), [...pcm]);
+            assert.deepEqual(data, { previews: [{ text: 'one' }], final: { text: 'two' } });
+        }
+    });
+
+    it('cancels an unresponsive connector and excludes private error details', async () => {
+        const controller = new AbortController();
+        const close = mock.fn();
+        await assert.rejects(capture(solo.pcm, solo.sample, 'current', () => () => ({
+            push() { controller.abort(new Error(marker)); },
+            finish() {}, close,
+        }), controller.signal), { message: 'cancelled' });
+        assert.equal(close.mock.callCount(), 1);
+    });
+
     it('validates labels and prevents speaker or session leakage before picking a split', () => {
         for (const field of ['speaker', 'session'] as const) {
             assert.throws(() => validate([tune.sample, { ...solo.sample, [field]: tune.sample[field] }]), /split_overlap/);
