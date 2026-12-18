@@ -1855,6 +1855,8 @@ const chat: BaseTranslation = {
             screenInControl: "You're in control · {name} is waiting",
             screenNone: "The screen isn't available now.",
             screenBack: "Back to the chat",
+            screenExpand: "Expand",
+            screenRestore: "Restore",
             readyFor: "Ready for this page",
             readyLine: "{what}. One tap sends them to {where}.",
             fillIn: "Fill in my details",
