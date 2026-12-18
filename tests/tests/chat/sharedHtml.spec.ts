@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { createSharedPageHost } from "../../../play/src/front/FileViewer/sharedHtml";
 
+// Safari returns "" for the cookie of an opaque page instead of throwing: what matters is that the host's sentinel never shows
+const exposes = (read: () => unknown) => {
+  try {
+    return String(read()).includes("sentinel");
+  } catch {
+    return false;
+  }
+};
+
 test("an interactive attachment stays outside the game, even on an authenticated page", async ({ page, context }) => {
   const host = "https://play.example.invalid/fixture?private=sentinel#secret";
   const unexpected: string[] = [];
@@ -22,6 +31,12 @@ test("an interactive attachment stays outside the game, even on an authenticated
     document.cookie = "account=sentinel; SameSite=Strict";
     localStorage.setItem("account", "sentinel");
     sessionStorage.setItem("account", "sentinel");
+  });
+  // The sentinel really is in the host's cookie jar in this browser, so a sandbox that shared it would show it
+  expect(await page.evaluate(() => document.cookie)).toContain("account=sentinel");
+  // The same check that is run inside the sandbox, run on the host: it must see the sentinel there, so it cannot pass for a sandbox that shared it
+  expect(await page.evaluate(`(${exposes.toString()})(() => document.cookie)`)).toBe(true);
+  await page.evaluate(() => {
     document.body.dataset.chat = "unchanged";
     window.addEventListener("message", event => {
       if (event.data?.type === "chat") document.body.dataset.chat = "changed";
@@ -31,8 +46,9 @@ test("an interactive attachment stays outside the game, even on an authenticated
   const source = `<!doctype html><body><output></output>
   <script>
     const blocked = read => { try { read(); return false } catch { return true } };
+    const exposes = ${exposes.toString()};
     const result = {
-      cookie: blocked(() => document.cookie),
+      cookie: !exposes(() => document.cookie),
       storage: blocked(() => localStorage.getItem("account")),
       session: blocked(() => sessionStorage.getItem("account")),
       parent: blocked(() => parent.document),
