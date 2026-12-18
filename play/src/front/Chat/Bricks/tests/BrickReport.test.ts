@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const game = vi.hoisted(() => ({
     takeBack: vi.fn<(id: string, key: string) => Promise<"taken" | "too_late" | "failed">>(),
     addWords: vi.fn<(id: string, key: string, words: string) => Promise<{ outcome: string; words?: string }>>(),
-    status: vi.fn<(id: string, key: string) => Promise<{ state: string; words: string } | null>>(),
+    status: vi.fn<(id: string, key: string) => Promise<{ state: string; words: string; receipt?: object } | null>>(),
     openModal: vi.fn<(component: unknown, props: unknown) => void>(),
     closeModal: vi.fn<() => void>(),
 }));
@@ -175,6 +175,24 @@ describe("the line under the answer and what was sent", () => {
         part = new BrickReportLine({ target, props: { reports: [{ ...report, id: "note-old" }], messageAt: NOW } });
         await settle();
         expect(game.status).not.toHaveBeenCalled();
+    });
+
+    it("checks a private receipt with the original key and clears the reference on withdrawal", async () => {
+        game.status.mockResolvedValueOnce({
+            state: "live",
+            words: "",
+            receipt: { reference: "RC-1234ABCD", status: "working", frequency: "recurring", symptom: "stale_job" },
+        });
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        expect(text()).toContain("RC-1234ABCD");
+        expect(text()).toContain("Computer returned an earlier job");
+        expect(text()).not.toContain(report.key);
+        game.status.mockResolvedValueOnce({ state: "taken_back", words: "" });
+        byId("privateReceipt")?.querySelector("button")?.click();
+        await settle();
+        expect(game.status).toHaveBeenLastCalledWith(report.id, report.key);
+        expect(byId("privateReceipt")).toBeNull();
     });
 
     it("shows the note as kept, what is never sent, and the person's words as they would go, not sent yet", async () => {
