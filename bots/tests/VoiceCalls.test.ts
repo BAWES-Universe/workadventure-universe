@@ -101,8 +101,10 @@ describe('recognition language hints', () => {
         expect(lanes(t.sent)[0].languages).toEqual(['fr']);
         t.calls.spaceUsers(SPACE, [t.person('room_7', { uuid: 'new' })]);
         learn('Bitte danke');
-        const updates = t.sent.filter((m) => m.type === 'recognition.languages');
-        expect(updates).toMatchObject([{ participantId: 'room_7', languages: [] }]);
+        expect(lanes(t.sent).at(-1)).not.toHaveProperty('languages');
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
+        t.calls.handlePrivateEvent(t.mode('talk', 'room_7', { languages: ['it'] }));
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
     });
 
     it('sends only this person’s game, browser and typed languages on both paths, and forgets them on departure', () => {
@@ -660,6 +662,38 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say({ type: 'user.retracted' });
         t.say({ type: 'user.turn', outcome: 'final', text: 'corrected', audioMs: 400 });
         expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: 'corrected' }]);
+    });
+
+    it.each([
+        { change: 'roster', room: false },
+        { change: 'join', room: false },
+        { change: 'return', room: false },
+        { change: 'roster', room: true },
+        { change: 'join', room: true },
+        { change: 'return', room: true },
+    ])('keeps speech separate when a participant id is reused through $change, room=$room', ({ change, room }) => {
+        const t = talking({ room });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.turn', outcome: 'final', text: 'private receipt', audioMs: 400 });
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'private preview' });
+        const next = t.person('room_7', { uuid: 'another-person' });
+        if (change === 'roster') t.calls.spaceUsers(SPACE, [next, t.person('room_8')]);
+        else {
+            if (change === 'return') t.calls.spaceUserLeft(SPACE, 'room_7');
+            t.calls.spaceUserJoined(SPACE, next);
+            if (change === 'return' && !room) t.calls.handlePrivateEvent(t.event('start', 'room_7', { sender: { uuid: 'another-person' } }));
+        }
+
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'private receipt')).toBe('unknown');
+        const path = (room ? t.sent.filter((m) => m.type === 'room.join') : lanes(t.sent)).at(-1)!;
+        expect(path.epoch).toBeGreaterThan(t.epoch);
+        expect(path).not.toHaveProperty('languages');
+        t.game.drafts.length = 0;
+        t.say({ type: 'user.turn', turnId: '1-2', outcome: 'final', text: 'old final', audioMs: 400 });
+        t.say({ type: 'user.turn', turnId: '1-3', outcome: 'lost', text: 'old lost', audioMs: 400 });
+        t.say({ type: 'user.turn', epoch: path.epoch, turnId: '2-1', outcome: 'final', text: 'new speech', audioMs: 400 });
+        t.workerDown();
+        expect(t.game.drafts.map(([, draft]) => draft.text)).toEqual(['new speech']);
     });
 
     it('gives words back to whoever was mid-sentence when the worker goes away', () => {

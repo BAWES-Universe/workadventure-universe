@@ -3156,6 +3156,12 @@ export class BotClient {
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
+        this.voice.onSpeakerRetired = (spaceName, personId) => {
+            const player = BotClient.playerIdOf(personId);
+            this.attention.personLeft(spaceName, player);
+            this.lastSpoken.delete(`${spaceName}|${player}`);
+            this.readers.personLeft(spaceName, player);
+        };
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
