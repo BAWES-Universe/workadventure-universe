@@ -1,3 +1,5 @@
+import { storageDetails, type StorageDetails } from "./UsageStorage";
+
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
  * AI in replies with the time they reset, Instant Apps and computers in dollars, extra credit, what each Brick spent, and one
@@ -167,7 +169,7 @@ export interface ComputerUsage {
     money: Money | null;
 }
 
-export interface MyUsage {
+export interface MyUsage extends StorageDetails {
     /** Orbit's stamp: a bigger one is newer, and an older answer never replaces a newer one. null when it sent none. */
     version: number | null;
     chat: ChatUsage;
@@ -477,6 +479,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         bots: parseBots(value.bots),
         activity: parseActivity(value.activity),
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
+        ...storageDetails(value, bytes),
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",
         extraUntil: when(isRaw(extra) ? extra.until : undefined),
     };
