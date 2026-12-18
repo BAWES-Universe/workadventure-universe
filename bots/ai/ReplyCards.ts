@@ -326,6 +326,14 @@ function markerOf(n: number, card: ReplyCard): string {
     return words.map((word, at) => `${CARD_OPEN}${at === 0 ? `${n}:` : ''}${fingerprint(word)}${CARD_CLOSE}`).join(' ');
 }
 
+/** The words of a reply's cards (their titles and item lines), apart from the words around them: what the answer checks never see as free text. */
+export function cardWordsOf(pending: PendingCards): string {
+    return pending.blocks.segments
+        .filter((segment) => segment.card)
+        .map((segment) => segment.text)
+        .join('\n');
+}
+
 export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
     const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
     if (!pending || text !== pending.body) return plain;

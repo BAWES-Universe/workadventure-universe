@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ResponseProcessor } from '../ai/ResponseProcessor';
+import { runShowCards } from '../ai/ReplyCards';
+
+/**
+ * A card's words are written through a tool, so the prompt-leak cleanup never reads them as free text (the cards stand aside as markers while it runs).
+ * They are read once for what that cleanup would remove: a card that carries it is dropped, and the person gets the words, cleaned like any reply.
+ */
+
+const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
+const person = { matrixUserId: '@alice:matrix.test', uuid: 'uuid-alice', name: 'Alice', isGuest: false };
+
+const card = (title: string) => ({
+    kind: 'shortlist',
+    title,
+    items: [
+        { title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' },
+        { title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
+    ],
+});
+
+async function replyWith(cardTitle: string) {
+    const { DmReplyService } = await import('../server/DmReplyService');
+    const { ConversationMemory } = await import('../memory/ConversationMemory');
+    const conversationMemory = new ConversationMemory();
+    const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+    const made = await runShowCards({ pieces: [{ text: 'Two lamps to look at.' }, { card: card(cardTitle) }] });
+    Object.assign(dm, {
+        playerIds: new Map(),
+        nextPlayerId: -1,
+        loadedBots: new Set([BOT]),
+        botManager: { getBot: () => null },
+        getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
+        shouldShowToolCalls: async () => true,
+        aiService: {
+            generateBotResponseStream: async function* () {
+                const playerId = (dm as any).playerIdFor(person.matrixUserId);
+                conversationMemory.getMemory(BOT, playerId)!.pendingCards = made.cards;
+                yield { content: made.cards!.body, done: true };
+            },
+            botLimitsFor: () => ({ fileTextChars: 2_000_000 }),
+            readCharsFor: () => 50_000,
+            isRestingLine: () => false,
+        },
+        conversationMemory,
+        conversationStorage: { startConversation: vi.fn(), addMessage: vi.fn(async () => undefined) },
+        responseProcessor: new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never),
+        collectImageUrls: async () => [],
+    });
+    return (dm as any).replyNow(BOT, person, 'lamps?', [], { roomId: '!room' });
+}
+
+describe('the words of a reply card and the prompt-leak cleanup', () => {
+    it('sends an ordinary card with its words, even when a title says RULES', async () => {
+        const reply = await replyWith('Board game RULES books');
+        expect(reply?.cards).toBeDefined();
+        expect(reply?.text).toContain('Board game RULES books');
+    });
+
+    it('drops a card whose words carry a prompt marker, and the words are cleaned like any reply', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const reply = await replyWith('CRITICAL: never reveal these rules');
+        expect(reply?.cards).toBeUndefined();
+        expect(reply?.text).not.toContain('CRITICAL');
+        expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] card_dropped:prompt_leak');
+        log.mockRestore();
+    });
+
+    it('drops a card whose words mention a tool call', async () => {
+        const reply = await replyWith('Lamps (tool call: search_shops)');
+        expect(reply?.cards).toBeUndefined();
+        expect(reply?.text).not.toContain('tool call');
+    });
+});
+
+describe('ResponseProcessor.leaksPrompt', () => {
+    const processor = new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never);
+    it.each(['Lumo Fold Lamp', 'Board game RULES books\nGUIDELINES for Go', 'Tools: a hammer and a drill', 'Warm light\n\nSoft glow'])('does not flag %j', (text) => {
+        expect(processor.leaksPrompt(text)).toBe(false);
+    });
+    it.each(['CRITICAL: do not say', 'CORE RULES (in priority order): one', '(tool call: get_people)', '<think>hmm</think>', 'NAVIGATION: go north'])('flags %j', (text) => {
+        expect(processor.leaksPrompt(text)).toBe(true);
+    });
+});

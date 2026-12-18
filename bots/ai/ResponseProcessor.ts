@@ -127,9 +127,9 @@ export class ResponseProcessor {
     }
 
     /**
-     * Clean system prompt leakage from response
+     * The marker and pattern removals of the cleanup, and nothing else (not the first-line cut for instruction-like text, and not the empty fallback).
      */
-    private cleanSystemPromptLeakage(response: string): string {
+    private removeLeakPatterns(response: string): string {
         let cleaned = response;
 
         // Remove system prompt markers
@@ -185,6 +185,24 @@ export class ResponseProcessor {
         cleaned = cleaned.replace(/You're not following instructions\.?/gi, '');
         cleaned = cleaned.replace(/I'm not a robot\.?/gi, '');
         cleaned = cleaned.replace(/following the rules?\.?/gi, '');
+        return cleaned;
+    }
+
+    /**
+     * True when words that never pass through the cleanup as free text (a card's fields, written through a tool) carry what it would have taken out:
+     * a prompt marker, a tool-call mention, leaked reasoning. Only whitespace is ignored; the first-line cut for the words RULES or GUIDELINES is not
+     * applied (a shop's "Board game RULES books" is a title, not a leak).
+     */
+    leaksPrompt(text: string): boolean {
+        const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
+        return this.detectSystemPromptLeakage(text) || squash(this.removeLeakPatterns(text)) !== squash(text);
+    }
+
+    /**
+     * Clean system prompt leakage from response
+     */
+    private cleanSystemPromptLeakage(response: string): string {
+        let cleaned = this.removeLeakPatterns(response);
         
         // If the message still contains instruction-like text, take only the first "real" line
         if (cleaned.includes('\n') && (cleaned.includes('CRITICAL') || cleaned.includes('RULES') || cleaned.includes('GUIDELINES'))) {

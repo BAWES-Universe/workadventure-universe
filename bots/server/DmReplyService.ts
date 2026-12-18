@@ -14,7 +14,7 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { cardWordsOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
@@ -816,7 +816,17 @@ export class DmReplyService extends BaseBehavior {
                           total: tokensUsed,
                       }
                     : undefined;
-                // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after)
+                // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after).
+                // Their words are never free text for those checks, so they are read for what the prompt-leak cleanup would remove first: a card that
+                // carries it is dropped, and its words go through the checks with the rest (the person gets words, as for any card that is dropped)
+                const dropLeakingCards = () => {
+                    const held = memory.getMemory(botId, playerId);
+                    if (held?.pendingCards && this.responseProcessor.leaksPrompt(cardWordsOf(held.pendingCards))) {
+                        console.log('[ReplyCards] card_dropped:prompt_leak');
+                        delete held.pendingCards;
+                    }
+                };
+                dropLeakingCards();
                 const shield = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replyText);
                 // What the checks left of the cards goes back into the reply, and into what is kept for the send
                 const keepCards = (restored: { pending?: PendingCards | null }) => {
@@ -849,6 +859,7 @@ export class DmReplyService extends BaseBehavior {
                     peopleInRoom,
                     // A replacement attempt may make cards of its own: they stand aside for its checks the same way
                     shieldReplacement: (replacement) => {
+                        dropLeakingCards();
                         const own = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replacement);
                         return {
                             text: own.text,

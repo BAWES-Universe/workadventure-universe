@@ -622,4 +622,32 @@ describe('CardPictureFinder: the fetches of one reply and of the whole server', 
         expect(answers[0]).toEqual({ miss: 'fetch_refused_url' });
         expect(answers[1]).toHaveProperty('thumbnail');
     });
+
+    it('does not share an image fetch between two named-picture sets that differ only by a comma in an address', async () => {
+        const x = 'https://cdn.other.example/a.png';
+        const p = 'https://cdn.other.example/y.png';
+        const q = 'https://z.other.example/z.png';
+        const pageA = 'https://lumo-store.example/a';
+        const pageB = 'https://lumo-store.example/b';
+        const ld = (name: string, images: string[]) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name, image: images })}</script>`;
+        const { fetcher } = redirectingFetcher(
+            {
+                // item A names [X, P, Q]; item B names [X, "P,Q"]: the sets joined with commas read the same
+                [pageA]: { body: product(`<meta property="og:image" content="${x}">${ld('Alpha Lamp', [x, p, q])}`, 'Alpha Lamp'), contentType: 'text/html' },
+                [pageB]: { body: product(`<meta property="og:image" content="${x}">${ld('Beta Lamp', [x, `${p},${q}`])}`, 'Beta Lamp'), contentType: 'text/html' },
+                [p]: { body: png(400, 300), contentType: 'image/png' },
+            },
+            { [x]: p }
+        );
+        const answers = await new CardPictureFinder(fetcher).findAll(
+            [
+                { title: 'Beta Lamp', link: pageB },
+                { title: 'Alpha Lamp', link: pageA },
+            ],
+            4000
+        );
+        // B's own set does not name P: refused. A's does: its own rules decide, not B's answer
+        expect(answers[0]).toEqual({ miss: 'fetch_refused_url' });
+        expect(answers[1]).toHaveProperty('thumbnail');
+    });
 });

@@ -320,7 +320,8 @@ export class CardPictureFinder {
         if (refused) return { miss: refused };
         if (remaining() <= 0) return { miss: 'budget' };
         // What this item allows an image's redirects to reach: part of what makes two image fetches the same one
-        const policy = `${pageSite}|${[...named].sort().join(',')}`;
+        // JSON, so no address (a comma can be in a path) can run into the next one: only equal policies share
+        const policy = JSON.stringify([pageSite, [...named].sort()]);
         const picture = await run.fetch(image.href, {
             policy,
             maxBytes: PICTURE_MAX_BYTES,
