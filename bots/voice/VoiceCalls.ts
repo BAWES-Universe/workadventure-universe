@@ -259,6 +259,8 @@ export class VoiceCalls {
     groupGate = false;
     /** Who asked this bot to keep listening in a group, by space and person: until they stop, choose a mode that takes no microphone, or leave. */
     private readonly granted = new Set<string>();
+    /** Closed reasons only. A silent microphone produces no turn and is never sampled to count speech. */
+    onGroupDrop?: (reason: 'mic_not_taken' | 'not_addressed') => void;
     /** Each person's latest ask to keep listening or to stop, until the worker confirms it. */
     private readonly listenRequests = new Map<string, ListenRequest>();
     /** Why the bot does not take a person's microphone, when there is something to tell them (see ListenReason). */
@@ -444,6 +446,7 @@ export class VoiceCalls {
             this.listenReasons.delete(key);
         } else {
             this.granted.delete(key);
+            this.listenReasons.delete(key);
         }
         this.requestListen(spaceName, personId, keep ? 'keep' : 'stop');
         return true;
@@ -574,7 +577,7 @@ export class VoiceCalls {
         if (!this.inGroup(spaceName)) return NO_LISTEN;
         const held = this.listening?.isSpent() || this.isHeldBack(spaceName, personId);
         // Asked to keep listening, but it cannot for now: still theirs to stop
-        if (this.granted.has(key)) return { state: 'on', reason: held ? 'limit' : '' };
+        if (this.granted.has(key)) return { state: 'on', reason: held ? 'limit' : this.listenReasons.get(key) === 'not_addressed' ? 'not_addressed' : '' };
         return { state: 'off', reason: held ? 'limit' : this.listenReasons.get(key) ?? '' };
     }
 
@@ -1262,6 +1265,20 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
+        const key = callKey(spaceName, to);
+        // A turn can cross a roster change or Stop while in flight. Check the current grant before
+        // name matching, showing drafts or remembering text. Never treat a pending Keep as confirmed.
+        const group = this.groupGate && this.inGroup(spaceName);
+        if (group && (!this.granted.has(key) || this.listenRequests.has(key) || !modeTakesMic(this.modeOf(spaceName, to)))) {
+            if (message.type === 'user.turn') {
+                this.talking.get(spaceName)?.delete(to);
+                if (this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
+                if (current && message.text) this.onGroupDrop?.('mic_not_taken');
+                if (current) this.listening?.add(message.audioMs);
+                this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
+            }
+            return;
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
             this.lastSpeechAt.set(spaceName, performance.now());
@@ -1290,9 +1307,18 @@ export class VoiceCalls {
             // same for words that only came through in part (#1858): a person talking to someone else is never offered them.
             // The audio went to the listening provider all the same, so it counts against the bot's daily listening (#1859)
             this.stats.unaddressed++;
+            if (current && group) {
+                this.onGroupDrop?.('not_addressed');
+                this.listenReasons.set(key, 'not_addressed');
+                this.retell(spaceName, to);
+            }
             this.listening?.add(message.audioMs);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
         } else if (message.outcome === 'final' && current) {
+            if (this.listenReasons.get(key) === 'not_addressed') {
+                this.listenReasons.delete(key);
+                this.retell(spaceName, to);
+            }
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'final', text: message.text });
         } else {

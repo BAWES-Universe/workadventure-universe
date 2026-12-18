@@ -34,6 +34,13 @@ const { cues } = vi.hoisted(() => ({ cues: [] as string[] }));
 vi.mock("../../../Bots/VoiceCues", () => ({ playVoiceCue: (cue: string) => cues.push(cue) }));
 vi.mock("../../../../WebRtc/AudioContextManager", () => ({ audioContextManager: { resumeAll: () => resumeAll() } }));
 vi.mock("../../../../Stores/MediaStore", () => ({
+    localStreamStore: {
+        subscribe(run: (value: unknown) => void) {
+            const track = Object.assign(new EventTarget(), { enabled: true, muted: false, readyState: "live" });
+            run({ type: "success", stream: { getAudioTracks: () => [track] } });
+            return () => undefined;
+        },
+    },
     requestedMicrophoneState: { subscribe: (run: (value: boolean) => void) => microphone.subscribe(run) },
 }));
 // The real English wording: {name} and {name:type} are filled in from what the call gives.

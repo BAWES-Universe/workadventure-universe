@@ -19,7 +19,7 @@ export type ListenState = '' | 'off' | 'pending' | 'on' | 'stopping' | 'checking
  * Why it is off, when there is something to say. others_joined: they had it hands-free until someone joined. failed: asking to keep
  * listening was not confirmed in time. limit: the bot's daily listening, or the person's spoken replies, are used for now.
  */
-export type ListenReason = '' | 'others_joined' | 'failed' | 'limit';
+export type ListenReason = '' | 'not_addressed' | 'others_joined' | 'failed' | 'limit';
 export interface ListenInfo { state: ListenState; reason: ListenReason }
 export type LeaveReason = 'closed' | 'failed' | 'left' | 'superseded' | 'timeout';
 

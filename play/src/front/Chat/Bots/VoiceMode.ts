@@ -39,10 +39,10 @@ export type VoiceBotState = "connecting" | "on" | "paused";
  */
 export type ListenState = "" | "off" | "pending" | "on" | "stopping" | "checking";
 /** Why: others_joined (it heard them hands-free until someone joined), failed (couldn't start in time), limit (used for now). */
-export type ListenReason = "" | "others_joined" | "failed" | "limit";
+export type ListenReason = "" | "others_joined" | "failed" | "limit" | "not_addressed";
 
 const LISTEN_STATES: readonly ListenState[] = ["", "off", "pending", "on", "stopping", "checking"];
-const LISTEN_REASONS: readonly ListenReason[] = ["", "others_joined", "failed", "limit"];
+const LISTEN_REASONS: readonly ListenReason[] = ["", "others_joined", "failed", "limit", "not_addressed"];
 
 export interface BotVoiceStatus {
     botId: string;

@@ -3155,7 +3155,8 @@ export class BotClient {
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
-        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
+        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text, true);
+        this.voice.onGroupDrop = (reason) => Sentry.metrics.count('voice.group.drop', 1, { attributes: { reason } });
         this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
@@ -3965,9 +3966,12 @@ export class BotClient {
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in
                         // the bubble (text-only, or another voice bot) shows it but does not take it for a new
                         // request, and the bot it is for answers it once, however many times it arrives
+                        let verifiedSpeech = false;
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
-                            if (this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message) === 'duplicate') break;
+                            const receipt = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
+                            if (receipt === 'duplicate') break;
+                            verifiedSpeech = receipt === 'new';
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
@@ -3977,7 +3981,7 @@ export class BotClient {
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
+                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)

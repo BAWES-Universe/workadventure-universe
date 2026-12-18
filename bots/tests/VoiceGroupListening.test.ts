@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { LISTEN_CONFIRM_MS, VoiceCalls, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
 import type { FromWorker, ListenInfo, ToWorker, VoiceStatus } from '../voice/protocol';
+import { BotAttention, DEFAULT_FOLLOW_UP_SECONDS } from '../client/BotAttention';
 import type { VoiceLink } from '../voice/VoiceLink';
 
 const SPACE = 'proximity-1';
@@ -392,10 +393,16 @@ describe('group voice feedback', () => {
         const t = setup();
         const drop = vi.fn();
         t.calls.onGroupDrop = drop;
-        t.calls.hears = (_space, _person, text) => text === 'Salma';
+        const attention = new BotAttention('Salma', DEFAULT_FOLLOW_UP_SECONDS);
+        attention.personJoined(SPACE, 1);
+        attention.personJoined(SPACE, 2);
+        t.calls.hears = (space, who, text) => attention.hears(space, who === 'alice' ? 1 : 2, text, true);
+        t.calls.onListenGranted = (space) => attention.listenGranted(space, 1);
         t.aliceThenBob();
         t.choose('alice', 'talk', 'keep');
         t.ack('alice');
+        expect(attention.hears(SPACE, 1, 'hello', true)).toBe(true);
+        vi.advanceTimersByTime(DEFAULT_FOLLOW_UP_SECONDS * 1000);
         const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
         const base = { sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', turnId: 'e', text: 'hello' };
         t.onMessage({ ...base, type: 'user.partial' });
@@ -405,7 +412,8 @@ describe('group voice feedback', () => {
         expect(t.listenOf('alice')).toEqual({ state: 'on', reason: 'not_addressed' });
         expect(t.listenOf('bob').state).toBe('off');
         expect(t.calls.acceptSpoken(SPACE, 'alice', 'e', 'hello')).toBe('unknown');
-        t.onMessage({ ...base, type: 'user.turn', turnId: 'f', text: 'Salma', outcome: 'final', audioMs: 1 });
+        t.onMessage({ ...base, type: 'user.turn', turnId: 'f', text: 'طيب يا سلمى', outcome: 'final', audioMs: 1 });
+        expect(t.calls.acceptSpoken(SPACE, 'alice', 'f', 'طيب يا سلمى')).toBe('new');
         expect(t.listenOf('alice')).toEqual({ state: 'on', reason: '' });
     });
 });

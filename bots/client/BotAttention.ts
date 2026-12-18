@@ -10,6 +10,8 @@
  * a spoken turn is offered back to the person as their line (see `VoiceCalls.hears`).
  */
 
+import { spokenAddress } from './SpokenAddress';
+
 /** How long, after the bot answers someone, they can go on without saying its name. Seconds; the default is 30. */
 export const DEFAULT_FOLLOW_UP_SECONDS = 30;
 /** The longest a window may be, the same limit the game applies to the number it is told. */
@@ -126,9 +128,9 @@ export class BotAttention {
     }
 
     /** Decides without changing anything: asking twice about the same line gives the same answer. */
-    attention(spaceName: string, speakerId: number, text: string): Attention {
+    attention(spaceName: string, speakerId: number, text: string, spoken = false): Attention {
         if (!this.isGroup(spaceName, speakerId)) return 'alone';
-        if (this.isNamed(text)) return 'named';
+        if (this.isNamed(text) || (spoken && spokenAddress(this.name, plainWords(text), CALLING_WORDS))) return 'named';
         if (this.isSummonedBy(speakerId)) return 'summoned';
         // They told the bot they are done: not even the answer to an earlier line, or a line of theirs waiting, brings them back
         if (this.closed.get(spaceName)?.has(speakerId)) return 'ignored';
@@ -143,8 +145,8 @@ export class BotAttention {
      * Whether what this person said is for the bot. Their name from someone who had said they were done is what brings
      * them back (asking again about the same line gives the same answer: it is already back).
      */
-    hears(spaceName: string, speakerId: number, text: string): boolean {
-        const attention = this.attention(spaceName, speakerId, text);
+    hears(spaceName: string, speakerId: number, text: string, spoken = false): boolean {
+        const attention = this.attention(spaceName, speakerId, text, spoken);
         if (attention === 'named') this.closed.get(spaceName)?.delete(speakerId);
         return attention !== 'ignored';
     }
