@@ -38,6 +38,9 @@ class TestableBehavior extends BaseBehavior {
     testFinishGeneration(senderId: number, aborted: boolean, expectedGen?: number): void {
         this.finishGeneration(senderId, aborted, expectedGen);
     }
+    testSafeGenerate(spaceName: string, senderId: number, message: string): Promise<'generated' | 'queued' | 'cancelled'> {
+        return this.safeGenerateResponse(spaceName, senderId, message, message, 'bot-1', async () => undefined);
+    }
     testFlushMessageQueue(senderId: number): void {
         this.flushMessageQueue(senderId);
     }
@@ -546,5 +549,87 @@ describe('BaseBehavior: when an answer is finished (#1220)', () => {
         behavior.testFinishGeneration(7, true);
         expect(finished).toEqual([]);
         expect(behavior.isBusyWith(7)).toBe(false);
+    });
+});
+
+describe('lines that answer a person outside their turn (#1993, Opus read of #2217: P3)', () => {
+    it('name that person, so they go as the turn they answer went, never to everyone by default', async () => {
+        const behavior = new TestableBehavior();
+        const bot = createBotMock();
+        behavior.setBot(bot as never);
+        const { playerOfReply, ReplyReaders } = await import('../client/ReplyReaders');
+        behavior.testStartGeneration(7, 'space-1');
+        const state = behavior.getState(7);
+        state.pendingAnswers = ['Your interview is at 10.'];
+        behavior.testFinishGeneration(7, false);
+        const answer = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Your interview is at 10.');
+        expect(answer).toBeTruthy();
+        expect(playerOfReply(answer![1] as string)).toBe(7);
+        // Their turn was theirs alone, and someone has walked up since: the answer still goes to them only
+        const readers = new ReplyReaders();
+        readers.starts('space-1', 7, true);
+        expect(readers.readerOf('space-1', answer![1] as string, { alone: () => false, spaceUserIdOf: (id) => `room_${id}` })).toBe('room_7');
+
+        (behavior as unknown as { sendStatusAck(space: string, text: string, playerId?: number): void }).sendStatusAck('space-1', 'On it after this.', 7);
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'On it after this.');
+        expect(playerOfReply(ack![1] as string)).toBe(7);
+    });
+});
+
+describe('the lines a person is answered at once name that person at every place that sends them (#1993, Opus L2 on #2217)', () => {
+    const SENDER = 7;
+    const SPACE = 'space-1';
+
+    async function setup() {
+        const behavior = new TestableBehavior();
+        const bot = createBotMock();
+        const ai = createAiMock();
+        behavior.setBot(bot as never);
+        behavior.setServices(ai as never, {} as never);
+        const { playerOfReply } = await import('../client/ReplyReaders');
+        return { behavior, bot, ai, playerOfReply };
+    }
+
+    it('names the person on the acknowledgement of a message put in line', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: 'One moment.' });
+        await behavior.testHandleInterruption(SENDER, 'and the other one?', 'and the other one?');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'One moment.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the acknowledgement of a message that stops the answer', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: 'Stopped.' });
+        await behavior.testHandleInterruption(SENDER, 'stop', 'stop');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Stopped.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the busy line, when the line is full', async () => {
+        const { behavior, bot, ai, playerOfReply } = await setup();
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'One moment.' });
+        for (let i = 0; i < 12; i++) await behavior.testHandleInterruption(SENDER, `m${i}`, `m${i}`);
+        const busy = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === BUSY_LINE);
+        expect(busy).toBeTruthy();
+        expect(playerOfReply(busy![1] as string)).toBe(SENDER);
+    });
+
+    it('names the person on the acknowledgement of a change that is told before the new answer starts', async () => {
+        const { behavior, bot, playerOfReply } = await setup();
+        // A change of mind was acknowledged while the last answer ran: its words wait for the new answer to start
+        behavior.testStartGeneration(SENDER, SPACE);
+        behavior.testFinishGeneration(SENDER, false);
+        behavior.getState(SENDER).pendingUpdateMessage = 'Changing it.';
+        expect(await behavior.testSafeGenerate(SPACE, SENDER, 'make it blue')).toBe('generated');
+        const ack = bot.sendStreamMessage.mock.calls.find((call: unknown[]) => call[4] === 'Changing it.');
+        expect(ack).toBeTruthy();
+        expect(playerOfReply(ack![1] as string)).toBe(SENDER);
+        expect(behavior.getState(SENDER).pendingUpdateMessage).toBeUndefined();
     });
 });

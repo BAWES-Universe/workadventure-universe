@@ -1,7 +1,7 @@
 /**
  * A reply for one person alone, as the relay hands it to the voice worker (game #1993). A worker that says it can keep
- * a reply to one person is given that person with it. A worker from before speaks to the whole bubble, so it is given
- * such a reply only while its person is alone with the bot, and nothing before the worker has said what it can do.
+ * a reply to one person is given that person with it. A worker from before speaks to the whole bubble, so it is never
+ * given such a reply, and nothing is given before the worker has said what it can do.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
@@ -69,7 +69,6 @@ describe('VoiceCalls: a reply for one person alone', () => {
     it('is not said before the worker has said what it can do', () => {
         const t = setup();
         t.connect(KHALID, null);
-        t.calls.aloneWith = () => true;
         expect(t.calls.keepsToOne(SPACE)).toBeUndefined();
         expect(t.calls.say(SPACE, 's1', 'Your interview is at 10.', 60000, KHALID)).toBe(false);
         expect(t.says()).toEqual([]);
@@ -77,26 +76,21 @@ describe('VoiceCalls: a reply for one person alone', () => {
         expect(t.calls.say(SPACE, 's2', 'The demo is on Sunday.', 60000)).toBe(true);
     });
 
-    it('goes to a worker from before only while its person is alone with the bot, and never with them named on it', () => {
+    it('never goes to a worker from before, even while the bot thinks its person is alone (a newcomer can hear the worker before the bot hears of them)', () => {
         const t = setup();
-        let alone = true;
-        t.calls.aloneWith = (space, person) => space === SPACE && person === KHALID && alone;
+        // The bot thinks its person is alone (as a bot that hooked this up before would say)
+        (t.calls as unknown as { aloneWith?: () => boolean }).aloneWith = () => true;
         // No features, or features that do not name it: the worker speaks to the whole bubble
         t.connect(KHALID, ['something.else']);
         expect(t.calls.keepsToOne(SPACE)).toBe(false);
 
-        expect(t.calls.sharedWith(SPACE, KHALID)).toBe(false);
-        expect(t.calls.say(SPACE, 's1', 'Your interview is at 10.', 60000, KHALID)).toBe(true);
+        expect(t.calls.sharedWith(SPACE, KHALID)).toBe(true);
+        expect(t.calls.say(SPACE, 's1', 'Your interview is at 10.', 60000, KHALID)).toBe(false);
+        expect(t.says()).toEqual([]);
+        // What is for everyone is still said
+        expect(t.calls.say(SPACE, 's2', 'The demo is on Sunday.', 60000)).toBe(true);
         expect(t.says()).toHaveLength(1);
         expect(t.says()[0]).not.toHaveProperty('onlyFor');
-
-        // Someone else is there now: it would be heard by them, so it is not said
-        alone = false;
-        expect(t.calls.sharedWith(SPACE, KHALID)).toBe(true);
-        expect(t.calls.say(SPACE, 's2', 'And your salary is 1,200.', 60000, KHALID)).toBe(false);
-        expect(t.says()).toHaveLength(1);
-        // What is for everyone is still said
-        expect(t.calls.say(SPACE, 's3', 'The demo is on Sunday.', 60000)).toBe(true);
     });
 
     it('is not said by a worker from before when nobody can say whether its person is alone', () => {

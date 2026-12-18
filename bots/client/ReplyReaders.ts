@@ -81,11 +81,28 @@ export class ReplyReaders {
             this.noteLatest(spaceName, playerId, known.reader !== null);
             return known.reader ?? undefined;
         }
+        // A reply already decided to be private stays so, whatever a newer turn for the same person says meanwhile
+        const alone = playerId !== undefined && (this.unresolved.has(responseId) || (this.turns.get(ReplyReaders.turnKey(spaceName, playerId)) ?? now.alone(playerId)));
+        const reader = this.bind(spaceName, responseId, playerId, alone, now);
+        if (reader !== null) this.noteLatest(spaceName, playerId, reader !== undefined);
+        return reader;
+    }
+
+    /**
+     * A reply of a turn that has decided who it is for (#1993): bound to that answer before its first piece goes out, so a newer
+     * turn for the same person, or the person leaving, never changes who reads it. A reply already bound keeps its reader, and
+     * one already decided to be private stays so.
+     */
+    belongsTo(spaceName: string, responseId: string, alone: boolean, now: { spaceUserIdOf(playerId: number): string | undefined }): void {
+        if (this.bound.has(responseId)) return;
+        const playerId = playerOfReply(responseId);
+        this.bind(spaceName, responseId, playerId, playerId !== undefined && (alone || this.unresolved.has(responseId)), now);
+    }
+
+    /** Binds a reply not bound yet: its reader, undefined for everyone, or null when it is held back (see `readerOf`). */
+    private bind(spaceName: string, responseId: string, playerId: number | undefined, alone: boolean, now: { spaceUserIdOf(playerId: number): string | undefined }): string | undefined | null {
         let reader: string | null = null;
-        let alone = false;
         if (playerId !== undefined) {
-            // A reply already decided to be private stays so, whatever a newer turn for the same person says meanwhile
-            alone = this.unresolved.has(responseId) || (this.turns.get(ReplyReaders.turnKey(spaceName, playerId)) ?? now.alone(playerId));
             if (alone) {
                 const named = now.spaceUserIdOf(playerId);
                 // Alone with the bot, but their id in the space is not known yet: unresolved is not public, and the decision is kept for the next piece
@@ -105,8 +122,16 @@ export class ReplyReaders {
         }
         this.unresolved.delete(responseId);
         this.bound.set(responseId, { spaceName, reader, at: Date.now() });
-        this.noteLatest(spaceName, playerId, reader !== null);
         return reader ?? undefined;
+    }
+
+    /**
+     * The reply is written again from its start (a repeat that was blocked): what goes into it now was decided by the newest turn,
+     * which may have started with the person alone after the first try was made for a group. Its reader is decided again from that
+     * turn (`belongsTo`, or at its next piece). A reply already for one person stays for that person: written again, it never reaches more people.
+     */
+    startsOver(responseId: string): void {
+        if (this.bound.get(responseId)?.reader === null) this.bound.delete(responseId);
     }
 
     /** Notes that this reply is for one person alone, so it stays so whatever a newer turn says. Let go of only when abandoned (or past the safety limit). */
