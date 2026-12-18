@@ -140,31 +140,47 @@ const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
         : undefined;
 
 /**
- * Without `Intl.Segmenter`: code points, where a mark that joins the one before it counts for nothing (a combining mark, a variation
- * selector, a skin tone, a joiner and what follows it, the second letter of a flag). Close to the grapheme count for emoji and Arabic.
+ * Without `Intl.Segmenter`: code points, following the grapheme rules where they matter for a count. A mark that attaches to the character
+ * before it counts for nothing (a combining mark, a variation selector, a skin tone, a joiner, a tag character), and the second letter of
+ * a flag joins the first. A zero width joiner joins the NEXT character only between two pictographs (an emoji sequence: a family, a
+ * profession); between letters it joins nothing, so `a` + joiner + `a` repeated is as many characters as it looks, never one.
  */
+const PICTOGRAPH = /\p{Extended_Pictographic}/u;
+
 function approximateGraphemes(text: string): number {
     let count = 0;
-    let joined = false;
+    let afterPictograph = false; // the last character that counted was a pictograph (marks after it do not change that)
+    let joinNext = false; // a joiner came right after a pictograph: the next pictograph belongs to it
     let flagHalf = false;
     for (const char of text) {
         const code = char.codePointAt(0) ?? 0;
         if (char === "\u200D") {
-            joined = true;
+            joinNext = afterPictograph;
             continue;
         }
-        if (/\p{M}/u.test(char) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0x1f3fb && code <= 0x1f3ff)) continue;
-        const flag = code >= 0x1f1e6 && code <= 0x1f1ff;
-        if (joined) {
-            joined = false;
+        if (
+            char === "\u200C" ||
+            /\p{M}/u.test(char) ||
+            (code >= 0xfe00 && code <= 0xfe0f) ||
+            (code >= 0x1f3fb && code <= 0x1f3ff) ||
+            (code >= 0xe0020 && code <= 0xe007f)
+        ) {
+            continue;
+        }
+        const pictograph = PICTOGRAPH.test(char);
+        if (joinNext && pictograph) {
+            joinNext = false;
             flagHalf = false;
             continue;
         }
+        joinNext = false;
+        const flag = code >= 0x1f1e6 && code <= 0x1f1ff;
         if (flag && flagHalf) {
             flagHalf = false;
             continue;
         }
         flagHalf = flag;
+        afterPictograph = pictograph;
         count++;
     }
     return count;
