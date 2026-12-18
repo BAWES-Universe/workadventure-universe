@@ -41,4 +41,44 @@ describe("graphemeLength in a browser without Intl.Segmenter", () => {
         // A non-joiner attaches to the letter before it, as the Segmenter has it (Persian words)
         expect(graphemeLength("می\u200Cخواهم")).toBe(7);
     });
+
+    it("ends a join when a mark comes between the joiner and the next pictograph, and counts a mark at the start on its own", async () => {
+        const real = Intl as unknown as Record<string, unknown>;
+        const without: Record<string, unknown> = {};
+        for (const key of Object.getOwnPropertyNames(Intl)) if (key !== "Segmenter") without[key] = real[key];
+        vi.stubGlobal("Intl", without);
+        vi.resetModules();
+        const { graphemeLength, readText } = await import("../../src/ReplyCards/text");
+        // The Segmenter counts 101 for this; the joiner joined every pictograph after its mark before
+        const sneaky = "👩\u200D\u0301".repeat(100) + "👩";
+        expect(graphemeLength(sneaky)).toBe(101);
+        expect(() => readText(sneaky, 72)).toThrow("too_long");
+        expect(graphemeLength("\u200D👩")).toBe(2);
+        expect(graphemeLength("🏽❤🏽👩")).toBe(3);
+        expect(graphemeLength("👩\u200D\u200D👩")).toBe(2);
+    });
+
+    it("counts the same as the Segmenter on thousands of strings made of letters, pictographs, joiners and marks", async () => {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+        const real = Intl as unknown as Record<string, unknown>;
+        const without: Record<string, unknown> = {};
+        for (const key of Object.getOwnPropertyNames(Intl)) if (key !== "Segmenter") without[key] = real[key];
+        vi.stubGlobal("Intl", without);
+        vi.resetModules();
+        const { graphemeLength } = await import("../../src/ReplyCards/text");
+        const alphabet = ["a", "b", "👩", "❤", "\u200D", "\u200C", "\u0301", "\uFE0F", "🏽", "م"];
+        let seed = 12345;
+        const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        const different: string[] = [];
+        for (let round = 0; round < 5000; round++) {
+            let text = "";
+            for (let length = 1 + Math.floor(next() * 7); length > 0; length--) {
+                text += alphabet[Math.floor(next() * alphabet.length)];
+            }
+            const expected = Array.from(segmenter.segment(text)).length;
+            if (graphemeLength(text) !== expected)
+                different.push(`${JSON.stringify(text)} ${graphemeLength(text)} != ${expected}`);
+        }
+        expect(different).toEqual([]);
+    });
 });
