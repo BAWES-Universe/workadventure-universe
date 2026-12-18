@@ -1,4 +1,4 @@
-import type { usageRowWords } from "../../../i18n/brickUsage";
+import { brickUsageWords, type usageRowWords } from "../../../i18n/brickUsage";
 import { shortDay } from "./Brick";
 import {
     availableLabel,
@@ -99,7 +99,12 @@ export function creditRow(money: Money, text: Words, locale?: string): UsageRow 
             : renew
             ? text.renews(renew)
             : text.renewsNoTime(),
-        money.inProgressMicros <= 0
+        money.spentMicros !== undefined && money.heldMicros !== undefined
+            ? brickUsageWords(locale).split(
+                  availableLabel(money.spentMicros, locale, text.lessThanCent()),
+                  availableLabel(money.heldMicros, locale, text.lessThanCent())
+              )
+            : money.inProgressMicros <= 0
             ? ""
             : money.inProgressMicros < CENT_MICROS
             ? text.inProgressTiny()

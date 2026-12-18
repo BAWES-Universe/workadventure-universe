@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { usageRowWords } from "../../../i18n/brickUsage";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageNote from "../../external-modules/bots/components/page/PageNote.svelte";
@@ -22,7 +23,7 @@
 
     $: text = $LL.chat.brick.usage;
     $: id = category === "apps" ? "Apps" : "Computer";
-    $: row = creditRow(money, text, $locale);
+    $: row = creditRow(money, usageRowWords($locale, text), $locale);
     $: left = row.left ?? 0;
 </script>
 
