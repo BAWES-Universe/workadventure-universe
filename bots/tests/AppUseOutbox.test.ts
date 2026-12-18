@@ -1,23 +1,43 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppUseOutbox, SAVE_APP_RECEIPT, type AppReceiptRedis } from '../server/AppUseOutbox';
+import { APP_USE_INTENT, AppUseOutbox, SAVE_APP_RECEIPT, type AppReceiptRedis } from '../server/AppUseOutbox';
 import { DELETE_IF_UNCHANGED } from '../server/ComputerEvidenceStore';
 
 const ids = ['bot', 'server', 'call'] as const;
 const field = JSON.stringify(ids);
 const confirmed = { ownUse: true, outcome: 'ok' } as const;
 const attemptId = '00000000-0000-4000-8000-000000000001';
+const attempt = [...ids, attemptId] as const;
+const intent = JSON.stringify(attempt);
+const withdrawal = { ownUse: true, outcome: 'failed', attemptId } as const;
 const silent = () => new Promise<never>(() => undefined);
 
 class Store implements AppReceiptRedis {
     rows = new Map<string, string>();
+    now = 10_000;
     stalledScript?: string;
     stalledScanStep?: number;
     async eval(script: string, options: { keys: string[]; arguments: string[] }) {
         if (script === this.stalledScript) return silent();
-        const [id, value] = options.arguments;
+        const [id, value, arg] = options.arguments;
         const old = this.rows.get(id);
+        if (script === APP_USE_INTENT) {
+            if (value === 'prepare') {
+                if (old || this.rows.has(arg)) return 0;
+                this.rows.set(id, 'prepared:' + (this.now + 30_000));
+                return 1;
+            }
+            if (!old?.startsWith('prepared:')) return 0;
+            const deadline = Number(old.slice('prepared:'.length));
+            if (value === 'cancel') this.rows.delete(id);
+            else if (value === 'dispatch' && this.now < deadline && !this.rows.has(arg)) {
+                this.rows.set(arg, 'unknown');
+                this.rows.delete(id);
+            } else if (value === 'expire' && this.now >= deadline && old === arg) this.rows.set(id, 'failed');
+            else return 0;
+            return 1;
+        }
         if (script === SAVE_APP_RECEIPT) {
-            if (!old || old === 'unknown') this.rows.set(id, value);
+            if (!old || old === 'unknown' || (old.startsWith('prepared:') && value === 'failed')) this.rows.set(id, value);
             return this.rows.get(id);
         }
         if (script !== DELETE_IF_UNCHANGED) throw new Error('Unexpected script');
@@ -35,6 +55,142 @@ class Store implements AppReceiptRedis {
 describe('own App outcome delivery', () => {
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it('refuses admission without a writable store or valid IDs and bounds a silent prepare', async () => {
+        vi.useFakeTimers();
+        const send = vi.fn();
+        expect(await new AppUseOutbox(() => null, send).settle.prepare!(...attempt)).toBe(false);
+        const store = new Store();
+        const queue = new AppUseOutbox(() => store, send, 100);
+        const write = vi.spyOn(store, 'eval').mockRejectedValueOnce(new Error('readonly'));
+        expect(await queue.settle.prepare!(...ids, 'bad')).toBe(false);
+        expect(await queue.settle.prepare!('bot', 'server', 'x'.repeat(201), attemptId)).toBe(false);
+        expect(write).not.toHaveBeenCalled();
+        expect(await queue.settle.prepare!(...attempt)).toBe(false);
+        store.stalledScript = APP_USE_INTENT;
+        const admission = queue.settle.prepare!(...attempt);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(await admission).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('recovers a lost permission request by its exact attempt without delaying other receipts', async () => {
+        const store = new Store();
+        const send = vi.fn().mockResolvedValue(true);
+        const first = new AppUseOutbox(() => store, send);
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        store.now += 29_999;
+        expect(await first.settle.prepare!(...attempt)).toBe(false);
+        const other = ['bot', 'server', 'another'] as const;
+        store.rows.set(JSON.stringify(other), 'ok');
+        const restarted = new AppUseOutbox(() => store, send);
+        await restarted.resume();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(...other, confirmed);
+        store.now++;
+        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        await Promise.all([first.resume(), restarted.resume()]);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith(...ids, withdrawal);
+        expect(store.rows.size).toBe(0);
+    });
+
+    it('cannot withdraw an action dispatched after another replica scanned the intent', async () => {
+        const store = new Store();
+        const send = vi.fn().mockResolvedValue(true);
+        const first = new AppUseOutbox(() => store, send);
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        const scanned = [...store.rows];
+        expect(await first.settle.dispatch!(...ids, '00000000-0000-4000-8000-000000000002')).toBe(false);
+        expect(await first.settle.dispatch!(...attempt)).toBe(true);
+        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        await first.settle.cancel!(...attempt);
+        store.now += 60_000;
+        const stale: AppReceiptRedis = {
+            eval: store.eval.bind(store),
+            async *hScanIterator() {
+                for (const [field, value] of scanned) yield { field, value };
+            },
+        };
+        await new AppUseOutbox(() => stale, send).resume();
+        expect(send).not.toHaveBeenCalled();
+        expect([...store.rows]).toEqual([[field, 'unknown']]);
+        await new AppUseOutbox(() => store, send).resume();
+        expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
+        expect(store.rows.size).toBe(0);
+    });
+
+    it('cancels only the unconsumed intent and preserves an unacknowledged immediate withdrawal', async () => {
+        const store = new Store();
+        const send = vi.fn().mockResolvedValue(false);
+        const first = new AppUseOutbox(() => store, send);
+        const second = [...ids, '00000000-0000-4000-8000-000000000002'] as const;
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        expect(await first.settle.prepare!(...second)).toBe(true);
+        await first.settle.cancel!(...second);
+        expect(await first.settle.dispatch!(...second)).toBe(false);
+        expect(send).not.toHaveBeenCalled();
+        expect(await first.settle(...ids, withdrawal)).toBe(false);
+        await first.settle.cancel!(...attempt);
+        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        expect([...store.rows]).toEqual([[intent, 'failed']]);
+        send.mockResolvedValue(true);
+        await new AppUseOutbox(() => store, send).resume();
+        expect(send).toHaveBeenLastCalledWith(...ids, withdrawal);
+        expect(store.rows.size).toBe(0);
+    });
+
+    it('refuses a late dispatch without replacing an already confirmed result', async () => {
+        const store = new Store();
+        const first = new AppUseOutbox(() => store, async () => false);
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        await first.settle(...ids, confirmed);
+        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        await first.settle.cancel!(...attempt);
+        expect([...store.rows]).toEqual([[field, 'ok']]);
+    });
+
+    it('treats the two spellings of one UUID as a single authorization', async () => {
+        const store = new Store();
+        const queue = new AppUseOutbox(() => store, async () => false);
+        const mixed = 'abcdef00-0000-4000-8000-00000000000A';
+        expect(await queue.settle.prepare!(...ids, mixed)).toBe(true);
+        expect(await queue.settle.prepare!(...ids, mixed.toUpperCase())).toBe(false);
+        expect(await queue.settle.dispatch!(...ids, mixed.toLowerCase())).toBe(true);
+        expect([...store.rows]).toEqual([[field, 'unknown']]);
+    });
+
+    it.each(['prepare', 'dispatch'] as const)('denies a lost %s reply even if the Redis write committed', async (mode) => {
+        vi.useFakeTimers();
+        const store = new Store();
+        const send = vi.fn().mockResolvedValue(false);
+        const queue = new AppUseOutbox(() => store, send, 100);
+        if (mode === 'dispatch') expect(await queue.settle.prepare!(...attempt)).toBe(true);
+        const write = store.eval.bind(store);
+        vi.spyOn(store, 'eval').mockImplementationOnce(async (script, options) => {
+            await write(script, options);
+            return silent();
+        });
+        const permission = queue.settle[mode]!(...attempt);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(await permission).toBe(false);
+        expect(send).not.toHaveBeenCalled();
+        if (mode === 'dispatch') {
+            // No permission to execute. The caller withdraws that attempt and
+            // a terminal conflict can separately retire the unknown receipt.
+            expect(await queue.settle(...ids, withdrawal)).toBe(false);
+            expect(store.rows.get(field)).toBe('unknown');
+        }
+        store.now += 60_000;
+        send.mockResolvedValue(true);
+        await new AppUseOutbox(() => store, send).resume();
+        expect(send).toHaveBeenCalledWith(...ids, withdrawal);
+        if (mode === 'prepare') expect(send).toHaveBeenCalledTimes(1);
+        else expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
+        expect(store.rows.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it('reports after a stalled save and retains the receipt in memory when Orbit is down too', async () => {
@@ -101,7 +257,6 @@ describe('own App outcome delivery', () => {
     it('keeps a withdrawal scoped to its exact attempt across restart, separate from an actual result', async () => {
         const store = new Store();
         const queue = new AppUseOutbox(() => store, async () => false);
-        const withdrawal = { ownUse: true, outcome: 'failed', attemptId } as const;
         await queue.settle(...ids, withdrawal);
         await queue.settle(...ids, confirmed);
         expect([...store.rows]).toEqual([[JSON.stringify([...ids, attemptId]), 'failed'], [field, 'ok']]);

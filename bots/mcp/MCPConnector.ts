@@ -11,8 +11,10 @@
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
+import { batchParts, isBatchTool, slugKey, type PartOutcome } from './AppActions';
 import { withStructured } from './AppUse';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -363,6 +365,90 @@ function confirmsToolCall(message: unknown, requestId: string): boolean {
         (!('structuredContent' in result) || isRpcObject(result.structuredContent));
 }
 
+// Keep evidence of completed actions separate from App-controlled fields. Only
+// the original answer to this ordered list can identify a partial success.
+const partialBatches = new WeakMap<object, { slugs: string[]; outcomes: PartOutcome[] }>();
+
+type BatchReply = { content: unknown[]; structuredContent?: unknown; isError?: boolean };
+
+/** An MCP result can carry the same envelope as JSON text and as structuredContent. */
+function batchEnvelope(result: BatchReply): Record<string, unknown> | undefined {
+    let text: unknown;
+    for (const part of result.content) {
+        if (!isRpcObject(part) || part.type !== 'text' || typeof part.text !== 'string' || !part.text.trimStart().startsWith('{')) continue;
+        if (text !== undefined) return undefined;
+        try {
+            text = JSON.parse(part.text);
+        } catch {
+            return undefined;
+        }
+    }
+    if (text !== undefined && result.structuredContent !== undefined && !isDeepStrictEqual(text, result.structuredContent)) return undefined;
+    const envelope = result.structuredContent ?? text;
+    return isRpcObject(envelope) ? envelope : undefined;
+}
+
+function noBatchError(row: Record<string, unknown>): boolean {
+    return (row.error == null || row.error === '') && (row.successful === undefined || row.successful === true) &&
+        (row.success === undefined || row.success === true) && (row.ok === undefined || row.ok === true) &&
+        (row.isError === undefined || row.isError === false);
+}
+
+function actionSucceeded(item: Record<string, unknown>): boolean {
+    if (!noBatchError(item)) return false;
+    const response = item.response;
+    if (response === undefined) return item.successful === true || item.success === true;
+    if (!isRpcObject(response) || !noBatchError(response)) return false;
+    // An empty response or just an action name supplies no evidence. The
+    // contents of the App's own data field are never read as status flags.
+    return response.successful === true || response.success === true || response.data != null;
+}
+
+/** Only a complete set of matching successes settles a metered batch. An
+ * outer success can include a failed action, and an error can follow a write. */
+function checkBatchReply(args: unknown, result: BatchReply) {
+    // Shared callers receive only these fixed words through narrowToReturns.
+    // Owners also keep the actual tool output, including any successful steps.
+    const uncertain = {
+        error: 'Some actions may have run.',
+        outcome: 'uncertain' satisfies ToolCallOutcome,
+        hint: 'Do not call this tool again. Check which actions finished before asking again.',
+        content: result.content,
+        ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
+    };
+    const parts = batchParts(args);
+    const envelope = batchEnvelope(result);
+    if (!parts || !envelope || ('results' in envelope && isRpcObject(envelope.data) && 'results' in envelope.data)) return uncertain;
+    const data = isRpcObject(envelope.data) ? envelope.data : envelope;
+    if (!Array.isArray(data.results)) return uncertain;
+    const slugs = parts.map((part) => slugKey(part.slug));
+    const outcomes: PartOutcome[] = slugs.map(() => 'uncertain');
+    const seen = new Set<number>();
+    for (const item of data.results) {
+        if (!isRpcObject(item) || typeof item.tool_slug !== 'string') return uncertain;
+        const slug = slugKey(item.tool_slug);
+        // A repeated action needs its index. A conflicting index is never
+        // repaired by looking for the same name elsewhere in the batch.
+        const index = item.index === undefined ? slugs.indexOf(slug) : item.index;
+        if (typeof index !== 'number' || !Number.isInteger(index) || slugs[index] !== slug || seen.has(index)) return uncertain;
+        if (item.index === undefined && slugs.lastIndexOf(slug) !== index) return uncertain;
+        seen.add(index);
+        if (actionSucceeded(item)) outcomes[index] = 'succeeded';
+    }
+    const completed = outcomes.filter((outcome) => outcome === 'succeeded').length;
+    // An inconsistent count makes even a partial attribution unreliable.
+    const countsMatch = (row: Record<string, unknown>) =>
+        (row.total_count === undefined || row.total_count === slugs.length) &&
+        (row.success_count === undefined || row.success_count === completed) &&
+        (row.error_count === undefined || row.error_count === slugs.length - completed);
+    if (!countsMatch(envelope) || !countsMatch(data)) return uncertain;
+    if (completed === slugs.length) {
+        return !result.isError && noBatchError(envelope) && noBatchError(data) ? undefined : uncertain;
+    }
+    partialBatches.set(uncertain, { slugs, outcomes });
+    return uncertain;
+}
+
 // Connection errors raised before a single byte of the request went out
 const NEVER_CONNECTED_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
 
@@ -386,7 +472,7 @@ interface JsonRpcOutcome {
     retryable: boolean;
     /** The server said, in its answer, that its list of tools changed */
     listChanged?: boolean;
-    /** A matching tool answer or an HTTP sign-in refusal on the call itself. An initialization failure alone proves neither. */
+    /** A matching tool answer. An HTTP status alone cannot establish an action's outcome. */
     confirmed?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
@@ -592,7 +678,8 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
         // Only Orbit's explicit missing-grant refusal distinguishes a 404 from a lost answer.
         const gone = status === 404 && error.response?.data?.allowed === false && error.response?.data?.reason === 'gone';
-        return status === 400 || status === 403 || gone ? NOT_SENT : NOT_ANSWERED;
+        const refused = status === 403 && error.response?.data?.allowed === false;
+        return status === 400 || refused || gone ? NOT_SENT : NOT_ANSWERED;
     }
 }
 
@@ -831,7 +918,7 @@ async function sendJsonRpc(
                 mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
             }
             const neverRan = requestNeverRan(error, sessionId !== undefined, requireReceipt);
-            return { data: null, neverRan, retryable: neverRan, confirmed: isSignInRefusal(answered), ...(typeof status === 'number' ? { status } : {}) };
+            return { data: null, neverRan, retryable: neverRan, ...(typeof status === 'number' ? { status } : {}) };
         } else {
             // The error's words can quote what was asked of the tool: only the method and the kind of error are kept
             const kind = error instanceof Error ? error.name : 'Error';
@@ -850,6 +937,12 @@ async function sendJsonRpc(
 // ---------------------------------------------------------------------------
 
 export class MCPConnector {
+    static batchActionOutcomesOf(answer: unknown, slugs: readonly string[]): PartOutcome[] | undefined {
+        const batch = isRpcObject(answer) ? partialBatches.get(answer) : undefined;
+        if (!batch || batch.slugs.length !== slugs.length || slugs.some((slug, index) => slugKey(slug) !== batch.slugs[index])) return undefined;
+        return [...batch.outcomes];
+    }
+
     /**
      * Discover MCP tools for a given bot from all enabled MCP servers.
      *
@@ -1393,11 +1486,14 @@ export class MCPConnector {
             }
         }
 
-        // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
-        if (!response && isSignInRefusal(attempt.status) && (!requireReceipt || attempt.confirmed)) {
-            const refusal = { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
-            // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
-            // the call is told it did not run, but the server is not marked or kept from its other tools because of it.
+        // A sign-in diagnostic can arrive after dispatch. It says nothing about
+        // completed work. A hosted session refused before the call is distinct.
+        if (!response && isSignInRefusal(attempt.status) && (!requireReceipt || !attempt.neverRan)) {
+            const refusal = (requireReceipt || link) && !attempt.neverRan
+                ? { error: 'Access refused. May have run.', outcome: 'uncertain' satisfies ToolCallOutcome,
+                    hint: 'The App refused access. Do not call this tool again. Check whether it finished before asking again.' }
+                : { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
+            // Only a 401 marks the whole sign-in as expired. A 403 may apply to just this action.
             if (attempt.status === 401) signInRefusals.set(refusal, 401);
             return refusal;
         }
@@ -1430,6 +1526,11 @@ export class MCPConnector {
             // The server's words can quote what the tool was given (an email, a file): the log keeps the outcome only
             console.warn(`[MCPConnector] Tool ${toolName} returned an error`);
             return { error: `Tool error: ${errMsg}`, outcome: 'failed' satisfies ToolCallOutcome };
+        }
+
+        if (requireReceipt && isBatchTool(toolName)) {
+            const uncertain = checkBatchReply(args, response.result);
+            if (uncertain) return uncertain;
         }
 
         // A tool that ran but failed answers with isError and its reason as content: an error like the ones above

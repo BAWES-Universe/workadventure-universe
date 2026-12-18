@@ -207,6 +207,8 @@ export interface BotPlayerMemory {
     /** The jobs of an App that someone else asked for in the turn being answered and that may have run (no answer came back), by job and
      * inputs: the same one is not sent again in this turn (#2006). Cleared when the next turn starts. Runtime only. */
     sharedUncertain?: Set<string>;
+    /** Fingerprints of writes confirmed in a partially answered batch. Never replay them on a retry of this turn. Runtime only. */
+    completedBatchWrites?: Set<string>;
     /** The same, while it is still on its way: a second ask for the same job and inputs in the round waits for it. Runtime only. */
     sharedInFlight?: Map<string, Promise<unknown>>;
     /** The Instant tasks of the turn being answered (the key their runs carry, their receipt, whether a rule ended them). Started fresh with each

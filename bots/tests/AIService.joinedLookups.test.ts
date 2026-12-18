@@ -222,7 +222,8 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
         const policy: ServerPolicy = {
             serverId: own.serverId, kind: 'tools', state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
-            tools: new Map([[name, { name, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting: 'rightAway' }]]),
+            tools: new Map<string, PolicyTool>([name, 'CUSTOM_CREATE_ITEM'].map((tool) =>
+                [tool, { name: tool, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting: 'rightAway' }])),
         };
         const read = vi.fn(async (_bot: string, serverId: string) => serverId === own.serverId ? policy : gmailPolicy());
         service['toolGate'] = new ToolGate({ read } as never, { check: vi.fn(async () => ({ kind: 'allowed', allowed: true })) } as never, { canManageBotTools: async () => false });
@@ -232,15 +233,80 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         const run = (...calls: Array<[string, unknown]>) => service['executeToolCalls'](
             calls.map(([id, args]) => ({ id, name, arguments: JSON.stringify(args) })), undefined, undefined, servers, 'uuid-khalid', undefined, 'b1', 7
         );
+        const direct = (id: string, tool: string, args: unknown) => service['executeToolCalls'](
+            [{ id, name: tool, arguments: JSON.stringify(args) }], undefined, undefined, new Map([[tool, own]]), 'uuid-khalid', undefined, 'b1', 7
+        );
         const count = vi.spyOn(service as never, 'checkHowMany' as never).mockResolvedValue({ kind: 'run' } as never);
         execute.mockImplementation(async (serverId) => serverId === own.serverId
             ? { error: 'No response', outcome: 'uncertain' } as never
             : text({ successful: true, data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', successful: true }] } }) as never);
-        return { execute, askedOf, run, count };
+        return { execute, askedOf, run, count, direct };
     }
 
     const create = (args: unknown) => ({ tool_slug: 'CUSTOM_CREATE_ITEM', arguments: args });
     const same = { tools: [create({ name: 'item', data: { a: 1, b: 2 } })] };
+    const a = same.tools[0];
+    const b = create({ name: 'B' });
+    const c = create({ name: 'C' });
+
+    it.each(['direct', 'split'])('guards each uncertain action from a %s batch across regrouping and standalone calls', async (path) => {
+        const { run, direct, count, askedOf } = ownWrites(BATCH);
+        const group = { tools: [a, b] };
+        if (path === 'direct') await direct('first', BATCH, group);
+        else await run(['first', group]);
+        const alias = { tool_slug: 'custom-create-item', arguments: JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }) };
+        for (const [i, tools] of [[a], [b, a], [a, c], [c, alias], [alias]].entries()) {
+            const [reply] = await run([`again-${i}`, { tools, thought: 'new plan', session_id: 'new-session' }]);
+            expect(reply.result.outcome).toBe('uncertain');
+        }
+        const [single] = await direct('single', a.tool_slug, a.arguments);
+        expect(single.result.outcome).toBe('uncertain');
+        const [subset] = await direct('subset', BATCH, { tools: [b] });
+        expect(subset.result.outcome).toBe('uncertain');
+        expect(askedOf()).toEqual(['own1']);
+        expect(count).toHaveBeenCalledTimes(1);
+        // C was never sent and remains available.
+        await direct('fresh', c.tool_slug, c.arguments);
+        expect(askedOf()).toEqual(['own1', 'own1']);
+    });
+
+    it('keeps a standalone uncertain action out of a later batch', async () => {
+        const { run, direct, count, askedOf } = ownWrites(BATCH);
+        await direct('single', a.tool_slug, a.arguments);
+        const [again] = await run(['batch', { tools: [b, a] }]);
+        expect(again.result.outcome).toBe('uncertain');
+        expect(askedOf()).toEqual(['own1']);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims overlapping groups before counting and never shares a different group’s result', async () => {
+        const { run, count, execute } = ownWrites(BATCH);
+        const replies = await run(['ab', { tools: [a, b] }], ['ca', { tools: [c, a] }]);
+        expect(replies.map((reply) => reply.result.outcome)).toEqual(['uncertain', 'uncertain']);
+        expect(replies[0].result.error).not.toEqual(replies[1].result.error);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['direct', 'split'])('protects confirmed and unresolved writes separately after a partial %s reply', async (path) => {
+        const { run, direct, execute } = ownWrites(BATCH);
+        const group = { tools: [a, b] };
+        const partial = { error: 'Only A was confirmed.', outcome: 'uncertain' };
+        execute.mockResolvedValueOnce(partial as never);
+        vi.spyOn(MCPConnector, 'batchActionOutcomesOf').mockReturnValueOnce(['succeeded', 'uncertain']);
+        if (path === 'direct') await direct('first', BATCH, group);
+        else await run(['first', group]);
+        await run(['unresolved', { tools: [b] }]);
+        expect(execute).toHaveBeenCalledTimes(1);
+        execute.mockResolvedValue(text({ successful: true, data: { results: [{ index: 0, successful: true }] } }) as never);
+        await run(['confirmed', same]);
+        const [duplicate] = await direct('again', BATCH, same);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(duplicate.result).toMatchObject({ outcome: 'not_sent' });
+        expect(duplicate.result.error).toContain('already finished');
+        await run(['unrelated', { tools: [c] }]);
+        expect(execute).toHaveBeenCalledTimes(2);
+    });
 
     it('does not count or dispatch the same normalized write again when another App is added to the batch', async () => {
         const { run, askedOf, count } = ownWrites(BATCH);

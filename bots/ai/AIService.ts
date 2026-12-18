@@ -215,12 +215,14 @@ const PERSON_BACK_WAIT_MS = 1500;
 /** A reply owns its guard across tool rounds. Rewriting the same reply keeps it, a new message starts fresh. */
 function appAttempts(memory?: BotPlayerMemory, fresh = false) {
     const uncertain = (!fresh && memory?.sharedUncertain) || new Set<string>();
+    const completed = (!fresh && memory?.completedBatchWrites) || new Set<string>();
     const inFlight = (!fresh && memory?.sharedInFlight) || new Map<string, Promise<unknown>>();
     if (memory) {
         memory.sharedUncertain = uncertain;
+        memory.completedBatchWrites = completed;
         memory.sharedInFlight = inFlight;
     }
-    return { uncertain, inFlight };
+    return { uncertain, completed, inFlight };
 }
 
 /** One model call can dispatch to several Apps. Claim each write before approvals or counting,
@@ -233,17 +235,21 @@ class AppWrites {
     claim(key: string | undefined, context: AppUseContext): Promise<unknown> | undefined {
         if (!key || this.pending.has(key)) return undefined;
         if (this.attempts.uncertain.has(key)) return Promise.resolve({ error: alreadyAskedLine('unknown', context), outcome: 'uncertain' });
+        if (this.attempts.completed.has(key)) {
+            return Promise.resolve({ error: 'A matching action already finished in an earlier batch. This call was not sent. Do not repeat it.', outcome: 'not_sent' });
+        }
         const previous = this.attempts.inFlight.get(key);
         if (previous) return previous;
         this.attempts.inFlight.set(key, new Promise((resolve) => { this.pending.set(key, resolve); }));
         return undefined;
     }
 
-    finish(key: string | undefined, answer: unknown, uncertain = false): void {
+    finish(key: string | undefined, answer: unknown, uncertain = false, completed = false): void {
         if (!key) return;
         const resolve = this.pending.get(key);
         if (!resolve) return;
         if (uncertain) this.attempts.uncertain.add(key);
+        else if (completed) this.attempts.completed.add(key);
         this.attempts.inFlight.delete(key);
         this.pending.delete(key);
         resolve(answer);
@@ -763,6 +769,15 @@ export class AIService {
                 return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             }
             const attemptId = direct ? randomUUID() : undefined;
+            const receipt = this.appSettle;
+            const intent = attemptId ? [use.botId, entry.serverId, use.callId, attemptId] as const : undefined;
+            // The server installs all three persistence methods together. Prove
+            // that the store accepts a write before Orbit can issue a grant.
+            if (intent && receipt?.prepare) {
+                if (!receipt.dispatch || !receipt.cancel || !await receipt.prepare(...intent).catch(() => false)) {
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                }
+            }
             try {
                 answer = await this.appUse(use.botId, entry.serverId, { ...use, ...(attemptId ? { attemptId } : {}), tool: toolName, argumentNames: Object.keys(args ?? {}) });
             } catch {
@@ -770,8 +785,26 @@ export class AIService {
             }
             // Orbit may have committed even though the response was lost. Withdraw
             // only this authorization attempt. No tool has been contacted yet.
-            if (attemptId && !answer.allowed && (answer.reason === 'unavailable' || answer.reason === 'busy')) {
-                await this.settleUse(use, entry.serverId, { ownUse: true, outcome: 'failed', attemptId });
+            if (intent) {
+                const withdraw = () => this.settleUse(use, entry.serverId, { ownUse: true, outcome: 'failed', attemptId: intent[3] });
+                if (!answer || typeof answer.allowed !== 'boolean') answer = { allowed: false, reason: 'unavailable' };
+                if (!answer.allowed) {
+                    if (!answer.reason || answer.reason === 'unavailable' || answer.reason === 'busy') await withdraw();
+                    else await receipt?.cancel?.(...intent).catch(() => undefined);
+                } else if (answer.shared && !answer.ownUse) {
+                    await receipt?.cancel?.(...intent).catch(() => undefined);
+                } else if (answer.ownUse !== true || answer.shared) {
+                    await withdraw();
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                } else if (abortSignal?.aborted) {
+                    await withdraw();
+                    return { error: 'The request was cancelled before the App was called.', outcome: 'not_sent', cancelled: true };
+                } else if (receipt?.dispatch && !await receipt.dispatch(...intent).catch(() => false)) {
+                    // No App call on an expired intent, a rejected transition,
+                    // or a missing Redis acknowledgement. Only Orbit can release it.
+                    await withdraw();
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                }
             }
             // A refused ask used nothing, so the owner is told at once. When this ask took the day's last use, the owner is told once it is known
             // that the use stays taken: a use given back because the job never ran leaves the day open, and nothing is said then
@@ -6674,16 +6707,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = { error: appNotUsedLine('not_shared', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'not_sent' };
                                 break;
                             }
-                            // A fresh model id must not repeat a write that may already have run. Include the grant
-                            // and caller, and hash only the arguments the App receives. A visitor's extra fields are dropped.
-                            const repeatKey = appWriteKey(mcpServerConfig, toolCall.name, parsedArgs, verdict.heading, runsAs, forOthers);
                             // Join before asking for approval or counting makes. Parallel copies consume just one place.
-                            const alongside = writes.claim(repeatKey, this.appContextOf(mcpServerConfig, botId ?? ''));
-                            if (alongside) {
-                                result = await alongside;
+                            const claim = this.claimAppWrite(writes, mcpServerConfig, botId ?? '', toolCall.name, parsedArgs, verdict.heading, runsAs, forOthers);
+                            if (claim.previous) {
+                                result = await claim.previous;
                                 break;
                             }
-                            let uncertain = false;
+                            let dispatched = false;
                             const run = async () => {
                                 if (verdict.kind === 'ask' && !forOthers) {
                                     const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
@@ -6696,6 +6726,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     release = counted.release;
                                 }
                                 if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                                dispatched = true;
                                 const answer = await this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                     botId: botId!,
                                     callId: toolCall.id,
@@ -6703,13 +6734,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                     ...(forOthers ? { forOthers: true } : {}),
                                     ...(runsAs ? { requesterKey: runsAs } : {}),
                                 });
-                                // Key Apps return selected fields. MCP returns a content array on success.
-                                uncertain = mcpServerConfig.keyApp ? outcomeOf(answer) === 'uncertain' : settleOutcomeOf(answer) === 'unknown';
                                 if (release && ['failed', 'notSent'].includes(outcomeOf(answer))) release();
                                 return answer;
                             };
                             result = await run();
-                            writes.finish(repeatKey, result, uncertain);
+                            claim.finish(result, dispatched);
                             if (botId && !forOthers && mcpServerConfig.readyMade && isJoinedLookup(toolCall.name)) this.sessionOwners.note(botId, result, mcpServerConfig.serverId);
                             // What a ready-made App's own lookups answer (its search, its schemas) never shows the Brick an action that is Off for it
                             // Every App under this name counts, not only the one that answered: the first entry holds them all
@@ -6964,6 +6993,65 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return { kind: 'parts', parts: judged.sort((a, b) => a.index - b.index) };
     }
 
+    private appBatchOutcomes(answer: unknown, slugs: string[], own: boolean): PartOutcome[] {
+        if (own && settleOutcomeOf(answer) === 'unknown') {
+            return MCPConnector.batchActionOutcomesOf?.(answer, slugs) ?? slugs.map(() => 'uncertain');
+        }
+        return batchOutcomes(answer, slugs, outcomeOf(answer));
+    }
+
+    /** Exact copies can share the answer. A different group containing the same write cannot:
+     * a result for [A, B] says nothing about C in [A, C]. Claim the group and its actions together
+     * before awaiting anything, using the same action key for a standalone invocation. */
+    private claimAppWrite(
+        writes: AppWrites,
+        entry: ToolServerEntry,
+        botId: string,
+        name: string,
+        args: Record<string, unknown>,
+        heading: ToolHeading | undefined,
+        requester: string | undefined,
+        forOthers = false
+    ) {
+        const key = appWriteKey(entry, name, args, heading, requester, forOthers);
+        const context = this.appContextOf(entry, botId);
+        let previous = writes.claim(key, context);
+        const actions = new Map<string, number[]>();
+        const batch = key && !forOthers && !entry.keyApp && isBatchTool(name) ? batchParts(args) : null;
+        const skipped = { error: 'A matching action was already requested in this reply. This call was not sent. Check the earlier result.', outcome: 'not_sent' };
+        if (key && !previous && !forOthers && !entry.keyApp) {
+            for (const [index, part] of (batch ?? [{ slug: name, args }]).entries()) {
+                const action = appWriteKey(entry, '\u0000action:' + slugKey(part.slug), part.args, heading, requester)!;
+                const indices = actions.get(action);
+                if (indices) {
+                    indices.push(index);
+                    continue;
+                }
+                previous = writes.claim(action, context);
+                if (previous) {
+                    // Release the rest immediately. None of these new actions was sent.
+                    writes.finish(key, skipped);
+                    for (const claimed of actions.keys()) writes.finish(claimed, skipped);
+                    break;
+                }
+                actions.set(action, [index]);
+            }
+        }
+        const finish = (answer: unknown, dispatched: boolean, outcomes?: PartOutcome[]) => {
+            if (!key || previous) return;
+            const unknown = dispatched && (entry.keyApp ? outcomeOf(answer) === 'uncertain' : settleOutcomeOf(answer) === 'unknown');
+            const parts = outcomes ?? (dispatched && batch ? this.appBatchOutcomes(answer, batch.map((part) => part.slug), true) : undefined);
+            writes.finish(key, answer, unknown || parts?.includes('uncertain'));
+            for (const [action, indices] of actions) {
+                const uncertain = parts ? indices.some((index) => parts[index] === 'uncertain') : unknown;
+                // A retry of a partial batch must not repeat successful writes either.
+                const completed = unknown && indices.some((index) => parts?.[index] === 'succeeded');
+                writes.finish(action, uncertain ? { error: alreadyAskedLine('unknown', context), outcome: 'uncertain' } : skipped, uncertain, completed);
+            }
+        };
+        return { previous, finish };
+    }
+
     /**
      * A ready-made App's batch call, judged per action (game "Ask, Do, Ignore" for Bricks). Off parts are never sent and are named
      * in the answer; parts that run right away (or that an "allow more" covers) run now, one batch per App and heading, so a lent
@@ -7010,12 +7098,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             group.push(part);
             ownGroups.set(part.entry.serverId, group);
         }
-        const previous = new Map<string, Promise<unknown>>();
+        const claims = new Map<string, ReturnType<AIService['claimAppWrite']>>();
         for (const group of ownGroups.values()) {
             const part = group[0];
-            const key = appWriteKey(part.entry, input.toolName, batchFor(group), part.heading, requester);
-            const earlier = input.writes.claim(key, this.appContextOf(part.entry, botId));
-            if (earlier) previous.set(part.entry.serverId, earlier);
+            claims.set(part.entry.serverId, this.claimAppWrite(input.writes, part.entry, botId, input.toolName, batchFor(group), part.heading, requester));
         }
         const byIndex = (a: AppPart, b: AppPart) => a.index - b.index;
         const notDone: string[] = [];
@@ -7024,7 +7110,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const part of input.parts) {
             if (part.decision.kind === 'refuse') {
                 if (!notDone.includes(part.decision.line)) notDone.push(part.decision.line);
-            } else if (part.decision.kind === 'ask' && !previous.has(part.entry.serverId)) asking.push(part);
+            } else if (part.decision.kind === 'ask' && !claims.get(part.entry.serverId)?.previous) asking.push(part);
             else running.push(part);
         }
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
@@ -7074,7 +7160,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const heldBack: Record<string, unknown>[] = [];
         const countedApps = new Set<string>();
         for (const part of [...running]) {
-            if (part.heading !== 'makesNew' || part.decision.kind !== 'run' || previous.has(part.entry.serverId)) continue;
+            if (part.heading !== 'makesNew' || part.decision.kind !== 'run' || claims.get(part.entry.serverId)?.previous) continue;
             // An App judged as one batch is counted as that one call, once
             if (part.whole && countedApps.has(part.entry.serverId)) continue;
             const together = part.whole ? running.filter((other) => other.whole && other.entry.serverId === part.entry.serverId) : [part];
@@ -7110,12 +7196,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
             const batch = batchFor(group);
-            const key = appWriteKey(entry, input.toolName, batch, heading, requester);
-            const earlier = previous.get(entry.serverId) ?? input.writes.claim(key, this.appContextOf(entry, botId));
+            const claim = claims.get(entry.serverId) ?? this.claimAppWrite(input.writes, entry, botId, input.toolName, batch, heading, requester);
             let answer: unknown;
-            if (earlier) {
+            if (claim.previous) {
                 for (const part of group) releases.get(part)?.();
-                answer = await earlier;
+                answer = await claim.previous;
             } else {
                 if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
                 sent.push(entry.connectionId ?? null);
@@ -7127,8 +7212,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 });
             }
             // Each action's own result in the answer says whether it was done; a call that failed fails them all
-            const outcomes = batchOutcomes(answer, group.map((part) => part.slug), outcomeOf(answer));
-            input.writes.finish(key, answer, settleOutcomeOf(answer) === 'unknown' || outcomes.includes('uncertain'));
+            const outcomes = this.appBatchOutcomes(answer, group.map((part) => part.slug), !entry.readyMade);
+            claim.finish(answer, !claim.previous, outcomes);
             results.push({ group, answer, outcomes });
         }
         if (sent.length > 0) input.sentTo?.(sent);

@@ -182,22 +182,30 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
             );
-            if (response.status === 404) return { allowed: false, reason: 'gone' };
+            if (response.status === 404 && response.data?.allowed === false && response.data.reason === 'gone') return { allowed: false, reason: 'gone' };
             if (!(response.status >= 200 && response.status < 300)) return { allowed: false, reason: 'unavailable' };
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
                 const ownUse = response.data.ownUse;
-                if (ownUse !== undefined && (ownUse !== true || response.data.shared !== undefined)) return { allowed: false, reason: 'unavailable' };
+                if (response.data.reason !== undefined || (ownUse !== undefined && (ownUse !== true || response.data.shared !== undefined || response.data.readyMade === true))) {
+                    return { allowed: false, reason: 'unavailable' };
+                }
                 return { allowed: true, ...(ownUse === true ? { ownUse: true as const } : {}), ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
             }
             const reason = response.data?.reason;
+            // Silence, a malformed body or a contradictory answer cannot prove
+            // rejection. Orbit may already have recorded this attempt.
+            if (response.data?.allowed !== false || !REASONS.includes(reason)
+                || response.data.ownUse !== undefined || response.data.shared !== undefined) {
+                return { allowed: false, reason: 'unavailable' };
+            }
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;
             const earlier = typeof response.data?.earlier === 'string' ? response.data.earlier : undefined;
             const note = ownerNoteOf(response.data?.ownerNote);
             return {
                 allowed: false,
-                reason: REASONS.includes(reason) ? reason : 'gone',
+                reason,
                 ...(resetsAt ? { resetsAt } : {}),
                 ...(earlier ? { earlier } : {}),
                 ...(note ? { ownerNote: note } : {}),
@@ -304,6 +312,11 @@ export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOu
 export type AppUseSettle = ((botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>) & {
     /** Whether a new receipt can be kept for delivery if Orbit is unavailable. */
     available?: () => boolean;
+    /** A direct call records authorization intent before Orbit, then possible dispatch before any App I/O. */
+    prepare?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<boolean>;
+    dispatch?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<boolean>;
+    /** Discard only an unconsumed intent after a verified refusal or a shared grant. */
+    cancel?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<void>;
 };
 
 export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseSettle {

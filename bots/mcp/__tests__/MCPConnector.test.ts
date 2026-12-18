@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { lookup } from 'dns/promises';
 import { MCPConnector, REQUEST_TIMEOUT, signInRefusalOf, toolTimeoutMs, unsendableHeader, type McpToolDefinition } from '../MCPConnector';
+import { narrowToReturns, ownUseOutcomeOf, settleOutcomeOf } from '../AppUse';
 import { guardedLookup } from '../outboundGuard';
 
 // ---------------------------------------------------------------------------
@@ -724,6 +725,104 @@ describe('MCPConnector', () => {
             });
         });
 
+        describe('metered batches', () => {
+            const slugs = ['A_SEND', 'A_DELETE'];
+            const tools = slugs.map((tool_slug) => ({ tool_slug, arguments: {} }));
+            const first = { index: 0, tool_slug: 'A_SEND', response: { successful: true, data: { note: 'private' } } };
+            const second = { index: 1, tool_slug: 'A_DELETE', response: { data: {} } };
+            const text = (value: unknown) => [{ type: 'text', text: JSON.stringify(value) }];
+            const call = async (result: unknown, list = tools) => {
+                mockedAxios.post.mockImplementation(async (_url: string, body: any) =>
+                    body.method === 'initialize' ? MOCK_INIT_RESPONSE : { status: 200, data: { jsonrpc: '2.0', id: body.id, result } }
+                );
+                const answer = await MCPConnector.executeToolCall(
+                    's', 'https://act.example.com/mcp', 'composio_multi_execute_tool', { tools: list }, 'none',
+                    undefined, undefined, undefined, undefined, undefined, undefined, true
+                );
+                expect(mockedAxios.post.mock.calls.filter(([, body]: any[]) => body.method === 'tools/call')).toHaveLength(1);
+                return answer;
+            };
+
+            it.each([true, false])('keeps completed steps private and the batch pending with isError=%s', async (isError) => {
+                const content = [{ type: 'text', text: 'Private owner detail' }];
+                const structuredContent = { successful: true, data: {
+                    results: [first, { index: 1, tool_slug: 'A_DELETE', error: 'private error' }],
+                    total_count: 2, success_count: 1, error_count: 1,
+                } };
+                const answer = await call({ isError, content, structuredContent });
+                expect(answer).toMatchObject({ outcome: 'uncertain', content, structuredContent, hint: expect.stringContaining('Do not call this tool again') });
+                expect(ownUseOutcomeOf(answer)).toBe('unknown');
+                expect(settleOutcomeOf(answer)).toBe('unknown');
+                expect(MCPConnector.batchActionOutcomesOf(answer, slugs)).toEqual(['succeeded', 'uncertain']);
+                expect(MCPConnector.batchActionOutcomesOf(answer, [...slugs].reverse())).toBeUndefined();
+                expect(MCPConnector.batchActionOutcomesOf({ ...answer }, slugs)).toBeUndefined();
+                for (const fields of [null, ['note']]) {
+                    const visitor = narrowToReturns(answer, fields);
+                    expect(visitor).toEqual({ error: answer.error, outcome: 'uncertain', hint: answer.hint });
+                    expect(JSON.stringify(visitor)).not.toMatch(/private/i);
+                }
+            });
+
+            it('retains an independently matched success when the remaining action is missing', async () => {
+                const content = text({ successful: true, data: { results: [second] } });
+                const answer = await call({ content });
+                expect(answer).toMatchObject({ outcome: 'uncertain', content });
+                expect(MCPConnector.batchActionOutcomesOf(answer, slugs)).toEqual(['uncertain', 'succeeded']);
+            });
+
+            it.each([{}, { success: false, data: {} }, { successful: true, success: false }, { ok: false, data: {} }])(
+                'keeps an empty or contradictory action response pending (%j)', async (response) => {
+                    const content = text({ results: [first, { ...second, response }] });
+                    const answer = await call({ content });
+                    expect(ownUseOutcomeOf(answer)).toBe('unknown');
+                    expect(MCPConnector.batchActionOutcomesOf(answer, slugs)).toEqual(['succeeded', 'uncertain']);
+                }
+            );
+
+            it.each([{ total_count: 1 }, { success_count: 0 }, { error_count: 0 }, { success_count: '1' }, { error_count: -1 }])(
+                'withholds partial attribution when batch counts disagree (%j)', async (counts) => {
+                    const content = text({ data: { results: [first, { ...second, error: 'failed' }], ...counts } });
+                    const answer = await call({ content });
+                    expect(answer).toMatchObject({ outcome: 'uncertain', content });
+                    expect(MCPConnector.batchActionOutcomesOf(answer, slugs)).toBeUndefined();
+                }
+            );
+
+            it.each([
+                { name: 'a tool error with no list', result: { isError: true, content: [{ type: 'text', text: 'Action 1 completed' }] } },
+                { name: 'an unreadable success', result: { content: text({ successful: true }) } },
+                { name: 'duplicate indexes', result: { content: text({ results: [first, second, first] }) } },
+                { name: 'a conflicting slug', result: { content: text({ results: [first, { ...second, tool_slug: 'A_SEND' }] }) } },
+                { name: 'a malformed index', result: { content: text({ results: [first, { ...second, index: null }] }) } },
+                { name: 'a failed action response', result: { content: text({ results: [first, { ...second, response: { successful: false } }] }) } },
+                { name: 'a missing action response', result: { content: text({ results: [first, { index: 1, tool_slug: 'A_DELETE' }] }) } },
+                { name: 'a contradictory total', result: { content: text({ results: [first, second], error_count: 1 }) } },
+                { name: 'a contradictory outer error', result: { isError: true, content: text({ results: [first, second] }) } },
+                { name: 'conflicting envelopes', result: { content: text({ results: [first, second] }), structuredContent: { results: [] } } },
+            ])('never settles or retries a batch with $name', async ({ result }) => {
+                const answer = await call(result);
+                expect(answer).toMatchObject({ outcome: 'uncertain', content: result.content });
+                expect(ownUseOutcomeOf(answer)).toBe('unknown');
+                expect(settleOutcomeOf(answer)).toBe('unknown');
+            });
+
+            it('requires indexes to distinguish two actions with the same name', async () => {
+                const unindexed = { tool_slug: first.tool_slug, response: first.response };
+                const answer = await call({ content: text({ results: [unindexed, unindexed] }) }, [tools[0], tools[0]]);
+                expect(answer).toMatchObject({ outcome: 'uncertain' });
+                expect(MCPConnector.batchActionOutcomesOf(answer, [slugs[0], slugs[0]])).toBeUndefined();
+            });
+
+            it('settles a complete matched batch, including repeated copies in text and structured content', async () => {
+                const envelope = { successful: true, data: { results: [second, first], total_count: 2, success_count: 2, error_count: 0 } };
+                const content = text(envelope);
+                const answer = await call({ content, structuredContent: envelope });
+                expect(answer).toEqual(content);
+                expect(ownUseOutcomeOf(answer)).toBe('ok');
+                expect(settleOutcomeOf(answer)).toBe('done');
+            });
+        });
+
         describe('data only in structuredContent (#1566)', () => {
             const callWith = async (result: unknown) => {
                 mockedAxios.post.mockImplementation(async (_url: string, body: any) =>
@@ -860,6 +959,43 @@ describe('MCPConnector', () => {
             expect(signInRefusalOf(result)).toBe(401);
             expect(result).toMatchObject({ outcome: 'uncertain', hint: expect.stringContaining('Do not call this tool again') });
             expect(toolCalls()).toHaveLength(1);
+        });
+
+        it.each([401, 403])('does not retry or refund a submitted metered request after HTTP %i', async (status) => {
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                if (body.method === 'initialize') return INIT_WITH_SESSION;
+                throw makeAxiosError(status);
+            });
+            const answer = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, 'p-1', undefined, undefined, undefined, true);
+            expect(toolCalls()).toHaveLength(1);
+            expect(answer).toMatchObject({ outcome: 'uncertain', error: expect.stringContaining('Access refused'), hint: expect.stringContaining('Do not call this tool again') });
+            expect(signInRefusalOf(answer)).toBe(status === 401 ? 401 : undefined);
+            expect(ownUseOutcomeOf(answer)).toBe('unknown');
+            expect(settleOutcomeOf(answer)).toBe('unknown');
+        });
+
+        it.each([
+            ['a hosted 401', 'uncertain'],
+            ['a hosted 403', 'uncertain'],
+            ['a bare Orbit 403', 'uncertain'],
+            ['an explicit Orbit refusal', 'not_sent'],
+        ])('submits a hosted action once after which the service returns %s', async (source, expected) => {
+            vi.stubEnv('BOT_SERVICE_TOKEN', 'demo-service');
+            try {
+                const link = { orbitUrl: 'https://orbit.example', botId: 'demo-bot', serverId: 's', callId: 'demo-call', forOwner: true };
+                mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                    if (body.message.method === 'initialize') return { data: { status: 200, sessionId: 'demo-session' } };
+                    if (body.message.method === 'notifications/initialized') return { data: { status: 202 } };
+                    if (source.startsWith('a hosted')) return { data: { status: source.endsWith('401') ? 401 : 403, body: '' } };
+                    throw makeAxiosError(403, source === 'an explicit Orbit refusal' ? { allowed: false, reason: 'not_owner' } : undefined);
+                });
+                const answer = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, undefined, undefined, undefined, link);
+                expect(answer).toMatchObject({ outcome: expected });
+                expect(signInRefusalOf(answer)).toBe(source === 'a hosted 401' ? 401 : undefined);
+                expect(mockedAxios.post.mock.calls.filter(([, body]: any[]) => body.message.method === 'tools/call')).toHaveLength(1);
+            } finally {
+                vi.unstubAllEnvs();
+            }
         });
 
         it('sends the call once when the connection drops after it went out', async () => {

@@ -4,8 +4,9 @@ import { expect, it, vi } from 'vitest';
 import { AppUseOutbox, type AppReceiptRedis } from '../server/AppUseOutbox';
 
 const url = process.env.BOTS_TEST_REDIS_URL;
+const redisTest = it.runIf(!!url || process.env.BOTS_REQUIRE_REDIS === '1');
 
-it.runIf(!!url || process.env.BOTS_REQUIRE_REDIS === '1')('recovers an unacknowledged App receipt using Redis after a restart', async () => {
+async function isolatedStore() {
     if (!url) throw new Error('BOTS_TEST_REDIS_URL required');
     const client = createClient({ url, socket: { reconnectStrategy: false } });
     client.on('error', () => undefined);
@@ -16,6 +17,17 @@ it.runIf(!!url || process.env.BOTS_REQUIRE_REDIS === '1')('recovers an unacknowl
         eval: (script, options) => client.eval(script, { ...options, keys: [key] }),
         hScanIterator: (_key, options) => client.hScanIterator(key, options),
     };
+    return {
+        store, client, key,
+        close: async () => {
+            await client.del(key);
+            await client.quit();
+        },
+    };
+}
+
+redisTest('recovers an unacknowledged App receipt using Redis after a restart', async () => {
+    const { store, client, key, close } = await isolatedStore();
     const ids = ['bot', 'server', randomUUID()] as const;
     const field = JSON.stringify(ids);
     try {
@@ -34,7 +46,69 @@ it.runIf(!!url || process.env.BOTS_REQUIRE_REDIS === '1')('recovers an unacknowl
         expect(acknowledge).toHaveBeenCalledWith(...ids, confirmed);
         expect(await client.hLen(key)).toBe(0);
     } finally {
-        await client.del(key);
-        await client.quit();
+        await close();
+    }
+});
+
+redisTest('atomically replaces one live intent with a recoverable dispatch and protects a later confirmed outcome', async () => {
+    const { store, client, key, close } = await isolatedStore();
+    try {
+        const ids = ['bot', 'server', randomUUID()] as const;
+        const attempt = [...ids, randomUUID()] as const;
+        const send = vi.fn().mockResolvedValue(false);
+        const first = new AppUseOutbox(() => store, send);
+        const other = new AppUseOutbox(() => store, send);
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        expect(await other.settle.prepare!(...attempt)).toBe(false);
+        await other.resume();
+        expect(send).not.toHaveBeenCalled();
+        const dispatches = await Promise.all([first.settle.dispatch!(...attempt), other.settle.dispatch!(...attempt)]);
+        expect(dispatches.sort()).toEqual([false, true]);
+        await other.settle.cancel!(...attempt);
+        expect(await client.hLen(key)).toBe(1);
+        expect(await client.hGet(key, JSON.stringify(ids))).toBe('unknown');
+        await other.resume();
+        expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
+        await first.settle(...ids, { ownUse: true, outcome: 'ok' });
+        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        expect(await client.hGet(key, JSON.stringify(ids))).toBe('ok');
+    } finally {
+        await close();
+    }
+});
+
+redisTest('recovers only the expired authorization and keeps withdrawals across restart until acknowledged', async () => {
+    const { store, client, key, close } = await isolatedStore();
+    try {
+        const ids = ['bot', 'server', randomUUID()] as const;
+        const attemptId = randomUUID();
+        const attempt = [...ids, attemptId] as const;
+        const field = JSON.stringify(attempt);
+        const second = [...ids, randomUUID()] as const;
+        const send = vi.fn().mockResolvedValue(false);
+        const first = new AppUseOutbox(() => store, send);
+        expect(await first.settle.prepare!(...attempt)).toBe(true);
+        expect(await first.settle.prepare!(...second)).toBe(true);
+        expect(await client.hGet(key, field)).toMatch(/^prepared:\d+$/);
+        // Simulate the elapsed grant window without waiting on the CI runner's clock.
+        await client.hSet(key, field, 'prepared:1');
+        const restarted = new AppUseOutbox(() => store, send);
+        const [dispatched] = await Promise.all([first.settle.dispatch!(...attempt), restarted.resume()]);
+        expect(dispatched).toBe(false);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'failed', attemptId });
+        await first.settle.cancel!(...attempt);
+        expect(await client.hGet(key, field)).toBe('failed');
+        await first.settle.cancel!(...second);
+        expect(await client.hLen(key)).toBe(1);
+        send.mockResolvedValue(true);
+        await new AppUseOutbox(() => store, send).resume();
+        expect(await client.hLen(key)).toBe(0);
+        const immediate = randomUUID();
+        expect(await first.settle.prepare!(...ids, immediate)).toBe(true);
+        expect(await first.settle(...ids, { ownUse: true, outcome: 'failed', attemptId: immediate })).toBe(true);
+        expect(await client.hLen(key)).toBe(0);
+    } finally {
+        await close();
     }
 });
