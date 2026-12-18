@@ -11,7 +11,7 @@
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
-import { batchParts, isBatchTool, slugKey, type PartOutcome } from './AppActions';
+import { batchParts, isBatchTool, type PartOutcome } from './AppActions';
 import { withStructured } from './AppUse';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -302,7 +302,7 @@ function parseMcpResponse(response: any, requestId?: string): any {
             if (dataLines.length) {
                 try {
                     const message = JSON.parse(frame);
-                    if (!isRpcObject(message)) incomplete = true;
+                    if (!validRpcEnvelope(message)) incomplete = true;
                     parsedMessages.push(message);
                 } catch {
                     incomplete = true;
@@ -331,6 +331,21 @@ function isRpcObject(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** A stream can mix notifications and responses. Every data event must be
+ * a complete MCP message before a matching response can confirm a call. */
+function validRpcEnvelope(value: unknown): value is Record<string, unknown> {
+    if (!isRpcObject(value) || value.jsonrpc !== '2.0') return false;
+    const validId = typeof value.id === 'string' || Number.isSafeInteger(value.id);
+    if ('method' in value) {
+        return typeof value.method === 'string' && !!value.method.trim() && !('result' in value) && !('error' in value) &&
+            (!('params' in value) || isRpcObject(value.params)) &&
+            (!('id' in value) || (validId && !value.method.startsWith('notifications/')));
+    }
+    if (!validId || 'params' in value || ('error' in value) === ('result' in value)) return false;
+    if ('result' in value) return isRpcObject(value.result);
+    return isRpcObject(value.error) && Number.isSafeInteger(value.error.code) && typeof value.error.message === 'string';
+}
+
 /** Keep these evidence checks in step with Orbit's lib/app-adapter/link-json.ts. */
 function validToolContent(part: unknown): boolean {
     if (!isRpcObject(part)) return false;
@@ -352,7 +367,7 @@ function validToolContent(part: unknown): boolean {
 
 /** The normal MCP reader accepts bare data and falls back to a stream's first answer. Neither proves how this particular call ended. */
 function confirmsToolCall(message: unknown, requestId: string): boolean {
-    if (!isRpcObject(message) || message.jsonrpc !== '2.0' || message.id !== requestId || 'method' in message) return false;
+    if (!validRpcEnvelope(message) || message.id !== requestId || 'method' in message) return false;
     if ('error' in message) {
         const error = message.error;
         if ('result' in message || !isRpcObject(error) || typeof error.message !== 'string') return false;
@@ -421,12 +436,14 @@ function checkBatchReply(args: unknown, result: BatchReply) {
     if (!parts || !envelope || ('results' in envelope && isRpcObject(envelope.data) && 'results' in envelope.data)) return uncertain;
     const data = isRpcObject(envelope.data) ? envelope.data : envelope;
     if (!Array.isArray(data.results)) return uncertain;
-    const slugs = parts.map((part) => slugKey(part.slug));
+    // batchParts trims names for display. Receipts must match the exact
+    // strings sent, including punctuation, case and surrounding whitespace.
+    const slugs = parts.map((part) => part.raw.tool_slug as string);
     const outcomes: PartOutcome[] = slugs.map(() => 'uncertain');
     const seen = new Set<number>();
     for (const item of data.results) {
         if (!isRpcObject(item) || typeof item.tool_slug !== 'string') return uncertain;
-        const slug = slugKey(item.tool_slug);
+        const slug = item.tool_slug;
         // A repeated action needs its index. A conflicting index is never
         // repaired by looking for the same name elsewhere in the batch.
         const index = item.index === undefined ? slugs.indexOf(slug) : item.index;
@@ -443,7 +460,10 @@ function checkBatchReply(args: unknown, result: BatchReply) {
         (row.error_count === undefined || row.error_count === slugs.length - completed);
     if (!countsMatch(envelope) || !countsMatch(data)) return uncertain;
     if (completed === slugs.length) {
-        return !result.isError && noBatchError(envelope) && noBatchError(data) ? undefined : uncertain;
+        if (!noBatchError(envelope) || !noBatchError(data)) return uncertain;
+        if (!result.isError) return undefined;
+        // The wrapper can fail after every action ran. Keep those individual
+        // successes while the outcome of the batch as a whole stays open.
     }
     partialBatches.set(uncertain, { slugs, outcomes });
     return uncertain;
@@ -664,7 +684,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
-        if (method === 'tools/call' && (parsed.ambiguous || !isRpcObject(parsed.data) || parsed.data.id !== requestId)) return NOT_ANSWERED;
+        if (method === 'tools/call' && (parsed.ambiguous || !validRpcEnvelope(parsed.data) || 'method' in parsed.data || parsed.data.id !== requestId)) return NOT_ANSWERED;
         return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
@@ -939,7 +959,7 @@ async function sendJsonRpc(
 export class MCPConnector {
     static batchActionOutcomesOf(answer: unknown, slugs: readonly string[]): PartOutcome[] | undefined {
         const batch = isRpcObject(answer) ? partialBatches.get(answer) : undefined;
-        if (!batch || batch.slugs.length !== slugs.length || slugs.some((slug, index) => slugKey(slug) !== batch.slugs[index])) return undefined;
+        if (!batch || batch.slugs.length !== slugs.length || slugs.some((slug, index) => slug !== batch.slugs[index])) return undefined;
         return [...batch.outcomes];
     }
 

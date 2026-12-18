@@ -97,6 +97,33 @@ describe('own App outcome delivery', () => {
         expect(store.rows.size).toBe(0);
     });
 
+    it.each(['timeout', 'throw'])('continues scanning after an expiry check %s and recovers the intent on retry', async (fault) => {
+        vi.useFakeTimers();
+        const store = new Store();
+        const send = vi.fn().mockResolvedValue(true);
+        const queue = new AppUseOutbox(() => store, send, 100);
+        expect(await queue.settle.prepare!(...attempt)).toBe(true);
+        const pending = store.rows.get(intent);
+        store.now += 60_000;
+        const other = ['bot', 'server', 'another'] as const;
+        store.rows.set(JSON.stringify(other), 'ok');
+        vi.spyOn(store, 'eval').mockImplementationOnce(() => {
+            if (fault === 'timeout') return silent();
+            throw new Error('expiry unavailable');
+        });
+        const scan = queue.resume();
+        await vi.advanceTimersByTimeAsync(100);
+        await scan;
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(...other, confirmed);
+        expect([...store.rows]).toEqual([[intent, pending]]);
+        await queue.resume();
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith(...ids, withdrawal);
+        expect(store.rows.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('cannot withdraw an action dispatched after another replica scanned the intent', async () => {
         const store = new Store();
         const send = vi.fn().mockResolvedValue(true);
@@ -145,10 +172,14 @@ describe('own App outcome delivery', () => {
     it('refuses a late dispatch without replacing an already confirmed result', async () => {
         const store = new Store();
         const first = new AppUseOutbox(() => store, async () => false);
+        const second = [...ids, '00000000-0000-4000-8000-000000000002'] as const;
         expect(await first.settle.prepare!(...attempt)).toBe(true);
+        expect(await first.settle.prepare!(...second)).toBe(true);
+        expect(await first.settle.dispatch!(...attempt)).toBe(true);
         await first.settle(...ids, confirmed);
-        expect(await first.settle.dispatch!(...attempt)).toBe(false);
-        await first.settle.cancel!(...attempt);
+        expect(store.rows.get(JSON.stringify(second))).toMatch(/^prepared:\d+$/);
+        expect(await first.settle.dispatch!(...second)).toBe(false);
+        await first.settle.cancel!(...second);
         expect([...store.rows]).toEqual([[field, 'ok']]);
     });
 

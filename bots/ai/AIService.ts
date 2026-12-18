@@ -32,7 +32,7 @@ import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
-import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
+import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
 import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
@@ -765,6 +765,11 @@ export class AIService {
             let answer: AppUseAnswer;
             // Visitors use Orbit's shared quota protocol, independent of the own-receipt store.
             const direct = !visitor && !entry.readyMade;
+            // An approved card or scheduled job can reach this point without
+            // going through the model's batch parser. Check the final payload.
+            if (direct && isBatchTool(toolName) && !batchParts(args)) {
+                return { error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' };
+            }
             if (abortSignal?.aborted || (!entry.readyMade && (!this.appSettle || (direct && this.appSettle.available?.() === false)))) {
                 return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             }
@@ -6654,9 +6659,24 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // Someone else is offered only what its owner shared (#2006); the check with Orbit at the call holds it again
                         const found = toolServerMap?.get(toolCall.name);
                         const shareable = forOthers ? (sharedForOthers(found) ? found : undefined) : found;
-                        const parsedArgs = typeof toolCall.arguments === 'string'
-                            ? this.safeParseToolArgs(toolCall.arguments)
-                            : toolCall.arguments || {};
+                        let parsedArgs: Record<string, unknown>;
+                        if (shareable && isBatchTool(toolCall.name) && appsOf(shareable).some((entry) => !entry.readyMade && !entry.keyApp)) {
+                            // An own batch must identify every action before a card, count or dispatch. Repairing truncated
+                            // JSON could silently change a write or let an unreadable group through as one opaque call.
+                            try {
+                                parsedArgs = typeof toolCall.arguments === 'string' ? JSON.parse(toolCall.arguments) : toolCall.arguments;
+                            } catch {
+                                parsedArgs = {};
+                            }
+                            if (!batchParts(parsedArgs)) {
+                                result = { error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' };
+                                break;
+                            }
+                        } else {
+                            parsedArgs = typeof toolCall.arguments === 'string'
+                                ? this.safeParseToolArgs(toolCall.arguments)
+                                : toolCall.arguments || {};
+                        }
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
                         // (each App's link only knows its own actions: Calendar's are never found by asking Gmail's link)
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
@@ -6994,8 +7014,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     private appBatchOutcomes(answer: unknown, slugs: string[], own: boolean): PartOutcome[] {
-        if (own && settleOutcomeOf(answer) === 'unknown') {
-            return MCPConnector.batchActionOutcomesOf?.(answer, slugs) ?? slugs.map(() => 'uncertain');
+        if (own) {
+            const receipt = settleOutcomeOf(answer);
+            if (receipt === 'unknown') return MCPConnector.batchActionOutcomesOf?.(answer, slugs) ?? slugs.map(() => 'uncertain');
+            // A strict rejection such as JSON-RPC invalid params is final even if the text starts with "Tool error:".
+            if (receipt === 'failed') return slugs.map(() => outcomeOf(answer));
         }
         return batchOutcomes(answer, slugs, outcomeOf(answer));
     }
@@ -7017,11 +7040,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const context = this.appContextOf(entry, botId);
         let previous = writes.claim(key, context);
         const actions = new Map<string, number[]>();
-        const batch = key && !forOthers && !entry.keyApp && isBatchTool(name) ? batchParts(args) : null;
+        // The split path already built the exact payload with batchOf. On either path the wire name is
+        // authoritative. For example, send-mail and send_mail can be two different tools on the same server.
+        const batch = key && !forOthers && !entry.keyApp && isBatchTool(name)
+            ? batchParts(args)?.map((part) => ({ slug: part.raw.tool_slug as string, args: part.args }))
+            : undefined;
         const skipped = { error: 'A matching action was already requested in this reply. This call was not sent. Check the earlier result.', outcome: 'not_sent' };
         if (key && !previous && !forOthers && !entry.keyApp) {
             for (const [index, part] of (batch ?? [{ slug: name, args }]).entries()) {
-                const action = appWriteKey(entry, '\u0000action:' + slugKey(part.slug), part.args, heading, requester)!;
+                const action = appWriteKey(entry, '\u0000action:' + part.slug, part.args, heading, requester)!;
                 const indices = actions.get(action);
                 if (indices) {
                     indices.push(index);
@@ -7221,8 +7248,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const { group, outcomes } of results) group.forEach((part, at) => outcomeOfPart.set(part, outcomes[at]));
         // The things it made go back to the limit when the call that would have made them proved it made nothing
         for (const [part, outcome] of outcomeOfPart) if (outcome === 'failed' || outcome === 'notSent') releases.get(part)?.();
-        // A tool's own error is no plain failure: some of its actions may have run, so it is told in the summary below, not handed over as "failed"
-        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return results[0].answer;
+        // Only summarize a lone tool error as possibly run if the receipt leaves some action uncertain.
+        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1
+            && !(toolErrorMayHaveRun(results[0].answer) && results[0].outcomes.includes('uncertain'))) return results[0].answer;
         // A card that could not be shown is a part not done, never the whole call failing when other parts ran
         const cardProblem = (value: Record<string, unknown> | undefined) => (value && typeof value.error === 'string' ? value.error : undefined);
         const shownAsks = asked.filter(({ result }) => !cardProblem(result));

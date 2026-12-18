@@ -7,6 +7,7 @@ import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, SETTLE_RETRY_MS } from '../ai/AIService';
 import { appNotUsedLine, askOrbitAboutAppUse, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
+import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { MCPConnector } from '../mcp/MCPConnector';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -366,6 +367,27 @@ describe('own connection receipts', () => {
         });
     }
 
+    it.each([{}, { ownUse: true }, { shared: { returns: [] } }, { readyMade: true }, { paidBy: { kind: 'person' } }])(
+        'accepts a 404 refusal only without grant evidence %j', async (fields) => {
+            vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 404, data: { allowed: false, reason: 'gone', ...fields } });
+            const store = receiptStore();
+            const ai = service(askOrbitAboutAppUse(() => SIDE));
+            ai.useAppSettle(store);
+            const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+            expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+            expect(store.dispatch).not.toHaveBeenCalled();
+            expect(execute).not.toHaveBeenCalled();
+            const [bot, server, callId, attemptId] = store.prepare.mock.calls[0];
+            if (Object.keys(fields).length) {
+                expect(store.cancel).not.toHaveBeenCalled();
+                expect(store).toHaveBeenCalledWith(bot, server, callId, { ownUse: true, outcome: 'failed', attemptId });
+            } else {
+                expect(store.cancel).toHaveBeenCalledWith(bot, server, callId, attemptId);
+                expect(store).not.toHaveBeenCalled();
+            }
+        }
+    );
+
     it('records the intent before Orbit and commits uncertainty before any App I/O', async () => {
         const store = receiptStore();
         const check = vi.fn<AppUseCheck>(allowed);
@@ -410,6 +432,20 @@ describe('own connection receipts', () => {
         expect(store.cancel).toHaveBeenCalledWith('b1', 's2', 'call-7', check.mock.calls[0][2].attemptId);
         expect(store.dispatch).not.toHaveBeenCalled();
         expect(store).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unreadable approved batch before asking for permission or taking a reservation', async () => {
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        const store = receiptStore();
+        ai.useAppSettle(store);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const args = { tools: [{ tool_slug: 'CREATE_ITEM', arguments: '{' }] };
+        const reply = await ai.runApprovedTool('b1', OWN.get('search')!, APP_BATCH_TOOL, args, 'u-sara', undefined, { callId: 'batch', heading: 'makesNew' });
+        expect(reply).toMatchObject({ outcome: 'not_sent' });
+        expect(store.prepare).not.toHaveBeenCalled();
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it('rejects an unreplayable call ID before authorization', async () => {

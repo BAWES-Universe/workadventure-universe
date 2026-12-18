@@ -217,13 +217,13 @@ describe('the schemas of actions on a Brick with Gmail and Calendar', () => {
 });
 
 describe('an owner’s write behind a tool name shared with a hosted App', () => {
-    function ownWrites(name: string) {
-        const { service, execute, askedOf } = twoApps(gmailPolicy(), calendarPolicy());
+    function ownWrites(name: string, setting: ToolSetting = 'rightAway') {
+        const { service, execute, askedOf, propose } = twoApps(gmailPolicy(), calendarPolicy());
         const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
         const policy: ServerPolicy = {
             serverId: own.serverId, kind: 'tools', state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
-            tools: new Map<string, PolicyTool>([name, 'CUSTOM_CREATE_ITEM'].map((tool) =>
-                [tool, { name: tool, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting: 'rightAway' }])),
+            tools: new Map<string, PolicyTool>([name, 'CUSTOM_CREATE_ITEM', 'send-mail', 'send_mail', 'SEND_MAIL'].map((tool) =>
+                [tool, { name: tool, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting }])),
         };
         const read = vi.fn(async (_bot: string, serverId: string) => serverId === own.serverId ? policy : gmailPolicy());
         service['toolGate'] = new ToolGate({ read } as never, { check: vi.fn(async () => ({ kind: 'allowed', allowed: true })) } as never, { canManageBotTools: async () => false });
@@ -236,11 +236,14 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         const direct = (id: string, tool: string, args: unknown) => service['executeToolCalls'](
             [{ id, name: tool, arguments: JSON.stringify(args) }], undefined, undefined, new Map([[tool, own]]), 'uuid-khalid', undefined, 'b1', 7
         );
+        const raw = (id: string, args: string, split: boolean) => service['executeToolCalls'](
+            [{ id, name, arguments: args }], undefined, undefined, split ? servers : new Map([[name, own]]), 'uuid-khalid', undefined, 'b1', 7
+        );
         const count = vi.spyOn(service as never, 'checkHowMany' as never).mockResolvedValue({ kind: 'run' } as never);
         execute.mockImplementation(async (serverId) => serverId === own.serverId
             ? { error: 'No response', outcome: 'uncertain' } as never
             : text({ successful: true, data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', successful: true }] } }) as never);
-        return { execute, askedOf, run, count, direct };
+        return { execute, askedOf, run, count, direct, raw, read, propose };
     }
 
     const create = (args: unknown) => ({ tool_slug: 'CUSTOM_CREATE_ITEM', arguments: args });
@@ -249,12 +252,73 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
     const b = create({ name: 'B' });
     const c = create({ name: 'C' });
 
+    it.each(['rightAway', 'asksFirst'] as const)('rejects unreadable own batches before asking, counting or dispatching (%s)', async (setting) => {
+        const { raw, count, read, propose, execute } = ownWrites(BATCH, setting);
+        const malformed = [
+            JSON.stringify({ tools: [] }),
+            JSON.stringify({ tools: [a, create('{"bad":')] }),
+            JSON.stringify({ tools: [a, create([1, 2])] }),
+            JSON.stringify({ tools: [a, { tool_slug: 'أرسل', arguments: {} }] }),
+            JSON.stringify({ tools: [{ tool_slug: '送信' }] }),
+            JSON.stringify(same).slice(0, -1),
+        ];
+        for (const split of [false, true]) {
+            for (const [index, args] of malformed.entries()) {
+                const [reply] = await raw(`invalid-${split}-${index}`, args, split);
+                expect(reply.result).toMatchObject({ outcome: 'not_sent' });
+            }
+        }
+        expect(read).not.toHaveBeenCalled();
+        expect(propose).not.toHaveBeenCalled();
+        expect(count).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('keeps independent advertised tools distinct by wire name across standalone and grouped actions', async () => {
+        const { direct, run, execute, count } = ownWrites(BATCH);
+        const args = { body: 'hello' };
+        const group = (tool_slug: string) => ({ tools: [{ tool_slug, arguments: args }] });
+        await direct('hyphen', 'send-mail', args);
+        await direct('underscore', 'send_mail', args);
+        await run(['uppercase', group('SEND_MAIL')]);
+        await run(['hyphen-repeat', group('send-mail')]);
+        await direct('uppercase-repeat', 'SEND_MAIL', args);
+        expect(execute.mock.calls.map((call) => call[2])).toEqual(['send-mail', 'send_mail', BATCH]);
+        expect(count).toHaveBeenCalledTimes(3);
+    });
+
+    it('uses the actual wire slug for an unsplit batch, including whitespace', async () => {
+        const { direct, run, execute } = ownWrites(BATCH);
+        const padded = { tools: [{ ...a, tool_slug: ' CUSTOM_CREATE_ITEM ' }] };
+        await direct('padded', BATCH, padded);
+        await run(['trimmed', padded]);
+        await direct('trimmed-repeat', BATCH, same);
+        expect(execute.mock.calls.map((call) => call[3])).toEqual([padded, same]);
+    });
+
+    it.each(['direct', 'split'])('releases the make count after a verified %s RPC rejection, keeping unconfirmed calls held', async (path) => {
+        const { direct, run, count, execute } = ownWrites(BATCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        execute.mockResolvedValueOnce({ error: 'Tool error: Invalid params', outcome: 'failed' } as never);
+        const call = (id: string) => path === 'direct' ? direct(id, BATCH, same) : run([id, same]);
+        const [refused] = await call('invalid-params');
+        expect(refused.result.outcome).toBe('failed');
+        expect(release).toHaveBeenCalledTimes(1);
+        const [ambiguous] = await call('unconfirmed');
+        expect(ambiguous.result.outcome).toBe('uncertain');
+        await call('unconfirmed-repeat');
+        expect(count).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(2);
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
     it.each(['direct', 'split'])('guards each uncertain action from a %s batch across regrouping and standalone calls', async (path) => {
         const { run, direct, count, askedOf } = ownWrites(BATCH);
         const group = { tools: [a, b] };
         if (path === 'direct') await direct('first', BATCH, group);
         else await run(['first', group]);
-        const alias = { tool_slug: 'custom-create-item', arguments: JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }) };
+        const alias = create(JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }));
         for (const [i, tools] of [[a], [b, a], [a, c], [c, alias], [alias]].entries()) {
             const [reply] = await run([`again-${i}`, { tools, thought: 'new plan', session_id: 'new-session' }]);
             expect(reply.result.outcome).toBe('uncertain');
@@ -296,7 +360,10 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         vi.spyOn(MCPConnector, 'batchActionOutcomesOf').mockReturnValueOnce(['succeeded', 'uncertain']);
         if (path === 'direct') await direct('first', BATCH, group);
         else await run(['first', group]);
-        await run(['unresolved', { tools: [b] }]);
+        const [unresolved] = await run(['unresolved', { tools: [b] }]);
+        expect(unresolved.result).toMatchObject({ outcome: 'uncertain' });
+        const [unresolvedDirect] = await direct('unresolved-direct', BATCH, { tools: [b] });
+        expect(unresolvedDirect.result).toMatchObject({ outcome: 'uncertain' });
         expect(execute).toHaveBeenCalledTimes(1);
         execute.mockResolvedValue(text({ successful: true, data: { results: [{ index: 0, successful: true }] } }) as never);
         await run(['confirmed', same]);

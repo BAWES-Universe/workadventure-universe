@@ -182,8 +182,11 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
             );
-            if (response.status === 404 && response.data?.allowed === false && response.data.reason === 'gone') return { allowed: false, reason: 'gone' };
-            if (!(response.status >= 200 && response.status < 300)) return { allowed: false, reason: 'unavailable' };
+            if (response.status === 404) {
+                // Even a 404 must carry a clean refusal. Contradictory grant fields
+                // cannot authorize a call or justify deleting an outstanding intent.
+                if (response.data?.allowed !== false || response.data.reason !== 'gone') return { allowed: false, reason: 'unavailable' };
+            } else if (!(response.status >= 200 && response.status < 300)) return { allowed: false, reason: 'unavailable' };
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
@@ -197,7 +200,8 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             // Silence, a malformed body or a contradictory answer cannot prove
             // rejection. Orbit may already have recorded this attempt.
             if (response.data?.allowed !== false || !REASONS.includes(reason)
-                || response.data.ownUse !== undefined || response.data.shared !== undefined) {
+                || response.data.ownUse !== undefined || response.data.shared !== undefined || response.data.readyMade !== undefined
+                || response.data.paidBy !== undefined) {
                 return { allowed: false, reason: 'unavailable' };
             }
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;

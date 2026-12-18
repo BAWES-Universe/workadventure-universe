@@ -20,8 +20,11 @@ async function isolatedStore() {
     return {
         store, client, key,
         close: async () => {
-            await client.del(key);
-            await client.quit();
+            try {
+                await client.del(key);
+            } finally {
+                await client.quit();
+            }
         },
     };
 }
@@ -55,22 +58,25 @@ redisTest('atomically replaces one live intent with a recoverable dispatch and p
     try {
         const ids = ['bot', 'server', randomUUID()] as const;
         const attempt = [...ids, randomUUID()] as const;
+        const second = [...ids, randomUUID()] as const;
         const send = vi.fn().mockResolvedValue(false);
         const first = new AppUseOutbox(() => store, send);
         const other = new AppUseOutbox(() => store, send);
         expect(await first.settle.prepare!(...attempt)).toBe(true);
         expect(await other.settle.prepare!(...attempt)).toBe(false);
+        expect(await other.settle.prepare!(...second)).toBe(true);
         await other.resume();
         expect(send).not.toHaveBeenCalled();
         const dispatches = await Promise.all([first.settle.dispatch!(...attempt), other.settle.dispatch!(...attempt)]);
         expect(dispatches.sort()).toEqual([false, true]);
         await other.settle.cancel!(...attempt);
-        expect(await client.hLen(key)).toBe(1);
+        expect(await client.hLen(key)).toBe(2);
         expect(await client.hGet(key, JSON.stringify(ids))).toBe('unknown');
         await other.resume();
         expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
         await first.settle(...ids, { ownUse: true, outcome: 'ok' });
-        expect(await first.settle.dispatch!(...attempt)).toBe(false);
+        expect(await client.hGet(key, JSON.stringify(second))).toMatch(/^prepared:\d+$/);
+        expect(await other.settle.dispatch!(...second)).toBe(false);
         expect(await client.hGet(key, JSON.stringify(ids))).toBe('ok');
     } finally {
         await close();

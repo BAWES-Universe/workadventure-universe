@@ -184,11 +184,18 @@ export class AppUseOutbox {
                 const ids = idsOf(id, 'failed');
                 if (!ids || ids.length !== 4) continue;
                 // HSCAN may have seen an intent since dispatched or cancelled by another replica.
-                const expired = await this.within(store.eval(APP_USE_INTENT, {
-                    keys: [PENDING],
-                    arguments: [id, 'expire', outcome],
-                }));
-                if (expired === 1) await this.deliver(ids, id, 'failed');
+                try {
+                    const expired = await this.within(store.eval(APP_USE_INTENT, {
+                        keys: [PENDING],
+                        arguments: [id, 'expire', outcome],
+                    }));
+                    if (expired !== 1) continue;
+                } catch {
+                    // A late reply can leave either an intent or a durable withdrawal for the next scan.
+                    console.warn('[Apps] Could not check an authorization deadline. Will try again.');
+                    continue;
+                }
+                await this.deliver(ids, id, 'failed');
                 continue;
             }
             if (outcome !== 'ok' && outcome !== 'failed' && outcome !== 'unknown') continue;
