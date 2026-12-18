@@ -26,7 +26,7 @@
     import { markCameraRefused } from "../../Stores/CameraRetryStore";
     import { currentInstallEnvironment } from "../../Install/InstallPlatform";
     import { cameraHelpKindFor } from "../../WebRtc/CameraHelp";
-    import bgMap from "../images/map-exemple.png";
+    import bgMap from "../images/map-exemple-blur-960.webp";
     import JoinLegal from "../Join/JoinLegal.svelte";
     import USelect from "../UI/USelect.svelte";
     import MyWoka from "../Join/MyWoka.svelte";
