@@ -23,6 +23,7 @@
         type ReceiptLine,
     } from "./Usage";
     import { chatRow, computerRow } from "./UsageRows";
+    import UsageStorage from "./UsageStorage.svelte";
     import UsageMoney from "./UsageMoney.svelte";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
@@ -429,7 +430,10 @@
                 <PageNote>{text.activityNote()}</PageNote>
             {/if}
 
-            {#if usage.storageBytes !== null}
+            {#if usage.computerStorage !== undefined || usage.fileInventory !== undefined}
+                <div class="sec">{text.storage()}</div>
+                <UsageStorage {usage} stale={$myUsageFailed} />
+            {:else if usage.storageBytes !== null}
                 <div class="sec">{text.storage()}</div>
                 <PageRow
                     title={storageSize(usage.storageBytes)}
