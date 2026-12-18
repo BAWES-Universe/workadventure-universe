@@ -24,6 +24,7 @@
  */
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR } from './protocol';
+import { VoiceLanguages } from './VoiceLanguages';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
 import type { SpeechTurn, TurnDecision } from './BotSpeech';
 import type { RepliesLeft, TurnGate } from './VoiceAllowance';
@@ -186,6 +187,12 @@ export class VoiceCalls {
     onAudience?: (spaceName: string) => void;
     /** What each person's mode is, as they chose it. Missing: the default. Kept so a choice made before the audio connects still applies. */
     private readonly modes = new Map<string, VoiceMode>();
+    /** A space user id can be reassigned. Even a lost final from the retired connection belongs to the old occupant. */
+    private readonly retiredThrough = new Map<string, number>();
+    /** A known person may return to the same LiveKit room after the worker has dropped their old turns. */
+    private readonly roomReturns = new Map<string, { epoch: number; uuid: string; requestId?: string }>();
+    onSpeakerRetired?: (spaceName: string, personId: string) => void;
+    private readonly languages = new Map<string, VoiceLanguages>();
     /** The mode the worker last got for each person's connection, which is theirs unless the daily listening limit holds it back (#1859). */
     private readonly sentModes = new Map<string, VoiceMode>();
     /** The last status each person was told, so only a change is sent. */
@@ -194,7 +201,7 @@ export class VoiceCalls {
     private readonly left = new Map<string, RepliesLeft>();
     private readonly toldLeft = new Map<string, string>();
     /** People whose count is being asked for, so a person arriving twice asks once. */
-    private readonly refreshing = new Set<string>();
+    private readonly refreshing = new Map<string, symbol>();
     /** The numeric player id in a space user id, or 0: how a person in this bubble is found among those the bot knows by number. */
     playerIdOf?: (spaceUserId: string) => number;
     /** Where each person's audio really stands, whatever they were told: the button shows paused while another voice bot is here (#1670). */
@@ -322,7 +329,7 @@ export class VoiceCalls {
                 if (this.fromAPerson(event, sender)) this.end(event.spaceName, sender!.spaceUserId, 'left');
                 break;
             case 'voiceModeChoice':
-                if (this.fromAPerson(event, sender)) this.personChoseMode(event.spaceName, sender!, inner.voiceModeChoice.mode, inner.voiceModeChoice.listen, inner.voiceModeChoice.stopSpeaking);
+                if (this.fromAPerson(event, sender)) this.personChoseMode(event.spaceName, sender!, inner.voiceModeChoice.mode, inner.voiceModeChoice.listen, inner.voiceModeChoice.stopSpeaking, inner.voiceModeChoice.languages);
                 break;
             case 'livekitInvitationMessage':
                 if (this.fromMyself(event)) this.joinRoom(event.spaceName, inner.livekitInvitationMessage.serverUrl, inner.livekitInvitationMessage.token);
@@ -356,6 +363,7 @@ export class VoiceCalls {
             sender.spaceUserId.length > 0 &&
             sender.spaceUserId.length <= MAX_ID_CHARS &&
             !isBotUser(sender) &&
+            (!this.roster.get(event.spaceName)?.has(sender.spaceUserId) || this.roster.get(event.spaceName)?.get(sender.spaceUserId)?.uuid === sender.uuid) &&
             this.game.botSpaceUserId(event.spaceName) !== undefined &&
             event.receiverUserId === this.game.botSpaceUserId(event.spaceName) &&
             sender.spaceUserId !== event.receiverUserId;
@@ -379,7 +387,7 @@ export class VoiceCalls {
         const call: Call = { spaceName, sessionId: bubble.sessionId, participantId: person.spaceUserId, epoch };
         this.calls.set(key, call);
         const mode = this.modeOf(spaceName, person.spaceUserId);
-        if (!this.post({ type: 'lane.open', sessionId: bubble.sessionId, participantId: person.spaceUserId, epoch, mode })) {
+        if (!this.post({ type: 'lane.open', sessionId: bubble.sessionId, participantId: person.spaceUserId, epoch, mode, ...this.hints(key) })) {
             this.calls.delete(key);
             this.refuse(spaceName, person.spaceUserId);
             return;
@@ -394,7 +402,7 @@ export class VoiceCalls {
      * of the four modes: anything else is refused. It is kept for their later connections and sent to the worker for
      * the one they have now. Type and listen, and text only, mean the worker takes nothing from their microphone.
      */
-    private personChoseMode(spaceName: string, person: SpaceUser, mode: string, listen = '', stopSpeaking = ''): void {
+    private personChoseMode(spaceName: string, person: SpaceUser, mode: string, listen = '', stopSpeaking = '', languages: string[] = []): void {
         if (!(PERSON_MODES as readonly string[]).includes(mode) || !['', 'keep', 'stop'].includes(listen)) {
             this.stats.rejectedFromGame++;
             return;
@@ -410,6 +418,7 @@ export class VoiceCalls {
         }
         const key = callKey(spaceName, person.spaceUserId);
         this.modes.set(key, mode as VoiceMode);
+        this.updateLanguages(spaceName, person.spaceUserId, (person) => person.setPreferences(languages));
         // A mode that takes no microphone closes live input for every bot: the ask to keep listening ends with it. Moving between the two
         // modes that take it keeps the ask, and never makes a new one
         if (!modeTakesMic(mode as VoiceMode)) this.endListening(key);
@@ -425,6 +434,34 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         if (room) this.sendPeople(room);
         this.retell(spaceName, person.spaceUserId);
+    }
+
+    /** Use only after a typed line is allowed and addressed to this bot. A later visit cannot inherit it. */
+    typedLineFor(spaceName: string, personId: string): ((text: string) => void) | undefined {
+        const speaker = this.roster.get(spaceName)?.get(personId);
+        if (!speaker) return;
+        return (text) => {
+            if (this.roster.get(spaceName)?.get(personId) !== speaker) return;
+            this.updateLanguages(spaceName, personId, (person) => person.learn(text));
+        };
+    }
+
+    private hints(key: string): { languages?: string[] } {
+        const languages = this.languages.get(key)?.codes;
+        return languages?.length ? { languages } : {};
+    }
+
+    private updateLanguages(spaceName: string, participantId: string, change: (person: VoiceLanguages) => void): void {
+        const key = callKey(spaceName, participantId);
+        const person = this.languages.get(key) ?? new VoiceLanguages();
+        const before = person.codes;
+        change(person);
+        const languages = person.codes;
+        if (languages.length) this.languages.set(key, person);
+        else this.languages.delete(key);
+        if (before.join() === languages.join()) return;
+        const path = this.calls.get(key) ?? this.rooms.get(spaceName);
+        if (path) this.post({ type: 'recognition.languages', sessionId: path.sessionId, epoch: path.epoch, participantId, languages });
     }
 
     // ---- listening in a group (round 8) ----
@@ -509,6 +546,15 @@ export class VoiceCalls {
     private listenConfirmed(message: Extract<FromWorker, { type: 'mode.ack' }>): void {
         const spaceName = this.spaceOfSession(message.sessionId);
         const key = spaceName === undefined ? undefined : callKey(spaceName, message.participantId);
+        const returning = key === undefined ? undefined : this.roomReturns.get(key);
+        if (key !== undefined && spaceName !== undefined && returning?.requestId && returning.requestId === message.requestId) {
+            if (message.path === 'room' && message.epoch === returning.epoch && this.rooms.get(spaceName)?.epoch === returning.epoch
+                && this.roster.get(spaceName)?.get(message.participantId)?.uuid === returning.uuid) {
+                this.roomReturns.delete(key);
+                this.retiredThrough.set(key, returning.epoch - 1);
+            } else this.stats.staleFromWorker++;
+            return;
+        }
         const request = key === undefined ? undefined : this.listenRequests.get(key);
         if (spaceName === undefined || key === undefined || !request || request.id !== message.requestId) {
             this.stats.staleFromWorker++;
@@ -736,19 +782,20 @@ export class VoiceCalls {
         if (!gate?.leftForPlayer || !settings || !playerIdOf) return;
         const key = callKey(spaceName, personId);
         if (this.refreshing.has(key)) return;
-        this.refreshing.add(key);
+        const request = Symbol();
+        this.refreshing.set(key, request);
         void (async () => {
             try {
                 const active = await settings.active();
-                if ('reason' in active || (active.providers.recognition.owner && active.providers.speech.owner)) return;
+                if (this.refreshing.get(key) !== request || 'reason' in active || (active.providers.recognition.owner && active.providers.speech.owner)) return;
                 const playerId = playerIdOf(personId);
                 const left = playerId ? await gate.leftForPlayer?.(playerId) : null;
                 // They may have left in the meantime
-                if (left && this.told.has(key)) this.noteLeft(spaceName, personId, left, true);
+                if (left && this.told.has(key) && this.refreshing.get(key) === request) this.noteLeft(spaceName, personId, left, true);
             } catch {
                 // What is left is a courtesy: the menu just says less
             } finally {
-                this.refreshing.delete(key);
+                if (this.refreshing.get(key) === request) this.refreshing.delete(key);
             }
         })();
     }
@@ -824,6 +871,9 @@ export class VoiceCalls {
         }
         this.rooms.delete(spaceName);
         this.invitations.delete(spaceName);
+        for (const id of this.retiredThrough.keys()) if (id.startsWith(`${spaceName}\n`)) this.retiredThrough.delete(id);
+        for (const id of this.roomReturns.keys()) if (id.startsWith(`${spaceName}\n`)) this.roomReturns.delete(id);
+        for (const id of this.refreshing.keys()) if (id.startsWith(`${spaceName}\n`)) this.refreshing.delete(id);
         this.roster.delete(spaceName);
         this.otherVoiceBots.delete(spaceName);
         for (const key of this.voiceBotNames.keys()) if (key.startsWith(`${spaceName}\n`)) this.voiceBotNames.delete(key);
@@ -834,6 +884,7 @@ export class VoiceCalls {
         for (const key of [...this.heldBack.keys()]) if (key.startsWith(`${spaceName}\n`)) this.forgetHold(key);
         for (const [key, live] of this.live) if (live.spaceName === spaceName) this.live.delete(key);
         for (const key of this.joined.keys()) if (key.startsWith(`${spaceName}\n`)) this.joined.delete(key);
+        for (const key of this.languages.keys()) if (key.startsWith(spaceName + '\n')) this.languages.delete(key);
         for (const key of this.modes.keys()) if (key.startsWith(`${spaceName}\n`)) this.modes.delete(key);
         for (const key of this.told.keys()) if (key.startsWith(`${spaceName}\n`)) this.told.delete(key);
         for (const key of this.left.keys()) if (key.startsWith(`${spaceName}\n`)) this.left.delete(key);
@@ -888,12 +939,33 @@ export class VoiceCalls {
 
     /** Tells the worker whose microphone it may take from the room: the people in the bubble, never a bot. */
     private sendPeople(room: Room): void {
-        const people = [...(this.roster.get(room.spaceName)?.keys() ?? [])].slice(0, MAX_PEOPLE).map((participantId) => ({ participantId, mode: this.modeOf(room.spaceName, participantId) }));
-        this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people });
+        const people = [...(this.roster.get(room.spaceName)?.keys() ?? [])].slice(0, MAX_PEOPLE).map((participantId) => ({ participantId, mode: this.modeOf(room.spaceName, participantId), ...this.hints(callKey(room.spaceName, participantId)) }));
+        if (!this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people })) return;
+        for (const { participantId, mode } of people) {
+            const returning = this.roomReturns.get(callKey(room.spaceName, participantId));
+            if (!returning || returning.epoch !== room.epoch || returning.requestId) continue;
+            if (this.roster.get(room.spaceName)?.get(participantId)?.uuid !== returning.uuid) continue;
+            // The worker processes one session in order. Its acknowledgement follows the roster removal that
+            // cancelled this person's old recognizers, and any old results already on their way to us.
+            const requestId = 'r' + ++this.listenSeq;
+            returning.requestId = requestId;
+            if (!this.post({ type: 'mode.set', sessionId: room.sessionId, participantId, mode, requestId })) returning.requestId = undefined;
+        }
     }
 
     private rosterChanged(spaceName: string): void {
         const group = this.inGroup(spaceName);
+        // Keep everyone else's streams running when the same person returns. A new or unknown identity needs a fresh path.
+        const room = this.rooms.get(spaceName);
+        const invitation = this.invitations.get(spaceName);
+        if (room && invitation && [...(this.roster.get(spaceName) ?? [])].some(([id, person]) => {
+            const key = callKey(spaceName, id);
+            if (room.epoch > (this.retiredThrough.get(key) ?? -1)) return false;
+            const returning = this.roomReturns.get(key);
+            return returning?.epoch !== room.epoch || returning.uuid !== person.uuid;
+        })) {
+            this.joinRoom(spaceName, invitation.serverUrl, invitation.token);
+        }
         const wasGroup = this.grouped.get(spaceName) ?? false;
         this.grouped.set(spaceName, group);
         if (this.groupGate && group && !wasGroup) {
@@ -926,7 +998,14 @@ export class VoiceCalls {
                 this.voiceBotNames.set(callKey(spaceName, user.spaceUserId), user.name);
             }
         }
+        const reconnect: string[] = [];
+        for (const [id, user] of this.roster.get(spaceName) ?? []) {
+            if (people.has(id) && people.get(id)?.uuid === user.uuid) continue;
+            if (people.has(id) && this.hasCall(spaceName, id)) reconnect.push(id);
+            this.replaceSpeaker(spaceName, id);
+        }
         this.roster.set(spaceName, people);
+        for (const id of reconnect) this.restoreOne(spaceName, id);
         this.otherVoiceBots.set(spaceName, voiceBots);
         this.rosterChanged(spaceName);
         this.crowdChanged(spaceName, wasCrowded);
@@ -934,6 +1013,14 @@ export class VoiceCalls {
     }
 
     spaceUserJoined(spaceName: string, user: SpaceUser): void {
+        const previous = this.roster.get(spaceName)?.get(user.spaceUserId);
+        const changed = previous && (previous.uuid !== user.uuid || !this.isPerson(spaceName, user));
+        const reconnect = changed && this.hasCall(spaceName, user.spaceUserId);
+        if (changed) {
+            this.replaceSpeaker(spaceName, user.spaceUserId);
+            this.roster.get(spaceName)?.delete(user.spaceUserId);
+            if (!this.isPerson(spaceName, user)) this.rosterChanged(spaceName);
+        }
         if (this.isOtherVoiceBot(spaceName, user)) {
             const wasCrowded = this.crowded(spaceName);
             let bots = this.otherVoiceBots.get(spaceName);
@@ -948,6 +1035,7 @@ export class VoiceCalls {
         let people = this.roster.get(spaceName);
         if (!people) this.roster.set(spaceName, (people = new Map()));
         people.set(user.spaceUserId, user);
+        if (reconnect) this.restoreOne(spaceName, user.spaceUserId);
         this.rosterChanged(spaceName);
         // Someone who arrives while the bot is in the room is told where its audio stands
         const room = this.rooms.get(spaceName);
@@ -961,23 +1049,39 @@ export class VoiceCalls {
             this.crowdChanged(spaceName, wasCrowded);
             this.namesChanged(spaceName);
         }
-        this.talking.get(spaceName)?.delete(spaceUserId);
-        this.joined.delete(callKey(spaceName, spaceUserId));
-        this.lost.delete(callKey(spaceName, spaceUserId));
-        // A new visit gets its own tries
-        this.forgetReconnects(callKey(spaceName, spaceUserId));
-        this.live.delete(callKey(spaceName, spaceUserId));
-        this.modes.delete(callKey(spaceName, spaceUserId));
-        this.sentModes.delete(callKey(spaceName, spaceUserId));
-        this.told.delete(callKey(spaceName, spaceUserId));
-        this.left.delete(callKey(spaceName, spaceUserId));
-        this.toldLeft.delete(callKey(spaceName, spaceUserId));
-        this.pausedFor.delete(callKey(spaceName, spaceUserId));
-        this.forgetHold(callKey(spaceName, spaceUserId));
-        // Leaving ends the visit: an ask to keep listening does not carry over to the next one
-        this.endListening(callKey(spaceName, spaceUserId));
-        this.actual.delete(callKey(spaceName, spaceUserId));
+        this.replaceSpeaker(spaceName, spaceUserId);
         if (this.roster.get(spaceName)?.delete(spaceUserId)) this.rosterChanged(spaceName);
+    }
+
+    /** End all identity-bound state even when the roster replaced someone without first sending a leave. */
+    private replaceSpeaker(spaceName: string, personId: string): void {
+        const key = callKey(spaceName, personId);
+        this.retiredThrough.set(key, this.epoch);
+        this.refreshing.delete(key);
+        const room = this.rooms.get(spaceName);
+        const uuid = this.roster.get(spaceName)?.get(personId)?.uuid;
+        if (room && uuid) this.roomReturns.set(key, { epoch: room.epoch, uuid });
+        else this.roomReturns.delete(key);
+        this.live.delete(key);
+        this.languages.delete(key);
+        this.end(spaceName, personId, 'left');
+        this.onSpeakerRetired?.(spaceName, personId);
+        this.talking.get(spaceName)?.delete(personId);
+        this.joined.delete(key);
+        this.lost.delete(key);
+        // A new visit gets its own tries
+        this.forgetReconnects(key);
+        for (const id of this.spoken.keys()) if (id.startsWith(`${key}\n`)) this.spoken.delete(id);
+        this.modes.delete(key);
+        this.sentModes.delete(key);
+        this.told.delete(key);
+        this.left.delete(key);
+        this.toldLeft.delete(key);
+        this.pausedFor.delete(key);
+        this.forgetHold(key);
+        // Leaving ends the visit: an ask to keep listening does not carry over to the next one
+        this.endListening(key);
+        this.actual.delete(key);
     }
 
     private isPerson(spaceName: string, user: SpaceUser): boolean {
@@ -1182,7 +1286,7 @@ export class VoiceCalls {
             // What this session's worker can do: from here on a reply for one person alone can be said, to them only
             const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
             if (bubble) bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
-        } else if (message.type === 'user.speech_started' || message.type === 'user.partial' || message.type === 'user.turn') {
+        } else if (message.type === 'user.speech_started' || message.type === 'user.partial' || message.type === 'user.retracted' || message.type === 'user.turn') {
             this.handleSpeech(message);
         } else if (message.type === 'playback.progress') {
             this.handlePlayback(message);
@@ -1250,7 +1354,7 @@ export class VoiceCalls {
      * person's own game that sends it (so it is theirs, in the chat, like anything they type); words that did not all
      * come through are only offered back. A result from a path the bot has since replaced never becomes a line either.
      */
-    private handleSpeech(message: Extract<FromWorker, { type: 'user.speech_started' | 'user.partial' | 'user.turn' }>): void {
+    private handleSpeech(message: Extract<FromWorker, { type: 'user.speech_started' | 'user.partial' | 'user.retracted' | 'user.turn' }>): void {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
         // The person must still be in the bubble: the words of someone who left are nobody's to see
         if (!bubble || !this.roster.get(bubble.spaceName)?.has(message.participantId)) {
@@ -1262,6 +1366,11 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
+        const key = callKey(spaceName, to);
+        if (message.epoch <= (this.retiredThrough.get(key) ?? -1)) {
+            this.stats.staleFromWorker++;
+            return;
+        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
             this.lastSpeechAt.set(spaceName, performance.now());
@@ -1269,14 +1378,24 @@ export class VoiceCalls {
         } else if (message.type === 'user.turn') {
             this.talking.get(spaceName)?.delete(to);
         }
-        if (message.type === 'user.turn' && this.live.get(callKey(spaceName, to))?.turnId === message.turnId) this.live.delete(callKey(spaceName, to));
+        if ((message.type === 'user.turn' || message.type === 'user.retracted') && this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
+        if (message.type === 'user.retracted') {
+            // A disconnect must not offer these words back. Retain the turn identity for a later correction.
+            if (current) this.draft(spaceName, to, { turnId: message.turnId, state: 'retracted', text: '' });
+            else this.stats.staleFromWorker++;
+            return;
+        }
         if (message.type === 'user.speech_started') {
             if (!current) this.stats.staleFromWorker++;
         } else if (message.type === 'user.partial') {
             if (!current) {
                 this.stats.staleFromWorker++;
             } else if (this.hears && !this.hears(spaceName, to, message.text)) {
-                // Others are here and these words so far are not for the bot: they are not put on the person's screen as if they were
+                // A revision can take back a name. Do not offer its earlier preview on disconnect.
+                if (this.live.get(key)?.turnId === message.turnId) {
+                    this.live.delete(key);
+                    this.draft(spaceName, to, { turnId: message.turnId, state: 'retracted', text: '' });
+                }
             } else {
                 this.live.set(callKey(spaceName, to), { spaceName, personId: to, turnId: message.turnId, text: message.text });
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'live', text: message.text });
@@ -1694,6 +1813,10 @@ export class VoiceCalls {
         this.talking.clear();
         this.lastSpeechAt.clear();
         this.modes.clear();
+        this.retiredThrough.clear();
+        this.roomReturns.clear();
+        this.refreshing.clear();
+        this.languages.clear();
         this.sentModes.clear();
         this.listening?.shutdown();
         this.told.clear();

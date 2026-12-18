@@ -48,12 +48,12 @@ function setup(options: { up?: boolean } = {}) {
             spaceEvent: { event: inner },
         } as unknown as PrivateEventPusherToFront;
     };
-    const mode = (mode: string, sender = 'room_7', extra: { sender?: object; receiver?: string; space?: string } = {}): PrivateEventPusherToFront =>
+    const mode = (mode: string, sender = 'room_7', extra: { languages?: string[]; sender?: object; receiver?: string; space?: string } = {}): PrivateEventPusherToFront =>
         ({
             spaceName: extra.space ?? SPACE,
             receiverUserId: extra.receiver ?? BOT,
             sender: { spaceUserId: sender, uuid: `uuid-${sender}`, tags: [], name: 'p', ...extra.sender },
-            spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode } } },
+            spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode, languages: extra.languages } } },
         } as unknown as PrivateEventPusherToFront);
     const person = (id: string, extra: object = {}) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id, ...extra } as never);
     const event = (kind: 'start' | 'signal' | 'disconnect', sender = 'room_7', extra: { signal?: string; sender?: object; receiver?: string; space?: string; startUserId?: string } = {}): PrivateEventPusherToFront => {
@@ -80,6 +80,58 @@ function setup(options: { up?: boolean } = {}) {
 }
 
 const lanes = (sent: ToWorker[]) => sent.filter((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>[];
+
+describe('recognition language hints', () => {
+    it('learns both languages in a mixed typed line without adding an assumed pair to other speakers', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
+        t.calls.typedLineFor(SPACE, 'room_7')!('مرحبا hello there');
+        t.calls.typedLineFor(SPACE, 'room_8')!('مرحبا');
+        t.calls.handlePrivateEvent(t.event('start', 'room_7'));
+        t.calls.handlePrivateEvent(t.event('start', 'room_8'));
+        expect(lanes(t.sent).map((lane) => lane.languages)).toEqual([['ar', 'en'], ['ar']]);
+    });
+
+    it('drops hints and late typed inferences when the roster replaces a speaker', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        const learn = t.calls.typedLineFor(SPACE, 'room_7')!;
+        learn('Bonjour merci');
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)[0].languages).toEqual(['fr']);
+        t.calls.spaceUsers(SPACE, [t.person('room_7', { uuid: 'new' })]);
+        learn('Bitte danke');
+        expect(lanes(t.sent).at(-1)).not.toHaveProperty('languages');
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
+        t.calls.handlePrivateEvent(t.mode('talk', 'room_7', { languages: ['it'] }));
+        expect(t.sent.filter((m) => m.type === 'recognition.languages')).toEqual([]);
+    });
+
+    it('sends only this person’s game, browser and typed languages on both paths, and forgets them on departure', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
+        t.calls.handlePrivateEvent(t.mode('talk', 'room_7', { languages: ['ar-SA', 'AR', 'en_US', '???'] }));
+        t.calls.typedLineFor(SPACE, 'room_7')!('Bonjour merci');
+        t.calls.typedLineFor(SPACE, 'room_8')!('Bitte danke');
+        t.calls.typedLineFor(SPACE, 'room_8')!('12345');
+        t.calls.typedLineFor(SPACE, 'room_8')!('https://example.org/hello');
+        t.calls.typedLineFor(SPACE, 'room_8')!('Zorb');
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)[0].languages).toEqual(['ar', 'en', 'fr']);
+        t.calls.typedLineFor(SPACE, 'room_7')!('Gracias por favor');
+        expect(t.sent.at(-1)).toMatchObject({ type: 'recognition.languages', participantId: 'room_7', epoch: 1, languages: ['ar', 'en', 'es', 'fr'] });
+        t.calls.handlePrivateEvent(t.livekit('invite'));
+        const roster = () => t.sent.filter((m) => m.type === 'room.people').at(-1);
+        expect(roster()).toMatchObject({ people: [
+            { participantId: 'room_7', languages: ['ar', 'en', 'es', 'fr'] },
+            { participantId: 'room_8', languages: ['de'] },
+        ] });
+        expect(JSON.stringify(t.sent)).not.toContain('Bonjour');
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(roster()?.people.find((person) => person.participantId === 'room_7')).not.toHaveProperty('languages');
+    });
+});
 
 describe('VoiceCalls: who may open a connection', () => {
     it('opens a bubble and a connection for a person who starts one', () => {
@@ -580,11 +632,118 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.game.drafts).toEqual([]);
     });
 
+    it('keeps the room for a known returning speaker and waits for their own ordered acknowledgement', () => {
+        const t = talking({ room: true });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.partial', text: 'old words' });
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(1);
+        const people = t.sent.filter((m) => m.type === 'room.people').at(-1)?.people;
+        expect(people?.find((p) => p.participantId === 'room_7')).not.toHaveProperty('languages');
+        const request = t.sent.filter((m) => m.type === 'mode.set').filter((m) => m.participantId === 'room_7').at(-1)!;
+        expect(request.requestId).toBeTruthy();
+        const ack = { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        t.game.drafts.length = 0;
+        t.fromWorker({ ...ack, requestId: 'other' });
+        t.fromWorker({ ...ack, epoch: t.epoch + 1 });
+        t.say({ type: 'user.turn', outcome: 'final', text: 'old words', audioMs: 400 });
+        expect(t.game.drafts).toEqual([]);
+        t.say({ type: 'user.partial', participantId: 'room_8', turnId: '1-2', text: 'uninterrupted' });
+        t.fromWorker(ack);
+        t.say({ type: 'user.turn', outcome: 'final', turnId: '1-3', text: 'fresh words', audioMs: 400 });
+        expect(t.game.drafts.map(([id, d]) => [id, d.text])).toEqual([['room_8', 'uninterrupted'], ['room_7', 'fresh words']]);
+    });
+
+    it('ignores an acknowledgement from an earlier return to the same room', () => {
+        const t = talking({ room: true });
+        const rejoin = () => {
+            t.calls.spaceUsers(SPACE, [t.person('room_8')]);
+            t.calls.spaceUsers(SPACE, [t.person('room_8'), t.person('room_7')]);
+            const request = t.sent.filter((m) => m.type === 'mode.set').at(-1)!;
+            return { ...request, type: 'mode.ack', path: 'room', epoch: t.epoch };
+        };
+        const before = rejoin();
+        const now = rejoin();
+        t.fromWorker(before);
+        t.say({ type: 'user.partial', text: 'too early' });
+        t.fromWorker(now);
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'current' });
+        expect(t.game.drafts.map(([, d]) => d.text)).toEqual(['current']);
+    });
+
+    it('renews the room when a returning id has no known UUID', () => {
+        const t = setup();
+        const guest = t.person('room_7', { uuid: '' });
+        t.calls.spaceUsers(SPACE, [guest, t.person('room_8')]);
+        t.calls.handlePrivateEvent(t.livekit('invite'));
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, guest);
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(2);
+    });
+
     it('shows words heard through the LiveKit room the same way', () => {
         const t = talking({ room: true });
         t.say({ type: 'user.partial', text: 'in the meeting' });
         t.say({ type: 'user.turn', outcome: 'final', text: 'in the meeting room', audioMs: 900 });
         expect(t.game.drafts.map(([to, d]) => [to, d.state])).toEqual([['room_7', 'live'], ['room_7', 'final']]);
+    });
+
+    it.each([false, true])('never offers retracted words on worker disconnect, room=%s', (room) => {
+        const t = talking({ room });
+        t.say({ type: 'user.partial', text: 'mistake' });
+        t.say({ type: 'user.retracted' });
+        t.workerDown();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'retracted', text: '' }]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'mistake')).toBe('unknown');
+    });
+
+    it('withdraws an earlier preview if the revised partial no longer addresses the bot', () => {
+        const t = talking();
+        t.calls.hears = (_space, _person, text) => text.startsWith('Nora');
+        t.say({ type: 'user.partial', text: 'Nora' });
+        t.say({ type: 'user.partial', text: 'Laura' });
+        t.workerDown();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'retracted', text: '' }]);
+    });
+
+    it('lets a corrected final through after a retraction', () => {
+        const t = talking();
+        t.say({ type: 'user.retracted' });
+        t.say({ type: 'user.turn', outcome: 'final', text: 'corrected', audioMs: 400 });
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: 'corrected' }]);
+    });
+
+    it.each([
+        { change: 'roster', room: false },
+        { change: 'join', room: false },
+        { change: 'return', room: false },
+        { change: 'roster', room: true },
+        { change: 'join', room: true },
+        { change: 'return', room: true },
+    ])('keeps speech separate when a participant id is reused through $change, room=$room', ({ change, room }) => {
+        const t = talking({ room });
+        t.calls.typedLineFor(SPACE, 'room_7')!('bonjour merci');
+        t.say({ type: 'user.turn', outcome: 'final', text: 'private receipt', audioMs: 400 });
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'private preview' });
+        const next = t.person('room_7', { uuid: 'another-person' });
+        if (change === 'roster') t.calls.spaceUsers(SPACE, [next, t.person('room_8')]);
+        else {
+            if (change === 'return') t.calls.spaceUserLeft(SPACE, 'room_7');
+            t.calls.spaceUserJoined(SPACE, next);
+            if (change === 'return' && !room) t.calls.handlePrivateEvent(t.event('start', 'room_7', { sender: { uuid: 'another-person' } }));
+        }
+
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'private receipt')).toBe('unknown');
+        const path = (room ? t.sent.filter((m) => m.type === 'room.join') : lanes(t.sent)).at(-1)!;
+        expect(path.epoch).toBeGreaterThan(t.epoch);
+        expect(path).not.toHaveProperty('languages');
+        t.game.drafts.length = 0;
+        t.say({ type: 'user.turn', turnId: '1-2', outcome: 'final', text: 'old final', audioMs: 400 });
+        t.say({ type: 'user.turn', turnId: '1-3', outcome: 'lost', text: 'old lost', audioMs: 400 });
+        t.say({ type: 'user.turn', epoch: path.epoch, turnId: '2-1', outcome: 'final', text: 'new speech', audioMs: 400 });
+        t.workerDown();
+        expect(t.game.drafts.map(([, draft]) => draft.text)).toEqual(['new speech']);
     });
 
     it('gives words back to whoever was mid-sentence when the worker goes away', () => {

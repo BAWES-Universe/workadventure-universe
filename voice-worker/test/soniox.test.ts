@@ -94,10 +94,35 @@ const settings = (url: string, extra: object = {}) => ({ adapter: 'soniox', mode
 const audio = (ms: number) => new Int16Array(16 * ms).fill(100);
 
 describe('hearing with Soniox', () => {
+    it('keeps evidence on committed tokens and replaces the rest even when only metadata changes', async () => {
+        const server = await fakeSoniox();
+        const partials: unknown[] = [];
+        const finals: unknown[] = [];
+        const stream = new SonioxRecognition().listen(settings(server.url, { languages: ['ar', 'zz', 'en'] }), {
+            partial: (text, tokens) => partials.push({ text, tokens }),
+            final: (text, tokens) => finals.push({ text, tokens }),
+            failed: () => undefined,
+        });
+        await waitFor('configuration', () => server.configs.length === 1);
+        expect(server.configs[0]).toMatchObject({ enable_language_identification: true, language_hints: ['ar', 'en'] });
+        expect(server.configs[0]).not.toHaveProperty('language_hints_strict');
+        const start = { text: 'hello', language: 'en', confidence: 0.94 };
+        server.send({ tokens: [{ ...start, is_final: true }, { text: ' Nora', confidence: 0 }] });
+        server.send({ tokens: [{ text: ' Nora', language: 'ar', confidence: 0.91 }] });
+        server.send({ tokens: [{ text: ' Sara', is_final: true }, { text: '<fin>', is_final: true }], finished: true });
+        await waitFor('final', () => finals.length === 1);
+        expect(partials).toEqual([
+            { text: 'hello Nora', tokens: [start, { text: ' Nora', confidence: 0 }] },
+            { text: 'hello Nora', tokens: [start, { text: ' Nora', language: 'ar', confidence: 0.91 }] },
+        ]);
+        expect(finals).toEqual([{ text: 'hello Sara', tokens: [start, { text: ' Sara' }] }]);
+        stream.close();
+    });
+
     it('opens one stream with the key in the Authorization header, and asks for 16 kHz mono s16le with the chosen model and language', async () => {
         const soniox = await fakeSoniox();
         const { events } = heard();
-        const stream = new SonioxRecognition().listen(settings(soniox.url, { language: 'ar' }), events);
+        const stream = new SonioxRecognition().listen(settings(soniox.url, { language: 'ar', languages: ['en', 'fr'] }), events);
         // Audio before the stream is open is held, then sent in order
         stream.push(audio(100));
         await waitFor('the stream to be configured', () => soniox.configs.length === 1);
@@ -111,6 +136,7 @@ describe('hearing with Soniox', () => {
             num_channels: 1,
             // Soniox's own end-of-speech detection, with its recommended starting point for voice AI
             enable_endpoint_detection: true,
+            enable_language_identification: true,
             max_endpoint_delay_ms: 1500,
             endpoint_latency_adjustment_level: 2,
             endpoint_sensitivity: 0.3,

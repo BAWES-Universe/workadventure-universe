@@ -45,6 +45,8 @@ interface ProviderSettings {
     language?: string;
 }
 export interface RecognitionSettings extends ProviderSettings {
+    /** This speaker's snapshot at turn open. A profile language takes precedence over these hints. */
+    readonly languages?: readonly string[];
     /**
      * Names the hearing should expect and spell as written: the bot's own name and the other voice bots' (#1864). Read
      * when a stretch of speech opens, so a change applies from the next one. A provider that cannot take names ignores it.

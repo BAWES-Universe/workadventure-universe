@@ -140,6 +140,27 @@ describe("words that did not come through", () => {
 });
 
 describe("a line typed while still talking", () => {
+    it.each([true, false])("protects a typed send before or after a retraction (before=%s)", (before) => {
+        const event = parseBotVoiceDraft({ ...ids, turnId: "1", state: "retracted" }, ids.botName)!;
+        let drafts = applyDraftEvent([], live("1", "mistake")).drafts;
+        if (before) drafts = afterTypedSend(drafts);
+        drafts = applyDraftEvent(drafts, event).drafts;
+        expect(cardToShow(drafts)).toBeUndefined();
+        expect(drafts[0].text).toBe("");
+        if (!before) drafts = afterTypedSend(drafts);
+        drafts = applyDraftEvent(drafts, live("1", "correction")).drafts;
+        expect(cardToShow(drafts)).toBeUndefined();
+        expect(applyDraftEvent(drafts, final("1", "corrected"))).toEqual({ drafts: [], toComposer: "corrected" });
+    });
+
+    it("withdraws even a first preview, then accepts a correction or a terminal clear", () => {
+        const drafts = applyDraftEvent([], { ...ids, kind: "retracted", turnId: "1" }).drafts;
+        expect(applyDraftEvent(afterTypedSend(drafts), final("1", "new")).toComposer).toBe("new");
+        expect(cardToShow(applyDraftEvent(drafts, live("1", "new")).drafts)?.text).toBe("new");
+        expect(applyDraftEvent(drafts, final("1", "new")).send?.text).toBe("new");
+        expect(applyDraftEvent(drafts, cleared("1"))).toEqual({ drafts: [] });
+    });
+
     it("wins: the words are no longer shown, and go to the message box when the stretch ends, not sent", () => {
         const held = afterTypedSend([draft("1", "live", "Actually which")]);
         expect(held).toEqual([draft("1", "held", "Actually which")]);

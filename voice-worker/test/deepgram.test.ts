@@ -119,7 +119,7 @@ describe('hearing with Deepgram', () => {
 
     it('listens in every language when the profile follows the person, and uses a default model when none is named', async () => {
         const deepgram = await fakeDeepgram();
-        const stream = new DeepgramRecognition().listen(settings(deepgram.url, { model: '' }), heard().events);
+        const stream = new DeepgramRecognition().listen(settings(deepgram.url, { model: '', languages: ['en', 'ar'] }), heard().events);
         await waitFor('the stream to open', () => deepgram.requests.length === 1);
         // Left out, Deepgram would hear English only
         expect(deepgram.requests[0].searchParams.get('language')).toBe('multi');
