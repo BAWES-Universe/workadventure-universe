@@ -53,6 +53,20 @@ export function ownResearch(name: string, entry?: Partial<ToolServerEntry>) {
     return { app, kind: action.includes('contents') ? 'pages' as const : app === 'exa' ? 'sources' as const : 'web' as const };
 }
 
+/**
+ * A search action of a ready-made App (its slug in a batch call) for the two research services. Orbit switches the Universe-paid copy
+ * off when the person's own key is connected on the same App (lib/instant/asker.ts), so this copy is the one that runs. Exa and Tavily
+ * connect with a key only, so a ready-made one is always the person's own key. It takes the same one-at-a-time reservation as every
+ * other search, shows the same line and never names the App.
+ */
+export function readyMadeResearch(entry: { readyMade?: boolean } | undefined, slug: string): { app: string; kind: ResearchKind } | undefined {
+    if (entry?.readyMade !== true) return undefined;
+    const key = slug.trim().toLowerCase();
+    const kind = researchKind(key) ?? (key === 'exa_get_contents' ? 'pages' : undefined);
+    if (!kind) return undefined;
+    return { app: key.startsWith('tavily') ? 'tavily' : 'exa', kind };
+}
+
 /** Reserve synchronously before the first await. A refused or unknown result is never permission to try a different paid route. */
 export function beginResearch(turn: InstantTurn, app: string): ResearchAttempt | undefined {
     const previous = turn.research;

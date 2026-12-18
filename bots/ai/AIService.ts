@@ -8,7 +8,7 @@
  * - Usage tracking
  */
 
-import { beginResearch, creditResearch, ownResearch, rememberResearch, researchKind, researchOf, skippedResearch, wasSkipped } from './Research';
+import { beginResearch, creditResearch, ownResearch, readyMadeResearch, rememberResearch, researchKind, researchOf, skippedResearch, wasSkipped, type ResearchAttempt, type ResearchStep } from './Research';
 import { createHash } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
@@ -7063,6 +7063,26 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     });
             }
         }
+        // A search of the person's own key copy (Orbit switched the Universe-paid one off) takes the same reservation as any other search: another
+        // App only after a confirmed failure, and the steps line says it was a web search, never which App
+        const searches = new Map<AppPart, { attempt: ResearchAttempt; kind: ResearchStep['kind'] }>();
+        const searchTurn = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const turn: InstantTurn = searchTurn ? (searchTurn.instantTurn ??= { tasks: [] }) : { tasks: [] };
+        let heldSearches = 0;
+        for (const part of [...running]) {
+            const found = readyMadeResearch(part.entry, part.slug);
+            if (!found) continue;
+            const attempt = beginResearch(turn, found.app);
+            if (!attempt) {
+                running = running.filter((other) => other !== part);
+                heldSearches += 1;
+                continue;
+            }
+            searches.set(part, { attempt, kind: found.kind });
+        }
+        // Nothing but a search that was already asked for: the call did not happen, and the step says so
+        if (heldSearches > 0 && running.length === 0 && asked.length === 0 && heldBack.length === 0 && notDone.length === 0) return skippedResearch();
+        if (heldSearches > 0) notDone.push(skippedResearch().note);
         // One batch per App and heading, in the order they were asked
         const groups = new Map<string, AppPart[]>();
         for (const part of running) {
@@ -7090,8 +7110,23 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const { group, outcomes } of results) group.forEach((part, at) => outcomeOfPart.set(part, outcomes[at]));
         // The things it made go back to the limit when the call that would have made them proved it made nothing
         for (const [part, outcome] of outcomeOfPart) if (outcome === 'failed' || outcome === 'notSent') releases.get(part)?.();
+        // What a search settled on tells whether another App may follow; a refused or unknown result is never permission to try another
+        for (const [part, { attempt }] of searches) {
+            const outcome = outcomeOfPart.get(part);
+            attempt.outcome = outcome === 'succeeded' ? 'worked' : outcome === 'failed' ? 'failed' : 'unknown';
+        }
+        // The person's own key is the payer. Shown only when the whole call was searches that ran (a mixed batch keeps its ordinary line)
+        const ranSearches = [...searches].filter(([part]) => outcomeOfPart.get(part) !== 'notSent');
+        const searchLine: ResearchStep | undefined =
+            ranSearches.length > 0 && searches.size + heldSearches === input.parts.length
+                ? { kind: ranSearches[0][1].kind, payer: 'own', ...(ranSearches[0][1].attempt.fallback ? { fallback: true as const } : {}) }
+                : undefined;
+        const marked = <T>(value: T): T => {
+            if (searchLine) rememberResearch(value, searchLine);
+            return value;
+        };
         // A tool's own error is no plain failure: some of its actions may have run, so it is told in the summary below, not handed over as "failed"
-        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return results[0].answer;
+        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return marked(results[0].answer);
         // A card that could not be shown is a part not done, never the whole call failing when other parts ran
         const cardProblem = (value: Record<string, unknown> | undefined) => (value && typeof value.error === 'string' ? value.error : undefined);
         const shownAsks = asked.filter(({ result }) => !cardProblem(result));
@@ -7116,7 +7151,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         ]
             .filter(Boolean)
             .join(' ');
-        return {
+        return marked({
             ...(card ?? {}),
             summary,
             ...(results.length === 1 ? { done: results[0].answer } : results.length > 1 ? { done: results.map(({ answer }) => answer) } : {}),
@@ -7124,7 +7159,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(notDone.length > 0 ? { notDone } : {}),
             // Nothing ran and nothing waits: the call as a whole did not happen
             ...(results.length === 0 && !card ? { error: summary, outcome: 'not_sent' } : {}),
-        };
+        });
     }
 
     /**
@@ -7851,12 +7886,19 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
             .map((call) => {
                 const entry = toolServerMap.get(call.name);
-                const lookup = ownResearch(call.name, entry);
+                const lookup = ownResearch(call.name, entry) ?? this.keyedSearchBatch(call, entry);
                 if (lookup || (!entry && isInstantTool(call.name) && researchKind(call.name))) {
                     return { id: call.id, doing: 'Searching', done: 'Web search', kind: 'search' as const, group: 'research', search: true };
                 }
                 return describeStep(call, entry?.title, entry?.serverName);
             });
+    }
+
+    /** A batch call of a ready-made App that holds only searches of the two research services: the person's own key copy, which is shown as a web search. */
+    private keyedSearchBatch(call: { name: string; arguments?: unknown }, entry: Partial<ToolServerEntry> | undefined): boolean {
+        if (!entry?.readyMade || !isBatchTool(call.name)) return false;
+        const parts = batchParts(typeof call.arguments === 'string' ? this.safeParseToolArgs(call.arguments) : call.arguments);
+        return !!parts && parts.length > 0 && parts.every((part) => readyMadeResearch(entry, part.slug));
     }
 
     /**
