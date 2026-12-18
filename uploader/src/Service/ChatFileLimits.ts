@@ -1,3 +1,4 @@
+import { AUDIO_MESSAGE_MAX_FILE_SIZE } from "./AudioMessageValidator";
 import { ADMIN_API_URL, UPLOAD_MAX_FILESIZE } from "../Enum/EnvironmentVariable";
 
 const MB = 1024 * 1024;
@@ -9,9 +10,10 @@ export interface UploadLimits {
   person: number;
   brick: number;
   files: number;
+  audio: number;
 }
 
-const defaults = { person: 20 * MB, brick: 10 * MB, files: GROUP };
+const defaults = { person: 20 * MB, brick: 10 * MB, files: GROUP, audio: AUDIO_MESSAGE_MAX_FILE_SIZE };
 
 function numberAt(value: unknown, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) return fallback;
@@ -24,6 +26,7 @@ export function uploadLimits(raw: unknown, previous: UploadLimits = defaults): U
     person: numberAt(values?.personFileMb, SERVICE_MB, Math.min(previous.person, defaults.person) / MB) * MB,
     brick: numberAt(values?.brickFileMb, SERVICE_MB, Math.min(previous.brick, defaults.brick) / MB) * MB,
     files: numberAt(values?.filesPerSend, GROUP, Math.min(previous.files, GROUP)),
+    audio: numberAt(values?.broadcastAudioMb, AUDIO_MESSAGE_MAX_FILE_SIZE / MB, previous.audio / MB) * MB,
   };
 }
 
@@ -58,5 +61,5 @@ export function chatFileLimits(): Promise<UploadLimits> {
 /** Existing server-to-server uploads keep their deployment limit. */
 export function serviceFileLimits(): UploadLimits {
   const max = Number(UPLOAD_MAX_FILESIZE);
-  return { person: max, brick: max, files: GROUP };
+  return { person: max, brick: max, files: GROUP, audio: AUDIO_MESSAGE_MAX_FILE_SIZE };
 }

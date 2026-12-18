@@ -121,6 +121,8 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
  * (the chat server takes an event it was sent twice under one id as one, so a send that arrived but was reported lost is not sent again), and how many have gone.
  */
 interface ForwardProgress {
+    sizes: number[];
+    noteChars: number;
     contents: Record<string, unknown>[];
     transactionIds: string[];
     sent: number;
@@ -1480,26 +1482,32 @@ export class MatrixChatRoom
         const inRooms = forwardsInProgress.get(material) ?? new Map<string, ForwardProgress>();
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
+        await refreshFileLimits();
+        const transport = material.files.length ? await this.mediaUploadCeiling() : undefined;
+        const noteChars = progress?.noteChars ?? noteText.trim().length;
+        if (noteChars > fileLimits.forwardNoteChars) throw new Error("forward_note_limit");
+        const checkDestination = (sizes: number[]) => {
+            if (this.destroyed || this.matrixRoom.roomId !== roomId || !this.canForwardInto())
+                throw new UploadFailure("refused");
+            if (sizes.length > fileLimits.forwardFiles) throw new UploadFailure("refused", 400, "too-many-files");
+            const limit = sendLimit(this.includesBrick(), transport);
+            if (sizes.some((size) => size > limit.bytes)) throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        };
         if (!progress) {
-            await refreshFileLimits();
-            if (noteText.trim().length > fileLimits.forwardNoteChars) throw new Error("forward_note_limit");
+            const sizes: number[] = [];
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
                 contents.push(forwardTextContent(material, note));
             } else {
                 const field = forwardedField(note, material.words);
-                const limit = sendLimit(this.includesBrick(), await this.mediaUploadCeiling());
                 if (material.files.length > fileLimits.forwardFiles) throw new UploadFailure("refused", 400, "too-many-files");
-                // The destination can have a different limit from the original chat. Validate
-                // every copy before the first upload, including the actual decrypted size.
-                const copies: File[] = [];
-                for (const copy of material.files) {
+                // Keep only sizes and uploaded references across copies. No chat event is sent
+                // before every file passed the destination check and uploaded successfully.
+                for (const [index, copy] of material.files.entries()) {
                     // eslint-disable-next-line no-await-in-loop
                     const file = await fileFromAddress(copy.url, copy.name);
-                    if (file.size > limit.bytes) throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
-                    copies.push(file);
-                }
-                for (const [index, file] of copies.entries()) {
+                    sizes.push(file.size);
+                    checkDestination(sizes);
                     const voice =
                         index === 0 && material.voice
                             ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
@@ -1517,11 +1525,13 @@ export class MatrixChatRoom
                 }
                 markAsOneSend(contents);
             }
-            progress = { contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
+            progress = { sizes, noteChars, contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
             inRooms.set(roomId, progress);
         }
         while (progress.sent < progress.contents.length) {
             try {
+                // Includes a retry, which can occur after a change to room membership or the saved limits.
+                checkDestination(progress.sizes.slice(progress.sent));
                 // The messages must go one after the other, in the order they were in
                 // eslint-disable-next-line no-await-in-loop
                 await this.sendForwardEventKeepingTogether(

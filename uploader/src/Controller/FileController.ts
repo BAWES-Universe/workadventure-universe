@@ -23,7 +23,6 @@ import {
 } from "../Enum/EnvironmentVariable";
 import {
   AUDIO_MESSAGE_ID_REGEX,
-  AUDIO_MESSAGE_MAX_FILE_SIZE,
   getAudioContentType,
   getAudioExtension,
   validateAudioMessage,
@@ -52,11 +51,6 @@ function isFromBotService(request: Request): boolean {
   const botServiceToken = request.headers["x-bot-service-token"];
   return !!BOT_SERVICE_TOKEN && botServiceToken === BOT_SERVICE_TOKEN;
 }
-
-const uploadAudio = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: AUDIO_MESSAGE_MAX_FILE_SIZE, files: 1 },
-}).single("file");
 
 /** Where a stored chat file can be read: the bucket's public link, a signed one, or the uploader's own path. */
 async function locationOf(bucket: string | undefined, fileUuid: string): Promise<string> {
@@ -111,7 +105,7 @@ export class FileController {
   }
 
   uploadAudioMessage() {
-    this.App.post("/upload-audio-message", (request, response) => {
+    this.App.post("/upload-audio-message", async (request, response) => {
       // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
       // check a session against, so nobody gets in.
       if (!SECRET_KEY) {
@@ -123,13 +117,18 @@ export class FileController {
         return;
       }
 
+      const { audio } = await chatFileLimits();
+      const uploadAudio = multer({
+        storage: multer.memoryStorage(),
+        limits: { fileSize: audio + 1, files: 1 },
+      }).single("file");
       uploadAudio(request, response, (err: unknown) => {
         (async () => {
           if (err instanceof multer.MulterError) {
             if (err.code === "LIMIT_FILE_SIZE") {
               return response.status(413).json({
                 message: "file-too-big",
-                maxFileSize: AUDIO_MESSAGE_MAX_FILE_SIZE,
+                maxFileSize: audio,
               });
             }
             return response.status(400).send("Invalid upload.");

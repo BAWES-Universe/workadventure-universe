@@ -13,6 +13,14 @@ describe("Orbit file settings", () => {
         expect(bytes <= sendLimit(false).bytes).toBe(mb <= 20);
         expect(bytes <= sendLimit(true).bytes).toBe(false);
     });
+    it("keeps a lower audio limit independent from the waveform and person limits", () => {
+        expect(parseFileLimits({ values: { broadcastAudioMb: 1 } })).toMatchObject({
+            broadcastAudioMb: 1,
+            personFileMb: 20,
+            waveformMb: 10,
+        });
+        expect(parseFileLimits({ values: { broadcastAudioMb: 11 } }).broadcastAudioMb).toBe(10);
+    });
     it("enforces transport and decoding ceilings, without silently replacing ordinary changes", () => {
         const selected = parseFileLimits({
             values: {

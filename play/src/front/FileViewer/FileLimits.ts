@@ -9,6 +9,7 @@ export const DEFAULT_FILE_LIMITS = {
     forwardChats: 5,
     forwardNoteChars: 1000,
     forwardFiles: 10,
+    broadcastAudioMb: 10,
     htmlPageMb: 10,
     textPreviewMb: 1,
     previewMb: 100,

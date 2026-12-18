@@ -101,6 +101,19 @@ describe("Forward into a Matrix chat", () => {
         expect(content["universe.forwarded"]).toEqual({ v: 1, note: "", words: "Just words" });
     });
 
+    it("rechecks a pending forward against the destination before retrying its stored upload", async () => {
+        stubFiles();
+        const send = vi.fn().mockRejectedValueOnce(new Error("retry"));
+        const { room, uploadContent } = roomSending({ sendMessage: send });
+        const limit = vi.spyOn(room, "mediaUploadCeiling").mockResolvedValue(4);
+        const files = { kind: "files" as const, words: "", files: [{ url: "blob:one", name: "sample.png" }] };
+        await expect(room.sendForwardOrThrow(files, "")).rejects.toBeDefined();
+        limit.mockResolvedValue(3);
+        await expect(room.sendForwardOrThrow(files, "")).rejects.toMatchObject({ reason: "tooBig" });
+        expect(uploadContent).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenCalledOnce();
+    });
+
     it("refuses an oversized forward before uploading a copy to the destination", async () => {
         stubFiles();
         const { room, uploadContent } = roomSending();
