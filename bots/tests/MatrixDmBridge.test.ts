@@ -9,6 +9,7 @@ import { PaidFenceError } from '../matrix/MatrixEventInbox';
 import { KEY_REDACTED_FIELD, keyInChatReply } from '../matrix/KeyInChat';
 import { JOB_STATUS_WORDS, jobLine, withJobLines } from '../ai/JobStatusLine';
 import { BOT_STATUS_KEY, REPLY_LIMIT_KEY, availabilityOf, detectLanguage, replyLimitContent, statusNoteContent } from '../matrix/BotStatusNotes';
+import type { StepsField } from '../ai/ToolSteps';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
 const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
@@ -5536,10 +5537,12 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
     it('does not send or change a steps line that came from a review\'s notes once someone joined (CodeRabbit round 11)', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockImplementationOnce(async (_b: string, _p: unknown, _t: string, _a: unknown, hooks: any) => {
-            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies', true);
+            // The shape the producer makes (ToolSteps): the payer guard reads `steps`, so a field without it is not a real one
+            const field = (line: string): StepsField => ({ v: 1, state: 'working', line, startedAt: 0, steps: [] });
+            await hooks.onSteps(field('Made Payroll discrepancies'), 'Made Payroll discrepancies', true);
             await joins();
-            await hooks.onSteps({ kind: 'steps' }, 'Made Payroll discrepancies, then sent it', true);
-            await hooks.onSteps({ kind: 'steps' }, 'Looked something up', false);
+            await hooks.onSteps(field('Made Payroll discrepancies, then sent it'), 'Made Payroll discrepancies, then sent it', true);
+            await hooks.onSteps(field('Looked something up'), 'Looked something up', false);
             return { text: '', media: [] };
         });
         await bridge.onEvent(message('report so far'));
