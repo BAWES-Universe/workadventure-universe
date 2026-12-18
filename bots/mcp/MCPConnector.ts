@@ -318,7 +318,8 @@ function parseMcpResponse(response: any, requestId?: string): any {
         if (answer !== undefined) {
             // The server may say, along the way, that its tools changed (#1654)
             const listChanged = parsedMessages.some((m) => m && typeof m === 'object' && m.method === 'notifications/tools/list_changed');
-            const ambiguous = incomplete || contentType !== 'text/event-stream' || parsedMessages.filter((m) => m?.id === requestId).length !== 1;
+            // A server request can have the same ID as the client request.
+            const ambiguous = incomplete || contentType !== 'text/event-stream' || parsedMessages.filter((m) => isAnswer(m) && m.id === requestId).length !== 1;
             return { data: answer, headers: response.headers, status: response.status, ...(listChanged ? { listChanged } : {}), ambiguous };
         }
         return response; // fallback to raw

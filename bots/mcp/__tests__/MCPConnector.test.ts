@@ -680,6 +680,11 @@ describe('MCPConnector', () => {
                 expect(mockedAxios.post.mock.calls.filter(([, body]: any[]) => body.method === 'tools/call')).toHaveLength(1);
             });
 
+            it('counts only answers when a server request shares the client call ID', async () => {
+                const content = [{ type: 'text', text: 'ok' }];
+                expect(await call((id) => sse({ jsonrpc: '2.0', id, method: 'ping' }, { jsonrpc: '2.0', id, result: { content } }), true)).toEqual(content);
+            });
+
             it('accepts well-formed media and resources and ignores outcome flags in structured App data', async () => {
                 const content = [
                     { type: 'text', text: 'example' },
