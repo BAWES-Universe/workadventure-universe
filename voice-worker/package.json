@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "tsx src/main.ts",
+    "eval:voice": "tsx eval/run.ts",
+    "pretest": "node --import tsx --test eval/checks.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
