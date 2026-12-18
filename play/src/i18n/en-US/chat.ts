@@ -265,6 +265,15 @@ const chat: BaseTranslation = {
         copyFailed: "Press Ctrl+C",
     },
     fileViewer: {
+        htmlView: "HTML view",
+        htmlPage: "Page",
+        htmlCode: "Code",
+        htmlShowCode: "Show code",
+        htmlTitle: "This file can run code",
+        htmlHint:
+            "The page runs separately from Universe. Only run it if you trust the sender. Never enter a password.",
+        htmlRun: "Run this page",
+        htmlLimit: "This file exceeds the {size} page limit. You can still view the code or download the file.",
         from: "From {name}",
         fromYou: "From you",
         pages: "{count:number} {{page|pages}}",

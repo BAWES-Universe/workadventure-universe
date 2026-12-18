@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
 vi.hoisted(() => {
@@ -12,10 +12,14 @@ vi.mock("../../../../Administration/AnalyticsClient", () => ({
     analyticsClient: new Proxy({}, { get: () => () => {} }),
 }));
 
+import { isolateSharedPages, MAX_HTML_PAGE_BYTES } from "../../../../FileViewer/sharedHtml";
 import { FileViewerCoWebsite } from "../../../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import FileViewerCowebsiteComponent from "../../FileViewerCowebsiteComponent.svelte";
 
 describe("a shared HTML file", () => {
+    beforeAll(() => window.addEventListener("message", isolateSharedPages, true));
+    afterAll(() => window.removeEventListener("message", isolateSharedPages, true));
+
     let component: FileViewerCowebsiteComponent;
     const target = document.createElement("div");
     const download = vi.fn();
@@ -25,7 +29,7 @@ describe("a shared HTML file", () => {
         const actualCowebsite = new FileViewerCoWebsite({
             key: source + ":attachment",
             name,
-            load: async () => new TextEncoder().encode(content).buffer,
+            load: () => Promise.resolve(new TextEncoder().encode(content).buffer),
             download,
         });
         component = new FileViewerCowebsiteComponent({ target, props: { actualCowebsite, visible: true } });
@@ -43,36 +47,76 @@ describe("a shared HTML file", () => {
     const button = (id: string) => target.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
     const frame = () => target.querySelector<HTMLIFrameElement>('[data-testid="htmlFrame"]');
 
-    it.each([["demo.HTM", 16], ["demo.html", 1_400_000]] as const)(
-        "offers Page and Code for %s and runs only after an explicit tap",
-        async (name, size) => {
-            const source = "<!doctype html>".padEnd(size) + "<p>End of document</p>";
-            await open(name, source);
-            expect(frame()).toBeNull();
-            expect(button("htmlRun")).not.toBeNull();
-            expect(button("htmlPage")?.getAttribute("aria-pressed")).toBe("true");
-            button("htmlRun")?.click();
-            await tick();
-            expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts");
-            expect(frame()?.getAttribute("referrerpolicy")).toBe("no-referrer");
-            const post = vi.spyOn(frame()!.contentWindow!, "postMessage");
-            frame()?.dispatchEvent(new Event("load"));
-            expect(post).toHaveBeenCalledWith(source, "*");
-            frame()?.dispatchEvent(new Event("load"));
-            expect(post).toHaveBeenCalledOnce();
-            button("htmlCode")?.click();
-            await tick();
-            await tick();
-            expect(frame()).toBeNull();
-            expect(button("codeView")).not.toBeNull();
-            expect(!!button("fileViewerLimit")).toBe(size > 1024 * 1024);
-            expect(target.textContent?.includes("End of document")).toBe(size <= 1024 * 1024);
-            button("htmlPage")?.click();
-            await tick();
-            expect(frame()).toBeNull();
-            expect(button("htmlRun")).not.toBeNull();
-        }
-    );
+    it.each([
+        ["demo.HTM", 16],
+        ["demo.html", 1_400_000],
+    ] as const)("offers Page and Code for %s and runs only after an explicit tap", async (name, size) => {
+        const source = "<!doctype html>".padEnd(size) + "<p>End of document</p>";
+        await open(name, source);
+        expect(frame()).toBeNull();
+        expect(button("htmlRun")).not.toBeNull();
+        expect(button("htmlPage")?.getAttribute("aria-pressed")).toBe("true");
+        button("htmlRun")?.click();
+        await tick();
+        expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts");
+        expect(frame()?.getAttribute("referrerpolicy")).toBe("no-referrer");
+        const port = { postMessage: vi.fn(), close: vi.fn() };
+        const request = (sender: Window | null, origin: string) => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    source: sender,
+                    data: "shared-page-ready",
+                    origin,
+                    ports: [port as unknown as MessagePort],
+                })
+            );
+        };
+        request(window, "null");
+        request(frame()!.contentWindow, "https://invalid.example");
+        expect(port.postMessage).not.toHaveBeenCalled();
+        request(frame()!.contentWindow, "null");
+        expect(port.postMessage).toHaveBeenCalledWith(source);
+        request(frame()!.contentWindow, "null");
+        expect(port.postMessage).toHaveBeenCalledOnce();
+        expect(port.close).toHaveBeenCalledOnce();
+        button("htmlCode")?.click();
+        await tick();
+        await tick();
+        expect(frame()).toBeNull();
+        expect(button("codeView")).not.toBeNull();
+        expect(!!button("fileViewerLimit")).toBe(size > 1024 * 1024);
+        expect(target.textContent?.includes("End of document")).toBe(size <= 1024 * 1024);
+        button("htmlPage")?.click();
+        await tick();
+        expect(frame()).toBeNull();
+        expect(button("htmlRun")).not.toBeNull();
+    });
+
+    it("never runs a partial page, but keeps Code and Download available over the page budget", async () => {
+        await open("large.html", "x".repeat(MAX_HTML_PAGE_BYTES + 1));
+        expect(button("htmlRun")).toBeNull();
+        expect(button("htmlLimit")?.textContent).toContain("chat.fileViewer.htmlLimit");
+        button("htmlCode")?.click();
+        await tick();
+        await tick();
+        expect(button("codeView")).not.toBeNull();
+        button("fileViewerDownload")?.click();
+        expect(download).toHaveBeenCalledOnce();
+    });
+
+    it("destroys the frame on leaving the viewer and never resumes it without another tap", async () => {
+        await open("sample.html", "<p>Sample</p>");
+        button("htmlRun")?.click();
+        await tick();
+        expect(frame()).not.toBeNull();
+        component.$set({ visible: false });
+        await tick();
+        expect(frame()).toBeNull();
+        component.$set({ visible: true });
+        await tick();
+        expect(frame()).toBeNull();
+        expect(button("htmlRun")).not.toBeNull();
+    });
 
     it.each([
         ["map", "demo.html"],
