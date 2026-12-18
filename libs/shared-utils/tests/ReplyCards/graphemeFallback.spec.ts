@@ -58,6 +58,41 @@ describe("graphemeLength in a browser without Intl.Segmenter", () => {
         expect(graphemeLength("👩\u200D\u200D👩")).toBe(2);
     });
 
+    it("counts Hangul jamo sequences, interrupted flags and spacing marks before a joiner like the Segmenter does", async () => {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+        const real = Intl as unknown as Record<string, unknown>;
+        const without: Record<string, unknown> = {};
+        for (const key of Object.getOwnPropertyNames(Intl)) if (key !== "Segmenter") without[key] = real[key];
+        vi.stubGlobal("Intl", without);
+        vi.resetModules();
+        const { graphemeLength, readText } = await import("../../src/ReplyCards/text");
+        const cases: Array<[string, number]> = [
+            ["\u1100\u1161".repeat(72), 72], // jamo L + V: 72 syllables, as the precomposed 가 repeated
+            ["\u1100\u1161\u11A8".repeat(3), 3], // L + V + T
+            ["가".repeat(72), 72],
+            ["\u1100\u1161\u11A8\u11A8", 1], // a second T still joins
+            ["\u1100\u1100\u1161", 1],
+            ["\u1161\u1100", 2],
+            ["가\u11A8", 1], // a syllable with no final consonant takes one
+            ["각\u11A8", 1], // so does one with a final consonant (LVT + T)
+            ["각\u1161", 2], // but not a vowel after LVT
+            ["🇦\u200C🇧".repeat(72), 73], // a non-joiner between the two halves stops the flag
+            ["🇺\u0301🇸", 2],
+            ["🇰🇼🇬🇧", 2],
+            ["👩\u093E\u200D".repeat(73) + "👩", 74], // a spacing mark is no extender: the joiner after it joins nothing
+            ["👩\u0301\u200D👩", 1], // an extender (a combining acute) is fine
+        ];
+        for (const [text, expected] of cases) {
+            const real = Array.from(segmenter.segment(text)).length;
+            expect([text.slice(0, 12), graphemeLength(text), real]).toEqual([text.slice(0, 12), real, real]);
+            if (text.length < 40) expect(graphemeLength(text)).toBe(expected);
+        }
+        expect(() => readText("\u1100\u1161".repeat(72), 72)).not.toThrow();
+        expect(() => readText("\u1100\u1161".repeat(73), 72)).toThrow("too_long");
+        expect(() => readText("🇦\u200C🇧".repeat(72), 72)).toThrow("too_long");
+        expect(() => readText("👩\u093E\u200D".repeat(73) + "👩", 72)).toThrow("too_long");
+    });
+
     it("counts the same as the Segmenter on thousands of strings made of letters, pictographs, joiners and marks", async () => {
         const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
         const real = Intl as unknown as Record<string, unknown>;
@@ -66,13 +101,32 @@ describe("graphemeLength in a browser without Intl.Segmenter", () => {
         vi.stubGlobal("Intl", without);
         vi.resetModules();
         const { graphemeLength } = await import("../../src/ReplyCards/text");
-        const alphabet = ["a", "b", "👩", "❤", "\u200D", "\u200C", "\u0301", "\uFE0F", "🏽", "م"];
+        const alphabet = [
+            "a",
+            "b",
+            "👩",
+            "❤",
+            "\u200D",
+            "\u200C",
+            "\u0301",
+            "\uFE0F",
+            "🏽",
+            "م",
+            "\u093E", // a spacing mark
+            "\u1100", // jamo L
+            "\u1161", // jamo V
+            "\u11A8", // jamo T
+            "가", // syllable LV
+            "각", // syllable LVT
+            "🇦",
+            "🇧",
+        ];
         let seed = 12345;
         const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
         const different: string[] = [];
-        for (let round = 0; round < 5000; round++) {
+        for (let round = 0; round < 20000; round++) {
             let text = "";
-            for (let length = 1 + Math.floor(next() * 7); length > 0; length--) {
+            for (let length = 1 + Math.floor(next() * 9); length > 0; length--) {
                 text += alphabet[Math.floor(next() * alphabet.length)];
             }
             const expected = Array.from(segmenter.segment(text)).length;
