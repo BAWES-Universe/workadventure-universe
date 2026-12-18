@@ -252,26 +252,20 @@ describe('a Brick card reply on Matrix', () => {
                 usedReviewNotes: true,
                 cards: { blocks: built.reply.blocks, wanted },
             });
-        const bobJoins = () =>
-            bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
 
-        it('sends no picture edit when someone joined while the pictures were stored: the edit repeats the words', async () => {
+        it('gets no picture edit at all: the edit repeats the words in a new event, and a join not yet seen cannot be ruled out', async () => {
             withNotes();
             found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
             client.sendMessage.mockResolvedValue('$words');
-            client.uploadMedia = vi.fn(async () => {
-                await bobJoins();
-                return 'mxc://matrix.test/abc';
-            });
             await bridge.onEvent(invite());
             await bridge.onEvent(message('lamps?'));
-            await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            // the words and the tiles went; no pictures were even looked for or stored
+            expect(cardSends()).toHaveLength(1);
+            expect(client.uploadMedia).not.toHaveBeenCalled();
         });
 
-        it('still sends it when nobody joined', async () => {
-            withNotes();
+        it('and the same reply without files still gets its pictures', async () => {
             found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
             client.sendMessage.mockResolvedValue('$words');
             await bridge.onEvent(invite());

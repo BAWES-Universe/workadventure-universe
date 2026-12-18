@@ -2945,14 +2945,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
-            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background, added by one quiet edit
-            if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD]) {
-                // The edit repeats the words, so it is sent only while the words could still be read by who they were meant for: a reply made from someone's files
-                // is checked again here, after the pictures were looked for, as every other part of it is (alone)
-                void this.addCardPictures(botUserId, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, async (content) => {
-                    if (!alone()) return undefined;
-                    return out.sendMessage(botUserId, event.room_id, content);
-                });
+            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background, added by one quiet edit.
+            // The edit repeats the words in a new room-wide event, so a reply made from someone's files (its words are for who they were meant for) gets none: a join
+            // that Matrix took but this server has not yet seen cannot be caught by any check made here, and the tiles are enough
+            if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+                void this.addCardPictures(botUserId, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
