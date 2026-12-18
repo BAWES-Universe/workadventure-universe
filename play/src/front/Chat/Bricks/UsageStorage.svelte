@@ -47,7 +47,7 @@
     {:else if !rows?.length}
         <PageNote>{showFiles ? text.storageEmpty() : text.storageNoComputer()}</PageNote>
     {:else}
-        {#each rows as row}
+        {#each rows as row (row)}
             <div class="brick">
                 <div class="heading">
                     <bdi>{row.name ?? text.storageUnassigned()}</bdi>
