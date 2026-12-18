@@ -8,7 +8,7 @@ import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { buildReplyBlocks, onlyAddsPictures, parseReplyBlocks, type ReplyCard } from '../../libs/shared-utils/src/ReplyCards';
 import { lampShortlist } from '../../libs/shared-utils/src/ReplyCards/fixtures';
 
-const found = vi.hoisted(() => ({ answers: [] as unknown[], stall: false }));
+const found = vi.hoisted(() => ({ answers: [] as unknown[], stall: false, before: undefined as undefined | (() => void) }));
 vi.mock('../services/CardPictures', () => ({
     CardPictureFinder: class {
         async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>, signal?: AbortSignal) {
@@ -16,6 +16,7 @@ vi.mock('../services/CardPictures', () => ({
                 await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
                 return;
             }
+            found.before?.();
             for (let index = 0; index < items.length; index++) await onResult(index, found.answers[index] ?? { miss: 'budget' });
         }
     },
@@ -239,9 +240,36 @@ describe('a Brick card reply on Matrix', () => {
         await bridge.onEvent(message('lamps?'));
         await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:edit_too_big'));
         log.mockRestore();
-        // the words and the tiles went; the edit did not
+        // the words and the tiles went; the edit did not, and no picture was looked for or put in the chat's media for it
         expect(cardSends()).toHaveLength(1);
         expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+    });
+
+    it('puts nothing in the chat\'s media once the Brick is being deleted (the edit that would use it is refused)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        found.before = () => (bridge as any).purgedBots.add(BOT);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await new Promise((resolve) => setTimeout(resolve, 150));
+        } finally {
+            found.before = undefined;
+        }
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+    });
+
+    it('counts pictures that were stored but never used by a message, with the reason only', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        // the words get an id; the edit is refused (the chat was cleared meanwhile: nothing comes back)
+        client.sendMessage.mockResolvedValueOnce('$words').mockResolvedValue(undefined);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_unused:edit_suppressed=2'));
+        log.mockRestore();
     });
 
     describe('a reply made from someone\'s files', () => {

@@ -2949,7 +2949,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The edit repeats the words in a new room-wide event, so a reply made from someone's files (its words are for who they were meant for) gets none: a join
             // that Matrix took but this server has not yet seen cannot be caught by any check made here, and the tiles are enough
             if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
-                void this.addCardPictures(botUserId, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
+                void this.addCardPictures(botUserId, botId, event.room_id, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
@@ -4234,38 +4234,76 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     private async addCardPictures(
         botUserId: string,
+        botId: string,
+        roomId: string,
         wordsEventId: string,
         body: string,
         blocks: ReplyBlocks,
         cards: ReplyCardsToSend,
         send: (content: Record<string, unknown>) => Promise<unknown>
     ): Promise<void> {
+        let stored = 0;
+        let outcomeReason = 'update_failed';
         try {
-            const outcome = await addPictures({ body, blocks }, cards.wanted, {
-                store: (picture, signal) => this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal),
-            });
-            console.log(pictureReportLine(outcome.report));
-            if (!outcome.blocks) return;
-            const content = {
+            const editFor = (withBlocks: ReplyBlocks) => ({
                 msgtype: 'm.text',
                 body: `* ${body}`,
                 'm.new_content': {
                     msgtype: 'm.text',
                     body,
-                    [REPLY_BLOCKS_FIELD]: outcome.blocks,
+                    [REPLY_BLOCKS_FIELD]: withBlocks,
                 },
                 'm.relates_to': { rel_type: 'm.replace', event_id: wordsEventId },
-            };
-            // The edit carries the words twice (once escaped inside each copy) and the blocks: its whole size is what the server limits, not the parts the parser counted
-            if (Buffer.byteLength(JSON.stringify(content), 'utf8') > MAX_PICTURE_EDIT_BYTES) {
+            });
+            // The edit carries the words twice (once escaped inside each copy) and the blocks: its whole size is what the server limits, not the parts the parser counted.
+            // Asked BEFORE anything is looked for or uploaded, with every wanted item given a picture reference as long as a Matrix one gets: an edit that could not go
+            // out leaves nothing behind in the chat's media
+            if (Buffer.byteLength(JSON.stringify(editFor(this.withPlaceholderPictures(blocks, cards))), 'utf8') > MAX_PICTURE_EDIT_BYTES) {
                 console.log('[ReplyCards] picture_refused:edit_too_big');
                 return;
             }
-            await send(content);
+            const outcome = await addPictures({ body, blocks }, cards.wanted, {
+                store: async (picture, signal) => {
+                    // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the edit that would use it is refused by then, and the file would stay
+                    if (this.saysNothing(botId) || this.roomPurges.has(roomId)) return null;
+                    return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
+                },
+            });
+            stored = outcome.report.stored;
+            console.log(pictureReportLine(outcome.report));
+            if (!outcome.blocks) {
+                outcomeReason = 'not_used';
+                return;
+            }
+            const content = editFor(outcome.blocks);
+            if (Buffer.byteLength(JSON.stringify(content), 'utf8') > MAX_PICTURE_EDIT_BYTES) {
+                outcomeReason = 'edit_too_big';
+                console.log('[ReplyCards] picture_refused:edit_too_big');
+                return;
+            }
+            // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing
+            const sent = await send(content);
+            if (sent === undefined) outcomeReason = 'edit_suppressed';
+            else stored = 0;
         } catch {
             // A lost picture update costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
             console.log('[ReplyCards] picture_refused:update_failed');
+        } finally {
+            // Pictures that reached the chat's media but not a message are counted, so a deployment where they pile up is seen (a Matrix client cannot delete a file)
+            if (stored > 0) console.log(`[ReplyCards] picture_unused:${outcomeReason}=${stored}`);
         }
+    }
+
+    /** The blocks with a picture reference of the longest kind a Matrix server gives on every item that is wanted a picture: what the edit weighs at most. */
+    private withPlaceholderPictures(blocks: ReplyBlocks, cards: ReplyCardsToSend): ReplyBlocks {
+        const copy = JSON.parse(JSON.stringify(blocks)) as ReplyBlocks;
+        const media = `mxc://${this.config.domain}/${'x'.repeat(64)}`;
+        for (const entry of cards.wanted) {
+            const card = copy.segments[entry.segment]?.card;
+            const item = card && card.kind === 'shortlist' ? card.items[entry.item] : undefined;
+            if (item && !item.picture) item.picture = { source: 'page', media };
+        }
+        return copy;
     }
 
     /**

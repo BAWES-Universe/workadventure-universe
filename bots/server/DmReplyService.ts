@@ -14,7 +14,7 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { cardWordsOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
@@ -817,11 +817,12 @@ export class DmReplyService extends BaseBehavior {
                       }
                     : undefined;
                 // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after).
-                // Their words are never free text for those checks, so they are read for what the prompt-leak cleanup would remove first: a card that
-                // carries it is dropped, and its words go through the checks with the rest (the person gets words, as for any card that is dropped)
+                // Their words are never free text for those checks, so the whole reply (the words and the card's words together, as the person would
+                // read it: a leak can start in the words and end in a card) is read first for what the prompt-leak cleanup would remove: a card
+                // that carries it is dropped, and its words go through the checks with the rest (the person gets words, as for any card that is dropped)
                 const dropLeakingCards = () => {
                     const held = memory.getMemory(botId, playerId);
-                    if (held?.pendingCards && this.responseProcessor.leaksPrompt(cardWordsOf(held.pendingCards))) {
+                    if (held?.pendingCards && this.responseProcessor.leaksPrompt(wholeReplyOf(held.pendingCards))) {
                         console.log('[ReplyCards] card_dropped:prompt_leak');
                         delete held.pendingCards;
                     }

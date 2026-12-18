@@ -241,6 +241,26 @@ describe('the decoder child', () => {
     });
 });
 
+describe('a decoder that cannot run as another account', () => {
+    it('does not decode: the picture stays a tile (decoder_unavailable) and no child is started', async () => {
+        const { decoderSetup } = await import('../../services/ImageThumbnail');
+        const { decoderPolicy } = await import('../../services/decoderPolicy');
+        decoderPolicy.sameAccountAllowed = false;
+        const lookup = vi.spyOn(decoderSetup, 'canvasEntry');
+        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockReturnValue(false);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            expect(await reasonOf(makeThumbnail(picture(600, 400), 'image/png'))).toBe('decoder_unavailable');
+            expect(lookup).not.toHaveBeenCalled();
+        } finally {
+            decoderPolicy.sameAccountAllowed = true;
+            lookup.mockRestore();
+            cannotDrop.mockRestore();
+            log.mockRestore();
+        }
+    });
+});
+
 describe('how the decoder child runs', () => {
     it('is nobody via setpriv when the server is root and setpriv is there', () => {
         expect(decoderMode('/usr/bin/setpriv', 0)).toBe('nobody_via_setpriv');

@@ -13,6 +13,7 @@
  * and a memory limit; it gets an EMPTY environment (none of the bot server's keys or tokens), and only a few decoders run at once
  * for the whole server (the others wait a short time, then the picture is a tile); whatever it does, the server only ever sees "refused".
  */
+import { decoderPolicy } from './decoderPolicy';
 import { spawn, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
@@ -26,6 +27,7 @@ export type PictureRefusal =
     | 'too_small'
     | 'banner_shape'
     | 'decode_failed'
+    | 'decoder_unavailable'
     | 'busy'
     | 'budget';
 
@@ -182,7 +184,7 @@ process.stdin.on('end', async () => {
 `;
 
 /** Where the decoder package is found: a property so that a test can make the lookup fail. */
-export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas') };
+export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas'), canDrop: (): boolean => canDropRights() };
 
 /**
  * Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is
@@ -347,6 +349,12 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
     if (size.width < MIN_INPUT_SIDE_PX || size.height < MIN_INPUT_SIDE_PX) throw new PictureRefused('too_small');
     if (size.width / size.height > MAX_ASPECT_RATIO || size.height / size.width > MAX_ASPECT_RATIO) {
         throw new PictureRefused('banner_shape');
+    }
+    // The native decoder reads a file nobody we know has made: it runs only as another account than the server's own (its files, its keys). Where
+    // that cannot be (not root, no setpriv) the picture stays a tile
+    if (!decoderPolicy.sameAccountAllowed && !decoderSetup.canDrop()) {
+        logDecoderModeOnce();
+        throw new PictureRefused('decoder_unavailable');
     }
     // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
     const wait = deadline === undefined ? DECODE_QUEUE_WAIT_MS : Math.min(DECODE_QUEUE_WAIT_MS, deadline - Date.now());
