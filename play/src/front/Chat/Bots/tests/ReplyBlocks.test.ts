@@ -34,6 +34,18 @@ describe("readReplyBlocks", () => {
         expect(readReplyBlocks(null, content(), FRESH)).toBeUndefined();
     });
 
+    it("reads the server name without regard to case, but not the bot's own part", () => {
+        expect(readReplyBlocks(BOT_CHAT_ID, content(), { ...FRESH, homeserver: "Matrix.Bawes.Net" })).toBeDefined();
+        expect(
+            readReplyBlocks(BOT_CHAT_ID.replace(":matrix.bawes.net", ":MATRIX.bawes.net"), content(), FRESH)
+        ).toBeDefined();
+        // A server that merely starts the same, or a bot name in capitals, is still refused
+        expect(
+            readReplyBlocks(BOT_CHAT_ID, content(), { ...FRESH, homeserver: "matrix.bawes.net.evil.example" })
+        ).toBeUndefined();
+        expect(readReplyBlocks(BOT_CHAT_ID.replace("@bot_", "@BOT_"), content(), FRESH)).toBeUndefined();
+    });
+
     it("draws nothing outside a direct chat, or when the account's server is not known", () => {
         expect(readReplyBlocks(BOT_CHAT_ID, content(), { ...FRESH, direct: false })).toBeUndefined();
         expect(readReplyBlocks(BOT_CHAT_ID, content(), { ...FRESH, homeserver: undefined })).toBeUndefined();

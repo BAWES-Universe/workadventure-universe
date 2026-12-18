@@ -13,12 +13,15 @@ export interface ReplyEventState {
     homeserver: string | null | undefined;
 }
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** A bot's chat ID on this account's own server, from the very start to the very end (no text hidden before or after it). */
+/**
+ * A bot's chat ID on this account's own server, from the very start to the very end (no text hidden before or after it). The server
+ * name is compared without regard to case (names of servers are read that way), the bot's own part exactly as before.
+ */
 function isOwnBot(sender: string | null | undefined, homeserver: string | null | undefined): boolean {
     if (!sender || !homeserver || !botIdFromChatId(sender)) return false;
-    return new RegExp(`^@bot_[a-z0-9._=\\-/]+:${escapeRegExp(homeserver)}$`).test(sender);
+    const colon = sender.indexOf(":");
+    if (colon < 0 || !/^@bot_[a-z0-9._=\-/]+$/.test(sender.slice(0, colon))) return false;
+    return sender.slice(colon + 1).toLowerCase() === homeserver.toLowerCase();
 }
 
 /**
