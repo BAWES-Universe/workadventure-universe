@@ -4260,11 +4260,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // between the last look and the send could read the original words anyway, and the edit tells them nothing new. Any other room, or a setting that cannot be read, gets
         // no picture update, so no race can hand anyone words
         const readsLater = (setting: string | null) => ['shared', 'world_readable'].includes(setting ?? '');
-        let visibleAtWords: boolean | undefined;
+        let visibleAtWords: string | null | undefined;
         const aloneNow = async () => {
             if (!stillOurs() || (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) !== true) return false;
-            if (visibleAtWords === undefined) visibleAtWords = readsLater(await this.client.getHistoryVisibilityAt(botUserId, roomId, wordsEventId));
-            return visibleAtWords && readsLater(await this.client.getHistoryVisibility(botUserId, roomId)) && stillOurs();
+            if (visibleAtWords === undefined) visibleAtWords = await this.client.getHistoryVisibilityAt(botUserId, roomId, wordsEventId);
+            // The setting must also be the SAME now as at the words: a room that went from `shared` to `world_readable` in between would put the repeated words in front of
+            // an audience the original event never had, so any change refuses the edit
+            const now = await this.client.getHistoryVisibility(botUserId, roomId);
+            return readsLater(visibleAtWords) && now === visibleAtWords && stillOurs();
         };
         try {
             if (!(await aloneNow())) {

@@ -312,6 +312,20 @@ describe('a Brick card reply on Matrix', () => {
         expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
     });
 
+    it('sends no edit when the room went from shared to world_readable after the words (a wider audience than the original event had)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        client.getHistoryVisibilityAt.mockResolvedValue('shared');
+        client.getHistoryVisibility.mockResolvedValue('world_readable');
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:chat_not_theirs'));
+        log.mockRestore();
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+    });
+
     it('sends no edit once the clearing of the chat has begun, even if that clearing failed and released its gate (the chat still looks theirs alone)', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
