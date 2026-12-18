@@ -100,8 +100,10 @@ const call = (ai: AIService, servers: Map<string, object> = LENT, id = 'call-7')
 describe('every use of an App on a connection', () => {
     it('asks Orbit with the call id, the heading and who is asking, then runs it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
-        const [result] = await call(service(check));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const ai = service(check);
+        ai.useAppSettle(async () => true);
+        const [result] = await call(ai);
         expect(result.result).toBe('done');
         expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-7', heading: 'looksUp', requesterKey: 'u-sara', tool: 'search', argumentNames: [] });
         expect(execute).toHaveBeenCalledTimes(1);
@@ -109,8 +111,9 @@ describe('every use of an App on a connection', () => {
 
     it('asks again for each call, with its own id', async () => {
         vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
         const ai = service(check);
+        ai.useAppSettle(async () => true);
         await call(ai, LENT, 'a');
         await call(ai, LENT, 'b');
         expect(check.mock.calls.map((c) => c[2].callId)).toEqual(['a', 'b']);
@@ -154,8 +157,9 @@ describe('every use of an App on a connection', () => {
 
     it('asks for a use a person approved on a card too, with the saved heading and the attempt id', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
         const ai = service(check);
+        ai.useAppSettle(async () => true);
         const entry = LENT.get('search') as never;
         expect(await ai.runApprovedTool('b1', entry, 'search', {}, 'u-sara', 60, { heading: 'deletesOrSends', callId: 'attempt-3' })).toBe('done');
         expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', requesterKey: 'u-sara', heading: 'deletesOrSends', callId: 'attempt-3', tool: 'search', argumentNames: [] });
@@ -265,19 +269,29 @@ describe('own connection receipts', () => {
         expect(execute).not.toHaveBeenCalled();
     });
 
-    it('sends no own receipt unless Orbit explicitly requested one', async () => {
-        vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+    it('stops direct calls when Orbit allowed them without a reservation, including a Brick-only server', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
         const settle = vi.fn<AppUseSettle>(async () => true);
         const ai = service(async () => ({ allowed: true }));
         ai.useAppSettle(settle);
-        await call(ai, LENT);
+        expect((await call(ai, LENT))[0].result.outcome).toBe('not_sent');
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
         expect(settle).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, 'unknown', 'running', 'unrecognized'])('holds the count on a duplicate with earlier state %s', async (earlier) => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const ai = service(async () => ({ allowed: false, reason: 'already_asked', earlier }));
+        const [answer] = await call(ai, OWN);
+        expect(answer.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).not.toHaveBeenCalled();
     });
 });
 
 describe('a ready-made App', () => {
     const READY = new Map([['send_email', { serverId: 's3', serverUrl: 'https://stored.link/mcp', authType: 'none', fingerprint: 'fp', connectionId: 'conn-2', readyMade: true, orbitUrl: 'https://orbit.example' }]]);
-    const json = (body: unknown) => ({ jsonrpc: '2.0', id: '2', result: body });
+    const json = (id: string, body: unknown) => ({ jsonrpc: '2.0', id, result: body });
 
     it('is sent through Orbit\'s link route, never to the stored link, with the call id', async () => {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
@@ -286,7 +300,7 @@ describe('a ready-made App', () => {
             messages.push({ url, body, auth: config?.headers?.Authorization });
             if (body.message.method === 'initialize') return { data: { status: 200, contentType: 'application/json', sessionId: 'sess-1', body: '{}' } };
             if (body.message.method === 'notifications/initialized') return { data: { status: 202, contentType: null, sessionId: null, body: '' } };
-            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json({ content: [{ type: 'text', text: 'sent' }] })) } };
+            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json(body.message.id, { content: [{ type: 'text', text: 'sent' }] })) } };
         });
         const ai = service(async () => ({ allowed: true }));
         const [result] = await ai['executeToolCalls']([{ id: 'call-9', name: 'send_email', arguments: '{}' }], signedIn as never, undefined, READY as never, undefined, 'room', 'bot-x', 7);
@@ -378,7 +392,7 @@ describe('a ready-made App', () => {
             // The link answers 404 to a session it no longer knows
             if (!sessions.live.has(body.sessionId)) return { data: { status: 404, contentType: null, sessionId: null, body: '' } };
             if (method === 'tools/list') return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify({ jsonrpc: '2.0', id: 'check', result: { tools: [] } }) } };
-            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json({ content: [{ type: 'text', text: 'sent' }] })) } };
+            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json(body.message.id, { content: [{ type: 'text', text: 'sent' }] })) } };
         };
 
         it('is not dropped by a late failure of an older request that used another session under the same key', async () => {

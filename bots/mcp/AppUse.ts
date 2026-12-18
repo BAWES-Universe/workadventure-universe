@@ -248,8 +248,11 @@ export type SettleOutcome = 'done' | 'failed' | 'unknown';
  * counted and is never run again, so nothing is given back by guessing (#2006, check 31).
  */
 export function settleOutcomeOf(result: unknown): SettleOutcome {
-    const outcome = result && typeof result === 'object' && !Array.isArray(result) ? (result as { outcome?: unknown; error?: unknown }) : undefined;
-    if (!outcome || outcome.error === undefined) return 'done';
+    // The strict connector returns a content array for a matched success, including one with no content.
+    if (Array.isArray(result)) return 'done';
+    if (!result || typeof result !== 'object') return 'unknown';
+    const outcome = result as { outcome?: unknown; error?: unknown };
+    if (typeof outcome.error !== 'string') return 'unknown';
     if (outcome.outcome === 'not_sent' || outcome.outcome === 'failed') return 'failed';
     return 'unknown';
 }
@@ -258,9 +261,8 @@ export function settleOutcomeOf(result: unknown): SettleOutcome {
 export type OwnUseOutcome = 'ok' | 'failed' | 'unknown';
 
 export function ownUseOutcomeOf(result: unknown): OwnUseOutcome {
-    if (Array.isArray(result)) return 'ok';
-    if (settleOutcomeOf(result) === 'failed') return 'failed';
-    return 'unknown';
+    const outcome = settleOutcomeOf(result);
+    return outcome === 'done' ? 'ok' : outcome;
 }
 
 /** Keep the shared-job quota report distinct from a receipt for an own connection. */

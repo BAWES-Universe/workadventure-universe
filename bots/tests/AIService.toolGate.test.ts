@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, sharedLineOf } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
+import { allowOwnApps } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
@@ -17,7 +18,7 @@ const SERVERS = new Map([
 
 function serviceWith(decide: (call: any) => unknown) {
     const service = new AIService(null!, null!, '');
-    service.useAppUse(async () => ({ allowed: true }));
+    allowOwnApps(service);
     const decideSpy = vi.fn(async (call: unknown) => decide(call));
     service['toolGate'] = { decide: decideSpy, offers: async (call: unknown) => (await decideSpy(call) as { kind: string }).kind !== 'refuse' } as never;
     return { service, decide: decideSpy };
@@ -130,7 +131,7 @@ describe('a call that needs the OK, in a direct message (#1657)', () => {
         service['toolGate'] = { decide: async () => ASK, offers: async () => true } as never;
         const propose = vi.fn(async () => proposed);
         service.useApprovals({ propose } as never);
-        service.useAppUse(async () => ({ allowed: true }));
+        allowOwnApps(service);
         return { service, propose };
     }
     const callRemove = (service: AIService, botClient?: unknown) =>
@@ -219,7 +220,7 @@ describe('a call that needs the OK, in a bubble (#1658)', () => {
         service['toolGate'] = { decide: async () => ASK, offers: async () => true } as never;
         const propose = vi.fn(async () => proposed);
         service.useApprovals({ propose, ...extra } as never);
-        service.useAppUse(async () => ({ allowed: true }));
+        allowOwnApps(service);
         return { service, propose };
     }
     const callRemove = (service: AIService, botClient: unknown) =>
@@ -390,7 +391,7 @@ describe('runApprovedTool', () => {
     it('runs a call a person approved with the arguments that were saved and the bot\'s own Patience', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([{ type: 'text', text: 'ok' }] as never);
         const service = new AIService(null!, null!, '');
-        service.useAppUse(async () => ({ allowed: true }));
+        allowOwnApps(service);
         const result = await service.runApprovedTool('b1', SERVERS.get('remove') as never, 'remove', { id: '7' }, 'uuid-sara', 120, { heading: 'deletesOrSends', callId: 'approved-1' });
         expect(result).toEqual([{ type: 'text', text: 'ok' }]);
         expect(execute.mock.calls[0][1]).toBe('https://mcp.example');
@@ -403,8 +404,9 @@ describe('runApprovedTool', () => {
         vi.spyOn(MCPConnector, 'executeToolCall').mockRejectedValue(new Error('boom'));
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const service = new AIService(null!, null!, '');
-        service.useAppUse(async () => ({ allowed: true }));
+        allowOwnApps(service);
         const result = await service.runApprovedTool('b1', SERVERS.get('remove') as never, 'remove', {}, 'u', null, { heading: 'deletesOrSends', callId: 'approved-2' });
-        expect(result).toEqual({ error: 'MCP tool error: boom' });
+        expect(result).toMatchObject({ outcome: 'uncertain' });
+        expect(JSON.stringify(result)).not.toContain('boom');
     });
 });

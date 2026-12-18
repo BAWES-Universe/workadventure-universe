@@ -125,7 +125,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
 
     it("names each tool server call in plain words before it runs, then says how each ended", async () => {
         const { admin, memory } = buildMocks();
-        mockExecuteToolCall.mockResolvedValueOnce({ content: [{ type: "text", text: "ok" }] }).mockRejectedValueOnce(new Error("daily limit reached"));
+        mockExecuteToolCall.mockResolvedValueOnce([{ type: "text", text: "ok" }]).mockResolvedValueOnce({ error: "daily limit reached", outcome: "failed" });
         mockGenerateStream
             .mockImplementationOnce(
                 calls(
@@ -296,6 +296,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
                 )
                 .mockImplementation(says("Done."));
             const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+            service.useAppUse(async () => ({ allowed: true }));
             const decisionOf = (slug: string) =>
                 slug.startsWith("GITHUB_")
                     ? gitHub === "refused"

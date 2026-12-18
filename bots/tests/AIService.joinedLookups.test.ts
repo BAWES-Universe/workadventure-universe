@@ -63,7 +63,8 @@ function twoApps(gmail: ServerPolicy, calendar: ServerPolicy, options: { failing
     const check = vi.fn(async () => ({ kind: 'allowed', allowed: true }));
     const read = vi.fn(async (_bot: string, serverId: string) => (serverId === 'cal1' ? calendar : gmail));
     service['toolGate'] = new ToolGate({ read } as never, { check } as never, { canManageBotTools: async () => false });
-    service.useAppUse(vi.fn(async () => ({ allowed: true })) as never);
+    service.useAppUse(async (_bot, serverId) => serverId.startsWith('own') ? { allowed: true, ownUse: true } : { allowed: true });
+    service.useAppSettle(async () => true);
     service['noteBrick']('b1', { isDefault: false, ownerId: 'o1' }, 'Sam');
     const propose = vi.fn(async () => ({ kind: 'waiting', result: { status: 'waiting_for_ok', message: 'A card was shown.' } }));
     service.useApprovals({ propose, remembered: vi.fn(async () => false), settings: async () => ({ askBeforeMaking: null }) } as never);

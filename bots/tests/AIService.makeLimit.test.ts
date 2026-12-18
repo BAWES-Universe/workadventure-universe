@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { MakeCounts } from '../mcp/ToolQuantity';
+import { allowOwnApps } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
@@ -24,7 +25,7 @@ const WAITING = { kind: 'waiting', result: { status: 'waiting_for_ok', message: 
 
 function setup(options: { limit?: number | null; verdict?: unknown; mem?: unknown } = {}) {
     const service = new AIService((options.mem ?? memory) as never, null!, '');
-    service.useAppUse(async () => ({ allowed: true }));
+    allowOwnApps(service);
     service['toolGate'] = { decide: async () => options.verdict ?? RUN, offers: async () => true } as never;
     const counts = new MakeCounts();
     const propose = vi.fn(async () => WAITING);

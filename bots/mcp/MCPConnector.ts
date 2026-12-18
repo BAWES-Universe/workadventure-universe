@@ -12,6 +12,7 @@
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { withStructured } from './AppUse';
+import { randomUUID } from 'node:crypto';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -477,6 +478,13 @@ export interface OrbitLink {
 /** Orbit's own wait is a little longer than the link's, so the answer comes back. */
 const LINK_TIMEOUT_MS = 60_000;
 
+// A reused session can carry replies for other calls. Keep the wire ID independent
+// of the stable attempt ID that only the bot service and Orbit need to know.
+function rpcRequestId(method: string, requireReceipt: boolean): string {
+    if (method === 'tools/call' && requireReceipt) return randomUUID();
+    return method === 'tools/list' ? '1' : '2';
+}
+
 /**
  * A kept session this idle is checked before a call goes out on it. A link drops an idle session, and a call that finds it
  * gone cannot be sent again (Orbit counts each call id once), so the check happens first, on a listing, which is never counted.
@@ -550,7 +558,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             used = { sessionId, initializedAt: Date.now(), usedAt: Date.now() };
             mcpSessionInitCache.set(key, used);
         }
-        const requestId = method === 'tools/list' ? '1' : '2';
+        const requestId = rpcRequestId(method, true);
         // Opening or checking the session may have used up the time left: a call is never submitted once Patience has run out
         if (method === 'tools/call' && deadline !== undefined && remaining() <= 0) return NOT_SENT;
         if (method === 'tools/call') callSubmitted = true;
@@ -576,6 +584,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
+        if (method === 'tools/call' && (parsed.ambiguous || !isRpcObject(parsed.data) || parsed.data.id !== requestId)) return NOT_ANSWERED;
         return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
@@ -605,7 +614,8 @@ async function sendJsonRpc(
     signal?: AbortSignal,
     timeoutMs?: number,
     /** A ready-made App: the message goes through Orbit, not to `serverUrl` (#2001). */
-    link?: OrbitLink
+    link?: OrbitLink,
+    requireReceipt = false
 ): Promise<JsonRpcOutcome> {
     if (link) return sendViaOrbit(link, method, params, signal, timeoutMs);
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -769,7 +779,7 @@ async function sendJsonRpc(
     const unlinkExternalAbort = linkExternalAbort(signal, controller);
 
     try {
-        const requestId = method === 'tools/list' ? '1' : '2';
+        const requestId = rpcRequestId(method, requireReceipt);
         const body: Record<string, any> = {
             jsonrpc: '2.0',
             id: requestId,
@@ -1343,8 +1353,8 @@ export class MCPConnector {
         timeoutMs?: number,
         /** A ready-made App: who is asking and which call this is, for Orbit's link route (#2001). */
         link?: OrbitLink,
-        /** Orbit needs a confirmed outcome for this own connection. Never infer it from the App's data. */
-        ownUse = false
+        /** Orbit needs a confirmed outcome for an own connection or a shared job. */
+        requireReceipt = false
     ): Promise<any> {
         // Patience covers the whole call, the retry below included
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -1358,7 +1368,8 @@ export class MCPConnector {
             playerUuid,
             signal,
             timeoutMs,
-            link
+            link,
+            requireReceipt
         );
         let response = attempt.data;
         if (attempt.listChanged) MCPConnector.forgetServerList(serverId);
@@ -1374,23 +1385,24 @@ export class MCPConnector {
             const retryTimeoutMs = deadline !== undefined ? deadline - Date.now() : undefined;
             if (attempt.retryable && !signal?.aborted && (retryTimeoutMs === undefined || retryTimeoutMs > 0)) {
                 attempt = await sendJsonRpc(
-                serverUrl,
-                'tools/call',
-                { name: toolName, arguments: args },
-                authType,
-                authConfig,
-                extraHeaders,
-                playerUuid,
-                signal,
-                retryTimeoutMs,
-                link
+                    serverUrl,
+                    'tools/call',
+                    { name: toolName, arguments: args },
+                    authType,
+                    authConfig,
+                    extraHeaders,
+                    playerUuid,
+                    signal,
+                    retryTimeoutMs,
+                    link,
+                    requireReceipt
                 );
                 response = attempt.data;
             }
         }
 
         // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
-        if (!response && isSignInRefusal(attempt.status) && (!ownUse || attempt.confirmed)) {
+        if (!response && isSignInRefusal(attempt.status) && (!requireReceipt || attempt.confirmed)) {
             const refusal = { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
             // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
             // the call is told it did not run, but the server is not marked or kept from its other tools because of it.
@@ -1412,7 +1424,7 @@ export class MCPConnector {
                 : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
         }
 
-        if (ownUse && !attempt.confirmed) {
+        if (requireReceipt && !attempt.confirmed) {
             return { error: EMPTY_ANSWER_ERROR, outcome: 'uncertain' satisfies ToolCallOutcome, hint: MAY_HAVE_RUN_HINT };
         }
 

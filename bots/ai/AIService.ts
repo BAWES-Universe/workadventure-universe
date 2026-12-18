@@ -676,8 +676,8 @@ export class AIService {
     ): Promise<any> {
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
-        // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
         let ownUse = false;
+        // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
         const visitor = use?.forOthers === true;
         // The owner's note that this ask took the day's last use, held until the try is settled
         let heldNote: OwnerNote | undefined;
@@ -718,16 +718,18 @@ export class AIService {
             if (!answer.allowed) {
                 const context = this.appContextOf(entry, use.botId);
                 const reason = answer.reason ?? 'gone';
-                // A refusal only someone asking for a shared job can meet names the App; the owner's own refusals read as before
+                // A duplicate tells us nothing about the earlier execution until Orbit has a final result.
+                const pendingRepeat = reason === 'already_asked' && answer.earlier !== 'done' && answer.earlier !== 'refunded';
                 const sharedReason = reason === 'not_shared' || reason === 'busy' || reason === 'already_asked' || (reason === 'limit_reached' && use?.requesterKey && !use.forOwner && answer.resetsAt);
                 return {
                     error: reason === 'already_asked' ? alreadyAskedLine(answer.earlier, context) : appNotUsedLine(reason, sharedReason ? context : {}),
-                    outcome: 'not_sent',
+                    outcome: pendingRepeat ? 'uncertain' : 'not_sent',
                 };
             }
             shared = answer.shared;
             ownUse = answer.ownUse === true;
-            if (ownUse && (shared || entry.readyMade || !this.appSettle)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            const needsReport = ownUse || !!shared;
+            if (needsReport && (entry.readyMade || !this.appSettle || (ownUse && shared))) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
             // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
             // sent, so the use is given back.
             if (visitor && !shared) {
@@ -735,9 +737,9 @@ export class AIService {
                 await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'failed' } : 'failed');
                 return refused;
             }
-            // A ready-made App is reached only through Orbit, never at its stored address.
-            if (entry.readyMade && !entry.orbitUrl) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
-            let pending = !!shared || ownUse;
+            // Hosted links run only through Orbit. Every direct call needs an explicit reservation, even on a Brick-only row.
+            if (entry.readyMade ? !entry.orbitUrl : !needsReport) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            let pending = needsReport;
             try {
                 const rawResult = await MCPConnector.executeToolCall(
                     entry.serverId,
@@ -754,7 +756,7 @@ export class AIService {
                     entry.readyMade && entry.orbitUrl
                         ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined,
-                    ownUse
+                    needsReport
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
                 const refused = signInRefusalOf(rawResult);
@@ -768,6 +770,9 @@ export class AIService {
                     pending = false;
                     await this.settleUse(use, entry.serverId, outcome);
                     if (shared && outcome !== 'failed') this.tellOwner(use.botId, heldNote);
+                    if (rawResult == null || (rawResult.outcome === 'uncertain' && typeof rawResult.error !== 'string')) {
+                        return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
+                    }
                 }
                 // Process MCP resource blobs (base64 binary data) by uploading to CDN
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.

@@ -92,8 +92,7 @@ describe('what Orbit is sent when someone else asks', () => {
 describe('what a shared try came to', () => {
     it('is "done" for an answer', () => {
         expect(settleOutcomeOf([{ type: 'text', text: 'song' }])).toBe('done');
-        expect(settleOutcomeOf({ ok: true })).toBe('done');
-        expect(settleOutcomeOf('plain text')).toBe('done');
+        expect(settleOutcomeOf([])).toBe('done');
     });
 
     it('is "failed" only when it provably never ran or the App itself said it failed', () => {
@@ -106,6 +105,9 @@ describe('what a shared try came to', () => {
         expect(settleOutcomeOf({ error: 'Empty answer. May have finished', outcome: 'uncertain' })).toBe('unknown');
         expect(settleOutcomeOf({ error: 'Tool call cancelled: make_song', outcome: 'uncertain', cancelled: true })).toBe('unknown');
         expect(settleOutcomeOf({ error: 'MCP tool error: boom' })).toBe('unknown');
+        for (const answer of [null, undefined, { outcome: 'uncertain' }, { ok: true }, 'plain text']) {
+            expect(settleOutcomeOf(answer)).toBe('unknown');
+        }
     });
 });
 
@@ -268,8 +270,18 @@ describe('someone else asking a Brick for a job', () => {
         const [result] = await ask(service(check, settle), 'make_song', { style: 'oud' });
         expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-1', heading: 'makesNew', forOthers: true, requesterKey: 'u-sara', tool: 'make_song', argumentNames: ['style'] });
         expect(execute).toHaveBeenCalledTimes(1);
+        expect(execute.mock.calls[0][11]).toBe(true);
         expect(result.result).toEqual([{ type: 'text', text: 'a song' }]);
         expect(settle).toHaveBeenCalledWith('b1', 's1', 'call-1', 'done');
+    });
+
+    it.each([null, undefined, { outcome: 'uncertain' }])('holds a shared use when the connector cannot confirm a result (%j)', async (reply) => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue(reply);
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const [result] = await ask(service(async () => ({ allowed: true, shared: { returns: null } }), settle), 'make_song', { style: 'oud' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(result.result).toMatchObject({ outcome: 'uncertain' });
+        expect(settle.mock.calls).toEqual([['b1', 's1', 'call-1', 'unknown']]);
     });
 
     it('is not asked for an OK on a card: picking the job was the owner\'s OK', async () => {
@@ -452,7 +464,7 @@ describe('what holds for someone else even if Orbit or the model gets it wrong',
 
     it('still runs the owner\'s own ask when Orbit says nothing of what may come back', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('song' as never);
-        const [result] = await ask(service(async () => ({ allowed: true })), 'make_song', { style: 'oud', seconds: 5 }, 'call-o', sara, false);
+        const [result] = await ask(service(async () => ({ allowed: true, ownUse: true })), 'make_song', { style: 'oud', seconds: 5 }, 'call-o', sara, false);
         expect(execute).toHaveBeenCalledTimes(1);
         expect(execute.mock.calls[0][3]).toEqual({ style: 'oud', seconds: 5 });
         expect(result.result).toBe('song');
