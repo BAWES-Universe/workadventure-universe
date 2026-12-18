@@ -68,6 +68,8 @@ interface SpeechCheck extends Call {
 interface SpeechReview extends SpeechCheck {
     text: string;
     confirming: boolean;
+    /** Takes the words out of memory when nobody answers (REVIEW_TTL_MS). */
+    timer: ReturnType<typeof setTimeout>;
 }
 
 type FinishedSpeech = Extract<FromWorker, { type: 'user.turn' }>;
@@ -112,6 +114,10 @@ const MAX_URL_CHARS = 2048;
 const MAX_PEOPLE = 500;
 /** Spoken lines remembered, so each is taken once and only if the bot heard it. Oldest first out. */
 const MAX_SPOKEN = 200;
+/** How long an unanswered private review keeps the person's words in memory: then it is cleared, as if they had left. */
+export const REVIEW_TTL_MS = 10 * 60_000;
+/** What the decision may say about a line when there is no decision to give: the line goes on as it did before the decision existed (no Live route, not calibrated, Orbit not answering or not updated). */
+const NO_DECISION = new Set<string>(['no_live_route', 'uncalibrated', 'unavailable', 'timeout']);
 /** What is held for a session that is still waiting for Orbit's answer: the setup data of a few connections, no more. */
 const MAX_HELD = 100;
 /** Sessions whose providers are remembered, so a late report from the worker is still told to Orbit for the right provider. */
@@ -201,7 +207,7 @@ export class VoiceCalls {
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
-    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'access_denied' | 'cancelled') => void;
+    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'access_denied' | 'cancelled') => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -1511,13 +1517,22 @@ export class VoiceCalls {
         this.draft(spaceName, participantId, { turnId, state: 'cleared', text: '' });
     }
 
+    /** Takes a review out of memory (its timer with it). Nothing is told to the person here. */
+    private dropReview(id: string): SpeechReview | undefined {
+        const review = this.reviews.get(id);
+        if (!review) return undefined;
+        clearTimeout(review.timer);
+        this.reviews.delete(id);
+        return review;
+    }
+
     private cancelChecks(spaceName?: string, personId?: string): void {
         const matches = (check: SpeechCheck) => (spaceName === undefined || spaceName === check.spaceName)
             && (personId === undefined || personId === check.participantId);
         for (const check of this.checking.values()) if (matches(check)) this.cancelCheck(check);
-        for (const [id, review] of this.reviews) {
+        for (const [id, review] of [...this.reviews]) {
             if (!matches(review)) continue;
-            this.reviews.delete(id);
+            this.dropReview(id);
             review.abort.abort();
             this.draft(review.spaceName, review.participantId, { turnId: review.turnId, state: 'cleared', text: '' });
         }
@@ -1541,9 +1556,14 @@ export class VoiceCalls {
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
         };
         try {
+            // A preview that is already in front of the person stays there while the access check and the decision run, quieter and with no
+            // caret ("checking"): it never vanishes and never claims the line was sent. No words are sent in this event: nothing of the line
+            // leaves before access is known. With no preview there is nothing to keep, only the turn is held open so a line typed meanwhile still wins.
+            let waiting = false;
             const markWaiting = () => {
-                if (!preview) this.draft(spaceName, to, { turnId, state: 'retracted', text: '' });
-                preview = true;
+                if (waiting) return;
+                waiting = true;
+                this.draft(spaceName, to, { turnId, state: preview ? 'checking' : 'retracted', text: '' });
             };
             let access = this.canPostSpeech(spaceName, to);
             if (access instanceof Promise) {
@@ -1555,7 +1575,9 @@ export class VoiceCalls {
             if (!access) return denied();
             let decision: AddressDecision;
             const stop = standaloneStop(text);
-            if (stop) decision = { outcome: 'send', reason: 'addressed' };
+            // Nobody else is here (one person alone with the bot, or a call of two): there is no side talk to tell apart, so the line goes on
+            // as it always did and nothing leaves for the decision. The words of the person are not sent anywhere for this.
+            if (stop || !group) decision = { outcome: 'send', reason: 'addressed' };
             else {
                 const facts = this.replyFacts?.(spaceName, to);
                 const input: AddressInput = {
@@ -1581,16 +1603,25 @@ export class VoiceCalls {
                 }
             }
             this.checking.delete(key);
-            this.onAddressDecision?.(stop ? 'standalone_stop' : decision.reason);
+            this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : decision.reason);
             if (decision.outcome === 'clear') return this.notAddressed(spaceName, message, group);
-            if (decision.outcome === 'review') {
+            // No decision can be made yet (see NO_DECISION): the line is sent as before, never turned into a card per line. Only a decision
+            // that was made ("not sure") or one that failed while a route was Live (changed, unreadable) asks the person.
+            if (decision.outcome === 'review' && !NO_DECISION.has(decision.reason)) {
                 const id = spokenKey(spaceName, to, turnId);
-                this.reviews.set(id, { ...check, text, confirming: false });
+                const timer = setTimeout(() => {
+                    const old = this.dropReview(id);
+                    if (!old) return;
+                    old.abort.abort();
+                    this.draft(old.spaceName, old.participantId, { turnId: old.turnId, state: 'cleared', text: '' });
+                }, REVIEW_TTL_MS);
+                timer.unref?.();
+                this.reviews.set(id, { ...check, text, confirming: false, timer });
                 if (this.reviews.size > MAX_SPOKEN) {
                     const oldest = this.reviews.entries().next().value;
                     if (oldest) {
                         const [oldId, old] = oldest;
-                        this.reviews.delete(oldId);
+                        this.dropReview(oldId);
                         old.abort.abort();
                         this.draft(old.spaceName, old.participantId, { turnId: old.turnId, state: 'cleared', text: '' });
                     }
@@ -1620,7 +1651,7 @@ export class VoiceCalls {
             return;
         }
         if (!confirm) {
-            this.reviews.delete(id);
+            this.dropReview(id);
             review.abort.abort();
             return;
         }
@@ -1633,7 +1664,7 @@ export class VoiceCalls {
             // Access unavailable: keep this line private.
         }
         if (this.reviews.get(id) !== review) return;
-        this.reviews.delete(id);
+        this.dropReview(id);
         if (!allowed || !this.currentSpeech(review)) {
             this.draft(spaceName, to, { turnId, state: 'cleared', text: '' });
             return;

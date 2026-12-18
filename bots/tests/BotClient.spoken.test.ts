@@ -71,12 +71,12 @@ function setup(botId: string, voiceEnabled: boolean) {
 }
 
 /** A voice bot with a person talking to it, the way the game sets one up. */
-async function voiceBot(botId = 'voice-1') {
+async function voiceBot(botId = 'voice-1', company = false) {
     const t = setup(botId, true);
     t.internals.startVoice();
     await t.receive({
         $case: 'initSpaceUsersMessage',
-        initSpaceUsersMessage: { spaceName: SPACE, users: [{ spaceUserId: 'room_3', uuid: 'u3', tags: [], name: 'Khalid' }] },
+        initSpaceUsersMessage: { spaceName: SPACE, users: [{ spaceUserId: 'room_3', uuid: 'u3', tags: [], name: 'Khalid' }, ...(company ? [{ spaceUserId: 'room_4', uuid: 'u4', tags: [], name: 'Sara' }] : [])] },
     });
     await t.receive({
         $case: 'privateEvent',
@@ -229,7 +229,7 @@ describe('spoken preflight and a deliberate review Send', () => {
     };
 
     it.each(['refused', 'cannot_check', 'unknown', 'missing_gate'])('keeps %s access private and never asks the addressed model', async (kind) => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const check = vi.fn().mockResolvedValue({ allowed: false, kind, line: 'access denied' });
         if (kind !== 'missing_gate') t.bot.setAccessGate({ check } as never);
         t.behavior.isPersonKnown.mockReturnValue(kind !== 'unknown');
@@ -244,8 +244,20 @@ describe('spoken preflight and a deliberate review Send', () => {
         expect(t.voice.acceptSpoken(SPACE, 'room_3', '1-1', final.text)).toBe('unknown');
     });
 
+    // Opus read of #2329, L2: a first spoken line just after joining waits for the game to say who it is, as a typed one does
+    it('waits a moment for a person the game has not named yet, instead of dropping their first line without a word', async () => {
+        const t = await voiceBot('voice-1', true);
+        const check = vi.fn().mockResolvedValue(allowed);
+        t.bot.setAccessGate({ check } as never);
+        t.behavior.isPersonKnown.mockReset().mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true);
+        t.voice.hears = () => true;
+        t.worker(final);
+        await vi.waitFor(() => expect(t.send.mock.calls.at(-1)?.[0]?.message?.privateEvent?.spaceEvent?.event?.botVoiceDraft?.state).toBe('final'));
+        expect(check).toHaveBeenCalledTimes(1);
+    });
+
     it('applies meeting, call ownership and caller rules before disclosure', async () => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const own = callSpaceName({ botId: 'voice-1', callerUuid: 'u3', callId: 'n1' });
         const foreign = callSpaceName({ botId: 'other', callerUuid: 'u3', callId: 'n2' });
         const internal = t.bot as unknown as { meeting: { owns(name: string): boolean }; callerIds: Map<string, string> };
@@ -278,7 +290,7 @@ describe('spoken preflight and a deliberate review Send', () => {
     });
 
     it('a partial or rejected name cannot reopen a closed window', async () => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const { attention } = t.bot as unknown as { attention: BotAttention };
         attention.personJoined(SPACE, 4);
         attention.ended(SPACE, 3);
@@ -294,13 +306,14 @@ describe('spoken preflight and a deliberate review Send', () => {
     });
 
     it('keeps quoted words out of debug logs, exception captures and decision metrics', async () => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const count = vi.mocked(Sentry.metrics.count).mockClear();
         const capture = vi.mocked(Sentry.captureException).mockClear();
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         vi.stubEnv('ENABLE_BOT_DEBUG', 'true');
         try {
             t.voice.canPostSpeech = () => true;
+            t.voice.hears = () => true;
             t.voice.checkAddressed = async () => { throw new Error(final.text); };
             t.worker(final);
             await vi.waitFor(() => expect(count).toHaveBeenCalledWith('voice.addressed', 1, { attributes: { reason: 'unavailable' } }));
@@ -313,7 +326,7 @@ describe('spoken preflight and a deliberate review Send', () => {
     });
 
     it.each(['isSummonedBy', 'isBusyWith'])('still checks eligible speech during %s', async (why) => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const { attention } = t.bot as unknown as { attention: BotAttention };
         attention.personJoined(SPACE, 4);
         Object.assign(t.behavior, { [why]: () => true });
@@ -325,7 +338,7 @@ describe('spoken preflight and a deliberate review Send', () => {
     });
 
     it.each([true, false])('uses fresh intent after expiry with a real receipt, return access allowed = %s', async (allowReturn) => {
-        const t = await voiceBot();
+        const t = await voiceBot('voice-1', true);
         const { attention } = t.bot as unknown as { attention: BotAttention };
         attention.personJoined(SPACE, 4);
         attention.listenGranted(SPACE, 3);

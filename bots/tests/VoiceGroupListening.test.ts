@@ -586,7 +586,8 @@ describe('addressed check and group listening', () => {
         t.ack('alice');
         t.calls.spaceUserLeft(SPACE, 'bob');
         say('alone', 'Nora');
-        expect(decision).toHaveBeenCalledTimes(2);
+        // Alone with the bot there is no side talk to tell apart: nothing is asked
+        expect(decision).toHaveBeenCalledTimes(1);
         expect(add.mock.calls).toEqual([[700], [700]]);
     });
 });

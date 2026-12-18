@@ -13,10 +13,11 @@
  */
 
 /**
- * live: words filling in. held: they typed a line meanwhile, so nothing is shown and the words go to the message box
+ * live: words filling in. checking: the words are finished and the bot is still checking them (no caret, shown quieter, nothing sent
+ * yet; a line typed meanwhile still wins). held: they typed a line meanwhile, so nothing is shown and the words go to the message box
  * when the stretch ends. A review waits for explicit intent. Only its sender can approve a private Send request.
  */
-export type VoiceDraftState = "live" | "held" | "retracted" | "lost" | "review" | "sending";
+export type VoiceDraftState = "live" | "checking" | "held" | "retracted" | "lost" | "review" | "sending";
 type ReviewReason = "uncertain" | "unavailable";
 
 export interface BotVoiceDraft {
@@ -39,6 +40,7 @@ export interface SpokenLine {
 
 export type VoiceDraftEvent =
     | { kind: "live"; botId: string; botName: string; turnId: string; text: string }
+    | { kind: "checking"; botId: string; botName: string; turnId: string }
     | { kind: "retracted"; botId: string; botName: string; turnId: string }
     | { kind: "confirmed"; botId: string; botName: string; turnId: string; botSpaceUserId?: string }
     | {
@@ -72,7 +74,8 @@ export function parseBotVoiceDraft(
     if (typeof turnId !== "string" || turnId === "" || turnId.length > ID_MAX) return undefined;
     const name = botName.trim().slice(0, NAME_MAX);
     if (state === "confirmed") return { kind: state, botId, botName: name, turnId, botSpaceUserId };
-    if (state === "cleared" || state === "retracted") return { kind: state, botId, botName: name, turnId };
+    if (state === "cleared" || state === "retracted" || state === "checking")
+        return { kind: state, botId, botName: name, turnId };
     if (typeof text !== "string" || text.length > TEXT_MAX) return undefined;
     if (state === "review" && (reason === "uncertain" || reason === "unavailable") && text.trim()) {
         return { kind: state, botId, botName: name, turnId, text, reason, botSpaceUserId };
@@ -112,7 +115,13 @@ export class VoiceDraftHistory {
     apply(drafts: BotVoiceDraft[], event: VoiceDraftEvent): DraftChange {
         const key = JSON.stringify([event.botId, event.turnId]);
         if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared") return { drafts };
-        if (event.kind !== "live" && event.kind !== "retracted" && event.kind !== "confirmed") this.resolved.add(key);
+        if (
+            event.kind !== "live" &&
+            event.kind !== "checking" &&
+            event.kind !== "retracted" &&
+            event.kind !== "confirmed"
+        )
+            this.resolved.add(key);
         const change = applyDraftEvent(drafts, event);
         // A late final must not send a held draft whose card fell out of the bounded list.
         if (change.drafts.length === MAX_VOICE_DRAFTS && drafts.length === MAX_VOICE_DRAFTS) {
@@ -149,9 +158,18 @@ export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent)
             const hidden = draftOf({ ...event, text: "" }, known?.state === "held" ? "held" : "retracted");
             return { drafts: known ? drafts.map((d) => (d === known ? hidden : d)) : capped([...drafts, hidden]) };
         }
+        case "checking": {
+            // The words are finished and the bot is deciding: the words already shown stay (no new words come with this), quieter and without
+            // a caret. Nothing shown yet, or a stretch that is lost, typed over or waiting for a choice: nothing to keep, so nothing changes.
+            if (known?.state === "live" || known?.state === "checking")
+                return { drafts: drafts.map((draft) => (draft === known ? { ...draft, state: "checking" } : draft)) };
+            return known ? { drafts } : applyDraftEvent(drafts, { ...event, kind: "retracted" });
+        }
         case "live":
             // A lost stretch is over: late words do not bring it back
             if (known?.state === "lost") return { drafts };
+            // The words are finished: a late partial never takes the card back to listening
+            if (known?.state === "checking") return { drafts };
             if (known)
                 return {
                     drafts: drafts.map((draft) =>
@@ -191,7 +209,8 @@ function held(drafts: BotVoiceDraft[], draft: BotVoiceDraft, text: string): Draf
 
 /** The person typed a line and sent it: any words they are still saying are not sent too, and are no longer shown. */
 export function afterTypedSend(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
-    const open = (draft: BotVoiceDraft) => draft.state === "live" || draft.state === "retracted";
+    const open = (draft: BotVoiceDraft) =>
+        draft.state === "live" || draft.state === "checking" || draft.state === "retracted";
     if (!drafts.some(open)) return drafts;
     return drafts.map((draft) => (open(draft) ? { ...draft, state: "held" } : draft));
 }

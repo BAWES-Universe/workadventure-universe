@@ -16,10 +16,11 @@
     $: lost = draft.state === "lost";
     $: review = draft.state === "review" || draft.state === "sending";
     $: live = draft.state === "live";
+    $: checking = draft.state === "checking";
     $: words = live ? splitTentativeWord(draft.text) : { settled: draft.text, tentative: "" };
 </script>
 
-<div class="draft" class:lost data-testid="voiceDraft" data-state={draft.state}>
+<div class="draft" class:lost class:checking data-testid="voiceDraft" data-state={draft.state}>
     <div class="top">
         {#if review}
             <span data-testid="voiceDraftNote" role="status" dir="auto">
@@ -41,7 +42,7 @@
     <div class="words" dir="auto" data-testid="voiceDraftWords">
         {words.settled}<span class="tail">{words.tentative}</span>{#if live}<span class="caret" />{/if}
     </div>
-    {#if !live}
+    {#if !live && !checking}
         <div class="acts">
             <button
                 type="button"
@@ -104,6 +105,12 @@
         font-size: 15px;
         line-height: 1.4;
         overflow-wrap: anywhere;
+    }
+    .checking .rec {
+        display: none;
+    }
+    .checking .words {
+        color: rgba(255, 255, 255, 0.6);
     }
     .tail {
         color: rgba(255, 255, 255, 0.45);

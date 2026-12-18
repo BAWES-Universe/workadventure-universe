@@ -267,4 +267,61 @@ describe("private review of a spoken line", () => {
         });
         expect(history.apply([], final("t", "duplicate")).send).toBeUndefined();
     });
+
+    // Opus read of #2329, M3: the preview stays while the bot decides, quieter, with no new words and no early send
+    describe("a preview that is being checked", () => {
+        const checking = (turnId: string): VoiceDraftEvent => ({ kind: "checking", ...ids, turnId });
+
+        it("is read from the bot's event, with no words", () => {
+            expect(parseBotVoiceDraft({ botId: "b-1", turnId: "t", state: "checking", text: "" }, "Nora")).toEqual({
+                kind: "checking",
+                botId: "b-1",
+                botName: "Nora",
+                turnId: "t",
+            });
+        });
+
+        it("keeps the words that were shown, shows the card, and is not offered for Send, Edit or Discard", () => {
+            const history = new VoiceDraftHistory();
+            const shown = history.apply([], live("t", "private preview")).drafts;
+            const waiting = history.apply(shown, checking("t")).drafts;
+            expect(waiting).toEqual([draft("t", "checking", "private preview")]);
+            expect(cardToShow(waiting)).toEqual(draft("t", "checking", "private preview"));
+            expect(sendDraft(waiting, "t")).toEqual({ drafts: waiting });
+            expect(discardDraft(waiting, "t")).toEqual(waiting);
+            expect(editDraft(waiting, "t")).toEqual({ drafts: waiting });
+        });
+
+        it("is sent only by the final, and a late partial never takes it back to listening", () => {
+            const history = new VoiceDraftHistory();
+            const waiting = history.apply(history.apply([], live("t", "words")).drafts, checking("t")).drafts;
+            expect(history.apply(waiting, live("t", "words again")).drafts).toEqual(waiting);
+            expect(history.apply(waiting, final("t", "words")).send).toEqual({
+                botId: "b-1",
+                turnId: "t",
+                text: "words",
+            });
+            expect(history.apply(waiting, cleared("t")).drafts).toEqual([]);
+        });
+
+        it("shows nothing when no preview was shown, and changes nothing for a lost or typed-over stretch", () => {
+            const history = new VoiceDraftHistory();
+            expect(cardToShow(history.apply([], checking("t")).drafts)).toBeUndefined();
+            const lostDrafts = history.apply([], lost("l", "gone")).drafts;
+            expect(history.apply(lostDrafts, checking("l")).drafts).toEqual(lostDrafts);
+            const held = afterTypedSend([draft("h", "live", "typed over")]);
+            expect(history.apply(held, checking("h")).drafts).toEqual(held);
+        });
+
+        it("still yields to a line the person types meanwhile: the words go to the message box, nothing is sent", () => {
+            const history = new VoiceDraftHistory();
+            const waiting = history.apply(history.apply([], live("t", "talking")).drafts, checking("t")).drafts;
+            const typed = afterTypedSend(waiting);
+            expect(typed[0].state).toBe("held");
+            expect(history.apply(typed, final("t", "talking words"))).toEqual({
+                drafts: [],
+                toComposer: "talking words",
+            });
+        });
+    });
 });

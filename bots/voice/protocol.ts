@@ -75,7 +75,7 @@ export type LostReason = 'cap' | 'gap' | 'path' | 'stopped' | 'provider';
 export interface VoiceDraft {
     turnId: string;
     /** Accepted finals may post. A review needs an explicit private Send and a matching confirmation. */
-    state: 'live' | 'retracted' | 'final' | 'lost' | 'review' | 'confirmed' | 'cleared';
+    state: 'live' | 'checking' | 'retracted' | 'final' | 'lost' | 'review' | 'confirmed' | 'cleared';
     text: string;
     reason?: LostReason | 'uncertain' | 'unavailable';
 }

@@ -472,17 +472,24 @@ export class BotClient {
         // waited for here (that would hold the join back too): it is handled again a moment later, and after a few
         // seconds the person is asked about as the guest they look like.
         if (!this.behavior.isPersonKnown(senderId)) {
-            // A spoken preflight has no chat event to retry. Unknown identity must not disclose a transcript.
-            if (!message) return false;
-            const tries = this.chatIdentityTries.get(message) ?? 0;
-            if (tries * BotClient.PERSON_RETRY_MS < BotClient.PERSON_WAIT_MS) {
-                this.chatIdentityTries.set(message, tries + 1);
-                setTimeout(() => {
-                    this.handleSubMessage(message).catch((error) => {
-                        Sentry.captureException(error instanceof Error ? error : new Error(String(error)));
-                    });
-                }, BotClient.PERSON_RETRY_MS);
-                return false;
+            // A spoken preflight has no chat event to retry, so it waits a few seconds here for the game to say who it is (the same time a first
+            // typed message gets). Until then nothing is disclosed: if the person is still unknown the line is dropped without being read.
+            if (!message) {
+                for (let waited = 0; this.behavior?.isPersonKnown(senderId) === false && waited < BotClient.PERSON_WAIT_MS; waited += BotClient.PERSON_RETRY_MS) {
+                    await new Promise((resolve) => setTimeout(resolve, BotClient.PERSON_RETRY_MS));
+                }
+                if (!this.behavior?.isPersonKnown(senderId)) return false;
+            } else {
+                const tries = this.chatIdentityTries.get(message) ?? 0;
+                if (tries * BotClient.PERSON_RETRY_MS < BotClient.PERSON_WAIT_MS) {
+                    this.chatIdentityTries.set(message, tries + 1);
+                    setTimeout(() => {
+                        this.handleSubMessage(message).catch((error) => {
+                            Sentry.captureException(error instanceof Error ? error : new Error(String(error)));
+                        });
+                    }, BotClient.PERSON_RETRY_MS);
+                    return false;
+                }
             }
         }
         // A refusal of a private spoken preflight must not itself create a public chat line.

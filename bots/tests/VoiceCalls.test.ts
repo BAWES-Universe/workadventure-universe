@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
-import { RECONNECT_DELAYS_MS, VoiceCalls, parseSignal, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
+import { RECONNECT_DELAYS_MS, REVIEW_TTL_MS, VoiceCalls, parseSignal, type GameSide, type LinkHandlers } from '../voice/VoiceCalls';
 import type { FromWorker, ToWorker, VoiceDraft, VoiceStatus } from '../voice/protocol';
 import type { VoiceLink } from '../voice/VoiceLink';
 
@@ -498,7 +498,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', text)).toBe('unknown');
     });
 
-    it.each(['uncertain', 'timeout', 'invalid_result', 'unavailable', 'no_live_route', 'route_changed', 'uncalibrated'] as const)('offers %s privately with no receipt', (reason) => {
+    it.each(['uncertain', 'invalid_result', 'route_changed'] as const)('offers %s privately with no receipt', (reason) => {
         const t = talking();
         t.calls.checkAddressed = () => ({ outcome: 'review', reason });
         t.say(final);
@@ -509,6 +509,80 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
     });
 
+    // Opus read of #2329, M1: while no decision can be made the line goes on as it did before the decision existed, not as a card per line
+    it.each(['timeout', 'unavailable', 'no_live_route', 'uncalibrated'] as const)('sends the line as before when there is no decision (%s), and still reports why', (reason) => {
+        const t = talking();
+        t.calls.onAddressDecision = vi.fn();
+        t.calls.checkAddressed = () => ({ outcome: 'review', reason });
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'final', text: final.text }]]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new');
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith(reason);
+    });
+
+    // M2: nobody else is here, so there is no side talk to tell apart and nothing leaves for the decision
+    it('sends a line from someone alone with the bot without asking for any decision', () => {
+        const t = setup();
+        t.calls.spaceUsers(SPACE, [t.person('room_7')]);
+        t.calls.handlePrivateEvent(t.event('start', 'room_7'));
+        const sessionId = (t.sent[0] as { sessionId: string }).sessionId;
+        t.calls.onAddressDecision = vi.fn();
+        t.calls.checkAddressed = vi.fn(() => no);
+        t.calls.replyFacts = vi.fn();
+        t.fromWorker({ sessionId, participantId: 'room_7', epoch: 1, turnId: '1-1', ...final });
+        expect(t.calls.checkAddressed).not.toHaveBeenCalled();
+        expect(t.calls.replyFacts).not.toHaveBeenCalled();
+        expect(t.game.drafts.at(-1)).toEqual(['room_7', { turnId: '1-1', state: 'final', text: final.text }]);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('new');
+        expect(t.calls.onAddressDecision).toHaveBeenCalledWith('alone');
+    });
+
+    // M3: the preview stays in front of the person while the decision waits, and no words leave early
+    it('keeps a shown preview as a checking card while the decision waits, then sends it', async () => {
+        const t = talking();
+        let answer!: (value: typeof yes) => void;
+        t.calls.checkAddressed = () => new Promise<typeof yes>((resolve) => { answer = resolve; });
+        t.say({ type: 'user.partial', text: final.text });
+        t.say(final);
+        expect(t.game.drafts).toEqual([
+            ['room_7', { turnId: '1-1', state: 'live', text: final.text }],
+            ['room_7', { turnId: '1-1', state: 'checking', text: '' }],
+        ]);
+        answer(yes);
+        await vi.waitFor(() => expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'final', text: final.text }));
+    });
+
+    it('only holds the turn open (no words) when no preview was shown before the decision', () => {
+        const t = talking();
+        t.calls.checkAddressed = () => new Promise<typeof yes>(() => undefined);
+        t.say(final);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'retracted', text: '' }]]);
+    });
+
+    // L1: an unanswered private review does not keep the person's words in memory for the whole visit
+    it('takes an unanswered review out of memory after a while, clears the card, and then ignores a late Send', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const t = talking();
+            t.calls.checkAddressed = () => uncertain;
+            t.say(final);
+            expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review' });
+            vi.advanceTimersByTime(REVIEW_TTL_MS - 1);
+            expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review' });
+            vi.advanceTimersByTime(1);
+            expect(t.game.drafts.at(-1)?.[1]).toEqual({ turnId: '1-1', state: 'cleared', text: '' });
+            const before = t.game.drafts.length;
+            t.calls.handlePrivateEvent({
+                spaceName: SPACE, receiverUserId: BOT, sender: t.person('room_7'),
+                spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: '1-1' } } },
+            } as never);
+            expect(t.game.drafts.slice(before).map(([, d]) => d.state)).toEqual(['cleared']);
+            expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('reports fixed codes on an exception that quotes the spoken text', async () => {
         const t = talking();
         const marker = 'NEVER_LOG_THIS_165';
@@ -517,7 +591,8 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say({ ...final, text: marker });
         await Promise.resolve();
         expect(t.calls.onAddressDecision).toHaveBeenCalledWith('unavailable');
-        expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'review', reason: 'unavailable' });
+        // Nothing could be decided, so the line goes on as before (never a card per line), and the code is still reported
+        expect(t.game.drafts.at(-1)?.[1]).toMatchObject({ state: 'final' });
     });
 
     it('checks access before building any input, even on stop, and again before sending', async () => {

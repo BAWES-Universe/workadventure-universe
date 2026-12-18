@@ -1487,7 +1487,7 @@ message BotVoiceDraftMessage {
   string botId = 1;
   string botName = 2;
   string turnId = 3;    // one stretch of speech; the words of a later one never replace an earlier one
-  string state = 4;     // "live" | "retracted" | "final" | "lost" | "review" | "confirmed" (after private Send) | "cleared"
+  string state = 4;     // "live" | "checking" | "retracted" | "final" | "lost" | "review" | "confirmed" (after private Send) | "cleared"
   string text = 5;
   string reason = 6;    // "lost": "cap" | "gap" | "path" | "stopped" | "provider". "review": "uncertain" | "unavailable"
 }
