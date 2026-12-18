@@ -16,7 +16,7 @@ export type VoiceStatus = 'connecting' | 'on' | 'paused';
  */
 export type ListenState = '' | 'off' | 'pending' | 'on' | 'stopping' | 'checking';
 /**
- * Why it is off, when there is something to say. others_joined: they had it hands-free until someone joined. failed: asking to keep
+ * Why it is off, when there is something to say. others_joined: no longer sent (the bot keeps listening for its name when someone joins; only a person's own Stop turns it off). failed: asking to keep
  * listening was not confirmed in time. limit: the bot's daily listening, or the person's spoken replies, are used for now.
  */
 export type ListenReason = '' | 'not_addressed' | 'others_joined' | 'failed' | 'limit';
