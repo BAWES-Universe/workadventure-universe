@@ -44,9 +44,9 @@ export function diagnosticEvent(row: Diagnostic): Event | undefined {
     };
 }
 
-async function transmit(event: Event): Promise<boolean> {
+export async function transmit(event: Event): Promise<boolean> {
     const transport = getClient()?.getTransport();
-    if (!transport) return false;
+    if (!transport || !event.event_id) return false;
     const response = await transport.send([{ event_id: event.event_id, sent_at: new Date().toISOString() }, [[{ type: 'event' }, event]]]);
     return response.statusCode !== undefined && response.statusCode >= 200 && response.statusCode < 300;
 }
