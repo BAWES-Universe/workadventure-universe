@@ -11,6 +11,9 @@ vi.hoisted(() => {
 });
 
 const game = vi.hoisted(() => ({
+    createBotMcpServer: vi.fn(async () => ({ id: "map-server" })),
+    deleteBotMcpServer: vi.fn(async () => undefined),
+    testBotMcpServer: vi.fn(async () => ({ success: true, toolNames: ["Read"] })),
     getMyApps: vi.fn<() => Promise<unknown>>(),
     discoverMcpOAuthEndpoints: vi.fn<(url: string, callback: string, signal?: AbortSignal) => Promise<unknown>>(),
     addMyApp: vi.fn<(app: unknown) => Promise<unknown>>(),
@@ -25,6 +28,9 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         isInitialized: () => true,
         getMyApps: game.getMyApps,
+        createBotMcpServer: game.createBotMcpServer,
+        deleteBotMcpServer: game.deleteBotMcpServer,
+        testBotMcpServer: game.testBotMcpServer,
         discoverMcpOAuthEndpoints: game.discoverMcpOAuthEndpoints,
         addMyApp: game.addMyApp,
         getMyAppThings: game.getMyAppThings,
@@ -153,6 +159,34 @@ describe("Add your own app (#2001, mock Part 13)", () => {
         sheet = undefined;
         target.remove();
         document.body.innerHTML = "";
+    });
+
+    it("creates, signs in and tests on the selected map bot only", async () => {
+        sheet = new AddAppSheet({ target, props: { onClose, onDone, mapBotId: "map" } });
+        await settle();
+        await paste("https://fixture.example.org/app");
+        await click("addAppSignIn");
+        expect(game.createBotMcpServer).toHaveBeenCalledWith(
+            "map",
+            expect.objectContaining({ requestKey: expect.any(String) })
+        );
+        expect(game.reconnect).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mapBotId: "map" }));
+        expect(game.testBotMcpServer).toHaveBeenCalledWith("map", "map-server");
+        expect(game.addMyApp).not.toHaveBeenCalled();
+        expect(game.getMyApps).not.toHaveBeenCalled();
+        await click("addAppDone");
+        expect(onDone).toHaveBeenCalledWith("map-server");
+    });
+
+    it("removes a stopped map sign-in only from that bot", async () => {
+        game.reconnect.mockResolvedValueOnce("stopped");
+        sheet = new AddAppSheet({ target, props: { onClose, onDone, mapBotId: "map" } });
+        await settle();
+        await paste("https://fixture.example.org/app");
+        await click("addAppSignIn");
+        await click("addAppCancel");
+        expect(game.deleteBotMcpServer).toHaveBeenCalledWith("map", "map-server");
+        expect(game.disconnectMyApp).not.toHaveBeenCalled();
     });
 
     it("starts with only the link, and Next waits for a link", async () => {
