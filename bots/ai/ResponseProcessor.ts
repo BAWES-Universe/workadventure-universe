@@ -127,9 +127,9 @@ export class ResponseProcessor {
     }
 
     /**
-     * Clean system prompt leakage from response
+     * The marker and pattern removals of the cleanup, and nothing else (not the first-line cut for instruction-like text, and not the empty fallback).
      */
-    private cleanSystemPromptLeakage(response: string): string {
+    private removeLeakPatterns(response: string): string {
         let cleaned = response;
 
         // Remove system prompt markers
@@ -185,6 +185,42 @@ export class ResponseProcessor {
         cleaned = cleaned.replace(/You're not following instructions\.?/gi, '');
         cleaned = cleaned.replace(/I'm not a robot\.?/gi, '');
         cleaned = cleaned.replace(/following the rules?\.?/gi, '');
+        return cleaned;
+    }
+
+    /**
+     * True when words that never pass through the cleanup as free text (a card's fields, written through a tool) carry what it would have taken out:
+     * a prompt marker, a tool-call mention, leaked reasoning. Only whitespace is ignored; the first-line cut for the words RULES or GUIDELINES is not
+     * applied (a shop's "Board game RULES books" is a title, not a leak).
+     */
+    leaksPrompt(text: string): boolean {
+        const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
+        // Runs of white space are made short first (one linear pass): several cleanup patterns begin or end with `\s*`, and a card's words come from a model with no
+        // limit on how many spaces or empty lines they hold, so a long run would cost time that grows with its square. Only the amount of white space changes, not the words
+        const flat = text.replace(/[^\S\n]+/g, ' ').replace(/(?: ?\n ?){3,}/g, '\n\n');
+        return this.detectSystemPromptLeakage(flat) || squash(this.removeLeakPatterns(flat)) !== squash(flat) || ResponseProcessor.hasInstructionHeading(flat);
+    }
+
+    /**
+     * A line that is only an instruction heading in capitals ("RULES", "CORE RULES:", "**CRITICAL RULES**", "## GUIDELINES"): what the first-line cut is really for.
+     * A title that merely contains the word ("Board game RULES books") is no heading and is not matched.
+     */
+    private static hasInstructionHeading(text: string): boolean {
+        const word = "[A-Z][A-Z0-9&'()/-]*";
+        // Single spaces only (every run of white space is made one first, in one linear pass), so the pattern has no two neighbouring parts that can split a run of
+        // spaces between them and no match attempt grows with the length of a line; a heading is short, so a long line is none
+        const heading = new RegExp(`^(?:#{1,6} ?)?(?:\\*\\*|__)? ?(?:${word} ){0,3}(?:CRITICAL|RULES|GUIDELINES)(?: ${word}){0,3} ?:? ?(?:\\*\\*|__)? ?:?$`);
+        return text.split(/\r?\n/).some((line) => {
+            const flat = line.replace(/\s+/g, ' ').trim();
+            return flat.length <= 80 && heading.test(flat);
+        });
+    }
+
+    /**
+     * Clean system prompt leakage from response
+     */
+    private cleanSystemPromptLeakage(response: string): string {
+        let cleaned = this.removeLeakPatterns(response);
         
         // If the message still contains instruction-like text, take only the first "real" line
         if (cleaned.includes('\n') && (cleaned.includes('CRITICAL') || cleaned.includes('RULES') || cleaned.includes('GUIDELINES'))) {
