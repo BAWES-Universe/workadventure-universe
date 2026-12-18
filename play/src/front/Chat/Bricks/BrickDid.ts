@@ -5,7 +5,7 @@ import { ITEM_KINDS, sayMoment, type ItemKind } from "./BrickGoals";
 
 /**
  * "Everything Brick did" (game #2002, mock t-5-closed): every run a Brick made by itself for its owner, newest first,
- * failed runs and quiet checks included, each with its result in a line. Nothing it did on its own is hidden. Orbit
+ * failed runs and quiet checks included, with each result a tap away. Orbit
  * keeps the runs and pages them; this reads a page at a time and puts each run into words.
  */
 
@@ -15,14 +15,16 @@ export type RunOutcome = "quiet" | "spoke" | "waiting";
 export interface DidRun {
     runId: string;
     itemId: string;
-    /** What the goal or task asked for, in the person's words, so a row reads on its own. */
+    /** Only a chosen title may head a row. Older runs have no title. */
+    title: string | null;
+    /** Full instructions are only shown in the expanded row. */
     words: string;
     kind: ItemKind;
     /** When it ran: the end of the run, or when it was due while it has not ended. */
     at: number;
     state: RunState;
     outcome: RunOutcome | null;
-    /** The result in a line, or why it failed. */
+    /** The report or failure reason may span several paragraphs. */
     result: string | null;
     /** Run now: the person asked for this run; the clock did not set it off. */
     manual: boolean;
@@ -53,6 +55,7 @@ function readRun(value: unknown): DidRun | null {
     return {
         runId,
         itemId: text(one.itemId) ?? "",
+        title: text(one.title),
         words: text(one.words) ?? "",
         kind,
         at,
@@ -70,17 +73,16 @@ export function parseDidPage(value: unknown): { runs: DidRun[]; next: string | n
     return { runs, next: text(page.next) };
 }
 
-/** The line under a run: when it ran, then what came of it. */
+/** Keep this line independent of the length of the report or failure reason. */
 export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, locale?: string): string {
     const g = ll.chat.brick.goals;
     let what: string;
-    if (run.state === "failed") what = run.result ? g.runFailedWhy({ why: run.result }) : g.runFailed();
+    if (run.state === "failed") what = g.runFailed();
     else if (run.state === "claimed") what = g.runRunning();
-    else if (run.state === "dropped") what = run.result ?? g.runSkipped();
-    else if (run.result) what = run.result;
+    else if (run.state === "dropped") what = g.runSkipped();
     else if (run.outcome === "spoke") what = g.runSpoke();
     else if (run.outcome === "waiting") what = g.runWaiting();
-    else what = g.runQuiet();
+    else what = run.result ? g.done() : g.runQuiet();
     return `${sayMoment(run.at, now, ll, locale)} · ${run.manual ? `${g.runAsked()} · ` : ""}${what}`;
 }
 
