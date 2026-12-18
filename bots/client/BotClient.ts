@@ -3976,6 +3976,9 @@ export class BotClient {
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
+                        // Bind to this visit before the asynchronous access checks. No text is examined for hints yet.
+                        const learn = !spaceMessage.spoken && !spaceMessage.mediaType && !spaceMessage.url
+                            ? this.voice?.typedLineFor(spaceName, senderUserId) : undefined;
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
@@ -3995,6 +3998,7 @@ export class BotClient {
                         }
                         // Said out loud, not typed, to this bot and let through: a card waiting for an answer says so (#1661)
                         if (spaceMessage.spoken) this.noteSpoken(spaceName, senderId);
+                        else if (!noteForBot) learn?.(spaceMessage.message);
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[Bot ${this.config.botId}] Calling behavior.onChatMessage (${spaceMessage.message.length} characters) from ${senderName} (userId: ${senderId})`);
                         }

@@ -16,7 +16,7 @@
  * live: words filling in. held: they typed a line meanwhile, so nothing is shown and the words go to the message box
  * when the stretch ends. lost: words that did not come through.
  */
-export type VoiceDraftState = "live" | "held" | "lost";
+export type VoiceDraftState = "live" | "held" | "retracted" | "lost";
 
 export interface BotVoiceDraft {
     botId: string;
@@ -38,6 +38,7 @@ export type VoiceDraftEvent =
     | { kind: "live"; botId: string; botName: string; turnId: string; text: string }
     | { kind: "final"; botId: string; botName: string; turnId: string; text: string }
     | { kind: "lost"; botId: string; botName: string; turnId: string; text: string }
+    | { kind: "retracted"; botId: string; botName: string; turnId: string }
     | { kind: "cleared"; botId: string; botName: string; turnId: string };
 
 /** Drafts shown at once: a person is never more than a stretch or two behind, so more is a bot gone wrong. */
@@ -46,7 +47,7 @@ const NAME_MAX = 120;
 const ID_MAX = 128;
 const TEXT_MAX = 8000;
 
-const STATES = ["live", "final", "lost", "cleared"] as const;
+const STATES = ["live", "retracted", "final", "lost", "cleared"] as const;
 
 /** What a bot's event says, or undefined when any part of it is missing or not one we know. */
 export function parseBotVoiceDraft(value: unknown, botName: string): VoiceDraftEvent | undefined {
@@ -56,7 +57,7 @@ export function parseBotVoiceDraft(value: unknown, botName: string): VoiceDraftE
     if (typeof turnId !== "string" || turnId === "" || turnId.length > ID_MAX) return undefined;
     if (!STATES.includes(state as (typeof STATES)[number])) return undefined;
     const name = botName.trim().slice(0, NAME_MAX);
-    if (state === "cleared") return { kind: "cleared", botId, botName: name, turnId };
+    if (state === "cleared" || state === "retracted") return { kind: state, botId, botName: name, turnId };
     if (typeof text !== "string" || text.length > TEXT_MAX) return undefined;
     return { kind: state as "live" | "final" | "lost", botId, botName: name, turnId, text };
 }
@@ -87,11 +88,21 @@ function capped(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
 export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent): DraftChange {
     const known = drafts.find((draft) => same(draft, event));
     switch (event.kind) {
+        case "retracted": {
+            // The preview is gone, the turn is still open. Keep enough to protect a typed line on either side of this event.
+            if (known?.state === "lost") return { drafts };
+            const hidden = draftOf({ ...event, text: "" }, known?.state === "held" ? "held" : "retracted");
+            return { drafts: known ? drafts.map((d) => (d === known ? hidden : d)) : capped([...drafts, hidden]) };
+        }
         case "live":
             // A lost stretch is over: late words do not bring it back
             if (known?.state === "lost") return { drafts };
             if (known)
-                return { drafts: drafts.map((draft) => (draft === known ? { ...draft, text: event.text } : draft)) };
+                return {
+                    drafts: drafts.map((draft) =>
+                        draft === known ? draftOf(event, known.state === "held" ? "held" : "live") : draft
+                    ),
+                };
             return { drafts: capped([...drafts, draftOf(event, "live")]) };
         case "final":
             // They typed a line meanwhile: these words are not sent, they go to the message box
@@ -125,13 +136,16 @@ function held(drafts: BotVoiceDraft[], draft: BotVoiceDraft, text: string): Draf
 
 /** The person typed a line and sent it: any words they are still saying are not sent too, and are no longer shown. */
 export function afterTypedSend(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
-    if (!drafts.some((draft) => draft.state === "live")) return drafts;
-    return drafts.map((draft) => (draft.state === "live" ? { ...draft, state: "held" } : draft));
+    const open = (draft: BotVoiceDraft) => draft.state === "live" || draft.state === "retracted";
+    if (!drafts.some(open)) return drafts;
+    return drafts.map((draft) => (open(draft) ? { ...draft, state: "held" } : draft));
 }
 
 /** The one card to show: the newest draft, for the bot that was addressed last. Held words have no card. */
 export function cardToShow(drafts: BotVoiceDraft[]): BotVoiceDraft | undefined {
-    for (let i = drafts.length - 1; i >= 0; i--) if (drafts[i].state !== "held") return drafts[i];
+    for (let i = drafts.length - 1; i >= 0; i--) {
+        if (drafts[i].state !== "held" && drafts[i].state !== "retracted") return drafts[i];
+    }
     return undefined;
 }
 

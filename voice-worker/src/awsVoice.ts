@@ -192,7 +192,15 @@ export class AwsTranscribe implements RecognitionConnector {
                 // The region names the host; an address typed on the server's own provider (a stand-in in tests) is used as it is
                 const origin = settings.endpoint ? base.replace(/^http/, 'ws') : `wss://transcribestreaming.${region}.amazonaws.com:8443`;
                 const url = new URL(`${origin}/stream-transcription-websocket`);
-                url.searchParams.set('language-code', transcribeLocale(settings.language));
+                // https://docs.aws.amazon.com/transcribe/latest/dg/lang-id-stream.html
+                // Unlike the single-language fallback, an unknown hint must not create an English option.
+                const locales = settings.language ? [] : [...new Set((settings.languages ?? []).map((code) => LOCALES[code]).filter(Boolean))];
+                if (locales.length > 1) {
+                    url.searchParams.set('identify-multiple-languages', 'true');
+                    url.searchParams.set('language-options', locales.join(','));
+                } else {
+                    url.searchParams.set('language-code', locales[0] ?? transcribeLocale(settings.language));
+                }
                 url.searchParams.set('media-encoding', 'pcm');
                 url.searchParams.set('sample-rate', '16000');
                 url.searchParams.set('enable-partial-results-stabilization', 'true');

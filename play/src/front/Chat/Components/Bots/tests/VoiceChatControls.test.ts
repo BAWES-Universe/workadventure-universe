@@ -166,7 +166,7 @@ describe("voice in nearby chat (round 8)", () => {
             expect(control()?.textContent?.replace(/\s+/g, " ").trim()).toBe("Speaking Stop speaking");
             target.querySelector<HTMLButtonElement>("[data-testid=spokenReplyStop]")!.click();
             await settle();
-            expect(t.sent().pop()).toEqual({ mode: "talk", listen: "", stopSpeaking: "r1" });
+            expect(t.sent().pop()).toEqual({ mode: "talk", listen: "", stopSpeaking: "r1", languages: [] });
             expect(control()).toBeNull();
         });
 
