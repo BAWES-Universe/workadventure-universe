@@ -363,3 +363,49 @@ describe('Stop speaking (round 8)', () => {
         expect(stops).toEqual([]);
     });
 });
+
+describe('group voice feedback', () => {
+    it('rejects a delayed turn before Keep, during confirmation and after Stop, even if the name matches', () => {
+        const t = setup();
+        const drop = vi.fn();
+        t.calls.onGroupDrop = drop;
+        t.calls.hears = vi.fn(() => true);
+        t.aliceThenBob();
+        const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
+        const turn = { sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', text: 'Salma', audioMs: 1, outcome: 'final' } as const;
+        const finish = (turnId: string) => {
+            t.onMessage({ ...turn, type: 'user.turn', turnId });
+            return t.calls.acceptSpoken(SPACE, 'alice', turnId, turn.text);
+        };
+        expect(finish('a')).toBe('unknown');
+        t.choose('alice', 'talk', 'keep');
+        expect(finish('b')).toBe('unknown');
+        t.ack('alice');
+        expect(finish('c')).toBe('new');
+        t.choose('alice', 'talk', 'stop');
+        expect(finish('d')).toBe('unknown');
+        expect(t.calls.hears).toHaveBeenCalledTimes(1);
+        expect(drop.mock.calls.filter(([reason]) => reason === 'mic_not_taken')).toHaveLength(3);
+    });
+
+    it('targets only the speaker after a missed address and clears the reason on the next named final', () => {
+        const t = setup();
+        const drop = vi.fn();
+        t.calls.onGroupDrop = drop;
+        t.calls.hears = (_space, _person, text) => text === 'Salma';
+        t.aliceThenBob();
+        t.choose('alice', 'talk', 'keep');
+        t.ack('alice');
+        const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
+        const base = { sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', turnId: 'e', text: 'hello' };
+        t.onMessage({ ...base, type: 'user.partial' });
+        expect(drop).not.toHaveBeenCalled();
+        t.onMessage({ ...base, type: 'user.turn', outcome: 'final', audioMs: 1 });
+        expect(drop.mock.calls).toEqual([['not_addressed']]);
+        expect(t.listenOf('alice')).toEqual({ state: 'on', reason: 'not_addressed' });
+        expect(t.listenOf('bob').state).toBe('off');
+        expect(t.calls.acceptSpoken(SPACE, 'alice', 'e', 'hello')).toBe('unknown');
+        t.onMessage({ ...base, type: 'user.turn', turnId: 'f', text: 'Salma', outcome: 'final', audioMs: 1 });
+        expect(t.listenOf('alice')).toEqual({ state: 'on', reason: '' });
+    });
+});

@@ -342,3 +342,22 @@ describe('a person who asks the bot to keep listening in a group (round 8)', () 
         expect(attention.attention(SPACE, KHALID, 'go on')).toBe('follow-up');
     });
 });
+
+describe('spoken addresses in a group', () => {
+    it('recognises opening calls across scripts, without broadening typed mentions or overheard references', () => {
+        const a = new BotAttention('Salma', 0);
+        a.personJoined(SPACE, 1);
+        a.personJoined(SPACE, 2);
+        for (const text of ['So Salma what next', 'Yes, Selma', 'Can you hear me Salma?', 'يا سَلْمَى', 'طيب يا سلمى', 'Hola Selma']) {
+            expect(a.hears(SPACE, 1, text, true), text).toBe(true);
+            expect(a.hears(SPACE, 1, text), text).toBe(false);
+        }
+        for (const text of ['we asked Salma', 'did Salma answer', 'Salman', 'ask Selma', 'they say سلمى', 'sell me', 'yes Samla', 'so what did Salma say']) {
+            expect(a.hears(SPACE, 1, text, true), text).toBe(false);
+        }
+        const b = new BotAttention('سلمى', 0);
+        b.personJoined(SPACE, 2);
+        expect(b.hears(SPACE, 1, 'Hey Salma', true)).toBe(true);
+        expect(b.hears(SPACE, 1, 'Samira', true)).toBe(false);
+    });
+});
