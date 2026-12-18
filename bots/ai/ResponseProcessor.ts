@@ -195,7 +195,10 @@ export class ResponseProcessor {
      */
     leaksPrompt(text: string): boolean {
         const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
-        return this.detectSystemPromptLeakage(text) || squash(this.removeLeakPatterns(text)) !== squash(text) || ResponseProcessor.hasInstructionHeading(text);
+        // Runs of white space are made short first (one linear pass): several cleanup patterns begin or end with `\s*`, and a card's words come from a model with no
+        // limit on how many spaces or empty lines they hold, so a long run would cost time that grows with its square. Only the amount of white space changes, not the words
+        const flat = text.replace(/[^\S\n]+/g, ' ').replace(/(?: ?\n ?){3,}/g, '\n\n');
+        return this.detectSystemPromptLeakage(flat) || squash(this.removeLeakPatterns(flat)) !== squash(flat) || ResponseProcessor.hasInstructionHeading(flat);
     }
 
     /**
@@ -204,8 +207,13 @@ export class ResponseProcessor {
      */
     private static hasInstructionHeading(text: string): boolean {
         const word = "[A-Z][A-Z0-9&'()/-]*";
-        const heading = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?\\s*(?:${word}\\s+){0,3}(?:CRITICAL|RULES|GUIDELINES)(?:\\s+${word}){0,3}\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*$`);
-        return text.split(/\r?\n/).some((line) => heading.test(line));
+        // Single spaces only (every run of white space is made one first, in one linear pass), so the pattern has no two neighbouring parts that can split a run of
+        // spaces between them and no match attempt grows with the length of a line; a heading is short, so a long line is none
+        const heading = new RegExp(`^(?:#{1,6} ?)?(?:\\*\\*|__)? ?(?:${word} ){0,3}(?:CRITICAL|RULES|GUIDELINES)(?: ${word}){0,3} ?:? ?(?:\\*\\*|__)? ?:?$`);
+        return text.split(/\r?\n/).some((line) => {
+            const flat = line.replace(/\s+/g, ' ').trim();
+            return flat.length <= 80 && heading.test(flat);
+        });
     }
 
     /**

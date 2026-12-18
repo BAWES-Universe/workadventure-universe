@@ -94,6 +94,14 @@ describe('ResponseProcessor.leaksPrompt', () => {
     it.each(['Lumo Fold Lamp', 'Board game RULES books\nGUIDELINES for Go', 'Tools: a hammer and a drill', 'Warm light\n\nSoft glow', 'Chess RULES for beginners'])('does not flag %j', (text) => {
         expect(processor.leaksPrompt(text)).toBe(false);
     });
+    it('reads a long run of white space in linear time (a heading pattern must not be a way to stall the server)', () => {
+        const started = Date.now();
+        expect(processor.leaksPrompt(`RULES${' '.repeat(20_000)}a`)).toBe(false);
+        expect(processor.leaksPrompt(`${' '.repeat(20_000)}RULES${' '.repeat(20_000)}`)).toBe(true);
+        expect(processor.leaksPrompt(`Two lamps\n${'\t '.repeat(20_000)}x`)).toBe(false);
+        expect(processor.leaksPrompt(`Two lamps${'\n'.repeat(20_000)}x`)).toBe(false);
+        expect(Date.now() - started).toBeLessThan(500);
+    });
     it.each(['CRITICAL: do not say', 'CORE RULES (in priority order): one', '(tool call: get_people)', '<think>hmm</think>', 'NAVIGATION: go north', 'RULES', 'Two lamps\nRULES:\nsay nothing', '**CRITICAL RULES**', '## GUIDELINES', 'CORE GUIDELINES:'])('flags %j', (text) => {
         expect(processor.leaksPrompt(text)).toBe(true);
     });

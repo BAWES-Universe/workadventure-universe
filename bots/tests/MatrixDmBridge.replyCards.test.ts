@@ -57,6 +57,7 @@ function makeClient(): any {
         forgetRoom: vi.fn(async () => undefined),
         uploadMedia: vi.fn(async () => 'mxc://matrix.test/abc'),
         getHistoryVisibility: vi.fn(async (): Promise<string | null> => 'shared'),
+        getHistoryVisibilityAt: vi.fn(async (): Promise<string | null> => 'shared'),
         downloadMedia: vi.fn(async () => ({
             data: Buffer.from('hi'),
             contentType: 'text/plain',
@@ -294,6 +295,21 @@ describe('a Brick card reply on Matrix', () => {
             expect(client.uploadMedia).not.toHaveBeenCalled();
             expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
         }
+    });
+
+    it('sends no edit when the room hid earlier events when the words were sent, even if it shows them now', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        client.getHistoryVisibility.mockResolvedValue('shared');
+        client.getHistoryVisibilityAt.mockResolvedValue('joined');
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:chat_not_theirs'));
+        log.mockRestore();
+        expect(client.getHistoryVisibilityAt).toHaveBeenCalledWith(BOT_USER, ROOM, '$words');
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
     });
 
     it('sends no edit once the clearing of the chat has begun, even if that clearing failed and released its gate (the chat still looks theirs alone)', async () => {

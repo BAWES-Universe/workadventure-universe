@@ -247,6 +247,24 @@ export class MatrixAppServiceClient {
         }
     }
 
+    /**
+     * The same setting as it stood when one event was sent (the room's state at that event, from the event's context with no events around it): a history setting
+     * changed later does not change who could read what was said before. Null when it cannot be read.
+     */
+    async getHistoryVisibilityAt(userId: string, roomId: string, eventId: string): Promise<string | null> {
+        try {
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/context/${encodeURIComponent(eventId)}`, {
+                params: { user_id: userId, limit: 0 },
+            });
+            const state = Array.isArray(response.data?.state) ? (response.data.state as Array<{ type?: string; state_key?: string; content?: { history_visibility?: unknown } }>) : [];
+            const entry = state.find((item) => item.type === 'm.room.history_visibility' && (item.state_key ?? '') === '');
+            const value = entry?.content?.history_visibility;
+            return typeof value === 'string' ? value : null;
+        } catch {
+            return null;
+        }
+    }
+
     /** One event of a room, read as a bot that is in it; null when it is not there or the bot may not read it. */
     async getEvent(userId: string, roomId: string, eventId: string): Promise<MatrixEvent | null> {
         try {
