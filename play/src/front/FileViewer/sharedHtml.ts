@@ -26,7 +26,34 @@ export function createSharedPageHost() {
         "form-action 'none'",
         "base-uri 'none'",
         "frame-src 'none'",
+        // Chromium: no WebRTC at all in the page or any frame it makes (it is not covered by connect-src)
+        "webrtc 'block'",
     ].join("; ");
+    // Everywhere else the page gets no way to make a peer connection: STUN/ICE would tell the sender the viewer's address and the
+    // time they pressed Run. It runs first in the page, before anything the sender wrote. A frame the page makes for itself is
+    // refused by frame-src (the e2e test tries one), so there is no second window with a fresh RTCPeerConnection. The browser's
+    // DNS hints are switched off for the same reason.
+    const guard = `<meta http-equiv="x-dns-prefetch-control" content="off"><script>(function () {
+    var names = ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"];
+    function lock(win) {
+        try {
+            names.forEach(function (name) {
+                Object.defineProperty(win, name, {
+                    value: function () { throw new DOMException("Peer connections are not allowed in a shared page", "NotAllowedError"); },
+                    writable: false,
+                    configurable: false,
+                });
+            });
+        } catch (error) {}
+        return win;
+    }
+    lock(window);
+})();</script>`;
+    // The guard goes after a leading doctype, so the page's own rendering mode is not changed
+    function guarded(source: string): string {
+        const doctype = /^\s*<!doctype[^>]*>/i.exec(source);
+        return doctype ? doctype[0] + guard + source.slice(doctype[0].length) : guard + source;
+    }
     const shell = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer">
@@ -59,7 +86,7 @@ parent.postMessage("shared-page-ready", "*", [channel.port2]);
                     event.ports.length === 1
                 ) {
                     pages.set(frame, undefined);
-                    event.ports[0].postMessage(source);
+                    event.ports[0].postMessage(guarded(source));
                     event.ports[0].close();
                 }
                 return;

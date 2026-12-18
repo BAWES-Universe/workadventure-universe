@@ -1,3 +1,4 @@
+import { createSocket } from "node:dgram";
 import { expect, test } from "@playwright/test";
 import { createSharedPageHost } from "../../../play/src/front/FileViewer/sharedHtml";
 
@@ -10,7 +11,17 @@ const exposes = (read: () => unknown) => {
   }
 };
 
+// A STUN request to this listener is how a page learns, and tells its sender, the viewer's address and when Run was pressed
+const stunListener = async () => {
+  const socket = createSocket("udp4");
+  let packets = 0;
+  socket.on("message", () => packets++);
+  await new Promise<void>(resolve => socket.bind(0, "127.0.0.1", resolve));
+  return { port: socket.address().port, packets: () => packets, close: () => socket.close() };
+};
+
 test("an interactive attachment stays outside the game, even on an authenticated page", async ({ page, context }) => {
+  const stun = await stunListener();
   const host = "https://play.example.invalid/fixture?private=sentinel#secret";
   const unexpected: string[] = [];
   await context.route("**/*", async route => {
@@ -42,6 +53,19 @@ test("an interactive attachment stays outside the game, even on an authenticated
       if (event.data?.type === "chat") document.body.dataset.chat = "changed";
     });
   });
+  // Control: the same request from an unsandboxed page does reach the listener, so zero packets below means the sandbox stopped it
+  await page.evaluate(`(async () => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${stun.port}" }] });
+    pc.createDataChannel("control");
+    await pc.setLocalDescription(await pc.createOffer());
+    window.addEventListener("pagehide", () => pc.close());
+    window.controlConnection = pc;
+  })()`);
+  await expect.poll(() => stun.packets()).toBeGreaterThan(0);
+  // Stop the control's own retries, so only the sandboxed page can add to the count
+  await page.evaluate(() => (window as unknown as { controlConnection: RTCPeerConnection }).controlConnection.close());
+  await page.waitForTimeout(500);
+  const control = stun.packets();
   // Exercise the production Svelte action, including its sandbox and the host message guard.
   const source = `<!doctype html><body><output></output>
   <script>
@@ -58,6 +82,14 @@ test("an interactive attachment stays outside the game, even on an authenticated
       topNavigation: blocked(() => top.location.href = "https://other.example.invalid/"),
       popup: !window.open("https://other.example.invalid/"),
       opaque: self.origin === "null",
+      standards: document.compatMode === "CSS1Compat",
+      dnsHints: document.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.content === "off",
+      webrtc: ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"].every(name => {
+        const make = win => { try { const pc = new win[name]({ iceServers: [{ urls: "stun:127.0.0.1:${stun.port}" }] }); pc.createDataChannel("x"); pc.createOffer().then(o => pc.setLocalDescription(o)); return true } catch { return false } };
+        // The page's own window, and a frame it makes for itself (about:blank is not stopped by frame-src)
+        const frame = document.body.appendChild(document.createElement("iframe"));
+        return !make(window) && !make(frame.contentWindow);
+      }),
     };
     top.postMessage({ type: "chat" }, "*");
     fetch("https://play.example.invalid/private", {credentials: "include"}).catch(() => {
@@ -75,8 +107,12 @@ test("an interactive attachment stays outside the game, even on an authenticated
   await expect(output).not.toBeEmpty();
   expect(JSON.parse(await output.innerText())).toEqual({
     cookie: true, storage: true, session: true, parent: true, game: true, signIn: true,
-    privateUrl: true, topNavigation: true, popup: true, opaque: true, fetch: true,
+    privateUrl: true, topNavigation: true, popup: true, opaque: true, standards: true, dnsHints: true, webrtc: true, fetch: true,
   });
+  // Give any STUN request the page made time to arrive: none did
+  await page.waitForTimeout(1500);
+  expect(stun.packets()).toBe(control);
+  stun.close();
   // A page can also try to navigate *itself*. The trusted shell's frame-src
   // must reject that navigation, even though the page's own CSP cannot do so.
   const shellBody = page.frameLocator("#viewer").locator("body");
