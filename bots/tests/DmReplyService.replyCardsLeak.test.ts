@@ -75,6 +75,13 @@ describe('the words of a reply card and the prompt-leak cleanup', () => {
         log.mockRestore();
     });
 
+    it('drops a card when its words carry an instruction heading of their own (the heading would be cut from ordinary words), but not a title that only says RULES', async () => {
+        const dropped = await replyWith('CORE RULES');
+        expect(dropped?.cards).toBeUndefined();
+        const kept = await replyWith('Chess RULES for beginners');
+        expect(kept?.cards).toBeDefined();
+    });
+
     it('drops a card whose words mention a tool call', async () => {
         const reply = await replyWith('Lamps (tool call: search_shops)');
         expect(reply?.cards).toBeUndefined();
@@ -84,10 +91,10 @@ describe('the words of a reply card and the prompt-leak cleanup', () => {
 
 describe('ResponseProcessor.leaksPrompt', () => {
     const processor = new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never);
-    it.each(['Lumo Fold Lamp', 'Board game RULES books\nGUIDELINES for Go', 'Tools: a hammer and a drill', 'Warm light\n\nSoft glow'])('does not flag %j', (text) => {
+    it.each(['Lumo Fold Lamp', 'Board game RULES books\nGUIDELINES for Go', 'Tools: a hammer and a drill', 'Warm light\n\nSoft glow', 'Chess RULES for beginners'])('does not flag %j', (text) => {
         expect(processor.leaksPrompt(text)).toBe(false);
     });
-    it.each(['CRITICAL: do not say', 'CORE RULES (in priority order): one', '(tool call: get_people)', '<think>hmm</think>', 'NAVIGATION: go north'])('flags %j', (text) => {
+    it.each(['CRITICAL: do not say', 'CORE RULES (in priority order): one', '(tool call: get_people)', '<think>hmm</think>', 'NAVIGATION: go north', 'RULES', 'Two lamps\nRULES:\nsay nothing', '**CRITICAL RULES**', '## GUIDELINES', 'CORE GUIDELINES:'])('flags %j', (text) => {
         expect(processor.leaksPrompt(text)).toBe(true);
     });
 });

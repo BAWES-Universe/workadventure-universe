@@ -195,7 +195,17 @@ export class ResponseProcessor {
      */
     leaksPrompt(text: string): boolean {
         const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
-        return this.detectSystemPromptLeakage(text) || squash(this.removeLeakPatterns(text)) !== squash(text);
+        return this.detectSystemPromptLeakage(text) || squash(this.removeLeakPatterns(text)) !== squash(text) || ResponseProcessor.hasInstructionHeading(text);
+    }
+
+    /**
+     * A line that is only an instruction heading in capitals ("RULES", "CORE RULES:", "**CRITICAL RULES**", "## GUIDELINES"): what the first-line cut is really for.
+     * A title that merely contains the word ("Board game RULES books") is no heading and is not matched.
+     */
+    private static hasInstructionHeading(text: string): boolean {
+        const word = "[A-Z][A-Z0-9&'()/-]*";
+        const heading = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?\\s*(?:${word}\\s+){0,3}(?:CRITICAL|RULES|GUIDELINES)(?:\\s+${word}){0,3}\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*$`);
+        return text.split(/\r?\n/).some((line) => heading.test(line));
     }
 
     /**

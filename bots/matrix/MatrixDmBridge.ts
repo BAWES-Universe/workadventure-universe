@@ -4255,7 +4255,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The edit repeats the words in a new room-wide event, so it goes only while the chat is still theirs alone: not cleared (or being cleared, even by a try that failed),
         // not of a Brick being deleted, and the room holds the person and the Brick only (asked of the homeserver again right before it goes, as for every send to that person)
         const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
-        const aloneNow = async () => stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && stillOurs();
+        // And the room shows its earlier events to whoever joins later (`shared`, the way every chat is made, or `world_readable`): then a person who joins in the moment between
+        // the last look and the send could read the original words anyway, and the edit tells them nothing new. A room that hides earlier events from a late joiner gets no
+        // picture update, so no race can hand them words
+        const aloneNow = async () =>
+            stillOurs() &&
+            (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true &&
+            ['shared', 'world_readable'].includes((await this.client.getHistoryVisibility(botUserId, roomId)) ?? '') &&
+            stillOurs();
         try {
             if (!(await aloneNow())) {
                 console.log('[ReplyCards] picture_refused:chat_not_theirs');

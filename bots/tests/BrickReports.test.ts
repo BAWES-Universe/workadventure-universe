@@ -683,6 +683,7 @@ function makeClient(): any {
         sendMessage: vi.fn(async () => '$evt'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]),
+        getHistoryVisibility: vi.fn(async (): Promise<string | null> => 'shared'),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
