@@ -206,11 +206,22 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
 
-/** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 /** Retry delivery of the same outcome only. The App call itself is never repeated here. */
 export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
+/** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 const PERSON_BACK_WAIT_MS = 1500;
+
+/** A reply owns its guard across tool rounds. Rewriting the same reply keeps it, a new message starts fresh. */
+function appAttempts(memory?: BotPlayerMemory, fresh = false) {
+    const uncertain = (!fresh && memory?.sharedUncertain) || new Set<string>();
+    const inFlight = (!fresh && memory?.sharedInFlight) || new Map<string, Promise<unknown>>();
+    if (memory) {
+        memory.sharedUncertain = uncertain;
+        memory.sharedInFlight = inFlight;
+    }
+    return { uncertain, inFlight };
+}
 
 /**
  * A write that was cut off at the reply's length limit and has no save that makes up for it yet: which kind it was, and what it was about, as far as the
@@ -706,6 +717,10 @@ export class AIService {
             }
             let answer: AppUseAnswer;
             try {
+                // A direct call reserves a use in Orbit. Be able to retain its receipt before asking for one.
+                if (abortSignal?.aborted || (!entry.readyMade && (!this.appSettle || this.appSettle.available?.() === false))) {
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                }
                 answer = await this.appUse(use.botId, entry.serverId, { ...use, tool: toolName, argumentNames: Object.keys(args ?? {}) });
             } catch {
                 return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
@@ -730,6 +745,11 @@ export class AIService {
             ownUse = answer.ownUse === true;
             const needsReport = ownUse || !!shared;
             if (needsReport && (entry.readyMade || !this.appSettle || (ownUse && shared))) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            // The caller may have stopped while Orbit was reserving this attempt. Nothing has been sent to the App.
+            if (abortSignal?.aborted) {
+                if (needsReport) await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'failed' } : 'failed');
+                return { error: 'The request was cancelled before the App was called.', outcome: 'not_sent', cancelled: true };
+            }
             // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
             // sent, so the use is given back.
             if (visitor && !shared) {
@@ -770,7 +790,7 @@ export class AIService {
                     pending = false;
                     await this.settleUse(use, entry.serverId, outcome);
                     if (shared && outcome !== 'failed') this.tellOwner(use.botId, heldNote);
-                    if (rawResult == null || (rawResult.outcome === 'uncertain' && typeof rawResult.error !== 'string')) {
+                    if (rawResult == null || (typeof rawResult === 'object' && !Array.isArray(rawResult) && typeof rawResult.error !== 'string')) {
                         return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
                     }
                 }
@@ -1933,8 +1953,6 @@ export class AIService {
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
             startControlTurn(memory?.computerControls, message);
-            memory?.sharedUncertain?.clear();
-            memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
             memory?.cardsAgain?.clear();
             memory?.filesMade?.clear();
@@ -1942,6 +1960,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const attempts = appAttempts(turnMemory, !isRetry);
         const computerTurn = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
@@ -2891,7 +2910,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, attempts);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -6021,7 +6040,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        attempts = appAttempts(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined)
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6599,64 +6619,56 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = { error: appNotUsedLine('not_shared', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'not_sent' };
                                 break;
                             }
-                            if (verdict.kind === 'ask' && !forOthers) {
-                                // A card in a direct message asks for the OK; the call waits there, not here (#1657)
-                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
-                                if (asked.kind === 'result') {
-                                    result = asked.result;
-                                    break;
-                                }
-                            }
-                            let release: (() => void) | undefined;
-                            if (verdict.kind === 'run' && verdict.heading === 'makesNew' && !forOthers) {
-                                // Runs right away, until a request would make more than the bot's limit (#1662)
-                                const counted = await this.checkHowMany(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
-                                if (counted.kind === 'result') {
-                                    result = counted.result;
-                                    break;
-                                }
-                                release = counted.release;
-                            }
-                            // A job that may have run for someone else is not sent again in this reply, whatever the model asks (#2006): the same job with the
-                            // same inputs gets the answer of the first try. Orbit never runs the same call twice either, but each ask here is a new call
-                            const memory = forOthers && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                            // The key is of what would be sent, not of what the model wrote: an extra input nobody picked is dropped before the App is
-                            // called, so a repeat that differs only by it is the same job
-                            const sentArgs: Record<string, unknown> =
-                                forOthers && mcpServerConfig.sharedJob
-                                    ? Object.fromEntries(Object.entries(parsedArgs ?? {}).filter(([name]) => mcpServerConfig.sharedJob?.inputs.includes(name)))
-                                    : (parsedArgs ?? {});
-                            const repeatKey = `${toolCall.name}:${stableJson(sentArgs)}`;
-                            if (memory?.sharedUncertain?.has(repeatKey)) {
+                            // A fresh model id must not repeat a write that may already have run. Include the grant
+                            // and caller, and hash only the arguments the App receives. A visitor's extra fields are dropped.
+                            const protect = forOthers || (!mcpServerConfig.readyMade && !mcpServerConfig.keyApp && verdict.heading !== 'looksUp');
+                            const sentArgs = forOthers && mcpServerConfig.sharedJob
+                                ? Object.fromEntries(Object.entries(parsedArgs ?? {}).filter(([name]) => mcpServerConfig.sharedJob?.inputs.includes(name)))
+                                : (parsedArgs ?? {});
+                            const repeatKey = protect
+                                ? createHash('sha256').update(stableJson([mcpServerConfig.serverId, forOthers, runsAs, toolCall.name, sentArgs])).digest('hex')
+                                : undefined;
+                            if (repeatKey && attempts.uncertain.has(repeatKey)) {
                                 result = { error: alreadyAskedLine('unknown', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'uncertain' };
                                 break;
                             }
-                            // The same job with the same inputs asked twice in one round (the calls of a round start together) is one try: the second
-                            // waits for the first and is given its answer, so it is neither counted nor sent a second time
-                            const alongside = memory?.sharedInFlight?.get(repeatKey);
+                            // Join before asking for approval or counting makes. Parallel copies consume just one place.
+                            const alongside = repeatKey && attempts.inFlight.get(repeatKey);
                             if (alongside) {
                                 result = await alongside;
                                 break;
                             }
-                            if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
-                            const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
-                                botId: botId!,
-                                callId: toolCall.id,
-                                ...(verdict.heading ? { heading: verdict.heading } : {}),
-                                ...(forOthers ? { forOthers: true } : {}),
-                                ...(runsAs ? { requesterKey: runsAs } : {}),
-                            });
-                            if (memory) (memory.sharedInFlight ??= new Map()).set(repeatKey, running);
+                            const run = async () => {
+                                if (verdict.kind === 'ask' && !forOthers) {
+                                    const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                    if (asked.kind === 'result') return asked.result;
+                                }
+                                let release: (() => void) | undefined;
+                                if (verdict.kind === 'run' && verdict.heading === 'makesNew' && !forOthers) {
+                                    const counted = await this.checkHowMany(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                    if (counted.kind === 'result') return counted.result;
+                                    release = counted.release;
+                                }
+                                if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                                const answer = await this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
+                                    botId: botId!,
+                                    callId: toolCall.id,
+                                    ...(verdict.heading ? { heading: verdict.heading } : {}),
+                                    ...(forOthers ? { forOthers: true } : {}),
+                                    ...(runsAs ? { requesterKey: runsAs } : {}),
+                                });
+                                // Only a confirmed failure gives the quantity back.
+                                if (repeatKey && settleOutcomeOf(answer) === 'unknown') attempts.uncertain.add(repeatKey);
+                                if (release && ['failed', 'notSent'].includes(outcomeOf(answer))) release();
+                                return answer;
+                            };
+                            const running = run();
+                            if (repeatKey) attempts.inFlight.set(repeatKey, running);
                             try {
                                 result = await running;
                             } finally {
-                                if (memory?.sharedInFlight?.get(repeatKey) === running) memory.sharedInFlight.delete(repeatKey);
+                                if (repeatKey) attempts.inFlight.delete(repeatKey);
                             }
-                            if (memory && result && typeof result === 'object' && !Array.isArray(result) && (result as { outcome?: unknown }).outcome === 'uncertain') {
-                                (memory.sharedUncertain ??= new Set()).add(repeatKey);
-                            }
-                            // A call that proved it made nothing doesn't count toward the limit
-                            if (release && ['failed', 'notSent'].includes(outcomeOf(result))) release();
                             if (botId && !forOthers && mcpServerConfig.readyMade && isJoinedLookup(toolCall.name)) this.sessionOwners.note(botId, result, mcpServerConfig.serverId);
                             // What a ready-made App's own lookups answer (its search, its schemas) never shows the Brick an action that is Off for it
                             // Every App under this name counts, not only the one that answered: the first entry holds them all

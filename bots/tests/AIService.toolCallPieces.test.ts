@@ -45,6 +45,7 @@ vi.mock("../mcp/MCPConnector", () => ({
         clearCache: vi.fn(),
     },
     toolTimeoutMs: vi.fn(() => 60_000),
+    signInRefusalOf: vi.fn(() => undefined),
 }));
 
 
@@ -119,7 +120,7 @@ describe("AIService – a tool call's arguments in pieces", () => {
         vi.clearAllMocks();
         mockGenerateStream.mockReset();
         mockExecuteToolCall.mockReset();
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         const mod = await import("../ai/AIService");
         AIService = mod.AIService;
     });

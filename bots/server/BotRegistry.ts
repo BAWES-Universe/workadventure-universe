@@ -8,6 +8,7 @@
 import { createClient, type RedisClientType, commandOptions } from 'redis';
 import type { ForgetQueueRedis } from '../memory/ForgetQueue';
 import type { EvidenceRedis } from './ComputerEvidenceStore';
+import type { AppReceiptRedis } from './AppUseOutbox';
 import { sendGroupOf } from '../matrix/SendGroup';
 
 /** How long a stop waits for Redis to answer before it cuts the connection off. */
@@ -442,6 +443,10 @@ export class BotRegistry {
     /** The shared store's client while it is connected (and ready), null while it is not: where the evidence of failed computer jobs waits for Orbit (it survives a restart). */
     evidenceClient(): EvidenceRedis | null {
         return isUp(this.redis) ? (this.redis as unknown as EvidenceRedis) : null;
+    }
+
+    appReceiptClient(): AppReceiptRedis | null {
+        return isUp(this.redis) ? this.redis : null;
     }
 
     /** Whether Redis is up, so messages waiting for a resting bot survive a restart and reach every bot server. */

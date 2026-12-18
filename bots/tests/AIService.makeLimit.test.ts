@@ -104,6 +104,19 @@ describe('making new things', () => {
         expect(counts.soFar('uuid-sara')).toBe(5);
     });
 
+    it('checks a repeated owner write before counting makes or asking for approval again', async () => {
+        const chat = memory.getMemory();
+        const { service, counts, propose } = setup({ mem: { getMemory: () => chat } });
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ error: 'No answer', outcome: 'uncertain' } as never);
+        const write = (id: string) => ({ id, name: 'make_images', arguments: JSON.stringify({ prompt: 'a', n: 5 }) });
+        const run = (...ids: string[]) => service['executeToolCalls'](ids.map(write), undefined, undefined, SERVERS as never, undefined, undefined, 'b1', 7);
+        const results = [...await run('a', 'b'), ...await run('c')];
+        expect(results.map(({ result }) => result.outcome)).toEqual(['uncertain', 'uncertain', 'uncertain']);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(propose).not.toHaveBeenCalled();
+        expect(counts.soFar('uuid-sara')).toBe(5);
+    });
+
     it('makes one image right away', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const { service, propose } = setup();

@@ -290,16 +290,14 @@ function parseMcpResponse(response: any, requestId?: string): any {
         // Streams may end their lines with \r\n; a blank line separates messages either way
         const text = (typeof data === 'string' ? data : String(data)).replace(/\r\n?/g, '\n');
         const parsedMessages: any[] = [];
-        let incomplete = false;
-        for (const msg of text.split('\n\n')) {
-            const dataLines: string[] = [];
-            for (const line of msg.trim().split('\n')) {
-                if (line.startsWith('data:')) {
-                    dataLines.push(line.slice(5).replace(/^ /, ''));
-                }
-            }
+        // Even syntactically valid JSON cannot confirm a call until the event's terminating blank line arrives.
+        const frames = text.split('\n\n');
+        const isData = (line: string) => line === 'data' || line.startsWith('data:');
+        let incomplete = frames[frames.length - 1].split('\n').some(isData);
+        for (const msg of frames) {
+            const dataLines = msg.split('\n').filter(isData).map((line) => line.slice(5).replace(/^ /, ''));
             const frame = dataLines.join('\n');
-            if (frame) {
+            if (dataLines.length) {
                 try {
                     const message = JSON.parse(frame);
                     if (!isRpcObject(message)) incomplete = true;
@@ -369,15 +367,13 @@ function confirmsToolCall(message: unknown, requestId: string): boolean {
 const NEVER_CONNECTED_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
 
 /**
- * Whether a failed request provably never ran on the server, so sending it
- * again cannot run it twice: the connection was never made, or the server
- * answered 404 to our session id, which the MCP spec reserves for "session
- * not found" (the request was not processed). Anything else, a 5xx, a reset
- * connection or a timeout, may have run.
+ * A metered request may be sent again only if the connection was never made.
+ * A 404 can refer to the requested resource even on a session. Keep legacy
+ * session recovery for calls that do not need a receipt.
  */
-function requestNeverRan(error: any, sentSessionId: boolean): boolean {
+function requestNeverRan(error: any, sentSessionId: boolean, requireReceipt: boolean): boolean {
     const status = error?.response?.status;
-    if (status !== undefined) return status === 404 && sentSessionId;
+    if (status !== undefined) return !requireReceipt && status === 404 && sentSessionId;
     return NEVER_CONNECTED_CODES.has(error?.code);
 }
 
@@ -564,11 +560,9 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         if (method === 'tools/call') callSubmitted = true;
         const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined);
         if (typeof answer.status === 'number' && answer.status >= 400) {
-            // The link refused or lost the session: it did not run, and the next call opens a fresh session
+            // The link may have lost the session. Its status alone cannot prove a submitted action never ran.
             forgetUsed();
-            // Not tried again: Orbit already counted this call id, and a second send would be refused as already made.
-            // A session that went idle is caught before the call (see LINK_SESSION_IDLE_CHECK_MS), so this is only a race.
-            return { data: null, neverRan: answer.status === 404 && sessionId !== undefined, retryable: false, status: answer.status };
+            return { ...NOT_ANSWERED, status: answer.status };
         }
         const kept = mcpSessionInitCache.get(key);
         if (kept && kept === used) kept.usedAt = Date.now();
@@ -596,9 +590,9 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         }
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
-        // Orbit said no (not allowed, not found, a message it does not pass): nothing reached the link. Anything else, and a
-        // call Orbit already counted (409), may have run.
-        return status !== undefined && [400, 403, 404].includes(status) ? NOT_SENT : NOT_ANSWERED;
+        // Only Orbit's explicit missing-grant refusal distinguishes a 404 from a lost answer.
+        const gone = status === 404 && error.response?.data?.allowed === false && error.response?.data?.reason === 'gone';
+        return status === 400 || status === 403 || gone ? NOT_SENT : NOT_ANSWERED;
     }
 }
 
@@ -836,7 +830,7 @@ async function sendJsonRpc(
             if (method !== 'initialize') {
                 mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
             }
-            const neverRan = requestNeverRan(error, sessionId !== undefined);
+            const neverRan = requestNeverRan(error, sessionId !== undefined, requireReceipt);
             return { data: null, neverRan, retryable: neverRan, confirmed: isSignInRefusal(answered), ...(typeof status === 'number' ? { status } : {}) };
         } else {
             // The error's words can quote what was asked of the tool: only the method and the kind of error are kept
@@ -1375,10 +1369,8 @@ export class MCPConnector {
         if (attempt.listChanged) MCPConnector.forgetServerList(serverId);
 
         if (!response) {
-            // Send the call again only when it provably never ran (never
-            // connected, or the server dropped our stale session): a server
-            // that answered 5xx, reset the connection or timed out may have
-            // done the work already, and a second send would do it twice.
+            // Metered calls retry only before a connection was established.
+            // A timeout, reset or HTTP error may follow a completed action.
             // The failed call dropped the cached session, so the retry
             // initializes a fresh one. A cancelled turn never retries.
             // With a Patience, the retry only gets the time that is left of it.
@@ -1419,9 +1411,12 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
-            return outcome === 'not_sent'
+            const failure = outcome === 'not_sent'
                 ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
                 : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+            // An initialize 401 diagnoses the sign-in separately from the action's uncertain outcome.
+            if (attempt.status === 401) signInRefusals.set(failure, 401);
+            return failure;
         }
 
         if (requireReceipt && !attempt.confirmed) {

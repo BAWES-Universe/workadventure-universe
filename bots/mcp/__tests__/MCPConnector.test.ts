@@ -15,7 +15,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { lookup } from 'dns/promises';
-import { MCPConnector, REQUEST_TIMEOUT, toolTimeoutMs, unsendableHeader, type McpToolDefinition } from '../MCPConnector';
+import { MCPConnector, REQUEST_TIMEOUT, signInRefusalOf, toolTimeoutMs, unsendableHeader, type McpToolDefinition } from '../MCPConnector';
 import { guardedLookup } from '../outboundGuard';
 
 // ---------------------------------------------------------------------------
@@ -619,9 +619,46 @@ describe('MCPConnector', () => {
                 const reply = (id: string) => ({ ...MOCK_WEATHER_CALL_RESPONSE, id });
                 expect(await call((id) => sse({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error' } }), true)).toMatchObject({ outcome: 'uncertain' });
                 expect(await call((id) => sse(reply(id)) + 'data: {', true)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call((id) => sse(reply(id)) + 'data:\n\n', true)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call((id) => sse(reply(id)).replace('data:', '  data:'), true)).toMatchObject({ outcome: 'uncertain' });
+                expect(await call((id) => sse(reply(id)) + ': keepalive\n', true)).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
                 expect(await call((id) => sse(reply(id)), true, 202)).toMatchObject({ outcome: 'uncertain' });
                 expect(await call(reply, true, 200, 'text/plain')).toMatchObject({ outcome: 'uncertain' });
                 expect(await call(reply, true, 200, 'application/json')).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
+            });
+
+            it.each(['direct', 'hosted'])('requires a terminating blank line for every %s receipt event', async (route) => {
+                vi.stubEnv('BOT_SERVICE_TOKEN', 'demo-service');
+                try {
+                    const link = route === 'hosted' ? { orbitUrl: 'https://orbit.example', botId: 'demo-bot', serverId: 's', forOwner: true } : undefined;
+                    const frames = [
+                        (complete: string) => complete.trimEnd(),
+                        (complete: string) => complete.slice(0, -1),
+                        (complete: string) => complete + sse(progressNotice).trimEnd(),
+                        (complete: string) => complete.replace(/\n/g, '\r\n'),
+                    ];
+                    let calls = 0;
+                    mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                        const message = link ? body.message : body;
+                        if (message.method === 'initialize') return link ? { data: { status: 200, sessionId: 'demo-session' } } : MOCK_INIT_RESPONSE;
+                        if (message.method === 'notifications/initialized') return { data: { status: 202 } };
+                        const stream = frames[calls++](sse({ ...MOCK_WEATHER_CALL_RESPONSE, id: message.id }));
+                        return link
+                            ? { data: { status: 200, contentType: 'text/event-stream', body: stream } }
+                            : { data: stream, status: 200, headers: { 'content-type': 'text/event-stream' } };
+                    });
+                    for (const index of frames.keys()) {
+                        const result = await MCPConnector.executeToolCall(
+                            's', 'https://weather.example.com/mcp', 'get_weather', {}, 'none', undefined, undefined, 'demo-player', undefined, undefined,
+                            link ? { ...link, callId: `call-${index}` } : undefined, !link
+                        );
+                        if (index === frames.length - 1) expect(result).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
+                        else expect(result).toMatchObject({ outcome: 'uncertain' });
+                        expect(calls).toBe(index + 1);
+                    }
+                } finally {
+                    vi.unstubAllEnvs();
+                }
             });
 
             it('accepts well-formed media and resources and ignores outcome flags in structured App data', async () => {
@@ -815,6 +852,16 @@ describe('MCPConnector', () => {
             expect(toolCalls()).toHaveLength(1);
         });
 
+        it('keeps the initialize 401 diagnostic separate from an uncertain metered call after a 400', async () => {
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                throw makeAxiosError(body?.method === 'initialize' ? 401 : 400);
+            });
+            const result = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, undefined, undefined, undefined, undefined, true);
+            expect(signInRefusalOf(result)).toBe(401);
+            expect(result).toMatchObject({ outcome: 'uncertain', hint: expect.stringContaining('Do not call this tool again') });
+            expect(toolCalls()).toHaveLength(1);
+        });
+
         it('sends the call once when the connection drops after it went out', async () => {
             mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
                 if (body?.method === 'initialize') return MOCK_INIT_RESPONSE;
@@ -897,7 +944,42 @@ describe('MCPConnector', () => {
             expect(toolCalls()).toHaveLength(2);
         });
 
-        it('sends the call again on a fresh session when the server no longer knows ours (404)', async () => {
+        it('never retries a metered call or claims nothing ran after a 404 with a session', async () => {
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                if (body?.method === 'initialize') return INIT_WITH_SESSION;
+                throw makeAxiosError(404);
+            });
+            const result = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, 'demo-player', undefined, undefined, undefined, true);
+            expect(result).toMatchObject({ outcome: 'uncertain' });
+            expect(toolCalls()).toHaveLength(1);
+            expect(toolCalls()[0][2]?.headers).toMatchObject({ 'Mcp-Session-Id': 'old-session' });
+        });
+
+        it.each([
+            ['a hosted App', 'uncertain'],
+            ['an unqualified Orbit response', 'uncertain'],
+            ['a missing grant confirmed by Orbit', 'not_sent'],
+        ])('sends a hosted action once when a 404 comes from %s', async (source, expected) => {
+            vi.stubEnv('BOT_SERVICE_TOKEN', 'demo-service');
+            try {
+                const link = { orbitUrl: 'https://orbit.example', botId: 'demo-bot', serverId: 's', callId: 'demo-call', forOwner: true };
+                const calls: string[] = [];
+                mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                    if (body.message.method === 'initialize') return { data: { status: 200, sessionId: 'demo-session' } };
+                    if (body.message.method === 'notifications/initialized') return { data: { status: 202 } };
+                    calls.push(body.sessionId);
+                    if (source === 'a hosted App') return { data: { status: 404, body: '' } };
+                    throw makeAxiosError(404, source === 'a missing grant confirmed by Orbit' ? { allowed: false, reason: 'gone' } : undefined);
+                });
+                const result = await MCPConnector.executeToolCall('s', URL_, 'send_message', {}, 'none', undefined, undefined, undefined, undefined, undefined, link);
+                expect(result).toMatchObject({ outcome: expected });
+                expect(calls).toEqual(['demo-session']);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it('retains legacy session recovery for calls without receipts (404)', async () => {
             let inits = 0;
             mockedAxios.post.mockImplementation(async (_url: string, body: any, config?: any) => {
                 if (body?.method === 'initialize') {

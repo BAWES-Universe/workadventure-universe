@@ -96,6 +96,17 @@ export type AppUseCheck = (botId: string, serverId: string, request: AppUseReque
 const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete', 'paused', 'not_shared', 'busy', 'already_asked'];
 const TIMEOUT_MS = 8_000;
 
+/**
+ * Deploy ADMIN_API_URL as the final HTTPS address, including on internal networks.
+ * Neither request will follow redirects with the bot service token.
+ */
+function orbitBase(address: string): string | undefined {
+    if (!/^https:\/\//i.test(address)) return undefined;
+    const url = new URL(address);
+    if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(address)) return undefined;
+    return url.href.replace(/\/+$/, '');
+}
+
 /** The body Orbit takes: only what it was given, so nothing is sent as "undefined". */
 export function useBody(request: AppUseRequest): Record<string, unknown> {
     const heading = orbitHeadingOf(request.heading);
@@ -140,16 +151,20 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
         const where = side();
         if (!where || !where.serviceToken) return { allowed: false, reason: 'unavailable' };
         try {
+            const base = orbitBase(where.adminApiUrl);
+            if (!base) return { allowed: false, reason: 'unavailable' };
             const response = await axios.post(
-                `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
+                `${base}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
                 useBody(request),
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
+                    maxRedirects: 0,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
             );
             if (response.status === 404) return { allowed: false, reason: 'gone' };
+            if (!(response.status >= 200 && response.status < 300)) return { allowed: false, reason: 'unavailable' };
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
@@ -267,24 +282,34 @@ export function ownUseOutcomeOf(result: unknown): OwnUseOutcome {
 
 /** Keep the shared-job quota report distinct from a receipt for an own connection. */
 export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOutcome };
-export type AppUseSettle = (botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>;
+export type AppUseSettle = ((botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>) & {
+    /** Whether a new receipt can be kept for delivery if Orbit is unavailable. */
+    available?: () => boolean;
+};
 
 export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseSettle {
     return async (botId, serverId, callId, settlement) => {
         const where = side();
         if (!where || !where.serviceToken) return false;
         try {
-            await axios.post(
-                `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
+            const base = orbitBase(where.adminApiUrl);
+            if (!base) return false;
+            const response = await axios.post(
+                `${base}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
                 typeof settlement === 'string' ? { callId, outcome: settlement } : { callId, ownUse: true, outcome: settlement.outcome },
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
-                    // A try that already ended the other way (409) or is not found is settled: asking again changes nothing
+                    maxRedirects: 0,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404 || status === 409,
                 }
             );
-            return true;
+            // Older shared jobs consider a missing or already settled try final. An own receipt
+            // stays queued until Orbit acknowledges its result or reports its specific conflict.
+            const ok = response.status >= 200 && response.status < 300;
+            if (typeof settlement === 'string') return ok || response.status === 404 || response.status === 409;
+            return (ok && response.data?.status === settlement.outcome)
+                || (response.status === 409 && response.data?.error === 'No matching open call');
         } catch {
             console.warn('[AppUse] Orbit could not be told how the App call ended');
             return false;

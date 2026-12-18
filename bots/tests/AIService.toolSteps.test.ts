@@ -181,10 +181,29 @@ describe("AIService – the steps a reply shows (#1545)", () => {
         expect(chunks.find((chunk) => chunk.toolStepResults).toolStepResults).toEqual([expect.objectContaining({ id: "r1", ok: false })]);
     });
 
+    it("keeps an uncertain owner write across model rounds and a retry, then permits a new user request", async () => {
+        const { admin, memory } = buildMocks();
+        const chat = memory.getMemory();
+        memory.getMemory.mockReturnValue(chat);
+        mockExecuteToolCall.mockResolvedValue({ error: "No answer", outcome: "uncertain" });
+        const song = (id: string) => calls({ id, name: "generate_music", args: { prompt: "funk" } });
+        mockGenerateStream.mockImplementationOnce(song("first")).mockImplementationOnce(song("second")).mockImplementationOnce(says("Please check."));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        const chunks = await reply(service);
+        expect(chunks.flatMap((chunk) => chunk.toolStepResults ?? []).map((step) => step.id)).toEqual(["first", "second"]);
+        expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
+        mockGenerateStream.mockImplementationOnce(song("rewrite")).mockImplementationOnce(says("Please check."));
+        await drain(service.generateBotResponseStream("bot-1", 42, "make me a song", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+        expect(mockExecuteToolCall).toHaveBeenCalledTimes(1);
+        mockGenerateStream.mockImplementationOnce(song("fresh")).mockImplementationOnce(says("Please check."));
+        await reply(service);
+        expect(mockExecuteToolCall).toHaveBeenCalledTimes(2);
+    });
+
     it("ends calls the bot announced but never ran, once it reached its step limit, as not done", async () => {
         const { admin, memory } = buildMocks();
         admin.getBotAiCredentials.mockResolvedValue({ ...provider, limits: { steps: 1 } });
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(calls({ id: "c1", name: "generate_music", args: { prompt: "funk" } }))
             .mockImplementationOnce(calls({ id: "c2", name: "generate_music", args: { prompt: "disco" } }))
@@ -206,7 +225,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
             const { admin, memory } = buildMocks();
             admin.getBotAiCredentials.mockResolvedValue({ ...provider, limits: { steps: 1 } });
             mockExecuteToolCall.mockReset();
-            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+            mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
             mockGenerateStream.mockReset();
             mockGenerateStream
                 .mockImplementationOnce(calls({ id: "c1", name: "generate_music", args: { prompt: "funk" } }))
@@ -231,7 +250,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
                 toolServerMap: new Map([["github_list_files", { serverId: "s1", serverUrl: "https://orbit.test/mcp", authType: "none", title: "GitHub" }]]),
             });
             mockExecuteToolCall.mockReset();
-            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "README.md" }] });
+            mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "README.md" }]);
             mockGenerateStream.mockReset();
             mockGenerateStream
                 .mockImplementationOnce(calls({ id: "g1", name: "github_list_files", args: { repo: "acme/tools" } }))
@@ -258,7 +277,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
                 toolServerMap: new Map([["github_create_issue", { serverId: "s1", serverUrl: "https://orbit.test/mcp", authType: "none", title: "GitHub" }]]),
             });
             mockExecuteToolCall.mockReset();
-            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "opened" }] });
+            mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "opened" }]);
             mockGenerateStream.mockReset();
             mockGenerateStream
                 .mockImplementationOnce(calls({ id: "g1", name: "github_create_issue", args: { repo: "acme/tools", title: "Bug" } }))
@@ -284,7 +303,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
                 toolServerMap: new Map([["COMPOSIO_MULTI_EXECUTE_TOOL", { serverId: "s1", serverUrl: "https://apps.test/mcp", authType: "none", title: "Apps", readyMade: true, orbitUrl: "https://orbit.test" }]]),
             });
             mockExecuteToolCall.mockReset();
-            mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+            mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
             mockGenerateStream.mockReset();
             mockGenerateStream
                 .mockImplementationOnce(
@@ -334,7 +353,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
     it("announces a call the moment its name is known, while its arguments are still coming in", async () => {
         const { admin, memory } = buildMocks();
         const events: string[] = [];
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(async function* () {
                 yield { content: "Let me make that.", done: false };
@@ -363,7 +382,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
     it("starts the line when a provider says a call began (Claude's block start), then runs the complete call once, announced once", async () => {
         const { admin, memory } = buildMocks();
         const events: string[] = [];
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(async function* () {
                 yield { content: "", done: false, toolCalls: [{ id: "c1", name: "generate_music", arguments: "", began: true }] };
@@ -406,7 +425,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
 
     it("starts the line for a later round's call that began", async () => {
         const { admin, memory } = buildMocks();
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(calls({ id: "c1", name: "generate_music", args: { prompt: "funk" } }))
             .mockImplementationOnce(async function* () {
@@ -435,7 +454,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
     it("starts the line for an OpenAI-style call at its first piece (id and name), though later pieces carry no id", async () => {
         const { admin, memory } = buildMocks();
         const events: string[] = [];
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(async function* () {
                 // What OpenAIProvider yields: the first delta names the call, the next ones only add arguments (the id is undefined)
@@ -468,7 +487,7 @@ describe("AIService – the steps a reply shows (#1545)", () => {
 
     it("announces the calls of a later round when they begin too", async () => {
         const { admin, memory } = buildMocks();
-        mockExecuteToolCall.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
+        mockExecuteToolCall.mockResolvedValue([{ type: "text", text: "ok" }]);
         mockGenerateStream
             .mockImplementationOnce(calls({ id: "c1", name: "generate_music", args: { prompt: "funk" } }))
             .mockImplementationOnce(async function* () {
