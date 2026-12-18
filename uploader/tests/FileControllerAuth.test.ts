@@ -44,10 +44,12 @@ jest.mock("../src/Enum/EnvironmentVariable", () => ({
 }));
 
 const uploadFile = jest.fn<(name: string) => Promise<string>>();
+const uploadTempFile = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
 const deleteFileById = jest.fn<(id: string) => Promise<void>>();
 jest.mock("../src/Service/UploaderService", () => ({
   uploaderService: {
     uploadFile: (name: string) => uploadFile(name),
+    uploadTempFile: () => uploadTempFile(),
     deleteFileById: (id: string) => deleteFileById(id),
   },
   CdnNotConfiguredError: class CdnNotConfiguredError extends Error {},
@@ -143,6 +145,33 @@ describe("chat file uploads, who may upload and delete", () => {
     expect(response.status).toBe(401);
     expect(response.data).toEqual({ message: "not-logged" });
     expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("checks audio authorization first, then the independent broadcast limit and signature", async () => {
+    const token = sessionToken({ identifier: "test-player", accessToken: "test-oidc" });
+    async function postAudio(size: number, auth: string, valid = true) {
+      const form = new FormData();
+      const wave = Buffer.alloc(size);
+      if (valid) {
+        wave.write("RIFF");
+        wave.write("WAVEfmt ", 8);
+      }
+      form.append("file", wave, { filename: "test.wav", contentType: "audio/wav" });
+      return axios.post(`${url}/upload-audio-message`, form.getBuffer(), {
+        headers: { ...form.getHeaders(), Authorization: auth },
+        validateStatus: () => true,
+      });
+    }
+    config.mockImplementation(async () => Response.json({ values: { broadcastAudioMb: 1, personFileMb: 20 } }));
+    expect((await postAudio(16, "")).status).toBe(401);
+    expect(config).not.toHaveBeenCalled();
+    expect((await postAudio(16, token, false)).status).toBe(415);
+    const over = await postAudio(1048577, token);
+    expect(over.status).toBe(413);
+    expect(over.data.maxFileSize).toBe(1048576);
+    expect(uploadTempFile).not.toHaveBeenCalled();
+    expect((await postAudio(1048576, token)).status).toBe(200);
+    expect(uploadTempFile).toHaveBeenCalledTimes(1);
   });
 
   it.each([19.9, 20, 20.1])("uses the inclusive person limit at %s MB", async (mb) => {
