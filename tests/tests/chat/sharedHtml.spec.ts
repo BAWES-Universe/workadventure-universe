@@ -27,6 +27,9 @@ test("an interactive attachment stays outside the game, even on an authenticated
   const stunVisible = browserName !== "firefox";
   const host = "https://play.example.invalid/fixture?private=sentinel#secret";
   const unexpected: string[] = [];
+  const log: string[] = [];
+  page.on("console", message => log.push(`${message.type()}: ${message.text()}`));
+  page.on("pageerror", error => log.push(`pageerror: ${error.message}`));
   await context.route("**/*", async route => {
     if (route.request().url().startsWith(host.split("#")[0])) {
       await route.fulfill({ contentType: "text/html", body: '<body><iframe id="viewer"></iframe></body>' });
@@ -72,32 +75,38 @@ test("an interactive attachment stays outside the game, even on an authenticated
   // Exercise the production Svelte action, including its sandbox and the host message guard.
   const source = `<!doctype html><body><output></output>
   <script>
+    const output = document.querySelector("output");
+    const result = { errors: [] };
+    // One check that throws (a browser may refuse a call by throwing, or may not) is a failed check with its reason, never a page that
+    // writes nothing: every check is its own try, and the answer is written at once and again when the blocked request has settled.
+    const check = (name, run) => { try { result[name] = run() } catch (error) { result[name] = false; result.errors.push(name + ": " + error) } };
+    const write = () => { output.textContent = JSON.stringify(result) };
     const blocked = read => { try { read(); return false } catch { return true } };
     const exposes = ${exposes.toString()};
-    const result = {
-      cookie: !exposes(() => document.cookie),
-      storage: blocked(() => localStorage.getItem("account")),
-      session: blocked(() => sessionStorage.getItem("account")),
-      parent: blocked(() => parent.document),
-      game: blocked(() => top.document),
-      signIn: blocked(() => top.localStorage.getItem("account")),
-      privateUrl: !document.baseURI.includes("sentinel") && !document.referrer,
-      topNavigation: blocked(() => top.location.href = "https://other.example.invalid/"),
-      popup: !window.open("https://other.example.invalid/"),
-      opaque: self.origin === "null",
-      standards: document.compatMode === "CSS1Compat",
-      dnsHints: document.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.content === "off",
-      webrtc: ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"].every(name => {
-        const make = win => { try { const pc = new win[name]({ iceServers: [{ urls: "stun:127.0.0.1:${stun.port}" }] }); pc.createDataChannel("x"); pc.createOffer().then(o => pc.setLocalDescription(o)); return true } catch { return false } };
-        // The page's own window, and a frame it makes for itself (about:blank is not stopped by frame-src)
-        const frame = document.body.appendChild(document.createElement("iframe"));
-        return !make(window) && !make(frame.contentWindow);
-      }),
-    };
-    top.postMessage({ type: "chat" }, "*");
+    check("cookie", () => !exposes(() => document.cookie));
+    check("storage", () => blocked(() => localStorage.getItem("account")));
+    check("session", () => blocked(() => sessionStorage.getItem("account")));
+    check("parent", () => blocked(() => parent.document));
+    check("game", () => blocked(() => top.document));
+    check("signIn", () => blocked(() => top.localStorage.getItem("account")));
+    check("privateUrl", () => !document.baseURI.includes("sentinel") && !document.referrer);
+    check("topNavigation", () => blocked(() => top.location.href = "https://other.example.invalid/"));
+    check("popup", () => !window.open("https://other.example.invalid/"));
+    check("opaque", () => self.origin === "null");
+    check("standards", () => document.compatMode === "CSS1Compat");
+    check("dnsHints", () => document.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.content === "off");
+    check("webrtc", () => ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"].every(name => {
+      const make = win => { try { const pc = new win[name]({ iceServers: [{ urls: "stun:127.0.0.1:${stun.port}" }] }); pc.createDataChannel("x"); pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => {}); return true } catch { return false } };
+      // The page's own window, and a frame it makes for itself (about:blank is not stopped by frame-src)
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      return !make(window) && !make(frame.contentWindow);
+    }));
+    result.fetch = false;
+    write();
+    try { top.postMessage({ type: "chat" }, "*") } catch (error) { result.errors.push("postMessage: " + error) }
     fetch("https://play.example.invalid/private", {credentials: "include"}).catch(() => {
       result.fetch = true;
-      document.querySelector("output").textContent = JSON.stringify(result);
+      write();
     });
   </script>
   <img src="https://other.example.invalid/pixel" alt="">
@@ -107,8 +116,19 @@ test("an interactive attachment stays outside the game, even on an authenticated
     content: `shared.runSharedPage(document.getElementById("viewer"), ${JSON.stringify(source)})`,
   });
   const output = page.frameLocator("#viewer").frameLocator("iframe").locator("output");
-  await expect(output).not.toBeEmpty();
-  expect(JSON.parse(await output.innerText())).toEqual({
+  // The page answers at once and again when its blocked request has settled. If it never does, the failure shows what the page said
+  // and what the browser logged, instead of only an empty element.
+  const answer = async () => {
+    try { return JSON.parse((await output.innerText({ timeout: 1000 })) || "{}"); } catch { return {}; }
+  };
+  try {
+    await expect.poll(async () => (await answer()).fetch, { timeout: 15000 }).toBe(true);
+  } catch (error) {
+    throw new Error(`${error}\nthe shared page's answer: ${JSON.stringify(await answer())}\nbrowser log: ${log.join(" | ")}`);
+  }
+  const { errors, ...answered } = await answer();
+  expect(errors).toEqual([]);
+  expect(answered).toEqual({
     cookie: true, storage: true, session: true, parent: true, game: true, signIn: true,
     privateUrl: true, topNavigation: true, popup: true, opaque: true, standards: true, dnsHints: true, webrtc: true, fetch: true,
   });
