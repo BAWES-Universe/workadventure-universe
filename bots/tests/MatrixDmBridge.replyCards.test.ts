@@ -227,4 +227,56 @@ describe('a Brick card reply on Matrix', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(client.uploadMedia).not.toHaveBeenCalled();
     });
+
+    it('sends no edit when the whole edit would pass the size the server allows (the words go in it twice, escaped)', async () => {
+        const quoted = buildReplyBlocks([{ text: `${'"'.repeat(11_000)} ` }, { card: bare }]);
+        if (!quoted.ok) throw new Error('fixture does not build');
+        deps.reply.mockResolvedValue({ text: quoted.reply.body, media: [], cards: { blocks: quoted.reply.blocks, wanted } });
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:edit_too_big'));
+        log.mockRestore();
+        // the words and the tiles went; the edit did not
+        expect(cardSends()).toHaveLength(1);
+        expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+    });
+
+    describe('a reply made from someone\'s files', () => {
+        const withNotes = () =>
+            deps.reply.mockResolvedValue({
+                text: built.reply.body,
+                media: [],
+                usedReviewNotes: true,
+                cards: { blocks: built.reply.blocks, wanted },
+            });
+        const bobJoins = () =>
+            bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+
+        it('sends no picture edit when someone joined while the pictures were stored: the edit repeats the words', async () => {
+            withNotes();
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            client.sendMessage.mockResolvedValue('$words');
+            client.uploadMedia = vi.fn(async () => {
+                await bobJoins();
+                return 'mxc://matrix.test/abc';
+            });
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(0);
+        });
+
+        it('still sends it when nobody joined', async () => {
+            withNotes();
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            client.sendMessage.mockResolvedValue('$words');
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(cardSends().filter((content: any) => content['m.new_content'])).toHaveLength(1));
+        });
+    });
 });

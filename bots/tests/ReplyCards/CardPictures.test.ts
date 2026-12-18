@@ -451,8 +451,10 @@ describe('CardPictureFinder.findAll', () => {
     });
 
     it('stops waiting when the budget is spent: what is not ready is a miss, and the words are not held', async () => {
+        // A fetch that ends only when it is told to (the budget closes it), as a real one does: its place is given back
         const slow = {
-            fetch: () => new Promise(() => undefined),
+            fetch: (_url: string, options: SafeFetchOptions) =>
+                new Promise((_resolve, reject) => options.signal?.addEventListener('abort', () => reject(new SafeFetchError('timeout')), { once: true })),
         } as unknown as SafeFetcher;
         const started = Date.now();
         const answers = await new CardPictureFinder(slow).findAll([{ title: 'Lamp one', link: PAGE }, { title: 'Lamp two', link: PAGE }], 300);
@@ -551,7 +553,12 @@ describe('CardPictureFinder: the fetches of one reply and of the whole server', 
     });
 
     it('an item that finds no place free soon is a tile (busy), and the place is given back when a fetch ends', async () => {
-        for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) await cardFetches.acquire(0);
+        // Only the places this test really took are given back (a place another test still holds is never freed here)
+        let taken = 0;
+        for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) {
+            if (await cardFetches.acquire(0)) taken++;
+        }
+        expect(taken).toBe(MAX_CONCURRENT_CARD_FETCHES);
         try {
             const { fetcher, asked } = fakeFetcher({});
             const started = Date.now();
@@ -560,11 +567,59 @@ describe('CardPictureFinder: the fetches of one reply and of the whole server', 
             expect(asked).toEqual([]);
             expect(Date.now() - started).toBeLessThan(CARD_FETCH_QUEUE_WAIT_MS + 800);
         } finally {
-            for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) cardFetches.release();
+            for (let place = 0; place < taken; place++) cardFetches.release();
         }
         // Free again: the same item is looked for
         const { fetcher, asked } = fakeFetcher({});
         await new CardPictureFinder(fetcher).findAll([{ title: 'Lamp one', link: PAGE }], 4000);
         expect(asked).toEqual([PAGE]);
+    });
+
+    it('does not give a page\'s main photo to an item that only a listed Product\'s name matches', async () => {
+        // A chair\'s page that also lists a lamp: the lamp\'s name is in the page, the chair\'s photo is not the lamp\'s
+        const chair = 'https://lumo-store.example/chair.png';
+        const lamp = 'https://lumo-store.example/lamp.png';
+        const listing = (own: string) =>
+            product(
+                `<meta property="og:image" content="${chair}"><script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Lumo Fold Lamp', image: own })}</script>`,
+                'Oak Dining Chair'
+            );
+        const table = (own: string) => ({
+            [PAGE]: { body: listing(own), contentType: 'text/html' },
+            [chair]: { body: png(400, 300), contentType: 'image/png' },
+        });
+        const recommended = fakeFetcher(table(lamp));
+        expect(await new CardPictureFinder(recommended.fetcher).find(item, soon())).toEqual({ miss: 'title_mismatch' });
+        // the photo was never even asked for
+        expect(recommended.asked).toEqual([PAGE]);
+        // when the Product itself names that photo, it is its picture
+        const named = fakeFetcher(table(chair));
+        expect(await new CardPictureFinder(named.fetcher).find(item, soon())).toHaveProperty('thumbnail');
+    });
+
+    it('does not let one item\'s refused redirect decide for another item that names the same picture', async () => {
+        const x = 'https://lumo-store.example/x.png';
+        const y = 'https://cdn.other.example/y.png';
+        const pageA = 'https://lumo-store.example/a';
+        const pageB = 'https://lumo-store.example/b';
+        const ld = (name: string) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name, image: [x, y] })}</script>`;
+        const { fetcher } = redirectingFetcher(
+            {
+                [pageA]: { body: product(`<meta property="og:image" content="${x}">`, 'Alpha Lamp'), contentType: 'text/html' },
+                [pageB]: { body: product(`<meta property="og:image" content="${x}">${ld('Beta Lamp')}`, 'Beta Lamp'), contentType: 'text/html' },
+                [y]: { body: png(400, 300), contentType: 'image/png' },
+            },
+            { [x]: y }
+        );
+        const answers = await new CardPictureFinder(fetcher).findAll(
+            [
+                { title: 'Alpha Lamp', link: pageA },
+                { title: 'Beta Lamp', link: pageB },
+            ],
+            4000
+        );
+        // A\'s page does not name the other site\'s picture: refused. B\'s page does: its own rules decide, not A\'s answer
+        expect(answers[0]).toEqual({ miss: 'fetch_refused_url' });
+        expect(answers[1]).toHaveProperty('thumbnail');
     });
 });

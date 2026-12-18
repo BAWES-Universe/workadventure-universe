@@ -207,15 +207,19 @@ describe('SafeFetcher', () => {
         expect(Date.now() - started).toBeLessThan(1200);
     });
 
-    it('packed data that unpacks to nothing never runs past the call\'s own time limit (the shared fetch counts only what is unpacked)', async () => {
+    it('packed data that unpacks to nothing is stopped as too big once it passes what the call may unpack plus the coding\'s own room, and never runs past the time limit', async () => {
+        // 8000 empty gzip members are about 160 KB on the wire; the cap here is 10 KB unpacked plus 64 KB of room, so the wire bytes pass it
+        const small = { ...html, maxBytes: 10_000, timeoutMs: 1500 };
         const started = Date.now();
-        // too_big once the shared fetch also counts the packed bytes; until then the time limit ends it
-        expect(['too_big', 'timeout']).toContain(await reasonOf(anyAddress().fetch(url('/gzip-empty-flood'), { ...html, timeoutMs: 1500 })));
+        expect(await reasonOf(anyAddress().fetch(url('/gzip-empty-flood'), small))).toBe('too_big');
+        expect(await reasonOf(anyAddress().fetch(url('/gzip-empty-flood'), { ...small, truncate: true }))).toBe('too_big');
         expect(Date.now() - started).toBeLessThan(2200);
-        const cut = await anyAddress()
-            .fetch(url('/gzip-empty-flood'), { ...html, timeoutMs: 1500, truncate: true })
-            .catch(() => ({ body: Buffer.alloc(0) }));
-        expect(cut.body.length).toBe(0);
+    });
+
+    it('a body that never ends is stopped by the time limit, as a timeout', async () => {
+        const started = Date.now();
+        expect(await reasonOf(anyAddress().fetch(url('/slow'), { ...html, timeoutMs: 400 }))).toBe('timeout');
+        expect(Date.now() - started).toBeLessThan(1500);
     });
 
     it('follows a redirect when every hop is allowed', async () => {

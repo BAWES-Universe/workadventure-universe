@@ -169,7 +169,10 @@ export function titleIsAbout(itemTitle: string, pageTitles: string[]): boolean {
 
 interface PageFacts {
     isProduct: boolean;
+    /** Every title the page gives: its own (below) and the name of each schema.org Product on it. */
     titles: string[];
+    /** The page's OWN titles (og:title, twitter:title, the title tag), apart from the names of Products it lists. */
+    pageTitles: string[];
     ogImage?: string;
     /** The pictures the page's schema.org Product names (all of the Products' together). */
     productImages: string[];
@@ -213,6 +216,7 @@ export function readPageFacts(html: string): PageFacts {
     push(meta('og:title'));
     push(meta('twitter:title'));
     push(textOf(document.querySelector('title')?.textContent));
+    const pageTitles = [...titles];
     const productImages: string[] = [];
     const products: { name?: string; images: string[] }[] = [];
     let isProduct = /^(?:og:)?product(?:\.|$)/i.test(meta('og:type') ?? '');
@@ -236,7 +240,7 @@ export function readPageFacts(html: string): PageFacts {
             products.push({ name: textOf(product.name), images });
         }
     }
-    return { isProduct, titles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages, products };
+    return { isProduct, titles, pageTitles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages, products };
 }
 
 export class CardPictureFinder {
@@ -309,10 +313,16 @@ export class CardPictureFinder {
             if (siteOf(address.hostname) !== pageSite && !named.has(address.href)) return 'other_site';
             return undefined;
         };
+        // A title that only a Product's name matches (the page's own titles are about something else, a recommended lamp on a chair's page) approves
+        // a picture only when that Product names it: the page's main photo belongs to the page, not to what it lists
+        if (!titleIsAbout(title, facts.pageTitles) && !named.has(image.href)) return { miss: 'title_mismatch' };
         const refused = evidence(image);
         if (refused) return { miss: refused };
         if (remaining() <= 0) return { miss: 'budget' };
+        // What this item allows an image's redirects to reach: part of what makes two image fetches the same one
+        const policy = `${pageSite}|${[...named].sort().join(',')}`;
         const picture = await run.fetch(image.href, {
+            policy,
             maxBytes: PICTURE_MAX_BYTES,
             timeoutMs: left(),
             accept: ['image/png', 'image/jpeg', 'image/jpg', 'image/pjpeg', 'image/gif', 'image/webp'],
@@ -350,7 +360,7 @@ export class CardPictureFinder {
 
     /** One lookup that has no shared work and no way to be cancelled from outside (a single item). */
     private directRun(): FetchRun {
-        return { fetch: (url, options) => this.gatedFetch(url, options) };
+        return { fetch: (url, { policy: _policy, ...options }) => this.gatedFetch(url, options) };
     }
 
     /**
@@ -375,10 +385,11 @@ export class CardPictureFinder {
         const run: FetchRun = {
             fetch: (url, options) => {
                 // The same address asked for as a page and as a picture is two fetches: each has its own accepted types and its own rules for redirects
-                const key = `${options.accept?.join(',') ?? ''} ${url}`;
+                const { policy, ...fetchOptions } = options;
+                const key = `${options.accept?.join(',') ?? ''} ${policy ?? ''} ${url}`;
                 let answer = shared.get(key);
                 if (!answer) {
-                    answer = this.gatedFetch(url, { ...options, signal: cancel.signal });
+                    answer = this.gatedFetch(url, { ...fetchOptions, signal: cancel.signal });
                     shared.set(key, answer);
                     // A cancelled fetch nobody waits for any more must not become an unhandled rejection
                     answer.catch(() => undefined);
@@ -428,5 +439,6 @@ export class CardPictureFinder {
 
 /** How one item's lookup fetches: directly, or through a run that shares fetches between items and can be cancelled. */
 interface FetchRun {
-    fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult>;
+    /** `policy` names the redirect rules of the caller's `allowUrl`: callers with different rules never share one fetch. */
+    fetch(url: string, options: SafeFetchOptions & { policy?: string }): Promise<SafeFetchResult>;
 }

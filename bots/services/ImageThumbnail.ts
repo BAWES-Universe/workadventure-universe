@@ -181,6 +181,9 @@ process.stdin.on('end', async () => {
 });
 `;
 
+/** Where the decoder package is found: a property so that a test can make the lookup fail. */
+export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas') };
+
 /**
  * Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is
  * `decode_failed`, and it is said at once. `release` gives the decoder's place back: when the child is really gone (a killed
@@ -198,9 +201,10 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): P
             if (grace) clearTimeout(grace);
             release();
         };
-        const args = ['-e', CHILD_SOURCE, require.resolve('@napi-rs/canvas'), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
         let child: ChildProcessByStdio<Writable, Readable, null>;
         try {
+            // Looking the decoder package up can fail too (the package missing): the place is given back and the picture is `decode_failed`, as for a spawn that fails
+            const args = ['-e', CHILD_SOURCE, decoderSetup.canvasEntry(), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
             logDecoderModeOnce();
             child = spawnDecoder(args);
         } catch {

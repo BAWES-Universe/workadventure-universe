@@ -101,6 +101,17 @@ describe('readPieces', () => {
         expect(read.ok).toBe(false);
         expect((read as { error: string }).error).toMatch(/picture/i);
     });
+
+    it('refuses a picture given deeper in the card too', () => {
+        const nested = { ...lamps, items: [{ title: 'A', extra: { picture: 'x' } }] };
+        expect(readPieces({ pieces: [{ card: nested }] }).ok).toBe(false);
+    });
+
+    it('does not mistake the word "picture" in a title for a picture: only a property of that name is one', () => {
+        const titled = { ...lamps, title: 'picture', items: [{ ...lamps.items[0], title: 'picture' }, ...lamps.items.slice(1)] };
+        const read = readPieces({ pieces: [{ card: titled }] });
+        expect(read.ok).toBe(true);
+    });
 });
 
 describe('runShowCards', () => {

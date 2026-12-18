@@ -73,6 +73,9 @@ export type AddressRule = (address: string) => boolean;
 /** The client name every fetch here carries: nothing about the person or the chat. Also how Sentry's breadcrumb for it is recognised and dropped. */
 export const SAFE_FETCH_CLIENT_NAME = 'UniverseBrick/1.0 (link preview)';
 
+/** Room the transport leaves above a cut-at-the-limit read, so the read's own cut comes first and the transport's cap only ever stops what is not ours. */
+const TRUNCATE_ROOM_BYTES = 64 * 1024;
+
 export class SafeFetcher {
     /** `ca` is for tests only (a local server with its own certificate); production never gives it. */
     constructor(
@@ -140,6 +143,9 @@ export class SafeFetcher {
                     parsed.href,
                     {
                         signal: stop.signal,
+                        // The call's own allowance reaches the transport, which counts the bytes on the wire against it (plus room for a coding's own bytes):
+                        // packed data that unpacks to nothing is stopped there. A page that is cut at its limit (truncate) gets room to be cut here first
+                        maxBytes: options.truncate ? options.maxBytes + TRUNCATE_ROOM_BYTES : options.maxBytes,
                         headers: {
                             'User-Agent': SAFE_FETCH_CLIENT_NAME,
                             Accept: options.acceptHeader ?? options.accept.join(', '),
@@ -194,7 +200,7 @@ export class SafeFetcher {
                     stop.abort();
                 };
                 // The time running out, or the connection breaking while the body is coming (a decoder would wait for the rest of it)
-                wire.on('error', () => fail(timedOut ? 'timeout' : 'network'));
+                wire.on('error', (error: unknown) => fail(timedOut ? 'timeout' : (error as { code?: string })?.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' ? 'too_big' : 'network'));
                 stop.signal.addEventListener('abort', () => fail(timedOut ? 'timeout' : 'network'), { once: true });
                 // The shared fetch has already unpacked gzip and deflate and counts the unpacked bytes
                 const source: NodeJS.ReadableStream = wire;

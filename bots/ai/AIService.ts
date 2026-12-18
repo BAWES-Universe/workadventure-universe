@@ -1573,7 +1573,10 @@ export class AIService {
             };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
+            // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
+            const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            if (heldAttempt) delete heldAttempt.pendingCards;
+            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -6528,6 +6531,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
 
                     case SHOW_CARDS_TOOL:
+                        // A reply cut off at its length cap can end inside a card's link, and the cut arguments are mended before they are read: a card
+                        // that may hold a shortened link is never shown
+                        if (replyCutOff) {
+                            result = { success: false, error: 'That reply was cut off before the card was complete, so no card was shown. Answer in words instead.' };
+                            break;
+                        }
                         result = await this.showCards(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             botId,

@@ -25,6 +25,11 @@ describe('isPublicAddress', () => {
         'fd12:3456::1',
         'ff02::1',
         '2001:db8::1',
+        // documentation space (3fff::/20) and SRv6 SIDs (5f00::/16): not on the internet
+        '3fff::1',
+        '3fff:fff:ffff::1',
+        '5f00::1',
+        '5f00:ffff::1',
     ])('refuses the private or reserved address %s', (address) => {
         expect(isPublicAddress(address)).toBe(false);
     });

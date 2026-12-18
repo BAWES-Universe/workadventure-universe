@@ -79,6 +79,19 @@ describe('a call to universe_show_cards', () => {
             channel
         );
 
+    it('is turned down when the reply was cut off at its length cap: a link cut short is never shown', async () => {
+        const { service, memory } = serviceWithMemory();
+        const results = await service['executeToolCalls'](
+            [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
+            undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
+            true, // the reply was cut off
+            undefined, undefined, undefined, false, false, false, undefined, 'dm'
+        );
+        expect(results[0].result.success).toBe(false);
+        expect(JSON.stringify(results[0].result)).toMatch(/cut off/i);
+        expect(memory.pendingCards).toBeUndefined();
+    });
+
     it('ends the turn with the reply: the body is the line, the cards wait for the send, and the words are not held for a missing picture', async () => {
         const { service, memory } = serviceWithMemory();
         const results = await call(service);
@@ -177,6 +190,32 @@ describe('a reply written again', () => {
             yield { content: '', done: true };
         } as never);
         const run = ['b1', 1, 'rebuild it'] as unknown as Parameters<AIService['generateBotResponseStream']>;
+        for await (const chunk of service.generateBotResponseStream(...run)) void chunk;
+        expect(call).toBe(2);
+        expect(seenAtRetry).toEqual([undefined]);
+    });
+
+    it('drops them too when the words are dropped because a write was cut off, so the second try may show its own', async () => {
+        const { service, memory } = serviceWithMemory();
+        const seenAtRetry: Array<PendingCards | undefined> = [];
+        let call = 0;
+        vi.spyOn(service as unknown as { generateTurn: (...args: unknown[]) => AsyncGenerator<unknown> }, 'generateTurn').mockImplementation(async function* (...args: unknown[]) {
+            call += 1;
+            const facts = args[16] as { artifactTools: boolean; artifactSaved: boolean; guard: boolean; artifactOwed?: Array<{ tool: string }> };
+            if (call === 1) {
+                // A page was cut off and nothing was saved; the same turn also showed cards, which go with the dropped words
+                memory.pendingCards = { body: 'Two lamps to look at.' } as PendingCards;
+                facts.artifactTools = true;
+                facts.artifactOwed = [{ tool: 'make' }];
+                yield { content: 'Here are two lamps.', done: false };
+                yield { content: '', done: true };
+                return;
+            }
+            seenAtRetry.push(memory.pendingCards);
+            yield { content: 'Sorry, it was too long.', done: false };
+            yield { content: '', done: true };
+        } as never);
+        const run = ['b1', 1, 'make a page'] as unknown as Parameters<AIService['generateBotResponseStream']>;
         for await (const chunk of service.generateBotResponseStream(...run)) void chunk;
         expect(call).toBe(2);
         expect(seenAtRetry).toEqual([undefined]);

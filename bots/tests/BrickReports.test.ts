@@ -812,9 +812,10 @@ describe('A note in a Brick\'s direct message', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Show me lamps and tell the team'));
         await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        const edits = [...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'));
-        for (const edit of edits) {
+        // The one replacement event is waited for, so the checks below always read it (an edit that never came would pass them all)
+        const edits = () => [...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'));
+        await vi.waitFor(() => expect(edits()).toHaveLength(1));
+        for (const edit of edits()) {
             const sent = JSON.stringify(edit);
             expect(sent).not.toContain('key-1');
             expect(sent).not.toContain('Links inside pages do not open');

@@ -166,6 +166,13 @@ export function showCardsDefinition(): { type: 'function'; function: { name: str
 
 type Failure = { ok: false; error: string; /** A reason code for the one log line (never a word). */ reason?: string };
 
+/** True when the card, or anything inside it, has a property named `picture`. Only names count: the word as a title or a value is just words. */
+function hasPictureKey(value: unknown, depth = 0): boolean {
+    if (depth > 8 || !value || typeof value !== 'object') return false;
+    if (Array.isArray(value)) return value.some((entry) => hasPictureKey(entry, depth + 1));
+    return Object.entries(value).some(([key, inner]) => key === 'picture' || hasPictureKey(inner, depth + 1));
+}
+
 /** The pieces the model gave, or why they are not usable (said to the model, so it answers in words instead). */
 export function readPieces(args: Record<string, unknown>): { ok: true; pieces: ReplyPiece[] } | Failure {
     const raw = args.pieces;
@@ -184,7 +191,7 @@ export function readPieces(args: Record<string, unknown>): { ok: true; pieces: R
             if (typeof card.kind !== 'string' || !OFFERED_CARD_KINDS.includes(card.kind)) {
                 return { ok: false, error: `A card is one of: ${OFFERED_CARD_KINDS.join(', ')}.` };
             }
-            if (JSON.stringify(card).includes('"picture"')) {
+            if (hasPictureKey(card)) {
                 return { ok: false, error: 'Never give a picture: the right one is added for you, or none.' };
             }
             // The shared validator reads the card before anything is written from it (`items: null` and the like are refused here, in a sentence)

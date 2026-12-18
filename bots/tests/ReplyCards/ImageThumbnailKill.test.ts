@@ -23,7 +23,7 @@ vi.mock('node:child_process', () => ({
     },
 }));
 
-import { DECODE_TIMEOUT_MS, KILL_GRACE_MS, MAX_CONCURRENT_DECODES, PictureRefused, makeThumbnail } from '../../services/ImageThumbnail';
+import { DECODE_TIMEOUT_MS, KILL_GRACE_MS, MAX_CONCURRENT_DECODES, PictureRefused, decoderSetup, makeThumbnail } from '../../services/ImageThumbnail';
 
 function png(): Buffer {
     const canvas = createCanvas(300, 300);
@@ -91,5 +91,29 @@ describe('a decoder that is killed keeps its place until it has exited', () => {
         spawned[MAX_CONCURRENT_DECODES].emit('exit', 0, null);
         spawned[MAX_CONCURRENT_DECODES].emit('close', 1, null);
         expect(await again).toBe('decode_failed');
+    });
+
+    it('gives the place back when the decoder package cannot be found, so later pictures are not turned away as busy', async () => {
+        const picture = png();
+        const lookup = decoderSetup.canvasEntry;
+        decoderSetup.canvasEntry = () => {
+            throw new Error("Cannot find module '@napi-rs/canvas'");
+        };
+        try {
+            // more failures than there are places: every one is `decode_failed`, none is `busy`
+            for (let i = 0; i < MAX_CONCURRENT_DECODES + 2; i++) {
+                expect(await reasonOf(makeThumbnail(picture, 'image/png'))).toBe('decode_failed');
+            }
+            expect(spawned).toHaveLength(0);
+        } finally {
+            decoderSetup.canvasEntry = lookup;
+        }
+        // the lookup works again: the next picture starts a decoder
+        const next = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(1);
+        spawned[0].emit('exit', 0, null);
+        spawned[0].emit('close', 1, null);
+        expect(await next).toBe('decode_failed');
     });
 });

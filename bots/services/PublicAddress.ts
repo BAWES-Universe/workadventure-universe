@@ -33,6 +33,9 @@ for (const [net, prefix] of [
     ['64:ff9b:1::', 48],
     ['2001::', 23],
     ['2001:db8::', 32],
+    // 3fff::/20 (RFC 9637): documentation space; 5f00::/16 (RFC 9602): SRv6 SIDs; neither is reachable from the internet
+    ['3fff::', 20],
+    ['5f00::', 16],
     ['fc00::', 7],
     ['fe80::', 10],
     ['fec0::', 10],

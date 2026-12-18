@@ -65,6 +65,11 @@ export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
+/**
+ * The most the one quiet picture edit may weigh as JSON. A Matrix event may not pass 65,536 bytes, and an encrypted one grows by about a third (base64) plus
+ * its wrapper (the same sums as `MAX_BODY_BYTES` in the card limits): 3/4 of the room left after 2,048 bytes of wrapper.
+ */
+export const MAX_PICTURE_EDIT_BYTES = Math.floor(((65_536 - 2_048) * 3) / 4);
 const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
@@ -2942,7 +2947,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background, added by one quiet edit
             if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD]) {
-                void this.addCardPictures(botUserId, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
+                // The edit repeats the words, so it is sent only while the words could still be read by who they were meant for: a reply made from someone's files
+                // is checked again here, after the pictures were looked for, as every other part of it is (alone)
+                void this.addCardPictures(botUserId, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, async (content) => {
+                    if (!alone()) return undefined;
+                    return out.sendMessage(botUserId, event.room_id, content);
+                });
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
@@ -4239,7 +4249,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             });
             console.log(pictureReportLine(outcome.report));
             if (!outcome.blocks) return;
-            await send({
+            const content = {
                 msgtype: 'm.text',
                 body: `* ${body}`,
                 'm.new_content': {
@@ -4248,7 +4258,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     [REPLY_BLOCKS_FIELD]: outcome.blocks,
                 },
                 'm.relates_to': { rel_type: 'm.replace', event_id: wordsEventId },
-            });
+            };
+            // The edit carries the words twice (once escaped inside each copy) and the blocks: its whole size is what the server limits, not the parts the parser counted
+            if (Buffer.byteLength(JSON.stringify(content), 'utf8') > MAX_PICTURE_EDIT_BYTES) {
+                console.log('[ReplyCards] picture_refused:edit_too_big');
+                return;
+            }
+            await send(content);
         } catch {
             // A lost picture update costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
             console.log('[ReplyCards] picture_refused:update_failed');
