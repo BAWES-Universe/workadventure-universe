@@ -6,7 +6,7 @@ import type { Label, Token, Variant } from './corpus.ts';
 import { requestFor } from './replay.ts';
 
 type Revision = { text: string; tokens?: Token[] };
-type Capture = { previews: Revision[]; final: Revision; failure?: boolean };
+type Capture = { previews: Revision[]; final: Revision; failure?: boolean; pauseMs?: number };
 type Connect = (request: ReturnType<typeof requestFor>) => RecognizerFactory;
 
 /**
@@ -26,6 +26,17 @@ export async function capture(
     let pause = DEFAULT_PAUSE_MS;
     let ended = false;
     let active = true;
+    let adapterFailed = false;
+    // A provider can throw from a timer-driven finish or close, outside the frame loop's catch.
+    // Never surface those errors or count a partially captured stream as a valid observation.
+    function guarded(action: () => void) {
+        try { action(); }
+        catch {
+            adapterFailed = true;
+            active = false;
+            settle();
+        }
+    }
     const worker = new Recognition({
         counters,
         maxUtteranceMs: 180_000, // server.ts DEFAULT_MAX_UTTERANCE_SECONDS
@@ -52,7 +63,13 @@ export async function capture(
                 endpoint: () => { if (active && !ended) events.endpoint?.(); },
             });
             pause = stream.pauseMs ?? DEFAULT_PAUSE_MS;
-            return stream;
+            observation.pauseMs = pause;
+            return {
+                pauseMs: stream.pauseMs,
+                push: samples => stream.push(samples),
+                finish: () => guarded(() => stream.finish()),
+                close: () => guarded(() => stream.close()),
+            };
         },
         send(message) {
             if (message.type !== 'user.turn') return;
@@ -66,23 +83,26 @@ export async function capture(
         signal.throwIfAborted();
         const start = performance.now();
         for (let offset = 0; offset < pcm.length + pause * 16; offset += 320) {
+            if (adapterFailed) throw new Error('capture_failed');
             const wait = start + offset / 16 - performance.now();
             if (wait > 0) await delay(wait, undefined, { signal });
             signal.throwIfAborted();
             const pcm16k = offset < pcm.length ? pcm.slice(offset, offset + 320) : new Int16Array(320);
             worker.sink({ participantId: 'speaker', epoch: 1, droppedMs: 0, pcm16k });
+            if (adapterFailed) throw new Error('capture_failed');
             if (offset >= pcm.length && (ended || !counters.get('speech_turns'))) break;
         }
         const turns = counters.get('speech_turns');
         if (turns > 1) throw new Error('multiple_turns');
         if (turns) await completed;
         signal.throwIfAborted();
+        if (adapterFailed) throw new Error('capture_failed');
         return observation;
     } catch {
         throw new Error(signal.aborted ? 'cancelled' : 'capture_failed');
     } finally {
         active = false;
         signal.removeEventListener('abort', settle);
-        worker.dispose();
+        guarded(() => worker.dispose());
     }
 }

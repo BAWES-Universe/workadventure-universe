@@ -37,6 +37,7 @@ export interface Hypothesis { text: string; wrong: boolean; tokens?: Token[] }
 export interface Trace {
     previews: Hypothesis[];
     final: Hypothesis;
+    pauseMs?: number;
     failure?: boolean;
     decision?: 'send' | 'clear' | 'review' | 'error' | 'timeout';
     // Direct measurements from the replay run: last voiced frame to disposition, and separately
@@ -62,10 +63,11 @@ function record(properties: Record<string, object>, optional: string[] = []) {
 const token = record({ text: str, language: lang, confidence: { ...nonnegative, maximum: 1 } }, ['language', 'confidence']);
 const hypothesis = record({ text: { type: 'string' }, wrong: flag, tokens: list(token) }, ['tokens']);
 const trace = record({
+    pauseMs: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     previews: list(hypothesis), final: hypothesis, failure: flag, answered: flag, delayMs: nonnegative,
     decision: { enum: ['send', 'clear', 'review', 'error', 'timeout'] },
     usage: { ...list(record({ units: nonnegative, usdPerUnit: nonnegative, source: { type: 'string', pattern: '^https://' } })), minItems: 1 },
-}, ['failure', 'decision', 'answered', 'delayMs', 'usage']);
+}, ['pauseMs', 'failure', 'decision', 'answered', 'delayMs', 'usage']);
 const valid = new Ajv().compile<Sample>(record({
     audio: str, reference: { type: 'string' }, languages: { ...list(lang), minItems: 1, uniqueItems: true },
     recipient: { enum: ['brick', 'room', 'about', 'phone', 'reading', 'noise'] },

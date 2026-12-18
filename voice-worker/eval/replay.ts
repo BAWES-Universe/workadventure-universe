@@ -42,6 +42,7 @@ export function recorded(trace: Trace): RecognizerFactory {
         }
         return {
             push: preview,
+            pauseMs: trace.pauseMs,
             finish: () => {
                 while (at < trace.previews.length) preview();
                 const failed: (text: string, failure?: { status?: number }, tokens?: readonly Token[]) => void = events.failed;
@@ -104,7 +105,10 @@ export function workerReplay(clip: Clip, variant: Variant, trace: Trace, hearing
     const feed = (pcm16k: Int16Array) => worker.sink({ participantId: 'speaker', epoch: 1, droppedMs: 0, pcm16k });
     try {
         for (let pos = 0; pos < clip.pcm.length; pos += 320) feed(clip.pcm.subarray(pos, pos + 320));
-        for (let ms = 0; ms < (config.pauseMs ?? DEFAULT_PAUSE_MS); ms += 20) feed(new Int16Array(320));
+        const pause = trace.pauseMs ?? config.pauseMs ?? DEFAULT_PAUSE_MS;
+        for (let ms = 0; ms < pause && counters.get('speech_turns') && !messages.some(m => m.type === 'user.turn'); ms += 20) {
+            feed(new Int16Array(320));
+        }
         const turns = counters.get('speech_turns');
         if (turns > 1 || messages.filter(m => m.type === 'user.turn').length !== turns) throw new Error('incomplete_turn');
         return messages;

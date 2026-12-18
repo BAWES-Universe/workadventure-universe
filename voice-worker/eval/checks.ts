@@ -41,18 +41,36 @@ describe('voice evaluation', () => {
                 });
             }, AbortSignal.timeout(5000));
             assert.deepEqual(chunks.slice(0, 320), [...pcm]);
-            assert.deepEqual(data, { previews: [{ text: 'one' }], final: { text: 'two' } });
+            assert.deepEqual(data, { previews: [{ text: 'one' }], final: { text: 'two' }, pauseMs: 20 });
         }
+    });
+
+    it('keeps an internal pause shorter than the recorded provider endpoint in the same turn', () => {
+        const pcm = new Int16Array(320 + 900 * 16 + 320);
+        pcm.set(solo.pcm.slice(0, 320));
+        pcm.set(solo.pcm.slice(0, 320), pcm.length - 320);
+        const messages = workerReplay({ ...solo, pcm }, 'current', { ...trace, pauseMs: 1000 });
+        assert.equal(messages.filter(m => m.type === 'user.turn').length, 1);
+        match(messages.at(-1), { type: 'user.turn', outcome: 'final' });
     });
 
     it('cancels an unresponsive connector and excludes private error details', async () => {
         const controller = new AbortController();
-        const close = mock.fn();
+        const close = mock.fn(() => { throw new Error(marker); });
         await assert.rejects(capture(solo.pcm, solo.sample, 'current', () => () => ({
             push() { controller.abort(new Error(marker)); },
             finish() {}, close,
         }), controller.signal), { message: 'cancelled' });
         assert.equal(close.mock.callCount(), 1);
+    });
+
+    it('sanitizes errors thrown by the connector while finishing an asynchronous capture', async () => {
+        await assert.rejects(capture(solo.pcm.slice(0, 320), solo.sample, 'current', () => events => ({
+            pauseMs: 20,
+            push() {},
+            finish() { setImmediate(() => events.final(marker)); },
+            close() { throw new Error(marker); },
+        }), AbortSignal.timeout(5000)), { message: 'capture_failed' });
     });
 
     it('validates labels and prevents speaker or session leakage before picking a split', () => {
