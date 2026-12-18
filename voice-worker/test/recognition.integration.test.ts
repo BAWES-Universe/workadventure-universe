@@ -53,12 +53,13 @@ afterEach(async () => {
 
 describe('a person speaks to a voice bot', () => {
     it('sees their own words fill in as a draft, then one finished line to send as their own', async () => {
-        const { r, people, states, checkAddressed } = await bubble();
+        // Two people in the call: only then is there anyone to be addressed instead of the bot
+        const { r, people, states, checkAddressed } = await bubble({ people: ['alice', 'bob'] });
         await speak(people.alice, 1700);
         await waitFor('the finished words', () => states('alice').includes('final'));
 
         expect(checkAddressed).toHaveBeenCalledTimes(1);
-        expect(checkAddressed).toHaveBeenCalledWith(expect.objectContaining({ line: SAYING, people: 1 }), expect.any(AbortSignal));
+        expect(checkAddressed).toHaveBeenCalledWith(expect.objectContaining({ line: SAYING, people: 2 }), expect.any(AbortSignal));
         const drafts = r.game.drafts.map(([, d]) => d);
         const live = drafts.filter((d) => d.state === 'live');
         // Each draft has more words than the one before, and every one is for the speaker
@@ -70,6 +71,17 @@ describe('a person speaks to a voice bot', () => {
         const turnId = drafts[0].turnId;
         expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', turnId, SAYING)).toBe('new');
         expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', turnId, SAYING)).toBe('duplicate');
+        expect(r.violations).toEqual([]);
+    });
+
+    it('sends the line without asking the addressed service when the speaker is the only person there', async () => {
+        const { r, people, states, checkAddressed } = await bubble();
+        await speak(people.alice, 1700);
+        await waitFor('the finished words', () => states('alice').includes('final'));
+        expect(checkAddressed).not.toHaveBeenCalled();
+        const drafts = r.game.drafts.map(([, d]) => d);
+        expect(drafts.filter((d) => d.state === 'final')).toEqual([{ turnId: drafts[0].turnId, state: 'final', text: SAYING }]);
+        expect(states('alice')).not.toContain('review');
         expect(r.violations).toEqual([]);
     });
 
@@ -86,7 +98,7 @@ describe('a person speaks to a voice bot', () => {
     });
 
     it('does not turn an uncertain result into a receipt until the speaker confirms', async () => {
-        const { r, people, states } = await bubble({ script: ['maybe later'] });
+        const { r, people, states } = await bubble({ script: ['maybe later'], people: ['alice', 'bob'] });
         r.calls.checkAddressed = async () => ({ outcome: 'review', reason: 'uncertain' });
         await speak(people.alice, 900);
         await waitFor('the private review card', () => states('alice').includes('review'));
