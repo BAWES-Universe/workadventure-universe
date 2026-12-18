@@ -3,11 +3,24 @@
  * The tool sees the delivered words for this answer. No transcript, source id or callback goes into conversation memory.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import type { AdminApiService, DeliveredCheck, DeliveredCheckRecord } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { isTimeZone, localToInstant } from './BrickTime';
+
+/**
+ * The parts of a stored Matrix event this file reads. Kept local on purpose: importing the type from MatrixAppServiceRouter
+ * pulls the Express router into the voice worker's typecheck, which does not install Express's types.
+ * A full MatrixEvent from that router is assignable to it.
+ */
+interface StoredEvent {
+    type: string;
+    room_id: string;
+    sender: string;
+    event_id: string;
+    content: Record<string, any>;
+    unsigned?: Record<string, any>;
+}
 
 interface CheckReply {
     botId: string;
@@ -17,7 +30,7 @@ interface CheckReply {
     botUserId: string;
     roomId: string;
     stillTheirs: () => boolean;
-    read: (eventId: string) => Promise<MatrixEvent | null>;
+    read: (eventId: string) => Promise<StoredEvent | null>;
 }
 
 type Reader = Pick<AdminApiService, 'deliveredChecks'>;
@@ -204,7 +217,7 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
         const resolved = await readCheck(admin, botId, userId);
         return resolved !== unavailable;
     }
-    return turn.selected?.delivery.raisedCount > 0 && !!bareAction(turn.words);
+    return (turn.selected?.delivery.raisedCount ?? 0) > 0 && !!bareAction(turn.words);
 }
 
 // A tool argument alone is not evidence that the person asked for an action. Fail closed on an unclear instruction.
