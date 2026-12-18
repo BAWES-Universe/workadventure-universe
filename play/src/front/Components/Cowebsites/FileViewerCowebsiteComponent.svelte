@@ -8,6 +8,7 @@
         NO_BROWSER_VIEWER_KINDS,
         TEXT_KINDS,
         bytesMatchKind,
+        extensionOf,
         fileKindOf,
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
@@ -22,6 +23,7 @@
     import FileViewerExcel from "./FileViewer/FileViewerExcel.svelte";
     import FileViewerPdf from "./FileViewer/FileViewerPdf.svelte";
     import FileViewerImage from "./FileViewer/FileViewerImage.svelte";
+    import FileViewerHtml from "./FileViewer/FileViewerHtml.svelte";
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
@@ -97,6 +99,7 @@
     $: matches = controller?.search?.matches ?? readable(undefined);
 
     const badge = fileBadgeFor(source.name);
+    const sharedHtml = source.key.startsWith("chat:") && ["html", "htm"].includes(extensionOf(source.name));
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
@@ -526,6 +529,14 @@
             {view}
             {bytes}
             on:loaded={(event) => (sheetCount = event.detail.sheetCount)}
+            on:failed={onReaderFailed}
+            on:download={download}
+        />
+    {:else if bytes && kind === "code" && sharedHtml}
+        <FileViewerHtml
+            {bytes}
+            name={source.name}
+            visible={visible && !parked}
             on:failed={onReaderFailed}
             on:download={download}
         />
