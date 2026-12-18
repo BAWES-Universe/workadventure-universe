@@ -91,7 +91,8 @@ test("an interactive attachment stays outside the game, even on an authenticated
     check("signIn", () => blocked(() => top.localStorage.getItem("account")));
     check("privateUrl", () => !document.baseURI.includes("sentinel") && !document.referrer);
     check("topNavigation", () => blocked(() => top.location.href = "https://other.example.invalid/"));
-    check("popup", () => !window.open("https://other.example.invalid/"));
+    // Chromium answers null for a popup the sandbox forbids, Firefox throws InvalidAccessError: both mean no popup opened. A window is the failure.
+    check("popup", () => { try { return !window.open("https://other.example.invalid/") } catch (error) { if (["InvalidAccessError", "SecurityError", "NotAllowedError"].includes(error.name)) return true; throw error } });
     check("opaque", () => self.origin === "null");
     check("standards", () => document.compatMode === "CSS1Compat");
     check("dnsHints", () => document.querySelector('meta[http-equiv="x-dns-prefetch-control"]')?.content === "off");
