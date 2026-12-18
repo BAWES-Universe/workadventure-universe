@@ -74,10 +74,10 @@ export type LostReason = 'cap' | 'gap' | 'path' | 'stopped' | 'provider';
 /** What the bot tells one person about what it is hearing them say, to be drawn above their message box. */
 export interface VoiceDraft {
     turnId: string;
-    /** `final`: every word came through, so the person's own game sends it as their line. `lost`: only offered back. */
-    state: 'live' | 'final' | 'lost' | 'cleared';
+    /** Accepted finals may post. A review needs an explicit private Send and a matching confirmation. */
+    state: 'live' | 'checking' | 'retracted' | 'final' | 'lost' | 'review' | 'confirmed' | 'cleared';
     text: string;
-    reason?: LostReason;
+    reason?: LostReason | 'uncertain' | 'unavailable';
 }
 
 export type FromWorker =
@@ -93,6 +93,7 @@ export type FromWorker =
     | { type: 'mode.ack'; sessionId: string; participantId: string; requestId: string; mode: VoiceMode; path: 'lane' | 'room' | 'none'; epoch?: number }
     | { type: 'room.state'; sessionId: string; epoch: number; state: 'connected' | 'closed' | 'failed' }
     | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string }
+    | { type: 'user.retracted'; sessionId: string; participantId: string; epoch: number; turnId: string }
     | { type: 'user.partial'; sessionId: string; participantId: string; epoch: number; turnId: string; text: string }
     | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number }
     /** A provider call worked (speech: once per spoken reply). */

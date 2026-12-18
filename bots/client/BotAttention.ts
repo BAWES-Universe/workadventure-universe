@@ -57,7 +57,9 @@ export class BotAttention {
     private readonly name: string;
     /** Who is in each space: people only. The caller leaves out this bot and other bots (see `personJoined`). */
     private readonly people = new Map<string, Set<number>>();
-    /** When the bot last answered each person, by space. */
+    /** Delivered reply facts, with none of its words. */
+    private readonly replies = new Map<string, Map<number, { at: number; askedQuestion: boolean }>>();
+    /** Follow-up windows may start on an answer or a listen grant. */
     private readonly answeredAt = new Map<string, Map<number, number>>();
     /** When each person last began to speak aloud near the bot, by space: another voice ends a spoken follow-up (see `attention`). */
     private readonly spokeAt = new Map<string, Map<number, number>>();
@@ -98,6 +100,7 @@ export class BotAttention {
 
     personLeft(spaceName: string, userId: number): void {
         this.people.get(spaceName)?.delete(userId);
+        this.replies.get(spaceName)?.delete(userId);
         this.answeredAt.get(spaceName)?.delete(userId);
         this.spokeAt.get(spaceName)?.delete(userId);
         this.closed.get(spaceName)?.delete(userId);
@@ -106,9 +109,26 @@ export class BotAttention {
     /** The bot left the space: nobody's window carries over to the next time. */
     spaceLeft(spaceName: string): void {
         this.people.delete(spaceName);
+        this.replies.delete(spaceName);
         this.answeredAt.delete(spaceName);
         this.spokeAt.delete(spaceName);
         this.closed.delete(spaceName);
+    }
+
+    /** Only a delivered reply counts. A grant to listen can start a window without there ever having been a reply. */
+    replied(spaceName: string, userId: number, text: string): void {
+        if (!text.trim() || !this.people.get(spaceName)?.has(userId)) return;
+        let people = this.replies.get(spaceName);
+        if (!people) this.replies.set(spaceName, (people = new Map()));
+        people.set(userId, { at: this.now(), askedQuestion: /[?؟]['"”’)\]_*]*\s*$/u.test(text) });
+    }
+
+    replyFacts(spaceName: string, userId: number): { askedQuestion: boolean; secondsSinceReply: number | null } {
+        const last = this.replies.get(spaceName)?.get(userId);
+        return {
+            askedQuestion: last?.askedQuestion ?? false,
+            secondsSinceReply: last ? Math.max(0, Math.floor((this.now() - last.at) / 1000)) : null,
+        };
     }
 
     /** This person began to speak aloud in the bubble. It ends everyone else's spoken follow-up: their next line may be for this person. */

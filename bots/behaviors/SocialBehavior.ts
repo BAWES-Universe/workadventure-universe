@@ -754,7 +754,7 @@ export class SocialBehavior extends BaseBehavior {
 
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, characters=${message.length}, spaceName=${spaceName}`);
         }
 
         // If the user sent a file/image/audio/video along with their message,

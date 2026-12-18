@@ -6,21 +6,31 @@
     /**
      * What a voice bot hears this person say (#1664), above their message box and for their eyes only.
      * live: the words fill in, the newest one quieter, with a caret. lost: some words did not come through, nothing was
-     * sent, and the words wait for Edit, Send or Discard.
+     * sent, and the words wait for Edit, Send or Discard. Review asks for an explicit choice when intent was unclear.
      */
     export let draft: BotVoiceDraft;
-    export let onEdit: (turnId: string) => void;
-    export let onSend: (turnId: string) => void;
-    export let onDiscard: (turnId: string) => void;
+    export let onEdit: (turnId: string, botId: string) => void;
+    export let onSend: (turnId: string, botId: string) => void;
+    export let onDiscard: (turnId: string, botId: string) => void;
 
     $: lost = draft.state === "lost";
+    $: review = draft.state === "review" || draft.state === "sending";
     $: live = draft.state === "live";
+    $: checking = draft.state === "checking";
     $: words = live ? splitTentativeWord(draft.text) : { settled: draft.text, tentative: "" };
 </script>
 
-<div class="draft" class:lost data-testid="voiceDraft" data-state={draft.state}>
+<div class="draft" class:lost class:checking data-testid="voiceDraft" data-state={draft.state}>
     <div class="top">
-        {#if lost}
+        {#if review}
+            <span data-testid="voiceDraftNote" role="status" dir="auto">
+                {#if draft.reason === "uncertain"}
+                    {$LL.chat.voiceDraft.uncertain({ bot: draft.botName })}
+                {:else}
+                    {$LL.chat.voiceDraft.unavailable({ bot: draft.botName })}
+                {/if}
+            </span>
+        {:else if lost}
             <IconAlertCircle font-size="14" />
             <span data-testid="voiceDraftNote">{$LL.chat.voiceDraft.lost()}</span>
         {:else}
@@ -32,15 +42,31 @@
     <div class="words" dir="auto" data-testid="voiceDraftWords">
         {words.settled}<span class="tail">{words.tentative}</span>{#if live}<span class="caret" />{/if}
     </div>
-    {#if !live}
+    {#if !live && !checking}
         <div class="acts">
-            <button type="button" class="b" data-testid="voiceDraftEdit" on:click={() => onEdit(draft.turnId)}>
+            <button
+                type="button"
+                class="b"
+                data-testid="voiceDraftEdit"
+                on:click={() => onEdit(draft.turnId, draft.botId)}
+            >
                 {$LL.chat.voiceDraft.edit()}
             </button>
-            <button type="button" class="b go" data-testid="voiceDraftSend" on:click={() => onSend(draft.turnId)}>
+            <button
+                type="button"
+                class="b go"
+                disabled={draft.state === "sending"}
+                data-testid="voiceDraftSend"
+                on:click={() => onSend(draft.turnId, draft.botId)}
+            >
                 {$LL.chat.voiceDraft.send()}
             </button>
-            <button type="button" class="b" data-testid="voiceDraftDiscard" on:click={() => onDiscard(draft.turnId)}>
+            <button
+                type="button"
+                class="b"
+                data-testid="voiceDraftDiscard"
+                on:click={() => onDiscard(draft.turnId, draft.botId)}
+            >
                 {$LL.chat.voiceDraft.discard()}
             </button>
         </div>
@@ -80,6 +106,12 @@
         line-height: 1.4;
         overflow-wrap: anywhere;
     }
+    .checking .rec {
+        display: none;
+    }
+    .checking .words {
+        color: rgba(255, 255, 255, 0.6);
+    }
     .tail {
         color: rgba(255, 255, 255, 0.45);
     }
@@ -110,6 +142,10 @@
     }
     .b.go {
         background: linear-gradient(135deg, #8629fc, #4156f6);
+    }
+    .b:disabled {
+        opacity: 0.6;
+        cursor: progress;
     }
     .b:focus-visible {
         outline: 2px solid rgba(196, 181, 253, 0.9);

@@ -30,6 +30,8 @@ function setup(gate = true, budget?: Pick<ListeningBudget, 'isSpent' | 'add' | '
         sendStatus: (_space, to, status, _left, listen) => told.push({ to, status, listen }),
     };
     const calls = new VoiceCalls('bot-1', game, (h) => ((handlers = h), link), undefined, undefined, undefined, budget as ListeningBudget | undefined);
+    calls.canPostSpeech = () => true;
+    calls.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
     calls.groupGate = gate;
     // The check that a line is for the bot is always set where the group rule is on (BotClient sets both)
     calls.hears = () => false;
@@ -518,5 +520,74 @@ describe('group voice feedback', () => {
         t.onMessage({ ...base, type: 'user.turn', turnId: 'f', text: 'طيب يا سلمى', outcome: 'final', audioMs: 1 });
         expect(t.calls.acceptSpoken(SPACE, 'alice', 'f', 'طيب يا سلمى')).toBe('new');
         expect(t.listenOf('alice')).toEqual({ state: 'on', reason: '' });
+    });
+});
+
+describe('addressed check and group listening', () => {
+    it.each(['stop', 'daily limit'])('cannot revive an in-flight result by restoring permission after %s', async (why) => {
+        let spent = false;
+        const add = vi.fn();
+        const t = setup(true, { isSpent: () => spent, add, check: async () => undefined });
+        t.aliceThenBob();
+        const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
+        let signal!: AbortSignal;
+        t.calls.hears = () => true;
+        t.calls.checkAddressed = async (_, abort) => {
+            signal = abort;
+            return { outcome: 'send', reason: 'addressed' };
+        };
+        t.onMessage({
+            type: 'user.turn', sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice',
+            turnId: '1-1', text: 'Nora', audioMs: 700, outcome: 'final',
+        });
+        if (why === 'stop') {
+            t.choose('alice', 'talk', 'stop');
+            t.ack('alice');
+            t.choose('alice', 'talk', 'keep');
+            t.ack('alice');
+        } else {
+            spent = true;
+            t.calls.listeningChanged();
+            spent = false;
+            t.calls.listeningChanged();
+        }
+        await Promise.resolve();
+        expect(signal.aborted).toBe(true);
+        expect(add).not.toHaveBeenCalled();
+        expect(t.calls.acceptSpoken(SPACE, 'alice', '1-1', 'Nora')).toBe('unknown');
+    });
+
+    it('charges rejected group audio once, skips ignored context and never charges stopped or solo audio', () => {
+        const add = vi.fn();
+        const t = setup(true, { isSpent: () => false, add, check: async () => undefined });
+        t.aliceThenBob();
+        const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
+        const say = (turnId: string, text: string) => t.onMessage({
+            type: 'user.turn', sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', turnId, text, audioMs: 700, outcome: 'final',
+        });
+        const decision = vi.fn(() => ({ outcome: 'clear', reason: 'not_addressed' } as const));
+        t.calls.checkAddressed = decision;
+        t.calls.replyFacts = vi.fn(() => ({ askedQuestion: true, secondsSinceReply: 8 }));
+        t.calls.botName = 'Nora';
+        say('ignored', 'earlier private words');
+        expect(t.calls.replyFacts).not.toHaveBeenCalled();
+        expect(decision).not.toHaveBeenCalled();
+        t.calls.hears = () => true;
+        say('named', 'Nora has a new bag.');
+        say('named', 'Nora has a new bag.');
+        expect(decision).toHaveBeenCalledTimes(1);
+        expect(decision).toHaveBeenCalledWith({
+            line: 'Nora has a new bag.', brickName: 'Nora', people: 2, askedQuestion: true, secondsSinceReply: 8,
+        }, expect.any(AbortSignal));
+        expect(add.mock.calls).toEqual([[700], [700]]);
+        t.choose('alice', 'talk', 'stop');
+        say('stopped', 'Nora');
+        expect(decision).toHaveBeenCalledTimes(1);
+        t.ack('alice');
+        t.calls.spaceUserLeft(SPACE, 'bob');
+        say('alone', 'Nora');
+        // Alone with the bot there is no side talk to tell apart: nothing is asked
+        expect(decision).toHaveBeenCalledTimes(1);
+        expect(add.mock.calls).toEqual([[700], [700]]);
     });
 });

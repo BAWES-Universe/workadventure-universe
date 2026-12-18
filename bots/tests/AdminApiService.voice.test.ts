@@ -92,3 +92,31 @@ describe('telling Orbit how a provider call went', () => {
         await expect(service.reportVoiceHealth('p1', { part: 'speech', ok: true, botId: 'bot-1' }, 1000)).rejects.toThrow();
     });
 });
+
+describe('asking the Live addressed route', () => {
+    const input = { line: 'SYNTHETIC_LINE_982', brickName: 'Nora', people: 2, askedQuestion: false, secondsSinceReply: null };
+    const signal = new AbortController().signal;
+    it('posts only five facts through the bot service, with no history or identity', async () => {
+        answer.body = JSON.stringify({ outcome: 'send', reason: 'addressed', addressed: true, score: 1 });
+        const extra = { ...input, id: 'never', earlierReply: 'never', orSomeoneElse: 'never' };
+        expect(await service.checkAddressed(extra, signal, 1000)).toEqual({ outcome: 'send', reason: 'addressed' });
+        expect(asked).toEqual({ method: 'POST', url: '/api/voice/addressed', auth: 'Bearer service-token', body: input });
+    });
+
+    it.each([
+        { outcome: 'send', reason: 'addressed', addressed: false, score: 1 },
+        { outcome: 'send', reason: 'addressed', addressed: true, score: '1' },
+        { outcome: 'send', reason: 'addressed', addressed: true, score: 1.5 },
+        { outcome: 'send', reason: input.line, addressed: true, score: 1 },
+        { outcome: 'clear', reason: 'not_addressed', addressed: true, score: 0 },
+        { outcome: 'review', reason: input.line },
+    ])('never sends or returns error text for an invalid decision %#', async (response) => {
+        answer.body = JSON.stringify(response);
+        expect(await service.checkAddressed(input, signal, 1000)).toEqual({ outcome: 'review', reason: 'invalid_result' });
+    });
+
+    it('returns only a closed reason if a failure quotes the words', async () => {
+        answer = { status: 503, body: input.line };
+        expect(await service.checkAddressed(input, signal, 1000)).toEqual({ outcome: 'review', reason: 'unavailable' });
+    });
+});
