@@ -24,6 +24,7 @@ import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
+import { askForReport } from '../ai/UsageTools';
 import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
@@ -428,7 +429,7 @@ async function setupMatrix(): Promise<void> {
     brickRunner.start(BRICK_DUE_EVERY_MS);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
-        { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
+        { reports: () => adminApiService.computerReports(), askForMore: (report) => askForReport(adminApiService, report), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
         { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) },
         console
     );

@@ -92,7 +92,15 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote;
+export type BrickNote =
+    | MadeBrickNote
+    | BrickOfferNote
+    | AppOfferNote
+    | ReportSentNote
+    | { kind: 'usage'; at: number }
+    | { kind: 'search'; at: number }
+    | { kind: 'asked'; at: number; category: 'apps' | 'computer' }
+    | { kind: 'jobs'; at: number };
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

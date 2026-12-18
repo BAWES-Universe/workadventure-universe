@@ -1,7 +1,10 @@
 <script lang="ts">
-    import { onDestroy } from "svelte";
+    import { getContext, onDestroy } from "svelte";
+    import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { LL } from "../../../i18n/i18n-svelte";
+    import AppActivity from "./AppActivity.svelte";
+    import { APP_OWNER, appSteps, type AppOwner } from "./AppActivity";
     import { currentStep, stepMore, stepsClock, stoppedIfStale, tookWords, type BotSteps } from "./BotSteps";
     import BotStepItem from "./BotStepItem.svelte";
     import { IconCheck, IconChevronDown, IconChevronUp, IconClock, IconHelpCircle, IconMinus, IconX } from "@wa-icons";
@@ -13,6 +16,9 @@
      */
     export let steps: Readable<BotSteps | undefined>;
 
+    const owner = getContext<AppOwner | undefined>(APP_OWNER);
+    const sender = owner?.sender ?? readable(undefined);
+    $: research = shown && !working && $sender && shown.sender === $sender ? appSteps(shown.steps) : [];
     let open = false;
     let now = Date.now();
     let clock: ReturnType<typeof setInterval> | undefined;
@@ -50,6 +56,9 @@
 
 {#if shown}
     <div class="bot-steps" data-testid="botSteps">
+        {#if owner && research.length}
+            <AppActivity {owner} rows={research} />
+        {/if}
         {#if working}
             <div class="bot-steps-row live" data-testid="botStepsLive" aria-live="polite">
                 <svg class="bot-steps-spin" viewBox="0 0 24 24" aria-hidden="true">
@@ -79,6 +88,8 @@
                     {/each}
                 </ol>
             {/if}
+        {:else if research.length && research.length === shown.steps.length && shown.state === "done"}
+            <!-- The private activity above is the complete line for a search-only reply. -->
         {:else if single && single.shows?.length}
             <!-- A lone step that sent something still opens to say what it did (#2061), also when the reply was stopped: what it sent stays reachable -->
             <ol class="bot-steps-list alone" data-testid="botStepsSingleOpen">

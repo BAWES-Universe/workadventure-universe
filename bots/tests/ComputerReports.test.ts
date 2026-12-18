@@ -168,9 +168,9 @@ describe('what Brick says when a computer job ends or waits', () => {
         expect(reportText(report({ kind: 'unanswered', waitedFor: null }))).toContain('a step that needed you');
     });
 
-    it('says the month ran out without a number or a price, and points to Ask for more', () => {
+    it('says the month ran out without a number or a price, without claiming a request that has not been confirmed', () => {
         const text = reportText(report({ kind: 'month' }));
-        expect(text).toBe('My computer time for this month ran out partway through Visa form. What I\'d done is saved. My record shows nothing was sent or paid. To go on, tap Ask for more in Usage, then ask me to carry on.');
+        expect(text).toBe('My computer time for this month ran out partway through Visa form. What I\'d done is saved. My record shows nothing was sent or paid. I can carry on when more is available.');
         expect(text).not.toMatch(/\$|\d/);
     });
 
@@ -250,7 +250,7 @@ describe('what Brick says when a computer job ends or waits', () => {
             expect(reportText(render({ kind: 'unanswered', waitedFor: 'answer' }))).toBe(
                 "Blender live view stopped waiting for you. I waited at the question and nobody came, so my computer went to rest. Everything is saved: tell me when you're ready and I'll pick it up from there."
             );
-            expect(reportText(render({ kind: 'month' }))).toBe("My computer time for this month ran out partway through Blender live view. What I'd done is saved. To go on, tap Ask for more in Usage, then ask me to carry on.");
+            expect(reportText(render({ kind: 'month' }))).toBe("My computer time for this month ran out partway through Blender live view. What I'd done is saved. I can carry on when more is available.");
             expect(reportText(render({ kind: 'rule', why: 'no more than an hour' }))).toBe('I stopped Blender live view because of a rule you set. You said: “no more than an hour”. My computer kept what I had ready.');
             for (const kind of ['done', 'failed', 'unanswered', 'month', 'rule'] as const) {
                 const text = reportText(render({ kind }));
@@ -1114,7 +1114,7 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
 
     it('says the decided words: no number, no price, and nothing lost', () => {
         const paused = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance' }) as ComputerReport;
-        expect(reportText(paused)).toBe("I paused “Visa form”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.");
+        expect(reportText(paused)).toBe("I paused “Visa form”: this month's computer time is used up. Nothing is lost. Your job carries on when more time is available.");
         const limit = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'rule' }) as ComputerReport;
         expect(reportText(limit)).toBe('I paused “Visa form”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.');
         const on = computerReportOf({ ...raw, kind: 'carried_on' }) as ComputerReport;
@@ -1137,7 +1137,7 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     it('a limit reached while the person held the screen: Brick took the screen back, and says the two section 7 lines once, in place of the usual pause line', () => {
         const month = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: true }) as ComputerReport;
         expect(month.heldScreen).toBe(true);
-        expect(reportText(month)).toBe("I had to take the screen back and pause “Visa form”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on.");
+        expect(reportText(month)).toBe("I had to take the screen back and pause “Visa form”: this month's computer time is used up. The job and its files are kept. I'll ask you before I carry on.");
         const limit = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'rule', heldScreen: true }) as ComputerReport;
         expect(reportText(limit)).toBe('I had to take the screen back and pause “Visa form”: it reached the spending limit you set. The job and its files are kept. Raise the limit or say resume.');
         for (const one of [month, limit]) expect(reportText(one)).not.toMatch(/\$|\d/);
