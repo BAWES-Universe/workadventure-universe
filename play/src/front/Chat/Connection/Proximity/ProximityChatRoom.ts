@@ -867,7 +867,9 @@ export class ProximityChatRoom implements ChatRoom {
     private addOutcomingUser(spaceUser: SpaceUserExtended): void {
         forgetBotFeelings(spaceUser.spaceUserId);
         if (isBotUser(spaceUser)) {
-            this.voiceDrafts.update((drafts) => drafts.filter((draft) => draft.botSpaceUserId !== spaceUser.spaceUserId));
+            this.voiceDrafts.update((drafts) =>
+                drafts.filter((draft) => draft.botSpaceUserId !== spaceUser.spaceUserId)
+            );
         }
         this.sendMessage(get(LL).chat.timeLine.outcoming({ userName: spaceUser.name }), "outcoming", false);
         this.removeTypingUserbyID(spaceUser.spaceUserId.toString());
@@ -1176,7 +1178,12 @@ export class ProximityChatRoom implements ChatRoom {
         this.voiceDrafts.set(change.drafts);
         // A review evicted by a newer card, or handed to the composer because of typing, no longer needs a server copy.
         for (const old of before) {
-            if (old.botSpaceUserId && !change.drafts.includes(old) && event.kind !== "confirmed" && event.kind !== "cleared") {
+            if (
+                old.botSpaceUserId &&
+                !change.drafts.includes(old) &&
+                event.kind !== "confirmed" &&
+                event.kind !== "cleared"
+            ) {
                 this.answerReview(old, false);
             }
         }
