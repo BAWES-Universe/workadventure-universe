@@ -1,6 +1,6 @@
 // What a person says to a voice bot, end to end: a fake browser's microphone, the worker with scripted fake ears, the
 // real bridge, the bot server's relay. Nothing here needs a provider, a key or a network.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeEars } from '../src/recognizer.ts';
 import { FakeHuman, type Rig, privateEvent, startRig, waitFor } from './harness.ts';
 
@@ -15,6 +15,10 @@ async function bubble(options: { script?: ConstructorParameters<typeof FakeEars>
     rigs.push(r);
     const ids = options.people ?? ['alice'];
     r.calls.spaceUsers(r.game.spaceName, ids.map((id) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id }) as never));
+    // Supply the two services normally wired by BotClient. Exercise the real gate without contacting Orbit.
+    r.calls.canPostSpeech = (space, id) => space === r.game.spaceName && ids.includes(id);
+    const checkAddressed = vi.fn(async () => ({ outcome: 'send', reason: 'addressed' } as const));
+    r.calls.checkAddressed = checkAddressed;
     const people: Record<string, FakeHuman> = {};
     for (const id of ids) {
         const person = new FakeHuman(id);
@@ -29,7 +33,7 @@ async function bubble(options: { script?: ConstructorParameters<typeof FakeEars>
     }
     const sessionId = (r.toWorker[0] as { sessionId: string }).sessionId;
     const states = (to: string) => r.game.drafts.filter(([who]) => who === to).map(([, d]) => d.state);
-    return { r, ears, people, sessionId, states };
+    return { r, ears, people, sessionId, states, checkAddressed };
 }
 
 /** Speaks for a while, then goes quiet (a person who stops talking sends no more audio). */
@@ -49,10 +53,12 @@ afterEach(async () => {
 
 describe('a person speaks to a voice bot', () => {
     it('sees their own words fill in as a draft, then one finished line to send as their own', async () => {
-        const { r, people, states } = await bubble();
+        const { r, people, states, checkAddressed } = await bubble();
         await speak(people.alice, 1700);
         await waitFor('the finished words', () => states('alice').includes('final'));
 
+        expect(checkAddressed).toHaveBeenCalledTimes(1);
+        expect(checkAddressed).toHaveBeenCalledWith(expect.objectContaining({ line: SAYING, people: 1 }), expect.any(AbortSignal));
         const drafts = r.game.drafts.map(([, d]) => d);
         const live = drafts.filter((d) => d.state === 'live');
         // Each draft has more words than the one before, and every one is for the speaker
@@ -64,6 +70,36 @@ describe('a person speaks to a voice bot', () => {
         const turnId = drafts[0].turnId;
         expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', turnId, SAYING)).toBe('new');
         expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', turnId, SAYING)).toBe('duplicate');
+        expect(r.violations).toEqual([]);
+    });
+
+    it('keeps a refused turn out of the addressed service and chat', async () => {
+        const { r, people, states, checkAddressed } = await bubble({ script: ['private words'] });
+        r.calls.canPostSpeech = () => false;
+        await speak(people.alice, 900);
+        await waitFor('refused words to clear', () => states('alice').includes('cleared'));
+        expect(checkAddressed).not.toHaveBeenCalled();
+        expect(states('alice')).not.toContain('final');
+        const turnId = r.game.drafts.at(-1)![1].turnId;
+        expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', turnId, 'private words')).toBe('unknown');
+        expect(r.violations).toEqual([]);
+    });
+
+    it('does not turn an uncertain result into a receipt until the speaker confirms', async () => {
+        const { r, people, states } = await bubble({ script: ['maybe later'] });
+        r.calls.checkAddressed = async () => ({ outcome: 'review', reason: 'uncertain' });
+        await speak(people.alice, 900);
+        await waitFor('the private review card', () => states('alice').includes('review'));
+        const [to, review] = r.game.drafts.at(-1)!;
+        expect(to).toBe('alice');
+        expect(review).toMatchObject({ state: 'review', reason: 'uncertain', text: 'maybe later' });
+        expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', review.turnId, review.text)).toBe('unknown');
+        r.calls.handlePrivateEvent(privateEvent(r.game, 'alice', {
+            $case: 'voiceModeChoice', voiceModeChoice: { mode: '', confirmVoiceTurn: review.turnId },
+        }));
+        await waitFor('a fresh receipt', () => states('alice').includes('confirmed'));
+        expect(states('alice')).not.toContain('final');
+        expect(r.calls.acceptSpoken(r.game.spaceName, 'alice', review.turnId, review.text)).toBe('reviewed');
         expect(r.violations).toEqual([]);
     });
 

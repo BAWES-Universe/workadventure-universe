@@ -573,6 +573,29 @@ describe('VoiceCalls: what a person says to the bot', () => {
         }
     }
 
+    it('keeps other room streams intact while fencing stale results from a returning speaker', () => {
+        const t = talking({ room: true });
+        t.calls.spaceUserLeft(SPACE, 'room_7');
+        t.calls.spaceUserJoined(SPACE, t.person('room_7'));
+        expect(t.sent.filter((m) => m.type === 'room.join')).toHaveLength(1);
+        const request = t.sent.find((m) => m.type === 'mode.set' && m.participantId === 'room_7' && m.requestId) as Extract<ToWorker, { type: 'mode.set' }>;
+        expect(request.requestId).toBeTruthy();
+        const ack = {
+            type: 'mode.ack', participantId: 'room_7', requestId: request.requestId, mode: request.mode,
+            sessionId: t.sessionId, path: 'room', epoch: t.epoch,
+        };
+        t.fromWorker({ ...ack, path: 'lane' });
+        t.fromWorker({ ...ack, epoch: t.epoch + 1 });
+        t.fromWorker({ ...ack, requestId: 'unrelated' });
+        t.say(final);
+        t.say({ ...final, participantId: 'room_8', text: 'still here' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_8', '1-1', 'still here')).toBe('new');
+        t.fromWorker(ack);
+        t.say({ ...final, turnId: '1-2', text: 'back again' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'back again')).toBe('new');
+    });
+
     it.each(['roster', 'join', 'leave and return'])('never offers an earlier occupant’s live words after %s', (source) => {
         const t = talking();
         t.say({ type: 'user.partial', text: 'private preview' });

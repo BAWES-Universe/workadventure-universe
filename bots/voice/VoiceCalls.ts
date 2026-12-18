@@ -191,6 +191,8 @@ export class VoiceCalls {
     private readonly finished = new Set<string>();
     /** A space user id can be reassigned. Even a lost final from the retired connection belongs to the old occupant. */
     private readonly retiredThrough = new Map<string, number>();
+    /** A known person may return to the same LiveKit room after the worker has dropped their old turns. */
+    private readonly roomReturns = new Map<string, { epoch: number; uuid: string; requestId?: string }>();
     onSpeakerRetired?: (spaceName: string, personId: string) => void;
     /** Worker turns use epoch-sequence ids (Recognition.begin). A recognizer may finish after a later one. */
     private readonly latest = new Map<string, { epoch: number; sequence: number }>();
@@ -222,7 +224,7 @@ export class VoiceCalls {
     private readonly left = new Map<string, RepliesLeft>();
     private readonly toldLeft = new Map<string, string>();
     /** People whose count is being asked for, so a person arriving twice asks once. */
-    private readonly refreshing = new Set<string>();
+    private readonly refreshing = new Map<string, symbol>();
     /** The numeric player id in a space user id, or 0: how a person in this bubble is found among those the bot knows by number. */
     playerIdOf?: (spaceUserId: string) => number;
     /** Where each person's audio really stands, whatever they were told: the button shows paused while another voice bot is here (#1670). */
@@ -550,6 +552,15 @@ export class VoiceCalls {
     private listenConfirmed(message: Extract<FromWorker, { type: 'mode.ack' }>): void {
         const spaceName = this.spaceOfSession(message.sessionId);
         const key = spaceName === undefined ? undefined : callKey(spaceName, message.participantId);
+        const returning = key === undefined ? undefined : this.roomReturns.get(key);
+        if (key !== undefined && spaceName !== undefined && returning?.requestId && returning.requestId === message.requestId) {
+            if (message.path === 'room' && message.epoch === returning.epoch && this.rooms.get(spaceName)?.epoch === returning.epoch
+                && this.roster.get(spaceName)?.get(message.participantId)?.uuid === returning.uuid) {
+                this.roomReturns.delete(key);
+                this.retiredThrough.set(key, returning.epoch - 1);
+            } else this.stats.staleFromWorker++;
+            return;
+        }
         const request = key === undefined ? undefined : this.listenRequests.get(key);
         if (spaceName === undefined || key === undefined || !request || request.id !== message.requestId) {
             this.stats.staleFromWorker++;
@@ -783,20 +794,20 @@ export class VoiceCalls {
         if (!gate?.leftForPlayer || !settings || !playerIdOf) return;
         const key = callKey(spaceName, personId);
         if (this.refreshing.has(key)) return;
-        this.refreshing.add(key);
-        const visit = this.retiredThrough.get(key);
+        const request = Symbol();
+        this.refreshing.set(key, request);
         void (async () => {
             try {
                 const active = await settings.active();
-                if ('reason' in active || (active.providers.recognition.owner && active.providers.speech.owner)) return;
+                if (this.refreshing.get(key) !== request || 'reason' in active || (active.providers.recognition.owner && active.providers.speech.owner)) return;
                 const playerId = playerIdOf(personId);
                 const left = playerId ? await gate.leftForPlayer?.(playerId) : null;
                 // They may have left in the meantime
-                if (left && this.told.has(key) && this.retiredThrough.get(key) === visit) this.noteLeft(spaceName, personId, left, true);
+                if (left && this.told.has(key) && this.refreshing.get(key) === request) this.noteLeft(spaceName, personId, left, true);
             } catch {
                 // What is left is a courtesy: the menu just says less
             } finally {
-                this.refreshing.delete(key);
+                if (this.refreshing.get(key) === request) this.refreshing.delete(key);
             }
         })();
     }
@@ -874,7 +885,9 @@ export class VoiceCalls {
         }
         this.rooms.delete(spaceName);
         this.invitations.delete(spaceName);
+        for (const id of this.refreshing.keys()) if (id.startsWith(`${spaceName}\n`)) this.refreshing.delete(id);
         for (const id of this.retiredThrough.keys()) if (id.startsWith(`${spaceName}\n`)) this.retiredThrough.delete(id);
+        for (const id of this.roomReturns.keys()) if (id.startsWith(`${spaceName}\n`)) this.roomReturns.delete(id);
         for (const id of this.latest.keys()) if (id.startsWith(`${spaceName}\n`)) this.latest.delete(id);
         for (const id of this.finished) if (id.startsWith(`${spaceName}\n`)) this.finished.delete(id);
         this.roster.delete(spaceName);
@@ -943,17 +956,30 @@ export class VoiceCalls {
     /** Tells the worker whose microphone it may take from the room: the people in the bubble, never a bot. */
     private sendPeople(room: Room): void {
         const people = [...(this.roster.get(room.spaceName)?.keys() ?? [])].slice(0, MAX_PEOPLE).map((participantId) => ({ participantId, mode: this.modeOf(room.spaceName, participantId) }));
-        this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people });
+        if (!this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people })) return;
+        for (const { participantId, mode } of people) {
+            const returning = this.roomReturns.get(callKey(room.spaceName, participantId));
+            if (!returning || returning.epoch !== room.epoch || returning.requestId) continue;
+            if (this.roster.get(room.spaceName)?.get(participantId)?.uuid !== returning.uuid) continue;
+            // The worker processes one session in order. Its acknowledgement follows the roster removal that
+            // cancelled this person's old recognizers, and any old results already on their way to us.
+            const requestId = 'r' + ++this.listenSeq;
+            returning.requestId = requestId;
+            if (!this.post({ type: 'mode.set', sessionId: room.sessionId, participantId, mode, requestId })) returning.requestId = undefined;
+        }
     }
 
     private rosterChanged(spaceName: string): void {
         const group = this.inGroup(spaceName);
-        // A shared room has one epoch for all speakers. Rotate it only when a retired id is reused in that room.
+        // Keep everyone else's streams running when the same person returns. A new or unknown identity needs a fresh path.
         const room = this.rooms.get(spaceName);
         const invitation = this.invitations.get(spaceName);
-        if (room && invitation && [...(this.roster.get(spaceName)?.keys() ?? [])].some(
-            (id) => room.epoch <= (this.retiredThrough.get(callKey(spaceName, id)) ?? -1)
-        )) {
+        if (room && invitation && [...(this.roster.get(spaceName) ?? [])].some(([id, person]) => {
+            const key = callKey(spaceName, id);
+            if (room.epoch > (this.retiredThrough.get(key) ?? -1)) return false;
+            const returning = this.roomReturns.get(key);
+            return returning?.epoch !== room.epoch || returning.uuid !== person.uuid;
+        })) {
             this.joinRoom(spaceName, invitation.serverUrl, invitation.token);
         }
         if (!group) {
@@ -1037,7 +1063,12 @@ export class VoiceCalls {
     /** End all identity-bound state even when the roster replaced someone without first sending a leave. */
     private replaceSpeaker(spaceName: string, personId: string): void {
         const key = callKey(spaceName, personId);
+        this.refreshing.delete(key);
         this.retiredThrough.set(key, this.epoch);
+        const room = this.rooms.get(spaceName);
+        const uuid = this.roster.get(spaceName)?.get(personId)?.uuid;
+        if (room && uuid) this.roomReturns.set(key, { epoch: room.epoch, uuid });
+        else this.roomReturns.delete(key);
         this.latest.delete(key);
         this.withdrawMic(spaceName, personId);
         this.end(spaceName, personId, 'left');
@@ -1986,7 +2017,9 @@ export class VoiceCalls {
         this.cancelChecks();
         this.finished.clear();
         this.latest.clear();
+        this.refreshing.clear();
         this.retiredThrough.clear();
+        this.roomReturns.clear();
         for (const call of [...this.calls.values()]) this.game.sendDisconnect(call.spaceName, call.participantId);
         for (const bubble of this.bubbles.values()) {
             this.endSession(bubble.sessionId);
