@@ -272,6 +272,8 @@ export class VoiceCalls {
      * name (the tap counts as the name). Only on the confirmation of their latest ask, once.
      */
     onListenGranted?: (spaceName: string, personId: string) => void;
+    /** Someone began to speak in a group (a person the bot is listening to): it ends the others' follow-up without the name. */
+    onSpoke?: (spaceName: string, personId: string) => void;
     /** Someone here tapped Stop speaking on one of this bot's replies (round 8), by its response id: what is playing of it stops. */
     onStopSpeaking?: (spaceName: string, responseId: string) => void;
     /** How many times each person's lost connection was tried again this visit, and the try that is waiting. */
@@ -1266,7 +1268,6 @@ export class VoiceCalls {
                 this.talking.get(spaceName)?.delete(to);
                 if (this.live.get(key)?.turnId === message.turnId) this.live.delete(key);
                 if (current && message.text) this.onGroupDrop?.('mic_not_taken');
-                if (current) this.listening?.add(message.audioMs);
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
             }
             return;
@@ -1275,6 +1276,7 @@ export class VoiceCalls {
         if (current && message.type === 'user.speech_started') {
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
+            if (group) this.onSpoke?.(spaceName, to);
         } else if (message.type === 'user.turn') {
             this.talking.get(spaceName)?.delete(to);
         }

@@ -406,13 +406,14 @@ describe('Stop speaking (round 8)', () => {
 
 describe('group voice feedback', () => {
     it('answers a named line with no Keep tap, and drops a delayed turn during a change or after Stop even if the name matches', () => {
-        const t = setup();
+        const added: number[] = [];
+        const t = setup(true, { isSpent: () => false, add: (ms: number) => void added.push(ms), check: async () => undefined });
         const drop = vi.fn();
         t.calls.onGroupDrop = drop;
         t.calls.hears = vi.fn(() => true);
         t.aliceThenBob();
         const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
-        const turn = { sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', text: 'Salma', audioMs: 1, outcome: 'final' } as const;
+        const turn = { sessionId: lane.sessionId, epoch: lane.epoch, participantId: 'alice', text: 'Salma', audioMs: 700, outcome: 'final' } as const;
         const finish = (turnId: string) => {
             t.onMessage({ ...turn, type: 'user.turn', turnId });
             return t.calls.acceptSpoken(SPACE, 'alice', turnId, turn.text);
@@ -432,6 +433,29 @@ describe('group voice feedback', () => {
         expect(finish('e')).toBe('new');
         expect(t.calls.hears).toHaveBeenCalledTimes(2);
         expect(drop.mock.calls.filter(([reason]) => reason === 'mic_not_taken')).toHaveLength(3);
+        // Lines dropped because of a change in flight are not counted against the day: only lines not addressed to the bot are
+        expect(added).toEqual([]);
+    });
+
+    it('tells the bot when someone begins to speak in a group, and not for someone who stopped it, or alone', () => {
+        const t = setup();
+        const spoke: [string, string][] = [];
+        t.calls.onSpoke = (space, who) => spoke.push([space, who]);
+        t.calls.spaceUsers(SPACE, [t.person('alice')]);
+        t.start('alice');
+        t.connected('alice');
+        const lane = t.sent.find((m) => m.type === 'lane.open') as Extract<ToWorker, { type: 'lane.open' }>;
+        const started = (who: string) => t.onMessage({ type: 'user.speech_started', sessionId: lane.sessionId, epoch: lane.epoch, participantId: who, turnId: 't' } as FromWorker);
+        started('alice');
+        expect(spoke).toEqual([]);
+        t.calls.spaceUserJoined(SPACE, t.person('bob'));
+        t.start('bob');
+        t.connected('bob');
+        started('alice');
+        expect(spoke).toEqual([[SPACE, 'alice']]);
+        t.stopListening('alice');
+        started('alice');
+        expect(spoke).toHaveLength(1);
     });
 
     it('answers only the line that opens with its name: others in the bubble are dropped unread and counted against the day', () => {

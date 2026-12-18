@@ -26,28 +26,22 @@ function crossScript(arabic: string, latin: string): boolean {
 }
 
 /**
- * `near`: the name opens the line or follows a calling word ("hey", "hola"), so it is addressed to the bot and a vowel the
- * recognizer shifted is forgiven. After a filler ("so", "yes", "well") the line may be for someone else, so only the exact
- * spelling, or the same name written in the other script, counts there.
+ * In a group nothing is forgiven but the same name written in the other script. A vowel the recognizer shifted ("Sem" for a bot
+ * called Sam) is the name of someone else in the bubble just as often, and a line said to a friend must not reach the bot.
  */
-function matchesName(name: string, candidate: string, near: boolean): boolean {
+function matchesName(name: string, candidate: string): boolean {
     if (name === candidate) return true;
     if (!name || !candidate) return false;
-    if (crossScript(name, candidate) || crossScript(candidate, name)) return true;
-    if (!near) return false;
-    // A common vowel transcription shift, bounded by consonants. Keep initials and word endings intact.
-    const vowel = (word: string) => word.replace(/([b-df-hj-np-tv-z])[ae](?=[b-df-hj-np-tv-z])/, '$1a');
-    return vowel(name) === vowel(candidate);
+    return crossScript(name, candidate) || crossScript(candidate, name);
 }
 
 export function spokenAddress(name: string, words: string, greetings: readonly string[]): boolean {
     if (!name) return false;
     const partsOfName = name.split(' ');
-    const address = (line: string, near: boolean) => {
+    const address = (line: string) => {
         const parts = line.split(' ', partsOfName.length);
-        return partsOfName.every((part, i) => matchesName(part, parts[i], near));
+        return partsOfName.every((part, i) => matchesName(part, parts[i]));
     };
-    const call = (line: string, near: boolean) =>
-        address(line, near) || greetings.some((g) => line.startsWith(g + ' ') && address(line.slice(g.length + 1), true));
-    return call(words, true) || OPENINGS.some((opener) => words.startsWith(opener + ' ') && call(words.slice(opener.length + 1), false));
+    const call = (line: string) => address(line) || greetings.some((g) => line.startsWith(g + ' ') && address(line.slice(g.length + 1)));
+    return call(words) || OPENINGS.some((opener) => words.startsWith(opener + ' ') && call(words.slice(opener.length + 1)));
 }

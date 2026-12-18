@@ -59,6 +59,8 @@ export class BotAttention {
     private readonly people = new Map<string, Set<number>>();
     /** When the bot last answered each person, by space. */
     private readonly answeredAt = new Map<string, Map<number, number>>();
+    /** When each person last began to speak aloud near the bot, by space: another voice ends a spoken follow-up (see `attention`). */
+    private readonly spokeAt = new Map<string, Map<number, number>>();
     /** Who told the bot they are done, by space: nothing but its name (or a summon) reaches it from them until they say it. */
     private readonly closed = new Map<string, Set<number>>();
 
@@ -97,6 +99,7 @@ export class BotAttention {
     personLeft(spaceName: string, userId: number): void {
         this.people.get(spaceName)?.delete(userId);
         this.answeredAt.get(spaceName)?.delete(userId);
+        this.spokeAt.get(spaceName)?.delete(userId);
         this.closed.get(spaceName)?.delete(userId);
     }
 
@@ -104,7 +107,21 @@ export class BotAttention {
     spaceLeft(spaceName: string): void {
         this.people.delete(spaceName);
         this.answeredAt.delete(spaceName);
+        this.spokeAt.delete(spaceName);
         this.closed.delete(spaceName);
+    }
+
+    /** This person began to speak aloud in the bubble. It ends everyone else's spoken follow-up: their next line may be for this person. */
+    spoke(spaceName: string, speakerId: number): void {
+        let at = this.spokeAt.get(spaceName);
+        if (!at) this.spokeAt.set(spaceName, (at = new Map()));
+        at.set(speakerId, this.now());
+    }
+
+    /** Whether someone other than the speaker began to speak after `since`. */
+    private othersSpokeAfter(spaceName: string, speakerId: number, since: number): boolean {
+        for (const [id, at] of this.spokeAt.get(spaceName) ?? []) if (id !== speakerId && at > since) return true;
+        return false;
     }
 
     /** More than the speaker is in the bubble. The speaker counts even if their join was not seen yet. */
@@ -137,7 +154,11 @@ export class BotAttention {
         // A follow-up sent while the bot is still answering is part of that conversation (it may change or add to the ask)
         if (this.isBusyWith(speakerId)) return 'follow-up';
         const last = this.answeredAt.get(spaceName)?.get(speakerId);
-        if (last !== undefined && this.now() - last < this.followUp * 1000) return 'follow-up';
+        if (last !== undefined && this.now() - last < this.followUp * 1000) {
+            // Said aloud, the next line may be for the person who spoke in between: only a quiet bubble keeps the window open
+            if (spoken && this.othersSpokeAfter(spaceName, speakerId, last)) return 'ignored';
+            return 'follow-up';
+        }
         return 'ignored';
     }
 

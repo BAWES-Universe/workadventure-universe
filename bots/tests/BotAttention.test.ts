@@ -348,11 +348,11 @@ describe('spoken addresses in a group', () => {
         const a = new BotAttention('Salma', 0);
         a.personJoined(SPACE, 1);
         a.personJoined(SPACE, 2);
-        for (const text of ['So Salma what next', 'Yes, Salma', 'Selma, are you there', 'Can you hear me Salma?', 'يا سَلْمَى', 'طيب يا سلمى', 'Hola Selma']) {
+        for (const text of ['So Salma what next', 'Yes, Salma', 'Can you hear me Salma?', 'يا سَلْمَى', 'طيب يا سلمى']) {
             expect(a.hears(SPACE, 1, text, true), text).toBe(true);
             expect(a.hears(SPACE, 1, text), text).toBe(false);
         }
-        for (const text of ['we asked Salma', 'did Salma answer', 'Salman', 'ask Selma', 'they say سلمى', 'sell me', 'yes Samla', 'so what did Salma say', 'so Selma what did you say', 'yes Selma']) {
+        for (const text of ['we asked Salma', 'did Salma answer', 'Salman', 'ask Selma', 'they say سلمى', 'sell me', 'yes Samla', 'so what did Salma say', 'so Selma what did you say', 'yes Selma', 'Selma, are you there', 'Hola Selma']) {
             expect(a.hears(SPACE, 1, text, true), text).toBe(false);
         }
         const b = new BotAttention('سلمى', 0);
@@ -361,13 +361,42 @@ describe('spoken addresses in a group', () => {
         expect(b.hears(SPACE, 1, 'Samira', true)).toBe(false);
     });
 
-    it('does not take a looser spelling after a filler as a call, because the line may be for someone else', () => {
+    it('forgives no vowel in a group: a friend called Sem is not the bot called Sam, opening the line or not', () => {
         const a = new BotAttention('Sam', 0);
         a.personJoined(SPACE, 1);
         a.personJoined(SPACE, 2);
         // Said to the person next to them: the recognizer's "Sem" must not start a Brick answer
-        for (const text of ['so Sem, can you pass that', 'well Sem I think so']) expect(a.hears(SPACE, 1, text, true), text).toBe(false);
-        // Opening the line, after a calling word, or spelled exactly, it is still a call
-        for (const text of ['Sem, are you there', 'Hey Sem', 'so Sam can you pass that']) expect(a.hears(SPACE, 1, text, true), text).toBe(true);
+        for (const text of ['so Sem, can you pass that', 'well Sem I think so', 'Sem, the door code is 4471', 'Hey Sem', 'Sem, are you there']) {
+            expect(a.hears(SPACE, 1, text, true), text).toBe(false);
+        }
+        // Spelled exactly, it is still a call
+        for (const text of ['Sam, are you there', 'Hey Sam', 'so Sam can you pass that']) expect(a.hears(SPACE, 1, text, true), text).toBe(true);
+    });
+
+    it('ends a spoken follow-up when someone else speaks in between, and leaves typed follow-ups alone', () => {
+        let now = 1_000_000;
+        const a = new BotAttention('Sam', 30, undefined, undefined, () => now);
+        a.personJoined(SPACE, 1);
+        a.personJoined(SPACE, 2);
+        a.answered(SPACE, 1);
+        now += 5_000;
+        expect(a.hears(SPACE, 1, 'and the other one', true)).toBe(true);
+        a.spoke(SPACE, 1);
+        expect(a.hears(SPACE, 1, 'and the other one', true)).toBe(true);
+        now += 1_000;
+        a.spoke(SPACE, 2);
+        expect(a.hears(SPACE, 1, 'the door code is 4471', true)).toBe(false);
+        expect(a.hears(SPACE, 1, 'Sam the door code', true)).toBe(true);
+        // A typed line is not said to the person who spoke: the window stays as it was
+        expect(a.hears(SPACE, 1, 'and the other one')).toBe(true);
+        // A later answer to this person starts the window again
+        now += 1_000;
+        a.answered(SPACE, 1);
+        expect(a.hears(SPACE, 1, 'thanks', true)).toBe(true);
+        // The other person leaving takes their voice out
+        a.spoke(SPACE, 2);
+        a.personLeft(SPACE, 2);
+        a.personJoined(SPACE, 3);
+        expect(a.hears(SPACE, 1, 'thanks', true)).toBe(true);
     });
 });
