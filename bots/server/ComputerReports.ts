@@ -23,6 +23,7 @@
  */
 
 import type { StepsField } from '../ai/ToolSteps';
+import { reportAsksForMore, usageReportLine } from '../ai/UsageTools';
 
 export type ReportKind = 'done' | 'failed' | 'needs' | 'unanswered' | 'month' | 'rule' | 'late' | 'paused' | 'carried_on' | 'can_carry_on' | 'back_in_line';
 /** Why Orbit paused a job by itself (computers plan, piece 3): the person's month of computer time is used up, or a spending limit they set was reached. */
@@ -327,7 +328,7 @@ export function reportText(report: ComputerReport): string {
             return `${name} stopped waiting for you. I waited at ${step} and nobody came, so my computer went to rest.${thenReceipt(receiptOf(report))} Everything is saved: tell me when you're ready and I'll pick it up from there.`;
         }
         case 'month':
-            return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))} To go on, tap Ask for more in Usage, then ask me to carry on.`;
+            return `My computer time for this month ran out partway through ${name}. What I'd done is saved.${thenReceipt(receiptOf(report))}${usageReportLine(report)} I can carry on when more is available.`;
         case 'rule': {
             const said = report.why ? ` You said: “${report.why.replace(/[.!?]+$/, '')}”.` : '';
             return `I stopped ${name} because of a rule you set.${said}${thenReceipt(receiptOf(report))} My computer kept what I had ready.`;
@@ -338,11 +339,11 @@ export function reportText(report: ComputerReport): string {
             if (report.heldScreen) {
                 return report.pausedWhy === 'rule'
                     ? `I had to take the screen back and pause “${name}”: it reached the spending limit you set. The job and its files are kept. Raise the limit or say resume.`
-                    : `I had to take the screen back and pause “${name}”: this month's computer time is used up. The job and its files are kept. Tap Ask for more in [Usage](#usage), and I'll ask you before I carry on.`;
+                    : `I had to take the screen back and pause “${name}”: this month's computer time is used up. The job and its files are kept.${usageReportLine(report)} I'll ask you before I carry on.`;
             }
             return report.pausedWhy === 'rule'
                 ? `I paused “${name}”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.`
-                : `I paused “${name}”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.`;
+                : `I paused “${name}”: this month's computer time is used up. Nothing is lost.${usageReportLine(report)} Your job carries on when more time is available.`;
         // And once when it carries on by itself
         case 'carried_on':
             return `I'm carrying on with “${name}”.`;
@@ -392,6 +393,11 @@ export function workedLine(report: Pick<ComputerReport, 'title' | 'seconds'>, no
 export interface ComputerReportsApi {
     /** What is to be told now; throws when Orbit cannot be asked (nothing is lost: it is offered again). */
     reports(): Promise<ComputerReport[]>;
+    /**
+     * A pause for the month's computer time asks the Universe team for more, once, and its result goes into the same message (`usageReportLine`). Called just before
+     * the report is said, never while the batch is read. `later`: the person could not be checked just now, so the report waits a round. Never throws.
+     */
+    askForMore?(report: ComputerReport): Promise<'done' | 'later'>;
     /** Orbit is told it reached the chat. False when Orbit did not take it: it is offered again and said again as the same message. */
     keepTold(report: Pick<ComputerReport, 'jobId' | 'kind' | 'seq'> & { through?: string | null }): Promise<boolean>;
     /** Orbit is told it can never reach the chat, and why: it is not offered again and is not "told"; what the job made stays in Files. False when Orbit did not take it. */
@@ -460,6 +466,12 @@ export class ComputerReports {
     private readonly givenUp = new Map<string, Set<string>>();
     /** How many rounds Orbit did not take a file's "delivered" mark for a report: bounded, like the rounds of files that could not go. */
     private readonly unmarkedRounds = new Map<string, number>();
+    /** Reports whose words already reached the chat and are only waiting for Orbit to take their mark: said again as the same message, never asked for more a second time (the chat would not show the new result). */
+    private readonly spoken = new Set<string>();
+    /** How many rounds a report waited because the person could not be checked just now: bounded, like the rounds of files that could not go. */
+    private readonly waitedRounds = new Map<string, number>();
+    /** The request for more of a round's reports, begun together when the round starts so a slow one never holds up the reading or the others. */
+    private asking = new Map<string, Promise<'done' | 'later'>>();
 
     constructor(
         private readonly api: ComputerReportsApi,
@@ -499,6 +511,12 @@ export class ComputerReports {
                 return 0;
             }
             let said = 0;
+            this.asking = new Map();
+            for (const report of reports) {
+                if (this.api.askForMore && reportAsksForMore(report) && !this.spoken.has(report.key)) {
+                    this.asking.set(report.key, this.api.askForMore(report).catch(() => 'later' as const));
+                }
+            }
             for (const report of reports) {
                 if (this.stopped) break;
                 try {
@@ -524,12 +542,23 @@ export class ComputerReports {
                       .filter((file) => !sent.has(file.id) && !this.givenUp.get(report.key)?.has(file.id))
                       .map((file) => ({ ...file, load: () => this.api.file(report.jobId, file.id), delivered: async () => void (await this.api.keepFileDelivered(report.jobId, file.id)) }))
                 : [];
+        // Its request for more is made before it is said, so the same message tells the person how it went
+        const asked = await this.asking.get(report.key);
+        if (asked === 'later') {
+            const waited = (this.waitedRounds.get(report.key) ?? 0) + 1;
+            if (waited < FILE_TRIES) {
+                this.waitedRounds.set(report.key, waited);
+                return false;
+            }
+        }
+        this.waitedRounds.delete(report.key);
         const spoke = await this.speaker.say(report.botId, report.matrixUserId, reportText(report), report.key, {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
         });
         if ('eventId' in spoke) {
+            this.spoken.add(report.key);
             for (const id of spoke.files?.attached ?? []) sent.add(id);
             this.attached.set(report.key, sent);
             const missed = spoke.files?.missed ?? [];
@@ -568,7 +597,8 @@ export class ComputerReports {
             this.attached.delete(report.key);
             this.failedRounds.delete(report.key);
             this.givenUp.delete(report.key);
-            if (!(await this.api.keepTold(report))) this.log.warn(`[ComputerReports] Orbit did not keep that job ${report.jobId} (${report.kind}) was told; it goes out again as the same message`);
+            if (await this.api.keepTold(report)) this.spoken.delete(report.key);
+            else this.log.warn(`[ComputerReports] Orbit did not keep that job ${report.jobId} (${report.kind}) was told; it goes out again as the same message`);
             return true;
         }
         if (spoke.reason === 'unsure') return false;

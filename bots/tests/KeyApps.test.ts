@@ -341,7 +341,7 @@ describe('the two tools of a Brick for keys', () => {
     it('do not set up a payment through an App whose key stopped working, and say what to do', async () => {
         const broken = { ...context, apps: parseKeyApps({ apps: [{ ...APP, working: false, payments: true }] }) };
         const result = (await runKeyTool(PAYMENT_TOOL, { artifact: 'a', app: 'example', amount: '1', currency: 'KWD' }, broken)) as { error: string };
-        expect(result.error).toMatch(/Replace key/);
+        expect(result.error).toContain('[Replace key](#apps=conn-1)');
         expect(http.post).not.toHaveBeenCalled();
     });
 
@@ -380,7 +380,7 @@ describe('the two tools of a Brick for keys', () => {
             const result = await ask();
             expect(result).not.toHaveProperty('done');
             expect(result.error).toMatch(/not confirmed/);
-            expect(result.error).toContain("What was saved doesn't match 4.500 KWD, so I didn't set it up again. Please open the page and check the price before you share it.");
+            expect(result.error).toContain("What was saved doesn't match 4.500 KWD, so I didn't set it up again. Please check the price on the page before sharing it.");
             expect(http.post).toHaveBeenCalledTimes(1);
             expect(http.get).toHaveBeenCalledTimes(1);
             expect(http.get.mock.calls[0][0]).toBe(`${ORBIT}/api/bots/bot-1/key-apps/grant-1/page-jobs`);
@@ -460,7 +460,7 @@ describe('the two tools of a Brick for keys', () => {
         // No clear answer anywhere: the other approved words
         http.post.mockRejectedValueOnce(new Error('timeout'));
         http.get.mockResolvedValueOnce({ status: 404, data: {} });
-        expect((await ask()).error).toContain("No clear answer came back, so I can't confirm the payment setup. I didn't set it up again. Please open the page and check it.");
+        expect((await ask()).error).toContain("No clear answer came back, so I can't confirm the payment setup. I didn't set it up again. Please check the existing page before sharing it.");
     });
 
     it('says plainly that nothing was set up when Orbit refuses the write, and reads nothing back; a text that is not an amount is never "done"', async () => {
@@ -537,6 +537,16 @@ describe('the two tools of a Brick for keys', () => {
         expect(note).toContain('Example Pay (service examplepay)');
         expect(note).toContain('- Example (can take payments for a page)');
         expect(note).toMatch(/Never ask for a key in the chat/);
-        expect(keyAppsNote(parseKeyApps({ apps: [{ ...APP, working: false }] }), [])).toContain('Replace key');
+        expect(keyAppsNote(parseKeyApps({ apps: [{ ...APP, working: false }] }), [])).toContain('[Replace key](#apps=conn-1)');
+    });
+});
+
+describe('the owner’s private step', () => {
+    it.each([[502, 'key_rejected', 'Replace key'], [409, 'changed', 'Review App']] as const)('links to this connection after %s', async (status, code, action) => {
+        http.post.mockResolvedValueOnce({ status, data: { code } });
+        const result = await callKeyApp({ adminApiUrl: ORBIT, serviceToken: 'svc' }, entryFor('example_lookuppayment'), {}, { botId: 'bot-1', requesterKey: 'sara-uuid', callId: 'call-1' }, undefined, WAIT);
+        expect(result).toMatchObject({ error: expect.stringContaining(`[${action}](#apps=conn-1)`) });
+        expect(JSON.stringify(result)).not.toMatch(/open Apps|tap Replace|show you where/i);
+        expect(answerOf(status, { code }, 'bad)url')).toMatchObject({ error: expect.stringContaining('[Apps](#apps)') });
     });
 });

@@ -77,4 +77,19 @@ describe("a Brick's message decrypted after it was made", () => {
 
         expect(message.answeredNearby).toBe(true);
     });
+
+    it("keeps an owner summary on the original direct event and signals a late decryption exactly once", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const direct = new MatrixChatMessage(event, room, false, true);
+        const group = new MatrixChatMessage(event, room, false, false);
+        const changed = vi.fn();
+        direct.onCardsChanged = changed;
+        const content = { msgtype: "m.text", body: "Here you are.", "universe.brick_usage": { at: 123 } };
+        decrypt(content);
+        decrypt(content);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(group.brickSummary).toBeUndefined();
+        expect(direct.brickSummary?.usage).toBe(123);
+        expect(new MatrixChatMessage(event, room, false, true).brickSummary?.usage).toBe(123);
+    });
 });

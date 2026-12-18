@@ -9,6 +9,7 @@
  * the version of the definition that was approved), so nothing here is trusted on its own.
  */
 import axios from 'axios';
+import { ownerAppLink } from '../ai/OwnerAppLink';
 import type { McpToolDefinition, ToolServerEntry } from './MCPConnector';
 import { appNotUsedLine, type AppUseRefusal } from './AppUse';
 
@@ -190,13 +191,13 @@ export async function callKeyApp(
         // The request may have reached Orbit and the service: there is no proof either way
         return { error: "I couldn't tell whether that worked. Don't try it again without asking the person.", outcome: 'uncertain' };
     }
-    return answerOf(response.status, response.data);
+    return answerOf(response.status, response.data, entry.connectionId);
 }
 
 const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'incomplete', 'paused'];
 
 /** What the model is told for Orbit's answer, in plain words. Exported for tests. */
-export function answerOf(status: number, data: unknown): unknown {
+export function answerOf(status: number, data: unknown, connectionId?: string | null): unknown {
     const body = isRecord(data) ? data : {};
     if (status === 200) {
         if (body.ok === true) return isRecord(body.data) ? { ...body.data, ...(body.truncated === true ? { note: 'The answer was too long to read in full.' } : {}) } : { done: true };
@@ -212,13 +213,13 @@ export function answerOf(status: number, data: unknown): unknown {
     }
     if (status === 409) {
         if (body.code === 'already_asked') return { done: true, note: 'This was already done a moment ago. Do not do it again.' };
-        return { error: 'This App was changed since it was set up for you. This was not done. Tell the person to open Apps and check it.', outcome: 'not_sent' };
+        return { error: `The App changed, so nothing ran. Only the owner can approve the new access. Give them ${ownerAppLink(connectionId, 'Review App')}.`, outcome: 'not_sent' };
     }
     if (status === 400) return { error: `${text(body.error, 300) || 'Those details did not fit.'} This was not done. Fix the details and try once more.`, outcome: 'not_sent' };
     if (status === 429) return { error: 'Too many requests to Apps for now. This was not done. Tell the person to try again in a while.', outcome: 'not_sent' };
     // Any server error is uncertain, not only 502: Orbit or a proxy in front of it can answer 500, 503 or 504 after the request was sent on
     if (status >= 500 && status < 600) {
-        if (body.code === 'key_rejected') return { error: "The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.", outcome: 'failed' };
+        if (body.code === 'key_rejected') return { error: `The service did not accept the key. This was not done. Only the owner can replace it. Give them ${ownerAppLink(connectionId, 'Replace key')}. Never ask for a key in chat.`, outcome: 'failed' };
         // Orbit may have sent it and lost the answer (a timeout): there is no proof either way, so it is never said to be undone
         return { error: "I couldn't tell whether that worked. Don't try it again without asking the person.", outcome: 'uncertain' };
     }
