@@ -4,10 +4,12 @@ import axios from 'axios';
 import * as XLSX from 'xlsx';
 import { buildFile } from '../ai/MakeFileTool';
 import { inlineImage } from '../ai/providers/inlineImages';
-import { startFileJob } from '../ai/ComputerFileJob';
+import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
+import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { ourFetch } from '../services/OurAddresses';
 import { FileParser } from '../services/FileParser';
 import { GuestBrickService } from '../server/GuestBrickService';
-import { BOT_FILE_DEFAULTS, botFileLimits } from '../services/FileLimits';
+import { BOT_FILE_DEFAULTS, botFileLimits, applyFileLimits } from '../services/FileLimits';
 import { watchFileLimits } from '../server/watchFileLimits';
 import { DEFAULT_VOICE_ORBIT_SETTINGS } from '../voice/settings';
 import { makeZip } from './helpers/office';
@@ -27,6 +29,7 @@ async function saved(over: Record<string, unknown>) {
 afterEach(() => {
     stop?.();
     stop = undefined;
+    applyFileLimits(BOT_FILE_DEFAULTS);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -82,7 +85,8 @@ describe('file limits in Orbit', () => {
         await saved({ brickMakeMb: 1, brickMakeCells: 2, brickMakeTabs: 1 });
         const md = (n: number) => buildFile({ name: 'sample', format: 'md', content: 'x'.repeat(n) });
         for (const n of [MiB - 1, MiB]) expect(await md(n)).toHaveProperty('file');
-        expect('error' in (await md(MiB + 1))).toBe(true);
+        const over = await md(MiB + 1);
+        expect('error' in over && over.error.message).toContain('1 MB');
         expect(await buildFile({ name: 'sample', format: 'csv', rows: [[1, 2]] })).toHaveProperty('file');
         expect(await buildFile({ name: 'sample', format: 'csv', rows: [[1, 2, 3]] })).toMatchObject({ error: { reason: 'too_big' } });
         const sheets = ['A', 'B'].map((name) => ({ name, rows: [[name]] }));
@@ -129,12 +133,36 @@ describe('file limits in Orbit', () => {
         expect(admin.claimGuestBrickReply).toHaveBeenCalledOnce();
     });
 
-    it('checks an old computer card against the limit now in force before a new start', async () => {
+    it('checks a fresh computer offer, while a replay still learns the outcome of a job already started', async () => {
         await saved({ computerInputMb: 1 });
-        const startComputerJob = vi.fn();
+        const startComputerJob = vi.fn().mockResolvedValueOnce({ reason: 'done' }).mockResolvedValueOnce({ reason: 'file_too_big' });
         const card = { file: 'f12', name: 'sample.zip', bytes: MiB + 1, job: 'Read', details: 'Read the sample', writes: false, room: '!dm:matrix.test', archive: true };
-        const result = await startFileJob({ startComputerJob }, 'b1', 'person', card, 'tap');
-        expect(startComputerJob).not.toHaveBeenCalled();
-        expect(result).toMatchObject({ error: expect.stringContaining('1 MB'), outcome: 'not_sent' });
+        const propose = vi.fn().mockResolvedValue({});
+        const computerState = vi.fn().mockResolvedValue({ on: true });
+        expect(await askAgainWhenOn({ computerState }, 'b1', 'person', card, propose)).toMatchObject({ outcome: 'not_sent' });
+        expect(propose).not.toHaveBeenCalled();
+        expect(await startFileJob({ startComputerJob }, 'b1', 'person', card, 'old')).toMatch(/already started/);
+        expect(await startFileJob({ startComputerJob }, 'b1', 'person', card, 'new')).toMatchObject({ error: expect.stringContaining('1 MB'), outcome: 'not_sent' });
+    });
+
+    it('checks the bytes actually received and applies a separate outgoing policy', async () => {
+        await saved({ brickFileMb: 1, brickSendMb: 2 });
+        const downloadMedia = vi.fn(async () => ({ data: Buffer.alloc(MiB + 1), contentType: 'text/plain' }));
+        const uploadMedia = vi.fn(async () => 'mxc://matrix.test/file');
+        const uploadAttachment = vi.fn(async () => link);
+        const bridge = new MatrixDmBridge({ domain: 'matrix.test' } as never, { downloadMedia, uploadMedia } as never, { uploadAttachment } as never);
+        const attachment = { msgtype: 'm.file', body: 'file', url: 'mxc://matrix.test/item', info: { size: 1 } };
+        expect((await bridge['readMessage']('bot', attachment)).failed).toBe(true);
+        expect(uploadAttachment).not.toHaveBeenCalled();
+        downloadMedia.mockResolvedValueOnce({ data: Buffer.alloc(MiB), contentType: 'text/plain' });
+        expect((await bridge['readMessage']('bot', attachment)).attachments).toHaveLength(1);
+        vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined);
+        const read = vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.alloc(2 * MiB), contentType: 'text/plain' });
+        const media = { url: link, mediaType: 'file', name: 'file' } as const;
+        await bridge['prepareMedia']('bot', media as never);
+        expect(read).toHaveBeenCalledWith(link, expect.objectContaining({ maxBytes: 2 * MiB }));
+        read.mockResolvedValueOnce({ data: Buffer.alloc(2 * MiB + 1), contentType: 'text/plain' });
+        await expect(bridge['prepareMedia']('bot', media as never)).rejects.toThrow();
+        expect(uploadMedia).toHaveBeenCalledOnce();
     });
 });

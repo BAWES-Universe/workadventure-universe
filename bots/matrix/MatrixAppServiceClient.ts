@@ -281,12 +281,12 @@ export class MatrixAppServiceClient {
     }
 
     /** Download a file someone sent in a room (authenticated media). */
-    async downloadMedia(userId: string, mxcUri: string): Promise<{ data: Buffer; contentType: string }> {
+    async downloadMedia(userId: string, mxcUri: string, maxBytes = 50 * 1024 * 1024): Promise<{ data: Buffer; contentType: string }> {
         const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxcUri);
         if (!match) throw new Error(`Not an mxc URI: ${mxcUri}`);
         const response = await this.http.get(
             `/_matrix/client/v1/media/download/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`,
-            { params: { user_id: userId }, responseType: 'arraybuffer', timeout: 60000, maxContentLength: 50 * 1024 * 1024 }
+            { params: { user_id: userId }, responseType: 'arraybuffer', timeout: 60000, maxContentLength: Math.min(maxBytes, 50 * 1024 * 1024) }
         );
         return { data: Buffer.from(response.data), contentType: String(response.headers['content-type'] || 'application/octet-stream') };
     }

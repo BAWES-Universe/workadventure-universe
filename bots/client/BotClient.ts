@@ -5,6 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
+import { botFileLimits, MiB } from '../services/FileLimits';
 import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
@@ -1670,7 +1671,7 @@ export class BotClient {
     /** Follow HTTP redirects with SSRF validation on each hop (max 5 hops). */
     private async fetchWithRedirectFollow(
         url: string,
-        init: RequestInit & { signal: AbortSignal },
+        init: RequestInit & { signal: AbortSignal; maxBytes: number },
         redirectCount = 0,
     ): Promise<Response> {
         if (redirectCount > 5) {
@@ -1694,7 +1695,7 @@ export class BotClient {
         // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
         let response: Response;
         try {
-            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: init.maxBytes });
         } catch (error) {
             if (error instanceof RefusedAddressError) {
                 throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
@@ -1737,17 +1738,19 @@ export class BotClient {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 30_000); // 30s timeout
 
-        const MAX_SIZE = 25 * 1024 * 1024;
+        const limits = botFileLimits();
+        const maxBytes = (mimeType?.startsWith('image/') ? limits.brickImageMb : limits.brickReadMb) * MiB;
 
         try {
-            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal });
+            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal, maxBytes });
             if (!response.ok) {
                 throw new Error(`[BotClient] Failed to fetch media from ${url}: ${response.status} ${response.statusText}`);
             }
 
-            // Stream the response body with a size cap (25 MB)
+            // Enforce the snapshot on the actual stream, including an image identified by the response.
             // Timeout remains active throughout streaming to prevent hung connections
             const contentType = mimeType || response.headers.get('content-type') || 'application/octet-stream';
+            const MAX_SIZE = contentType.startsWith('image/') ? Math.min(maxBytes, limits.brickImageMb * MiB) : maxBytes;
             const chunks: Buffer[] = [];
             let totalSize = 0;
 
