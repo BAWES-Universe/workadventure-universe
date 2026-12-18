@@ -254,6 +254,17 @@ const ask = (ai: AIService, name: string, args: object, id = 'call-1', person: o
     ai['executeToolCalls']([{ id, name, arguments: JSON.stringify(args) }], person as never, undefined, SHARED, uuid, 'room', 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, forOthers);
 
 describe('someone else asking a Brick for a job', () => {
+    it('keeps shared quota independent of own-connection receipt storage', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([{ type: 'text', text: 'ok' }]);
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, shared: { returns: null } }));
+        const settle = Object.assign(vi.fn<AppUseSettle>(async () => true), { available: () => false });
+        await ask(service(check, settle), 'make_song', { style: 'oud' });
+        expect(check).toHaveBeenCalledOnce();
+        expect(check.mock.calls[0][2]).not.toHaveProperty('attemptId');
+        expect(execute).toHaveBeenCalledOnce();
+        expect(settle).toHaveBeenCalledWith('b1', expect.any(String), 'call-1', 'done');
+    });
+
     it('never runs a tool of the App that was not shared, and never asks Orbit about it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, shared: { returns: null } }));

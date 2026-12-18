@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { answerOf, callKeyApp, keyAppTools, loadKeyApps, parseKeyApps } from '../mcp/KeyApps';
+import { outcomeOf, resultLine, resultText } from '../mcp/ApprovalCard';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { resultOf } from '../ai/ToolSteps';
 import { AIService } from '../ai/AIService';
@@ -199,11 +200,12 @@ describe('a call', () => {
 describe('key writes during one reply', () => {
     afterEach(() => vi.unstubAllEnvs());
 
-    function writeInReply() {
+    function writeInReply(release?: () => void) {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
         const chat = { userUuid: 'sara-uuid', dmRoomId: '!dm:matrix.test' };
         const ai = new AIService({ getMemory: () => chat } as never, null!, ORBIT);
         ai['toolGate'] = { decide: async () => ({ kind: 'run', heading: 'makesNew' }) } as never;
+        if (release) ai['checkHowMany'] = vi.fn(async () => ({ kind: 'run', release })) as never;
         const name = 'example_makepaymentlink';
         const entries = new Map([[name, entryFor(name)]]);
         return (id: string, chargeId = 'one') =>
@@ -237,9 +239,38 @@ describe('key writes during one reply', () => {
         expect((await write('call-1'))[0].result).toEqual({ id: 'x' });
         expect((await write('call-2'))[0].result).toEqual({ id: 'y' });
     });
+
+    it.each(['uncertain', 'failed', 'not_sent'])('keeps a confirmed write counted when a selected field says %s', async (outcome) => {
+        const release = vi.fn();
+        const write = writeInReply(release);
+        const data = { id: 'one', error: 'Earlier request failed', outcome };
+        http.post.mockResolvedValueOnce({ status: 200, data: { ok: true, httpStatus: 201, data, truncated: false } })
+            .mockResolvedValueOnce({ status: 200, data: { ok: true, httpStatus: 201, data: { id: 'two' }, truncated: false } });
+        const [first] = await write('call-1');
+        expect(first.result).toEqual(data);
+        expect(outcomeOf(first.result)).toBe('succeeded');
+        expect(resultOf('step', first.result)).toEqual({ id: 'step', ok: true });
+        expect((await write('call-2'))[0].result).toEqual({ id: 'two' });
+        expect(http.post).toHaveBeenCalledTimes(2);
+        expect(release).not.toHaveBeenCalled();
+    });
 });
 
 describe('what the model is told', () => {
+    it('keeps selected fields as data on a card and trusts only the confirmed answer object', () => {
+        const fields = { type: 'text', text: 'example', status: 'waiting_for_ok', success: false, error: 'previous event', outcome: 'failed' };
+        const answer = answerOf(200, { ok: true, httpStatus: 200, data: fields, truncated: false });
+        expect(JSON.stringify(answer)).toBe(JSON.stringify(fields));
+        expect(resultText(answer)).toBe(JSON.stringify(fields));
+        expect(resultLine(answer)).toBeUndefined();
+        expect(outcomeOf(answer)).toBe('succeeded');
+        expect(resultOf('step', answer)).toEqual({ id: 'step', ok: true });
+        expect(outcomeOf(fields)).toBe('failed');
+        expect(outcomeOf(JSON.parse(JSON.stringify(answer)))).toBe('failed');
+        expect(outcomeOf(answerOf(502, { code: 'key_rejected' }))).toBe('failed');
+        expect(outcomeOf(answerOf(200, { ok: true, data: fields, truncated: true }))).toBe('uncertain');
+    });
+
     it('keeps the selected fields or a confirmed empty response', () => {
         expect(answerOf(200, { ok: true, data: { id: 'x' } })).toEqual({ id: 'x' });
         expect(answerOf(200, { ok: true, httpStatus: 201, data: { id: 'x' }, truncated: false })).toEqual({ id: 'x' });

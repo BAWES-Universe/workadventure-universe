@@ -77,6 +77,8 @@ export function orbitHeadingOf(heading: ToolHeading | undefined): OrbitHeading |
 }
 
 export interface AppUseRequest {
+    /** Identifies one permission request in case its response never reaches the caller. */
+    attemptId?: string;
     /** Who is asking, as the bot server knows them (their WorkAdventure uuid). A guest has none. */
     requesterKey?: string;
     /** The Brick works for its owner on its own (a goal they set): no one else is asking. */
@@ -95,6 +97,15 @@ export type AppUseCheck = (botId: string, serverId: string, request: AppUseReque
 
 const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete', 'paused', 'not_shared', 'busy', 'already_asked'];
 const TIMEOUT_MS = 8_000;
+
+export function validAppUseId(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value
+        && value !== '.' && value !== '..' && !/\p{Cc}/u.test(value);
+}
+
+export function validAppAttemptId(value: unknown): value is string {
+    return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
 
 /**
  * Deploy ADMIN_API_URL as the final HTTPS address, including on internal networks.
@@ -116,6 +127,7 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
     const heading = orbitHeadingOf(request.heading);
     return {
         callId: request.callId,
+        ...(request.attemptId ? { attemptId: request.attemptId } : {}),
         ...(request.requesterKey ? { requesterKey: request.requesterKey } : {}),
         ...(request.forOwner === true ? { forOwner: true } : {}),
         ...(heading ? { heading } : {}),
@@ -152,6 +164,9 @@ function ownerNoteOf(value: unknown): OwnerNote | undefined {
 /** The question to Orbit, with BOT_SERVICE_TOKEN. A 404 is an answer (this bot has no such App: refused), a failure is `unavailable`. */
 export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseCheck {
     return async (botId, serverId, request) => {
+        if (![botId, serverId, request.callId].every(validAppUseId) || (request.attemptId !== undefined && !validAppAttemptId(request.attemptId))) {
+            return { allowed: false, reason: 'incomplete' };
+        }
         const where = side();
         if (!where || !where.serviceToken) return { allowed: false, reason: 'unavailable' };
         try {
@@ -285,7 +300,7 @@ export function ownUseOutcomeOf(result: unknown): OwnUseOutcome {
 }
 
 /** Keep the shared-job quota report distinct from a receipt for an own connection. */
-export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOutcome };
+export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOutcome; attemptId?: string };
 export type AppUseSettle = ((botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>) & {
     /** Whether a new receipt can be kept for delivery if Orbit is unavailable. */
     available?: () => boolean;
@@ -293,6 +308,9 @@ export type AppUseSettle = ((botId: string, serverId: string, callId: string, se
 
 export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseSettle {
     return async (botId, serverId, callId, settlement) => {
+        if (![botId, serverId, callId].every(validAppUseId)) return false;
+        if (typeof settlement !== 'string' && settlement.attemptId !== undefined
+            && (settlement.outcome !== 'failed' || !validAppAttemptId(settlement.attemptId))) return false;
         const where = side();
         if (!where || !where.serviceToken) return false;
         try {
@@ -300,7 +318,9 @@ export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken:
             if (!base) return false;
             const response = await axios.post(
                 `${base}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
-                typeof settlement === 'string' ? { callId, outcome: settlement } : { callId, ownUse: true, outcome: settlement.outcome },
+                typeof settlement === 'string' ? { callId, outcome: settlement } : {
+                    callId, ownUse: true, outcome: settlement.outcome, ...(settlement.attemptId ? { attemptId: settlement.attemptId } : {}),
+                },
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,

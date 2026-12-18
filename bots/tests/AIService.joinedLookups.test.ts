@@ -216,6 +216,67 @@ describe('the schemas of actions on a Brick with Gmail and Calendar', () => {
     });
 });
 
+describe('an owner’s write behind a tool name shared with a hosted App', () => {
+    function ownWrites(name: string) {
+        const { service, execute, askedOf } = twoApps(gmailPolicy(), calendarPolicy());
+        const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
+        const policy: ServerPolicy = {
+            serverId: own.serverId, kind: 'tools', state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
+            tools: new Map([[name, { name, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting: 'rightAway' }]]),
+        };
+        const read = vi.fn(async (_bot: string, serverId: string) => serverId === own.serverId ? policy : gmailPolicy());
+        service['toolGate'] = new ToolGate({ read } as never, { check: vi.fn(async () => ({ kind: 'allowed', allowed: true })) } as never, { canManageBotTools: async () => false });
+        const memory = { userUuid: 'uuid-khalid', dmRoomId: '!dm:matrix.test', playerName: 'Khalid' };
+        service['conversationMemory'] = { getMemory: () => memory } as never;
+        const servers = new Map<string, ToolServerEntry>([[name, { ...own, otherApps: [GMAIL] }]]);
+        const run = (...calls: Array<[string, unknown]>) => service['executeToolCalls'](
+            calls.map(([id, args]) => ({ id, name, arguments: JSON.stringify(args) })), undefined, undefined, servers, 'uuid-khalid', undefined, 'b1', 7
+        );
+        const count = vi.spyOn(service as never, 'checkHowMany' as never).mockResolvedValue({ kind: 'run' } as never);
+        execute.mockImplementation(async (serverId) => serverId === own.serverId
+            ? { error: 'No response', outcome: 'uncertain' } as never
+            : text({ successful: true, data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', successful: true }] } }) as never);
+        return { execute, askedOf, run, count };
+    }
+
+    const create = (args: unknown) => ({ tool_slug: 'CUSTOM_CREATE_ITEM', arguments: args });
+    const same = { tools: [create({ name: 'item', data: { a: 1, b: 2 } })] };
+
+    it('does not count or dispatch the same normalized write again when another App is added to the batch', async () => {
+        const { run, askedOf, count } = ownWrites(BATCH);
+        const [first] = await run(['call-1', same]);
+        expect(first.result.outcome).toBe('uncertain');
+        const repeat = create(JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }));
+        const [again] = await run(['call-2', { tools: [repeat, { tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }] }]);
+        expect(again.result.summary).toContain('Not sure');
+        expect(askedOf()).toEqual(['own1', 'g1']);
+        expect(count).toHaveBeenCalledTimes(1);
+        await run(['call-3', { tools: [create({ name: 'another' })] }]);
+        expect(askedOf()).toEqual(['own1', 'g1', 'own1']);
+    });
+
+    it('joins parallel copies and stops a new id after an uncertain own action inside a successful envelope', async () => {
+        const { run, execute, count } = ownWrites(BATCH);
+        execute.mockImplementation(async () => text({ successful: false }) as never);
+        const replies = await run(['a', same], ['b', same]);
+        expect(replies[0].result).toEqual(replies[1].result);
+        const [again] = await run(['c', same]);
+        expect(again.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it('still asks the hosted search when an owner’s tool of the same name may have made something', async () => {
+        const { run, askedOf, count } = ownWrites(SEARCH);
+        const args = { queries: [{ use_case: 'items' }] };
+        await run(['search-1', args]);
+        await run(['search-2', args]);
+        expect(askedOf().filter((id) => id === 'own1')).toHaveLength(1);
+        expect(askedOf().filter((id) => id === 'g1')).toHaveLength(2);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('a batch on a Brick with Gmail and Calendar, after its actions were found', () => {
     it('asks first for a calendar create, update and delete on one Calendar card, and runs only the lookup right away', async () => {
         const { callTool, execute, propose } = twoApps(gmailPolicy(), calendarPolicy());

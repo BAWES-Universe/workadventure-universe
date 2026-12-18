@@ -13,6 +13,7 @@ import { COMPUTER_JOBS_TOOL } from './ComputerControlTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { instantSlugOf, isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
+import { isConfirmedKeyAppAnswer } from '../mcp/KeyApps';
 import { actionName, batchExtras, describeBatch, plainLabel, plainWords, readsAsWords, withoutProvider } from '../mcp/AppBatch';
 
 /** What a step is about, for the working emoji beside the bot's Woka (#1667): reading ("📖"), searching ("🔎") or writing ("✍️"). */
@@ -245,6 +246,7 @@ export function tidyName(name: string): string {
 
 /** How a tool's result ended, from the shapes our tools and tool servers answer with. */
 export function resultOf(id: string, result: unknown, name?: string): ToolStepResult {
+    if (isConfirmedKeyAppAnswer(result)) return { id, ok: true };
     if (result && typeof result === 'object' && !Array.isArray(result)) {
         const r = result as Record<string, unknown>;
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts

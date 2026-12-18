@@ -203,6 +203,20 @@ function uncertain(status?: number) {
     return { error: `${detail}I couldn't tell whether that worked. Do not send it again. Ask the person to check first.`, outcome: 'uncertain' };
 }
 
+// A selected field can itself be named error, outcome, or status. Keep the proof
+// of success separate from the App's data and out of the model's JSON.
+const confirmedAnswers = new WeakSet<object>();
+
+function confirmedAnswer(fields: Record<string, unknown>) {
+    const answer = { ...fields };
+    confirmedAnswers.add(answer);
+    return answer;
+}
+
+export function isConfirmedKeyAppAnswer(value: unknown): boolean {
+    return isRecord(value) && confirmedAnswers.has(value);
+}
+
 /** What the model is told for Orbit's answer, in plain words. Exported for tests. */
 export function answerOf(status: number, data: unknown): unknown {
     const body = isRecord(data) ? data : {};
@@ -212,9 +226,9 @@ export function answerOf(status: number, data: unknown): unknown {
         if (body.ok === true) {
             // Older Orbit versions sent a null value on malformed JSON too. Only a
             // confirmed empty response can succeed without the selected fields.
-            if (code === 204 || code === 205) return body.data === null ? { done: true } : uncertain();
+            if (code === 204 || code === 205) return body.data === null ? confirmedAnswer({ done: true }) : uncertain();
             if (code !== undefined && (typeof code !== 'number' || !Number.isInteger(code) || code < 200 || code >= 300 || code === 202 || code === 206)) return uncertain();
-            return isRecord(body.data) ? { ...body.data } : uncertain();
+            return isRecord(body.data) ? confirmedAnswer(body.data) : uncertain();
         }
         // A downstream error can follow a completed action. Only Orbit's key_rejected
         // response below confirms a rejection. Discard all fields sent with an error.

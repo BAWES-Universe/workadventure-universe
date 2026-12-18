@@ -141,7 +141,7 @@ describe('every use of an App on a connection', () => {
         ai.useAppSettle(async () => true);
         const [result] = await call(ai);
         expect(result.result).toBe('done');
-        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-7', heading: 'looksUp', requesterKey: 'u-sara', tool: 'search', argumentNames: [] });
+        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-7', attemptId: expect.any(String), heading: 'looksUp', requesterKey: 'u-sara', tool: 'search', argumentNames: [] });
         expect(execute).toHaveBeenCalledTimes(1);
     });
 
@@ -204,7 +204,7 @@ describe('every use of an App on a connection', () => {
         ai.useAppSettle(async () => true);
         const entry = LENT.get('search') as never;
         expect(await ai.runApprovedTool('b1', entry, 'search', {}, 'u-sara', 60, { heading: 'deletesOrSends', callId: 'attempt-3' })).toBe('done');
-        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', requesterKey: 'u-sara', heading: 'deletesOrSends', callId: 'attempt-3', tool: 'search', argumentNames: [] });
+        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', requesterKey: 'u-sara', heading: 'deletesOrSends', callId: 'attempt-3', attemptId: expect.any(String), tool: 'search', argumentNames: [] });
         expect(execute).toHaveBeenCalledTimes(1);
         // With no heading and call id it cannot be asked about: not run
         execute.mockClear();
@@ -227,7 +227,7 @@ describe('own connection receipts', () => {
         await ai.runApprovedTool('bot 1', OWN.get('search')!, 'search', { query: 'private query' }, 'u-sara', 60, { callId: 'attempt-1', heading: 'looksUp' });
         const url = 'https://orbit.example/api/bots/bot%201/mcp-servers/s2/use';
         expect(post.mock.calls.map(([path, body]) => [path, body])).toEqual([
-            [url, { callId: 'attempt-1', requesterKey: 'u-sara', tool: 'search', heading: 'lookUp', argumentNames: ['query'] }],
+            [url, { callId: 'attempt-1', attemptId: expect.any(String), requesterKey: 'u-sara', tool: 'search', heading: 'lookUp', argumentNames: ['query'] }],
             [url + '/settle', { callId: 'attempt-1', ownUse: true, outcome: 'ok' }],
         ]);
         expect((post.mock.calls[1][2] as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer svc');
@@ -324,6 +324,28 @@ describe('own connection receipts', () => {
         expect(check).not.toHaveBeenCalled();
         expect(execute).not.toHaveBeenCalled();
         expect(settle).not.toHaveBeenCalled();
+    });
+
+    it('withdraws the exact attempted reservation when the permission reply is lost', async () => {
+        const post = vi.spyOn(axios, 'post')
+            .mockRejectedValueOnce(new Error('timeout'))
+            .mockResolvedValueOnce({ status: 200, data: { status: 'failed' } });
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const ai = service(askOrbitAboutAppUse(() => SIDE));
+        ai.useAppSettle(settleWithOrbit(() => SIDE));
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
+        const id = (post.mock.calls[0][1] as { attemptId: string }).attemptId;
+        expect(id).toHaveLength(36);
+        expect(post.mock.calls[1][1]).toEqual({ callId: 'call-7', ownUse: true, outcome: 'failed', attemptId: id });
+    });
+
+    it('rejects an unreplayable call ID before authorization', async () => {
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        ai.useAppSettle(async () => true);
+        await call(ai, OWN, 'x'.repeat(201));
+        expect(check).not.toHaveBeenCalled();
     });
 
     it('releases a reservation when the reply is cancelled while Orbit checks it', async () => {
