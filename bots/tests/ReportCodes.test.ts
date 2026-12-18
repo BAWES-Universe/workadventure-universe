@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { deliverReports, diagnosticEvent } from '../server/ReportDelivery';
+import { MAX_SEND_TRIES, deliverReports, diagnosticEvent, forgetReportTries } from '../server/ReportDelivery';
 import { newReportTurn, noteWhatRan, runReportTool } from '../ai/ReportTools';
 
 it('distinguishes an earlier job from a failed start and ignores the supplied code', async () => {
@@ -45,7 +45,7 @@ it('projects only fixed dimensions at the final envelope boundary', () => {
 it('a different Brick can look up a symptom without sending a report or reading a receipt', async () => {
     const sendBrickReport = vi.fn();
     const lookupReportCase = vi.fn().mockResolvedValue({ status: 'working', frequency: 'recurring', cameBack: true, key: 'private', words: 'private' });
-    const context = { botId: 'second', admin: { lookupReportCase, sendBrickReport }, notes: [] };
+    const context = { botId: 'second', userId: 'owner-uuid', admin: { lookupReportCase, sendBrickReport }, notes: [] };
     const lookup = { tool: 'use_computer', code: 'stale_job' };
     const answer = await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped', lookup }, context);
     expect(lookupReportCase).toHaveBeenCalledWith(lookup.tool, lookup.code, 'stopped');
@@ -54,6 +54,36 @@ it('a different Brick can look up a symptom without sending a report or reading 
     expect(lookupReportCase).toHaveBeenCalledTimes(1);
     expect(sendBrickReport).not.toHaveBeenCalled();
     expect(context.notes).toEqual([]);
+});
+
+it('a symptom is looked up only in the Brick owner\'s own chat, never in anyone else\'s', async () => {
+    const lookupReportCase = vi.fn().mockResolvedValue({ status: 'fixed', frequency: 'recorded' });
+    const sendBrickReport = vi.fn();
+    const lookup = { tool: 'use_computer', code: 'stale_job' };
+    // No owner in this chat (a guest, or someone else talking to a room Brick): nothing is read and nothing says whether a symptom is known
+    const other = { botId: 'first', admin: { lookupReportCase, sendBrickReport }, notes: [] };
+    expect(await runReportTool({ kind: 'problem', area: 'computer', lookup }, other)).toEqual({ sent: false, found: false });
+    expect(lookupReportCase).not.toHaveBeenCalled();
+    const owner = { ...other, userId: 'owner-uuid' };
+    expect(await runReportTool({ kind: 'problem', area: 'computer', lookup }, owner)).toMatchObject({ found: true, status: 'fixed' });
+    expect(lookupReportCase).toHaveBeenCalledTimes(1);
+});
+
+it('stops sending a diagnostic nobody takes (no Sentry) after a bounded number of tries, and still delivers the notice', async () => {
+    forgetReportTries();
+    const notice = { key: 'c'.repeat(64), address: 'fixture', botId: 'first', release: 'v1.44.3' };
+    const work = vi.fn().mockResolvedValue({ diagnostic: observation, notice });
+    const send = vi.fn().mockResolvedValue(false);
+    const say = vi.fn().mockResolvedValue(true);
+    for (let tick = 0; tick < MAX_SEND_TRIES + 4; tick++) await deliverReports(work, say, send, 'v1.44.3');
+    expect(send).toHaveBeenCalledTimes(MAX_SEND_TRIES);
+    expect(work.mock.calls.filter(([body]) => (body as { action: string }).action === 'event')).toEqual([]);
+    expect(say).toHaveBeenCalledTimes(MAX_SEND_TRIES + 4);
+    // A diagnostic that goes through later is acknowledged as before, and its tries are forgotten
+    forgetReportTries();
+    send.mockResolvedValueOnce(true);
+    await deliverReports(work, say, send, 'v1.44.3');
+    expect(work.mock.calls.some(([body]) => (body as { action: string }).action === 'event')).toBe(true);
 });
 
 it('only successful deliveries are acknowledged and retries reuse both transaction keys', async () => {

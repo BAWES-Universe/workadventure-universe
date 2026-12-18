@@ -318,6 +318,8 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];
     const code = step?.code ?? reasonsFor(operation, failure)[0];
     if ('lookup' in args) {
+        // What is known across everyone's reports is read only in the Brick owner's own chat: `userId` is set only there (an owner, not a guest, not someone else in a room Brick)
+        if (!context.userId) return { sent: false, found: false };
         const lookup = args.lookup as { tool?: unknown; code?: unknown } | null;
         const tool = oneOf(lookup?.tool ?? reportTool(operation), REPORT_TOOLS);
         const symptom = lookup?.code ?? code;
