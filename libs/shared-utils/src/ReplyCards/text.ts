@@ -152,10 +152,18 @@ function approximateGraphemes(text: string): number {
     let afterPictograph = false; // the last character that counted was a pictograph (marks after it do not change that)
     let joinNext = false; // a joiner came right after a pictograph: the next pictograph belongs to it
     let flagHalf = false;
+    let started = false; // a mark with nothing before it (at the very start) is a character of its own
     for (const char of text) {
         const code = char.codePointAt(0) ?? 0;
         if (char === "\u200D") {
+            if (!started) {
+                started = true;
+                count++;
+                continue;
+            }
+            // A joiner joins only right after a pictograph (marks between them are fine), and only the very next character
             joinNext = afterPictograph;
+            afterPictograph = false;
             continue;
         }
         if (
@@ -165,12 +173,20 @@ function approximateGraphemes(text: string): number {
             (code >= 0x1f3fb && code <= 0x1f3ff) ||
             (code >= 0xe0020 && code <= 0xe007f)
         ) {
+            // A mark between the joiner and the next character ends the join (the rule wants the joiner right before the pictograph)
+            joinNext = false;
+            if (!started) {
+                started = true;
+                count++;
+            }
             continue;
         }
+        started = true;
         const pictograph = PICTOGRAPH.test(char);
         if (joinNext && pictograph) {
             joinNext = false;
             flagHalf = false;
+            afterPictograph = true; // the sequence goes on: a joiner after this pictograph can join the next one
             continue;
         }
         joinNext = false;
