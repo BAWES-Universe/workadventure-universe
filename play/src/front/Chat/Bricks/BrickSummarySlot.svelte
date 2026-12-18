@@ -2,6 +2,7 @@
     import type { SummarySlot } from "./BrickSummary";
     import { refreshMyUsage } from "./UsageStore";
     import BrickUsageCard from "./BrickUsageCard.svelte";
+    import BrickSearchCard from "./BrickSearchCard.svelte";
 
     export let summary: SummarySlot;
 
@@ -15,4 +16,7 @@
 
 {#if summary.usage}
     <BrickUsageCard />
+{/if}
+{#if summary.search}
+    <BrickSearchCard />
 {/if}

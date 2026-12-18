@@ -346,7 +346,7 @@ describe('research Apps on by default: what the Brick knows about them', () => {
         expect(await admin().instantTools(BRICK)).not.toHaveProperty('research');
     });
 
-    it('with no research credit, the Brick says once that it cannot search on Universe’s account and points to their own free account: no tools, no card, no credit talk', async () => {
+    it('with no research credit, the Brick is told to offer the choice of their own search account once, with no tool run and no one-time free-account line', async () => {
         const notGiven: InstantListing = listing({ tools: [], research: { state: 'not_given', renewsAt: null } });
         // Kept for the owner although nothing can run, so the Brick is told why
         const offers = new InstantOffers();
@@ -354,8 +354,10 @@ describe('research Apps on by default: what the Brick knows about them', () => {
         expect(instantToolDefinitions(notGiven)).toEqual([]);
         const note = instantToolsNote(notGiven);
         expect(note).toMatch(/searching the web on Universe's account is not available to your owner right now\. It is not available to them this month\./);
-        expect(note).toMatch(/their own free account of a search App on \[Apps\]\(#apps\) has no Universe limit/);
-        expect(note).toMatch(/Say that line once in this chat, never again, never as a question, and never with a card/);
+        // The Brick asks for the choice (their own search account, or asking for more) once, with the tool; there is no one-time pitch of a free account
+        expect(note).toMatch(/call offer_own_search once in this chat if you have it/);
+        expect(note).not.toMatch(/free account|has no Universe limit|\[Apps\]\(#apps\)/);
+        expect(note).toMatch(/Never name an App/);
         expect(note).toMatch(/Never promise more credit or a top-up/);
         expect(note).not.toMatch(/instant_app_|search right away|A card asks them/);
         expect(note).not.toMatch(/\$\d|cents|composio/i);
@@ -369,7 +371,7 @@ describe('research Apps on by default: what the Brick knows about them', () => {
         const note = instantToolsNote(mixed);
         expect(note).toMatch(/^Instant Apps: you can run Instant Apps for your owner/);
         expect(note).toMatch(/searching the web on Universe's account is not available to your owner right now\. It is not available to them this month\./);
-        expect(note).toMatch(/their own free account of a search App on \[Apps\]\(#apps\) has no Universe limit/);
+        expect(note).toMatch(/call offer_own_search once in this chat/);
         expect(note).not.toMatch(/search right away/);
     });
 
@@ -700,14 +702,28 @@ describe('one Instant run', () => {
         expect(formatInstantResult('x', { success: false, note: 'It did not work.', receipt: link })).toContain('Link, only when');
     });
 
-    it('a credit that does not cover it gives one card with only the ways that apply, and nothing was taken', async () => {
-        const ran = await go(answers({ status: 'refused', reason: 'credit_used_up', message: 'Your Instant Apps credit does not cover it.', stop: false, renewsAt: '2026-12-01T00:00:00Z', canAskForMore: false }));
+    it('a credit that does not cover an App that is not a search gives one card with only the ways that apply, and nothing was taken', async () => {
+        const mail = { ...TOOL, name: 'GMAIL_SEND_EMAIL', toolkit: 'gmail', app: 'Gmail', kind: undefined };
+        const ran = await go(answers({ status: 'refused', reason: 'credit_used_up', message: 'Your Instant Apps credit does not cover it.', stop: false, renewsAt: '2026-12-01T00:00:00Z', canAskForMore: false }), { tool: mail });
         expect(ran.notSent).toBe(true);
+        expect(ran.ownSearch).toBeUndefined();
         expect(ran.carryOn).toMatchObject({ question: 'How do you want to carry on?' });
         expect(ran.carryOn!.choices.map((c) => c.label)).toEqual(['Go on without Instant Apps', 'Keep it for later']);
         expect(String(ran.result.note)).toMatch(/does not cover it/);
         expect(String(ran.result.note)).toMatch(/do not list the choices/);
         expect(String(ran.result.note)).toMatch(/show_usage/);
+    });
+
+    it('a credit that does not cover a search is the choice to use their own search account or ask for more: no question card, no App name, nothing was taken', async () => {
+        const ran = await go(answers({ status: 'refused', reason: 'credit_used_up', message: 'Your Instant Apps credit does not cover it.', stop: false, renewsAt: '2026-12-01T00:00:00Z', canAskForMore: true }));
+        expect(ran).toMatchObject({ notSent: true, ended: 'not_sent', carryOn: null, ownSearch: true });
+        const note = String(ran.result.note);
+        expect(note).toMatch(/Nothing ran and nothing was taken/);
+        expect(note).toMatch(/A card under your reply offers their own search account or asking for more/);
+        expect(note).toMatch(/Never name an App, never list the choices, never promise more credit, never write a price/);
+        expect(note).toMatch(/Do not search again/);
+        expect(note).not.toMatch(/Exa|Tavily|\$\d/);
+        noMoney(ran.result);
     });
 
     it('with no renewal and nothing to ask for there is one way only, so no card and the Brick just says it', () => {
@@ -1523,11 +1539,12 @@ describe('in a Brick’s owner chat (AIService)', () => {
         expect(orbit.instantRun).toHaveBeenCalledTimes(2);
     });
 
-    it('shows one card when the credit ran out, even when the Brick is set never to ask, and tells it so when the card could not be shown', async () => {
+    it('shows one card when the credit ran out for an App that is not a search, even when the Brick is set never to ask, and tells it so when the card could not be shown', async () => {
         const out: InstantRunAnswer = { status: 'refused', reason: 'credit_used_up', message: 'Your Instant Apps credit does not cover it.', stop: false, renewsAt: '2026-12-01T00:00:00Z', canAskForMore: true };
-        const shown = service({ instantRun: vi.fn().mockResolvedValue(out) });
+        const mail = listing({ tools: [{ ...TOOL, name: 'GMAIL_SEND_EMAIL', toolkit: 'gmail', app: 'Gmail' }] });
+        const shown = service({ instantRun: vi.fn().mockResolvedValue(out), instantTools: vi.fn().mockResolvedValue(mail) });
         shown.ai.noteBrick(BRICK, { isDefault: false });
-        const result = await shown.ai.runInstantToolCall('instant_app_exa_search', { query: 'a' }, { ...where, spaceName: undefined });
+        const result = await shown.ai.runInstantToolCall('instant_app_gmail_send_email', { query: 'a' }, { ...where, spaceName: undefined });
         expect(shown.ai.askPerson).toHaveBeenCalledTimes(1);
         const [, card, playerId, , , recovery] = shown.ai.askPerson.mock.calls[0];
         expect(card).toMatchObject({ question: 'How do you want to carry on?' });
@@ -1536,13 +1553,35 @@ describe('in a Brick’s owner chat (AIService)', () => {
         expect(recovery).toBe(true);
         expect(result).toMatchObject({ success: false, reason: 'credit_used_up' });
         expect(String(result.note)).toMatch(/A card asks them/);
+        expect(shown.memory.pendingBricks).toBeUndefined();
 
-        const failed = service({ instantRun: vi.fn().mockResolvedValue(out) });
+        const failed = service({ instantRun: vi.fn().mockResolvedValue(out), instantTools: vi.fn().mockResolvedValue(mail) });
         failed.ai.noteBrick(BRICK, { isDefault: false });
         failed.ai.askPerson.mockResolvedValue({ error: 'A question card could not be shown here.' });
-        const noCard = await failed.ai.runInstantToolCall('instant_app_exa_search', { query: 'a' }, where);
+        const noCard = await failed.ai.runInstantToolCall('instant_app_gmail_send_email', { query: 'a' }, where);
         expect(String(noCard.note)).not.toMatch(/A card asks them/);
         expect(String(noCard.note)).toMatch(/Say so in one plain sentence/);
+    });
+
+    it('a search the credit did not cover gives the chat the choice of their own search account (never a question card), once, and words when there is no chat to draw it in', async () => {
+        const out: InstantRunAnswer = { status: 'refused', reason: 'credit_used_up', message: 'Your Instant Apps credit does not cover it.', stop: false, renewsAt: '2026-12-01T00:00:00Z', canAskForMore: true };
+        const drawn = service({ instantRun: vi.fn().mockResolvedValue(out) });
+        drawn.ai.noteBrick(BRICK, { isDefault: false });
+        drawn.memory.dmRoomId = '!room';
+        const result = await drawn.ai.runInstantToolCall('instant_app_exa_search', { query: 'a' }, where);
+        expect(drawn.ai.askPerson).not.toHaveBeenCalled();
+        expect(drawn.memory.pendingBricks).toEqual([{ kind: 'search', at: expect.any(Number) }]);
+        expect(result).toMatchObject({ success: false, reason: 'credit_used_up' });
+        expect(String(result.note)).toMatch(/A card under your reply offers their own search account/);
+        // A second search in the same reply puts no second card
+        await drawn.ai.runInstantToolCall('instant_app_exa_search', { query: 'b' }, where);
+        expect((drawn.memory.pendingBricks as unknown[]).length).toBe(1);
+
+        const nowhere = service({ instantRun: vi.fn().mockResolvedValue(out) });
+        nowhere.ai.noteBrick(BRICK, { isDefault: false });
+        const words = await nowhere.ai.runInstantToolCall('instant_app_exa_search', { query: 'a' }, where);
+        expect(nowhere.memory.pendingBricks).toBeUndefined();
+        expect(String(words.note)).toMatch(/add \[Apps\]\(#apps\) for their own search account/);
     });
 
     it('no card when there is nothing to choose', async () => {

@@ -15,5 +15,6 @@ export const appActivity: typeof english = {
     checking: "جارٍ التحقق من الاستخدام…",
     unknown: "النسبة الشهرية غير متاحة.",
     open: "عرض الاستخدام",
+    useOwn: "استخدام حسابي الخاص",
     retry: "حاول مجددًا",
 };

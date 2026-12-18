@@ -136,6 +136,7 @@ import AppDirectoryPage from "../AppDirectoryPage.svelte";
 import AppsPage from "../AppsPage.svelte";
 import { requestAppKey } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
+import { appsGroupStart } from "../AppsSearch";
 
 const row = (over: Record<string, unknown> = {}) => ({
     key: "slack",
@@ -497,7 +498,63 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(allById("appsInstantRow")).toHaveLength(0);
             game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
             await searchFor("video");
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant video Make short videos Use my own account",
+            ]);
+        });
+
+        it("opens on the Search group when a card asks for it, taken once and only when Orbit lists that group, with the Apps Universe pays for on top", async () => {
+            const searchGroups = groupsAnswer({
+                groups: [...groupsAnswer().groups, { key: "search", name: "Search", count: 7 }],
+            });
+            game.getAppDirectoryGroups.mockResolvedValue(searchGroups);
+            game.getInstantApps.mockResolvedValue({
+                apps: [{ key: "exa", name: "Exa", blurb: "Papers, companies and people" }],
+            });
+            appsGroupStart.set("search");
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(game.getAppDirectory.mock.calls.at(-1)?.[0]).toMatchObject({ group: "search" });
+            expect(words(byId("appsInstant"))).toBe("Ready to use");
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Exa Papers, companies and people Use my own account",
+            ]);
+            expect(
+                allById("appsChip")
+                    .find((chip) => chip.dataset.chip === "search")
+                    ?.getAttribute("aria-checked")
+            ).toBe("true");
+            let started: string | undefined = "x";
+            appsGroupStart.subscribe((value) => (started = value))();
+            expect(started).toBeUndefined();
+        });
+
+        it("stays on all Apps when Orbit has no Search group (an older one), and does not keep the request", async () => {
+            game.getInstantApps.mockResolvedValue({ apps: [{ key: "exa", name: "Exa", blurb: "Papers" }] });
+            appsGroupStart.set("search");
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(
+                game.getAppDirectory.mock.calls.every(([query]) => (query as { group?: string }).group === undefined)
+            ).toBe(true);
+            expect(allById("appsInstantRow")).toHaveLength(1);
+            appsGroupStart.set(undefined);
+        });
+
+        it("puts Use my own account on each App Universe pays for, and it opens that App to connect it", async () => {
+            game.getInstantApps.mockResolvedValue({
+                apps: [
+                    { key: "exa", name: "Exa", blurb: "Papers" },
+                    { key: "tavily", name: "Tavily", blurb: "News" },
+                ],
+            });
+            game.getAppDirectoryApp.mockResolvedValue(detail({ key: "tavily", name: "Tavily" }));
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(allById("appsInstantOwn").map(words)).toEqual(["Use my own account", "Use my own account"]);
+            await click("appsInstantOwn", 1);
+            expect(game.getAppDirectoryApp).toHaveBeenCalledWith("tavily");
+            expect(byId("appDirectoryPage")).not.toBeNull();
         });
 
         it("reads the list again once an App is connected, so its row knows its connection", async () => {

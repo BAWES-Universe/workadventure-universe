@@ -18,7 +18,8 @@
  * refuses them too. In the person's words these are "Instant Apps" or "Apps", never tools or connectors.
  */
 import { createHash, randomUUID } from 'crypto';
-import { instantCreditUsedUp, observeResearch } from './UsageTools';
+import { instantCreditUsedUp, observeResearch, OFFER_OWN_SEARCH_TOOL, OWN_SEARCH_NOTE } from './UsageTools';
+import { researchKind } from './Research';
 import type { AdminApiService, InstantListing, InstantToolInfo, InstantWho, TaskReceiptOpened, TaskReceiptState } from '../server/AdminApiService';
 
 /** The name each Instant tool has for the model: "EXA_SEARCH" is `instant_app_exa_search`. */
@@ -115,8 +116,8 @@ export function researchStandingNote(research: NonNullable<InstantListing['resea
             : 'It is not available to them this month.';
     return [
         `Web research: searching the web on Universe's account is not available to your owner right now. ${why}`,
-        "If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, the first time in this chat a question needs facts from the web, say once, in one short line in their language, that you can't search the web on Universe's account right now and that their own free account of a search App on [Apps](#apps) has no Universe limit; then answer from what you know and say it may be out of date.",
-        'Say that line once in this chat, never again, never as a question, and never with a card. Never promise more credit or a top-up. For usage, use show_usage in the owner’s direct chat. Never write a price or an amount.',
+        `If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, when a question needs facts from the web, call ${OFFER_OWN_SEARCH_TOOL} once in this chat if you have it and say what it tells you; if you do not have it, say in one short line in their language that you can't search the web on Universe's account right now. Then answer from what you know and say it may be out of date. Never name an App.`,
+        'Never promise more credit or a top-up. For usage, use show_usage in the owner’s direct chat. Never write a price or an amount.',
     ].join('\n');
 }
 
@@ -236,6 +237,8 @@ export interface InstantRunResult {
     ended: InstantEnded;
     /** The credit ran out: a card asks how to carry on. */
     carryOn: { question: string; choices: Array<{ label: string; line: string }>; before: string } | null;
+    /** A search could not run because the credit ran out: the chat draws the card with their own search account and asking for more (never the model, never a figure). */
+    ownSearch?: true;
     /** The answer proves nothing ran, so the same ask may run again later. */
     notSent: boolean;
     /** A rule the person said in chat said no: the task is over, nothing more is tried for it and more credit is never offered. */
@@ -435,6 +438,22 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                 }
                 if (answer.reason === 'credit_used_up') {
                     if (context.who.requesterKey) instantCreditUsedUp(context.taskKey);
+                    // A search: not the generic question, but the choice to use their own search account or to ask for more (the chat draws it)
+                    if (researchKind(context.tool.name) || context.tool.kind === 'research') {
+                        return {
+                            ...base,
+                            ended: 'not_sent',
+                            notSent: true,
+                            ownSearch: true,
+                            result: {
+                                success: false,
+                                error: 'Your Instant Apps credit does not cover it.',
+                                outcome: 'not_sent',
+                                reason: answer.reason,
+                                note: `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. ${OWN_SEARCH_NOTE} Do not search again. Use show_usage if asked about usage.`,
+                            },
+                        };
+                    }
                     const carryOn = carryOnCard(answer);
                     return {
                         ...base,

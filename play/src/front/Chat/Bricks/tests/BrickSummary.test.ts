@@ -28,6 +28,23 @@ describe("the owner's private Brick summary", () => {
         }
     });
 
+    it("reads the search choice marker on its own, only as a time, and shows it as a slot like the Usage card", () => {
+        const search = { msgtype: "m.text", "universe.brick_search": { at } };
+        expect(readBrickSummary(bot, search)).toEqual({ sender: bot, search: at });
+        for (const raw of [undefined, null, [], { at: -1 }, { at, app: "Exa" }, { at, category: "apps" }]) {
+            expect(readBrickSummary(bot, { ...search, "universe.brick_search": raw })).toBeUndefined();
+        }
+        expect(readBrickSummary(me, search)).toBeUndefined();
+        expect(readBrickSummary(bot, { ...search, "universe.forwarded": true })).toBeUndefined();
+        const pair = [member(me), member(bot)];
+        const slot = get(brickSummarySlots(true, me, pair, mine, [message("one", search)])).get("one");
+        expect(slot).toMatchObject({ search: at, refresh: true });
+        expect(slot?.usage).toBeUndefined();
+        // Not for a group, a guest or a Brick that is not theirs
+        expect(get(brickSummarySlots(true, me, [...pair, member(other)], mine, [message("one", search)])).size).toBe(0);
+        expect(get(brickSummarySlots(true, me, pair, new Map(), [message("one", search)])).size).toBe(0);
+    });
+
     it("never treats amounts, extra fields or malformed dates in a message as an instruction to show a balance", () => {
         for (const raw of [
             undefined,

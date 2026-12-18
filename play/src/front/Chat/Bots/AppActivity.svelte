@@ -72,6 +72,9 @@
                     <button class="link" on:click={() => void refresh()}>{words.retry}</button>
                 {/if}
                 <button class="link" on:click={() => owner.open({ receiptId: receipt })}>{words.open}</button>
+                <button class="link" data-testid="appActivityUseOwn" on:click={() => owner.useOwn()}
+                    >{words.useOwn}</button
+                >
             {/if}
         </div>
     {/if}

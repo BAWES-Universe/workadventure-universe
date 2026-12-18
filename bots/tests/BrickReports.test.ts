@@ -889,6 +889,7 @@ describe('owner cards travel with the exact reply', () => {
                 { kind: 'usage', at, remaining: 999, other: 'private' },
                 { kind: 'asked', category: 'apps', at, amount: 123 },
                 { kind: 'jobs', at: at - 1 }, { kind: 'jobs', at, jobs: ['private'] },
+                { kind: 'search', at, app: 'private' },
             ],
         });
         await bridge.onEvent(invite());
@@ -897,7 +898,7 @@ describe('owner cards travel with the exact reply', () => {
         expect(client.sendMessage).toHaveBeenCalledTimes(1);
         expect(client.sendMessage.mock.calls[0][2]).toEqual({
             msgtype: 'm.text', body: 'Here’s where you are.',
-            'universe.brick_usage': { at }, 'universe.brick_asked': { at, category: 'apps' }, 'universe.brick_jobs': { at },
+            'universe.brick_usage': { at }, 'universe.brick_asked': { at, category: 'apps' }, 'universe.brick_jobs': { at }, 'universe.brick_search': { at },
         });
         expect(keep).toHaveBeenCalledWith('$evt');
     });

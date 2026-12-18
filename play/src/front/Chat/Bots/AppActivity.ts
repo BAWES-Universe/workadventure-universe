@@ -10,6 +10,8 @@ export interface AppOwner {
     failed: Readable<boolean>;
     refresh: () => Promise<void>;
     open: (request: { receiptId: string | undefined }) => void;
+    /** Opens the Search Apps list, where an App of their own account is connected. */
+    useOwn: () => void;
 }
 
 /** The active viewer and one of their own Bricks must still be the only members, even after an invite. */

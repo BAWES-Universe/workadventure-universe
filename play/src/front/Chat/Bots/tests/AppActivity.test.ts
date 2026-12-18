@@ -69,6 +69,7 @@ describe("the owner's research line", () => {
             failed: writable(false),
             refresh: vi.fn(async () => {}),
             open: vi.fn(),
+            useOwn: vi.fn(),
         };
         component = new BotStepsLine({
             target,
@@ -92,6 +93,11 @@ describe("the owner's research line", () => {
         expect(target.textContent).not.toContain("$");
         target.querySelector<HTMLButtonElement>(".link")!.click();
         expect(owner.open).toHaveBeenCalledWith({ receiptId: receipt });
+        // Paid from Universe credit: their own account of a search App is one tap away, and it opens the Search Apps list
+        expect(owner.useOwn).not.toHaveBeenCalled();
+        target.querySelector<HTMLButtonElement>('[data-testid="appActivityUseOwn"]')!.click();
+        expect(owner.useOwn).toHaveBeenCalledOnce();
+        expect(target.textContent).toContain("Use my own account");
         owner.failed.set(true);
         await tick();
         expect(target.textContent).not.toContain("%");
@@ -108,6 +114,8 @@ describe("the owner's research line", () => {
         expect(target.textContent).toContain("Your own account");
         expect(owner.refresh).not.toHaveBeenCalled();
         expect(target.textContent).not.toContain("%");
+        // Already on their own account: nothing to switch to
+        expect(target.querySelector('[data-testid="appActivityUseOwn"]')).toBeNull();
     });
     it("rejects invented values and destination links, and strips research from copies", () => {
         expect(readResearch({ ...web.research, spentMicros: 1 })).toBeUndefined();

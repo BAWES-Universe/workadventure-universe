@@ -659,6 +659,7 @@
         failed: myUsageFailed,
         refresh: refreshMyUsage,
         open: openUsagePage,
+        useOwn: () => openAppsPage({ group: "search" }),
     });
     $: appOwner = ownerSender(
         matrixRoom?.type === "direct" && $userIsConnected,

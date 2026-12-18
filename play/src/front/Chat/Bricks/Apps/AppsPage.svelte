@@ -2,6 +2,7 @@
     import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { searchAppsWords } from "../../../../i18n/searchApps";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import PageNote from "../../../external-modules/bots/components/page/PageNote.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
@@ -26,7 +27,7 @@
         takeAppPageStart,
         type AppBrickTarget,
     } from "./AppLink";
-    import { appsSearchStart } from "./AppsSearch";
+    import { appsGroupStart, appsSearchStart } from "./AppsSearch";
     import { loadMyApps, myAppsFailed, myAppsSettled, myAppsStore } from "./AppsStore";
     import { connectApp } from "./ConnectApp";
     import {
@@ -68,6 +69,7 @@
 
     $: text = $LL.chat.brick.apps;
     $: words = $LL.chat.brick.apps.directory;
+    $: own = searchAppsWords($locale);
     $: apps = $myAppsStore;
     let universes: MyUniverse[] = [];
     let openAppId: string | undefined;
@@ -115,6 +117,20 @@
     $: if ($appsSearchStart !== undefined) {
         query = $appsSearchStart;
         appsSearchStart.set(undefined);
+    }
+    // "Use my own search account" on a card, or on the line of a search: the Apps page opens on its Search group, taken once. It waits for the
+    // groups to be read, and only goes there when Orbit lists that group (an older Orbit has none: the page stays as it was)
+    let wantedGroup: string | undefined;
+    $: if ($appsGroupStart !== undefined) {
+        wantedGroup = $appsGroupStart;
+        appsGroupStart.set(undefined);
+    }
+    $: if (wantedGroup !== undefined && groups) {
+        if (groups.groups.some((one) => one.key === wantedGroup)) {
+            query = "";
+            group = wantedGroup;
+        }
+        wantedGroup = undefined;
     }
     // "Connect Buffer" in the chat note that says an App they asked for is ready: that App's page opens, taken once
     $: if ($appKeyStart !== undefined) {
@@ -188,7 +204,9 @@
     $: shownAnother =
         group === "all" || searching ? another.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
     $: shownInstant =
-        group === "all" || searching ? instant.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
+        group === "all" || group === "search" || searching
+            ? instant.filter((app) => matchesSearch(query, app.name, app.blurb))
+            : [];
     $: ready = readyAsks(asks).filter(
         (ask) => !yours.some((app) => app.name.trim().toLowerCase() === ask.name.trim().toLowerCase())
     );
@@ -620,19 +638,23 @@
                         testId="appsFound"
                     />
                 {/if}
-            {:else if group === "all"}
+            {:else if group === "all" || group === "search"}
                 {#if shownInstant.length > 0}
                     <AppSection title={text.readyToUse()} testId="appsInstant" />
                 {/if}
             {/if}
 
             {#each shownInstant as app (app.key)}
-                <AppRow
-                    title={app.name}
-                    hint={app.blurb || undefined}
-                    icon={appIcon(app.name)}
-                    testId="appsInstantRow"
-                />
+                <AppRow title={app.name} hint={app.blurb || undefined} icon={appIcon(app.name)} testId="appsInstantRow">
+                    <!-- Universe pays for these. Their own account of the same App is one tap away, and when it works it is used first (Khalid, 18 Dec 2026) -->
+                    <PageButton
+                        testId="appsInstantOwn"
+                        on:click={() => {
+                            openRow = undefined;
+                            openKey = app.key;
+                        }}>{own.useOwnApp}</PageButton
+                    >
+                </AppRow>
             {/each}
             {#if shownAnother.length > 0 && !searching}
                 <AppSection

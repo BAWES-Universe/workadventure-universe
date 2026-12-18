@@ -3,8 +3,9 @@ import type { BrickNote } from '../ai/BrickTools';
 import { CONTROL_WORDS } from '../ai/ComputerControlWords';
 import { InstantOffers, newInstantTask, runInstantTool } from '../ai/InstantTools';
 import { jobLine } from '../ai/JobStatusLine';
+import { ownerCardFields } from '../matrix/OwnerCardFields';
 import {
-    ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, USAGE_SHOWN, askForReport, finishUsageReply, instantCreditUsedUp, observeResearch,
+    ASK_FOR_MORE_TOOL, OFFER_OWN_SEARCH_TOOL, OWN_SEARCH_NOTE, SHOW_USAGE_TOOL, USAGE_LINE, USAGE_LINK, USAGE_RETRY, USAGE_SHOWN, askForReport, finishUsageReply, instantCreditUsedUp, observeResearch,
     readAsk, readFacts, runUsageTool, usageReportLine, usageToolDefinitions, type AskAnswer, type CostFacts,
 } from '../ai/UsageTools';
 import type { ComputerReport } from '../server/ComputerReports';
@@ -37,9 +38,10 @@ function turn(admin = service()) {
 describe('a private, figure-free handoff', () => {
     it('offers both operations only to a positively identified owner', () => {
         const tools = usageToolDefinitions(owner, { signedIn: true, identifier: owner });
-        expect(tools.map(t => t.function.name)).toEqual(['show_usage', 'ask_for_more']);
+        expect(tools.map(t => t.function.name)).toEqual(['show_usage', 'offer_own_search', 'ask_for_more']);
         expect(tools[0].function.description).toContain('Never state figures');
-        expect(tools[1].function.parameters.properties).toMatchObject({ category: { enum: ['apps', 'computer'] } });
+        expect(tools[1].function.description).toContain('Never name an App');
+        expect(tools[2].function.parameters.properties).toMatchObject({ category: { enum: ['apps', 'computer'] } });
         expect(usageToolDefinitions(owner, { signedIn: false, identifier: owner })).toEqual([]);
         expect(usageToolDefinitions(owner, { signedIn: true, identifier: 'visitor' })).toEqual([]);
         expect(usageToolDefinitions(undefined, { signedIn: true })).toEqual([]);
@@ -54,7 +56,7 @@ describe('a private, figure-free handoff', () => {
         if (which === 'group') context.direct = false;
         if (which === 'unknown') context.ownerUuid = '';
         if (which === 'missing Brick') context.botId = '';
-        for (const name of [SHOW_USAGE_TOOL, ASK_FOR_MORE_TOOL]) expect(await runUsageTool(name, { cost: true, category: 'apps' }, context)).toEqual({ error: USAGE_LINK });
+        for (const name of [SHOW_USAGE_TOOL, ASK_FOR_MORE_TOOL, OFFER_OWN_SEARCH_TOOL]) expect(await runUsageTool(name, { cost: true, category: 'apps' }, context)).toEqual({ error: USAGE_LINK });
         expect(admin.askForUsage).not.toHaveBeenCalled();
         expect(admin.usageCostFacts).not.toHaveBeenCalled();
         expect(notes).toHaveLength(0);
@@ -63,7 +65,7 @@ describe('a private, figure-free handoff', () => {
     it('strips a stale card when the room or owner changed and sends only the exact Usage link', async () => {
         for (const patch of [{ roomId: '' }, { person: { uuid: owner, isGuest: true } }, { brick: { ownerUuid: 'other' } }, { brick: { ownerUuid: owner, deleted: true } }]) {
             const { input, notes, admin } = turn();
-            notes.push({ kind: 'usage', at: Date.now() }, { kind: 'asked', category: 'apps', at: Date.now() });
+            notes.push({ kind: 'usage', at: Date.now() }, { kind: 'asked', category: 'apps', at: Date.now() }, { kind: 'search', at: Date.now() });
             expect(await finishUsageReply({ ...input, ...patch, lines: [waiting] })).toMatchObject({ words: USAGE_LINK });
             expect(notes).toEqual([]);
             expect(admin.askForUsage).not.toHaveBeenCalled();
@@ -89,6 +91,20 @@ describe('a private, figure-free handoff', () => {
         const second = turn();
         await finishUsageReply({ ...second.input, question: 'How much have I used?' });
         expect(second.notes).toEqual([{ kind: 'usage', at: expect.any(Number) }]);
+    });
+
+    it('offers the choice of their own search account once, as a marker only, never with a figure or an App name, and never to anyone but the owner', async () => {
+        const { context, admin, notes } = turn();
+        for (const _ of [1, 2]) {
+            const result = await runUsageTool(OFFER_OWN_SEARCH_TOOL, { remaining: 78193, app: 'Exa' }, context);
+            expect(result).toEqual({ shown: true, note: OWN_SEARCH_NOTE });
+        }
+        expect(notes).toEqual([{ kind: 'search', at: expect.any(Number) }]);
+        expect(OWN_SEARCH_NOTE).toMatch(/Never name an App, never list the choices, never promise more credit, never write a price/);
+        expect(OWN_SEARCH_NOTE).not.toMatch(/Exa|Tavily|\d/);
+        // It asks nobody for anything: the card's own button does that, from the person's own tap
+        expect(admin.askForUsage).not.toHaveBeenCalled();
+        expect(ownerCardFields(notes)).toEqual({ 'universe.brick_search': { at: notes[0].at } });
     });
 
     it('strips unexpected fields and rejects incomplete, malformed and unconfirmed responses', () => {

@@ -8,6 +8,8 @@ import { CONTROL_WORDS } from './ComputerControlWords';
 
 export const SHOW_USAGE_TOOL = 'show_usage';
 export const ASK_FOR_MORE_TOOL = 'ask_for_more';
+/** Shows the owner the choice to search with their own account (Khalid, 18 Dec 2026): a card the chat draws, with no figures in it. */
+export const OFFER_OWN_SEARCH_TOOL = 'offer_own_search';
 export const USAGE_LINK = 'Your Usage page shows it: [Usage](#usage).';
 export const USAGE_LINE = "Here's where you are.";
 /** What the history keeps of an answer about payments: the person saw the facts, the model never does. */
@@ -15,7 +17,7 @@ export const USAGE_SHOWN = 'I showed your Usage information.';
 export const USAGE_RETRY = "I couldn't reach the Universe team just now, I'll try again when we next chat.";
 export type UsageCategory = 'apps' | 'computer';
 /** The two built-in tool names. A tool server's tool of the same name is the server's wherever these are not offered. */
-export const isUsageTool = (name: string): boolean => name === SHOW_USAGE_TOOL || name === ASK_FOR_MORE_TOOL;
+export const isUsageTool = (name: string): boolean => name === SHOW_USAGE_TOOL || name === ASK_FOR_MORE_TOOL || name === OFFER_OWN_SEARCH_TOOL;
 export type AskAnswer = { status: 'asked'; created: boolean; askedAt: string } | { status: 'not_owner' | 'not_used_up' | 'unreadable' };
 export type CostFacts = { status: 'ok'; starting: boolean; extra: boolean; billing: boolean; purchase: boolean } | { status: 'unreadable' | 'not_owner' };
 type UsageAdmin = Pick<AdminApiService, 'askForUsage' | 'usageCostFacts'>;
@@ -49,6 +51,13 @@ export function usageToolDefinitions(ownerUuid?: string, asking?: BotAccessPerso
                 name: SHOW_USAGE_TOOL,
                 description: "When asked how much is left, used or when it resets, show the owner's live Usage card. For cost or payment questions set cost to true. Universe AI usage fills up again. A Brick on the owner's own AI key does not use that bar. No paid plans. Never state figures, prices, allowance sizes or reset periods, or assume a payment. The chat supplies the verified line. Don't repeat the card.",
                 parameters: { type: 'object', properties: { cost: { type: 'boolean' } }, additionalProperties: false },
+            },
+        },
+        {
+            type: 'function', function: {
+                name: OFFER_OWN_SEARCH_TOOL,
+                description: "When a question needs facts from the web and you cannot search on Universe's account right now, call this once in the chat: the owner gets a card to search with their own account or to ask for more. Never name an App. Don't repeat the card.",
+                parameters: { type: 'object', properties: {}, additionalProperties: false },
             },
         },
         {
@@ -154,6 +163,15 @@ function show(notes: BrickNote[]) {
     if (!notes.some(note => note.kind === 'usage')) notes.push({ kind: 'usage', at: Date.now() });
 }
 
+/** What the Brick says when the search could not run on Universe's account: one plain sentence; the card under it has the choices. */
+export const OWN_SEARCH_NOTE =
+    "Say one plain sentence in their language: this month's Apps credit is used up (or is not available to them), so you did not search, and nothing was taken. A card under your reply offers their own search account or asking for more. Never name an App, never list the choices, never promise more credit, never write a price. Then answer from what you know if you can, and say it may be out of date.";
+
+/** The owner's choice to search with their own account, once for a reply (the chat draws it; no figure or App name goes into it). */
+export function showOwnSearch(notes: BrickNote[]): void {
+    if (!notes.some(note => note.kind === 'search')) notes.push({ kind: 'search', at: Date.now() });
+}
+
 interface UsageContext {
     direct: boolean;
     admin?: UsageAdmin | null;
@@ -168,6 +186,10 @@ export async function runUsageTool(name: string, args: Record<string, unknown> |
     if (!ctx.direct || !admin || !botId || !memory?.dmRoomId || memory.isGuest !== false || !owns(ownerUuid, person)) return { error: USAGE_LINK };
     const notes = memory.pendingBricks ??= [];
     const turn = turnOf(notes);
+    if (name === OFFER_OWN_SEARCH_TOOL) {
+        showOwnSearch(notes);
+        return { shown: true, note: OWN_SEARCH_NOTE };
+    }
     if (name === SHOW_USAGE_TOOL) {
         show(notes);
         if (args?.cost === true) turn.costs ??= getCost(admin, botId, person);
@@ -230,8 +252,8 @@ export async function finishUsageReply(input: Reply): Promise<{ words: string; l
     const explicit = cost || asksUsage.test(question);
     const owner = person.uuid;
     if (!admin || !roomId || person.isGuest !== false || brick?.deleted || !owns(brick?.ownerUuid, owner)) {
-        const hadCard = bricks.some(n => n.kind === 'usage' || n.kind === 'asked');
-        if (hadCard) bricks.splice(0, bricks.length, ...bricks.filter(n => n.kind !== 'usage' && n.kind !== 'asked'));
+        const hadCard = bricks.some(n => n.kind === 'usage' || n.kind === 'asked' || n.kind === 'search');
+        if (hadCard) bricks.splice(0, bricks.length, ...bricks.filter(n => n.kind !== 'usage' && n.kind !== 'asked' && n.kind !== 'search'));
         return { words: hadCard || (brick && explicit) ? USAGE_LINK : words, lines };
     }
     const turn = turnOf(input.turn ?? bricks);

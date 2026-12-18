@@ -13,5 +13,6 @@ export const appActivity = {
     checking: "Checking Usage…",
     unknown: "Monthly share unavailable.",
     open: "Open Usage",
+    useOwn: "Use my own account",
     retry: "Try again",
 };

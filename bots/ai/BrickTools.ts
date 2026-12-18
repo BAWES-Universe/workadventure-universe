@@ -98,6 +98,7 @@ export type BrickNote =
     | AppOfferNote
     | ReportSentNote
     | { kind: 'usage'; at: number }
+    | { kind: 'search'; at: number }
     | { kind: 'asked'; at: number; category: 'apps' | 'computer' }
     | { kind: 'jobs'; at: number };
 

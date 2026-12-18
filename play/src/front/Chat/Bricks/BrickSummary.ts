@@ -8,6 +8,8 @@ import type { CreditCategory } from "./Usage";
 export interface BrickSummary {
     sender: string;
     usage?: number;
+    /** The choice to search with their own account, after a search the credit did not cover. */
+    search?: number;
     asked?: { at: number; category: CreditCategory };
 }
 
@@ -34,11 +36,12 @@ export function readBrickSummary(
     )
         return undefined;
     const usage = stampOf(content["universe.brick_usage"]);
+    const search = stampOf(content["universe.brick_search"]);
     const raw = content["universe.brick_asked"];
     const at = stampOf(raw, true);
     const category = (raw as { category?: unknown } | undefined)?.category;
     const asked = at && (category === "apps" || category === "computer") ? ({ at, category } as const) : undefined;
-    return usage || asked ? { sender, usage, asked } : undefined;
+    return usage || search || asked ? { sender, usage, search, asked } : undefined;
 }
 
 type SummaryMessage = Pick<ChatMessage, "id" | "isDeleted" | "isMyMessage" | "isQuotedMessage" | "local"> & {
@@ -48,6 +51,7 @@ type SummaryMessage = Pick<ChatMessage, "id" | "isDeleted" | "isMyMessage" | "is
 export interface SummarySlot {
     brick: BrickCard;
     usage?: number;
+    search?: number;
     refresh: boolean;
 }
 
@@ -99,9 +103,10 @@ export function brickSummarySlots(
             if (deleted[i] || !card || card.sender !== sender) continue;
             // A newly delivered marker (an ask, or a Usage card) may invalidate a Usage read already in flight. Older markers coalesce into
             // that one refresh: only the newest of them reads again.
-            const refresh = !refreshed && (!!card.asked || !!card.usage);
+            const refresh = !refreshed && (!!card.asked || !!card.usage || !!card.search);
             if (refresh) refreshed = true;
-            if (card.usage || refresh) slots.set(message.id, { brick, usage: card.usage, refresh });
+            if (card.usage || card.search || refresh)
+                slots.set(message.id, { brick, usage: card.usage, search: card.search, refresh });
         }
         return slots;
     });

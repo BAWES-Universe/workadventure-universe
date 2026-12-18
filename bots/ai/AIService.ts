@@ -177,7 +177,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
-import { ASK_FOR_MORE_TOOL, SHOW_USAGE_TOOL, isUsageTool, runUsageTool, usageToolDefinitions } from './UsageTools';
+import { ASK_FOR_MORE_TOOL, OFFER_OWN_SEARCH_TOOL, SHOW_USAGE_TOOL, isUsageTool, runUsageTool, showOwnSearch, usageToolDefinitions } from './UsageTools';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -5063,6 +5063,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const asked = await this.askPerson(botId, { question: ran.carryOn.question, choices: ran.carryOn.choices, before: ran.carryOn.before }, playerId, undefined, where.spaceName, true).catch(() => ({ error: 'no card' }));
                 if (asked.error) result = { ...result, note: "Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Usage](#usage), and carry on another way." };
             }
+            if (ran.ownSearch) {
+                // A search that the credit did not cover: the chat draws the choice (their own search account, or ask for more). It is the owner's chat only,
+                // since Orbit refuses an Instant run to anyone else. Without a chat to put it in, the Brick says so in words.
+                if (memory?.dmRoomId) showOwnSearch(memory.pendingBricks ??= []);
+                else result = { ...result, note: "Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Apps](#apps) for their own search account, and carry on another way." };
+            }
             // A run that was not sent (refused) may be asked again in a later turn; one that ran, or may have run, is never asked again in this one
             if (ran.notSent && !ran.stop && memory?.instantCalls?.get(repeatKey) === run) memory.instantCalls.delete(repeatKey);
             return result;
@@ -6470,6 +6476,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         break;
 
                     case SHOW_USAGE_TOOL:
+                    case OFFER_OWN_SEARCH_TOOL:
                     case ASK_FOR_MORE_TOOL: {
                         const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
                         result = await runUsageTool(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments, {
