@@ -75,7 +75,13 @@ describe("a shared HTML file", () => {
         request(frame()!.contentWindow, "https://invalid.example");
         expect(port.postMessage).not.toHaveBeenCalled();
         request(frame()!.contentWindow, "null");
-        expect(port.postMessage).toHaveBeenCalledWith(source);
+        // The page is sent whole, after its doctype and a guard that removes peer connections before any of its own code runs
+        const sent = port.postMessage.mock.calls[0][0] as string;
+        expect(sent.startsWith("<!doctype html>")).toBe(true);
+        expect(sent.endsWith(source.slice("<!doctype html>".length))).toBe(true);
+        expect(sent.slice("<!doctype html>".length, -source.slice("<!doctype html>".length).length)).toContain(
+            "RTCPeerConnection"
+        );
         request(frame()!.contentWindow, "null");
         expect(port.postMessage).toHaveBeenCalledOnce();
         expect(port.close).toHaveBeenCalledOnce();
