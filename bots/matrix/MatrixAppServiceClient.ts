@@ -231,6 +231,40 @@ export class MatrixAppServiceClient {
         return Object.keys(response.data?.joined ?? {});
     }
 
+    /**
+     * Who may read a room's earlier events (`m.room.history_visibility`: shared, joined, invited or world_readable), read as a bot that is in it; null when it
+     * cannot be read. A room that says `shared` or `world_readable` shows everything said before to whoever joins later.
+     */
+    async getHistoryVisibility(userId: string, roomId: string): Promise<string | null> {
+        try {
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/m.room.history_visibility`, {
+                params: { user_id: userId },
+            });
+            const value = response.data?.history_visibility;
+            return typeof value === 'string' ? value : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * The same setting as it stood when one event was sent (the room's state at that event, from the event's context with no events around it): a history setting
+     * changed later does not change who could read what was said before. Null when it cannot be read.
+     */
+    async getHistoryVisibilityAt(userId: string, roomId: string, eventId: string): Promise<string | null> {
+        try {
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/context/${encodeURIComponent(eventId)}`, {
+                params: { user_id: userId, limit: 0 },
+            });
+            const state = Array.isArray(response.data?.state) ? (response.data.state as Array<{ type?: string; state_key?: string; content?: { history_visibility?: unknown } }>) : [];
+            const entry = state.find((item) => item.type === 'm.room.history_visibility' && (item.state_key ?? '') === '');
+            const value = entry?.content?.history_visibility;
+            return typeof value === 'string' ? value : null;
+        } catch {
+            return null;
+        }
+    }
+
     /** One event of a room, read as a bot that is in it; null when it is not there or the bot may not read it. */
     async getEvent(userId: string, roomId: string, eventId: string): Promise<MatrixEvent | null> {
         try {
@@ -270,12 +304,13 @@ export class MatrixAppServiceClient {
     }
 
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
-    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string): Promise<string> {
+    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
             params: { user_id: userId, ...(filename ? { filename } : {}) },
             headers: { 'Content-Type': contentType },
             maxBodyLength: 50 * 1024 * 1024,
             timeout: 60000,
+            ...(signal ? { signal } : {}),
         });
         return response.data?.content_uri;
     }
