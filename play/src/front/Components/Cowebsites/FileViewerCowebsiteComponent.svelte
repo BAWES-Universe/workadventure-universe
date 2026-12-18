@@ -8,12 +8,12 @@
         NO_BROWSER_VIEWER_KINDS,
         TEXT_KINDS,
         bytesMatchKind,
+        extensionOf,
         fileKindOf,
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
     import type { ViewerController, ViewerView } from "../../FileViewer/viewerController";
-    import { MAX_SPREADSHEET_BYTES } from "../../FileViewer/spreadsheet";
-    import { MAX_WORD_BYTES } from "../../FileViewer/wordDocument";
+    import { MB, fileLimits, refreshFileLimits } from "../../FileViewer/FileLimits";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import { fileBadgeFor } from "../EmbedScreens/describeCoWebsite";
@@ -22,6 +22,7 @@
     import FileViewerExcel from "./FileViewer/FileViewerExcel.svelte";
     import FileViewerPdf from "./FileViewer/FileViewerPdf.svelte";
     import FileViewerImage from "./FileViewer/FileViewerImage.svelte";
+    import FileViewerHtml from "./FileViewer/FileViewerHtml.svelte";
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
@@ -35,8 +36,6 @@
      */
     export let parked = false;
 
-    /** A file this big is not drawn in the page: it is offered as a download instead. */
-    const MAX_VIEWER_BYTES = 100 * 1024 * 1024;
     /** Below this panel width (a phone) the row is the phone one: icon, name, Search, Download. */
     const COMPACT_WIDTH = 440;
     /** Below this panel width the zoom hides, so the name keeps its room. */
@@ -97,6 +96,7 @@
     $: matches = controller?.search?.matches ?? readable(undefined);
 
     const badge = fileBadgeFor(source.name);
+    const sharedHtml = source.key.startsWith("chat:") && ["html", "htm"].includes(extensionOf(source.name));
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
@@ -126,6 +126,8 @@
         !(kind && NO_BROWSER_VIEWER_KINDS.has(kind));
 
     async function open(): Promise<void> {
+        await refreshFileLimits();
+        if (abort.signal.aborted) return;
         if (audio) {
             kind = "audio";
             phase = "ready";
@@ -138,9 +140,9 @@
             const fileKind = fileKindOf(source.name);
             if (
                 !fileKind ||
-                loaded.byteLength > MAX_VIEWER_BYTES ||
-                (fileKind === "word" && loaded.byteLength > MAX_WORD_BYTES) ||
-                (fileKind === "excel" && loaded.byteLength > MAX_SPREADSHEET_BYTES) ||
+                loaded.byteLength > fileLimits.previewMb * MB ||
+                (fileKind === "word" && loaded.byteLength > fileLimits.wordMb * MB) ||
+                (fileKind === "excel" && loaded.byteLength > fileLimits.sheetMb * MB) ||
                 !bytesMatchKind(fileKind, source.name, new Uint8Array(loaded))
             ) {
                 phase = "failed";
@@ -526,6 +528,14 @@
             {view}
             {bytes}
             on:loaded={(event) => (sheetCount = event.detail.sheetCount)}
+            on:failed={onReaderFailed}
+            on:download={download}
+        />
+    {:else if bytes && kind === "code" && sharedHtml}
+        <FileViewerHtml
+            {bytes}
+            name={source.name}
+            visible={visible && !parked}
             on:failed={onReaderFailed}
             on:download={download}
         />

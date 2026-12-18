@@ -157,7 +157,7 @@ import {
     runArtifactTool,
     type ArtifactCard,
 } from './ArtifactTools';
-import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { outgoingMediaBytes, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
@@ -5792,10 +5792,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
         if (!memory) return "It couldn't be sent right now. Say so simply and offer to try again.";
         // A direct message sends it after the reply, so what would stop it there is checked now, before saying it was sent
-        if (file.sizeBytes != null && file.sizeBytes > MAX_OUTGOING_MEDIA_BYTES) {
+        const maxBytes = outgoingMediaBytes();
+        if (file.sizeBytes != null && file.sizeBytes > maxBytes) {
             // A nearby chat posts a file Orbit keeps as it is; a link kept as typed would be uploaded there, and refused too
             const nearby = file.store && 'bucket' in file.store ? '; it can be sent in a nearby chat' : '';
-            return `It is too big to send in a direct message (over ${Math.round(MAX_OUTGOING_MEDIA_BYTES / (1024 * 1024))} MB). Say so simply${nearby}.`;
+            return `It is too big to send in a direct message (over ${Math.round(maxBytes / (1024 * 1024))} MB). Say so simply${nearby}.`;
         }
         try {
             const { FileParser } = await import('../services/FileParser');

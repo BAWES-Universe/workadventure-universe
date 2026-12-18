@@ -42,6 +42,9 @@ import type {
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { fileLimits, mediaCeiling, refreshFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { UploadFailure } from "../../Components/Room/UploadFailure";
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
@@ -118,6 +121,8 @@ type ModerationAction = "ban" | "kick" | "invite" | "redact";
  * (the chat server takes an event it was sent twice under one id as one, so a send that arrived but was reported lost is not sent again), and how many have gone.
  */
 interface ForwardProgress {
+    sizes: number[];
+    noteChars: number;
     contents: Record<string, unknown>[];
     transactionIds: string[];
     sent: number;
@@ -229,15 +234,15 @@ export class MatrixChatRoom
                         audio: get(LL).chat.messageActions.audio(),
                     }),
                     this.id,
-                    get(this.name)
-                )
+                    get(this.name),
+                ),
             );
         },
         /**
          * True for a chat this page has just made as a direct chat: it is direct from the start, while the account's list
          * of direct chats (`m.direct`) can still be on its way. Without it the chat would show as a group until that list arrives.
          */
-        private readonly knownDirect = false
+        private readonly knownDirect = false,
     ) {
         this.id = matrixRoom.roomId;
         this.name = writable(matrixRoom.name);
@@ -262,7 +267,7 @@ export class MatrixChatRoom
 
         this.currentRoomMember = derived(
             this.members,
-            (members) => members.filter((member) => member.id === this.matrixRoom.myUserId)[0]
+            (members) => members.filter((member) => member.id === this.matrixRoom.myUserId)[0],
         );
 
         this.timelineWindow = new TimelineWindow(matrixRoom.client, matrixRoom.getLiveTimeline().getTimelineSet());
@@ -272,9 +277,9 @@ export class MatrixChatRoom
             get(this.members).map((member) => member.isTypingInformation),
             (membersInformation) => {
                 return membersInformation.filter(
-                    (member) => member !== null && member.id !== this.matrixRoom.client.getUserId()
+                    (member) => member !== null && member.id !== this.matrixRoom.client.getUserId(),
                 ) as memberTypingInformation[];
-            }
+            },
         );
         this.isRoomFolder = matrixRoom.isSpaceRoom();
         this.inMemoryEventsContent = new Map<EventId, MatrixEvent>();
@@ -288,7 +293,7 @@ export class MatrixChatRoom
                         return true;
                     }
                     return false;
-                })
+                }),
         );
 
         this.initialLoad = (async () => {
@@ -460,7 +465,7 @@ export class MatrixChatRoom
 
     private async readEventsToAddMessagesAndReactions(
         event: MatrixEvent,
-        messages: SearchableArrayStore<string, MatrixChatMessage>
+        messages: SearchableArrayStore<string, MatrixChatMessage>,
     ): Promise<MatrixChatMessage | undefined> {
         if (event.isEncrypted()) {
             await this.matrixRoom.client.decryptEventIfNeeded(event).catch(() => {
@@ -539,7 +544,7 @@ export class MatrixChatRoom
         room: Room | undefined,
         toStartOfTimeline: boolean | undefined,
         _: boolean,
-        data: IRoomTimelineData
+        data: IRoomTimelineData,
     ) {
         // Catch-up events (the first sync after a reload, or after the tab slept) are older than this when they
         // arrive. They still belong in the list; they just must not ring like a new message.
@@ -608,7 +613,7 @@ export class MatrixChatRoom
             this.messages.forEach((message) => previousMessages.push(message));
             this.timelineWindow = new TimelineWindow(
                 this.matrixRoom.client,
-                this.matrixRoom.getLiveTimeline().getTimelineSet()
+                this.matrixRoom.getLiveTimeline().getTimelineSet(),
             );
             this.messages.clear();
             const previousGroups = this.mediaGroups.detach();
@@ -777,8 +782,8 @@ export class MatrixChatRoom
                 existingMessageWithReactions.reactions.set(
                     reactionKey,
                     new MatrixChatMessageReaction(this.matrixRoom, event, () =>
-                        existingMessageWithReactions.toggleReaction(reactionKey)
-                    )
+                        existingMessageWithReactions.toggleReaction(reactionKey),
+                    ),
                 );
                 return;
             }
@@ -979,7 +984,7 @@ export class MatrixChatRoom
                 const result = await Promise.all(
                     this.timelineWindow
                         .getEvents()
-                        .map((event) => this.readEventsToAddMessagesAndReactions(event, this.messages))
+                        .map((event) => this.readEventsToAddMessagesAndReactions(event, this.messages)),
                 );
                 const messages = result.filter((message) => message !== undefined);
                 pages.unshift(messages);
@@ -1026,7 +1031,7 @@ export class MatrixChatRoom
         await this.matrixRoom.client.sendEvent(
             this.matrixRoom.roomId,
             BOT_ASK_ANSWER_EVENT as never,
-            botAskAnswerContent(ask, tap) as never
+            botAskAnswerContent(ask, tap) as never,
         );
     }
 
@@ -1081,7 +1086,7 @@ export class MatrixChatRoom
             {
                 app: app.app,
                 name: app.name,
-            } as never
+            } as never,
         );
     }
 
@@ -1129,7 +1134,7 @@ export class MatrixChatRoom
             await client.sendMessage(
                 this.matrixRoom.roomId,
                 { body: message, msgtype: MsgType.Text, formatted_body: message },
-                txnId
+                txnId,
             );
             return;
         } catch (error) {
@@ -1189,7 +1194,7 @@ export class MatrixChatRoom
             if (dmInviter) {
                 // The person who started the chat listed it; the one who accepts lists it too, or the chat turns into a group.
                 saveDirectRooms(this.matrixRoom.client, [{ userId: dmInviter, roomId: this.id }]).catch(
-                    (error: unknown) => console.warn("Unable to list the chat as a direct chat", error)
+                    (error: unknown) => console.warn("Unable to list the chat as a direct chat", error),
                 );
             }
             return;
@@ -1258,8 +1263,8 @@ export class MatrixChatRoom
             invited.map((member) =>
                 this.matrixRoom.client.kick(this.id, member.userId).catch((error) => {
                     console.warn("Unable to withdraw the invitation of", member.userId, error);
-                })
-            )
+                }),
+            ),
         );
     }
 
@@ -1310,7 +1315,7 @@ export class MatrixChatRoom
             ?.getContent();
 
         const isDirectBasedOnRoomData = Object.values(directRoomsPerUsers ?? {}).some((roomIds) =>
-            roomIds?.includes(this.id)
+            roomIds?.includes(this.id),
         );
 
         if (isDirectBasedOnRoomData) {
@@ -1332,7 +1337,7 @@ export class MatrixChatRoom
             // The message being replied to is taken now, before any upload: the composer's reply target is global
             const replyTo = get(selectedChatMessageToReply)?.id;
             const built = await Promise.allSettled(
-                list.map((file) => this.fileContent(file, undefined, undefined, true))
+                list.map((file) => this.fileContent(file, undefined, undefined, true)),
             );
             const contents: Record<string, unknown>[] = [];
             for (const result of built) {
@@ -1358,12 +1363,31 @@ export class MatrixChatRoom
                 // eslint-disable-next-line no-await-in-loop
                 await this.matrixRoom.client.sendMessage(
                     this.matrixRoom.roomId,
-                    content as unknown as RoomMessageEventContent
+                    content as unknown as RoomMessageEventContent,
                 );
             } catch (error) {
                 console.error(error);
             }
         }
+    }
+
+    private async attachmentLimit() {
+        const [, transport] = await Promise.all([refreshFileLimits(), this.mediaUploadCeiling()]);
+        return sendLimit(this.includesBrick(), transport);
+    }
+
+    mediaUploadCeiling(): Promise<number | undefined> {
+        return mediaCeiling(() => this.matrixRoom.client.getMediaConfig());
+    }
+
+    includesBrick(): boolean {
+        return (
+            !!this.members &&
+            get(this.members).some(
+                (member) =>
+                    botIdFromChatId(member.id) !== undefined && ["join", "invite"].includes(get(member.membership)),
+            )
+        );
     }
 
     /**
@@ -1384,13 +1408,18 @@ export class MatrixChatRoom
         const caption = words.trim();
         // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
         const replyTo = get(selectedChatMessageToReply)?.id;
+        // A limit or the membership may have changed since the files appeared in the tray.
+        const limit = await this.attachmentLimit();
+        if (list.some((file) => file.size > limit.bytes))
+            throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        if (list.length > limit.count) throw new UploadFailure("refused", 400, "too-many-files");
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)
         const built = await Promise.allSettled(
             list.map((file, at) =>
-                this.fileContent(file, undefined, at === 0 && caption !== "" ? caption : undefined, true)
-            )
+                this.fileContent(file, undefined, at === 0 && caption !== "" ? caption : undefined, true),
+            ),
         );
         const first = built[0];
         // The first file (it carries the words) must have uploaded: nothing is in the chat otherwise, so the composer keeps the words and
@@ -1458,16 +1487,34 @@ export class MatrixChatRoom
         const inRooms = forwardsInProgress.get(material) ?? new Map<string, ForwardProgress>();
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
+        await refreshFileLimits();
+        const transport = material.files.length ? await this.mediaUploadCeiling() : undefined;
+        const noteChars = progress?.noteChars ?? noteText.trim().length;
+        if (noteChars > fileLimits.forwardNoteChars) throw new Error("forward_note_limit");
+        const checkDestination = (sizes: number[]) => {
+            if (this.destroyed || this.matrixRoom.roomId !== roomId || !this.canForwardInto())
+                throw new UploadFailure("refused");
+            if (sizes.length > fileLimits.forwardFiles) throw new UploadFailure("refused", 400, "too-many-files");
+            const limit = sendLimit(this.includesBrick(), transport);
+            if (sizes.some((size) => size > limit.bytes))
+                throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        };
         if (!progress) {
+            const sizes: number[] = [];
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
                 contents.push(forwardTextContent(material, note));
             } else {
                 const field = forwardedField(note, material.words);
+                if (material.files.length > fileLimits.forwardFiles)
+                    throw new UploadFailure("refused", 400, "too-many-files");
+                // Keep only sizes and uploaded references across copies. No chat event is sent
+                // before every file passed the destination check and uploaded successfully.
                 for (const [index, copy] of material.files.entries()) {
-                    // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop
                     const file = await fileFromAddress(copy.url, copy.name);
+                    sizes.push(file.size);
+                    checkDestination(sizes);
                     const voice =
                         index === 0 && material.voice
                             ? { duration: material.voice.duration, waveform: material.voice.waveform ?? [] }
@@ -1477,7 +1524,7 @@ export class MatrixChatRoom
                         file,
                         voice,
                         index === 0 && note !== "" ? note : undefined,
-                        true
+                        true,
                     );
                     // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
                     Object.assign(content, { [FORWARDED_KEY]: field, "m.mentions": {} });
@@ -1485,17 +1532,25 @@ export class MatrixChatRoom
                 }
                 markAsOneSend(contents);
             }
-            progress = { contents, transactionIds: contents.map(() => forwardTransactionId()), sent: 0 };
+            progress = {
+                sizes,
+                noteChars,
+                contents,
+                transactionIds: contents.map(() => forwardTransactionId()),
+                sent: 0,
+            };
             inRooms.set(roomId, progress);
         }
         while (progress.sent < progress.contents.length) {
             try {
+                // Includes a retry, which can occur after a change to room membership or the saved limits.
+                checkDestination(progress.sizes.slice(progress.sent));
                 // The messages must go one after the other, in the order they were in
                 // eslint-disable-next-line no-await-in-loop
                 await this.sendForwardEventKeepingTogether(
                     progress.contents[progress.sent] as unknown as RoomMessageEventContent,
                     progress.transactionIds[progress.sent],
-                    progress.sent > 0
+                    progress.sent > 0,
                 );
             } catch (error) {
                 // Some of it is in the chat: the sheet says so, and sending again carries on with the rest
@@ -1511,7 +1566,7 @@ export class MatrixChatRoom
     private async sendForwardEventKeepingTogether(
         content: RoomMessageEventContent,
         transactionId: string,
-        started: boolean
+        started: boolean,
     ): Promise<void> {
         for (let attempt = 0; ; attempt += 1) {
             try {
@@ -1557,7 +1612,7 @@ export class MatrixChatRoom
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
         return this.matrixRoom.client.sendMessage(
             this.matrixRoom.roomId,
-            await this.fileContent(file, voice, undefined, plain)
+            await this.fileContent(file, voice, undefined, plain),
         );
     }
 
@@ -1657,7 +1712,7 @@ export class MatrixChatRoom
     async unmuteNotification() {
         try {
             const overrideMuteRule = this.matrixRoom.client.pushRules?.global.override?.find(
-                (rule) => rule.rule_id === this.id
+                (rule) => rule.rule_id === this.id,
             );
             if (overrideMuteRule) {
                 await this.matrixRoom.client.deletePushRule("global", PushRuleKind.Override, overrideMuteRule.rule_id);
@@ -1707,7 +1762,7 @@ export class MatrixChatRoom
         return lastMessageTimestamp(
             this.matrixRoom.getLiveTimeline().getEvents(),
             newestLoadedMessage?.date?.getTime(),
-            this.matrixRoom.currentState.getStateEvents("m.room.create", "")?.getTs()
+            this.matrixRoom.currentState.getStateEvents("m.room.create", "")?.getTs(),
         );
     }
 
@@ -1751,7 +1806,7 @@ export class MatrixChatRoom
                         ?.hasSufficientPowerLevelFor(action, currentRoomMemberPowerLevel) ?? false;
 
                 return hasSufficientPowerLevel && currentRoomMemberPowerLevel > otherUserPowerLevel;
-            }
+            },
         );
     }
 
@@ -1767,7 +1822,7 @@ export class MatrixChatRoom
         return (
             this.matrixRoom.currentState?.maySendStateEvent(
                 EventType.RoomPinnedEvents,
-                this.matrixRoom.client.getSafeUserId()
+                this.matrixRoom.client.getSafeUserId(),
             ) ?? false
         );
     }
@@ -1888,7 +1943,7 @@ export class MatrixChatRoom
         }
         const timeline = await this.matrixRoom.client.getEventTimeline(
             this.matrixRoom.getUnfilteredTimelineSet(),
-            messageId
+            messageId,
         );
         const event = timeline?.getEvents().find((ev) => ev.getId() === messageId);
         if (!event) return;

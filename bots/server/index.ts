@@ -13,6 +13,7 @@ import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 
 import { randomUUID } from 'crypto';
+import { watchFileLimits } from './watchFileLimits';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
 import { AdminApiService } from './AdminApiService';
@@ -468,6 +469,8 @@ if (isDevelopment) {
 /** How long shutdown waits for direct messages being answered. */
 const DM_SHUTDOWN_GRACE_MS = 8000;
 
+let stopFileLimits: (() => void) | undefined;
+
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -483,6 +486,7 @@ async function shutdown(signal: string) {
         // Stop movement analysis
         stopMovementAnalysis();
 
+        stopFileLimits?.();
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
@@ -525,6 +529,7 @@ async function start() {
         startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
+        stopFileLimits = await watchFileLimits(ADMIN_API_URL);
         await setupMatrix();
         botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 

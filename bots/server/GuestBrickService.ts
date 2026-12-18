@@ -13,6 +13,7 @@
  *   4. close the turn at Orbit: a reply that failed is given back, and what it took is kept as totals.
  * The hello is the game's own fixed text and never comes through here.
  */
+import { BOT_FILE_DEFAULTS, botFileLimits, MiB } from '../services/FileLimits';
 import { hideSecrets } from './hideSecretsInChat';
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
@@ -57,7 +58,7 @@ export type GuestUpload =
 
 /** What the Brick for guests needs to read files and hear notes, the same way every bot does. */
 export interface GuestBrickMedia {
-    readUpload(guestId: string, receipt: unknown): Promise<GuestUpload>;
+    readUpload(guestId: string, receipt: unknown, maxBytes: number): Promise<GuestUpload>;
     /** The text every bot reads for files, from bytes already checked, and the pictures for a model that sees them. */
     readFiles(text: string, files: { url: string; type: string; bytes: ArrayBuffer }[], readChars: number): Promise<{ text: string; images: string[] }>;
     /** Null when hearing can't work on this server. */
@@ -67,9 +68,9 @@ export interface GuestBrickMedia {
 }
 
 /** The most files one message may carry, and their bytes together. */
-export const GUEST_FILES_MAX = 10;
-export const GUEST_FILE_BYTES_MAX = 15 * 1024 * 1024;
-export const GUEST_TURN_BYTES_MAX = 40 * 1024 * 1024;
+export const GUEST_FILES_MAX = BOT_FILE_DEFAULTS.guestFiles;
+export const GUEST_FILE_BYTES_MAX = BOT_FILE_DEFAULTS.guestFileMb * MiB;
+export const GUEST_TURN_BYTES_MAX = BOT_FILE_DEFAULTS.guestTurnMb * MiB;
 
 export type GuestBrickAnswer =
     /** `needsAccount` is true when this answer says that something needs an account: the game then offers to sign in. */
@@ -286,19 +287,24 @@ export class GuestBrickService {
     private async readUploads(ask: GuestBrickAsk): Promise<{ ok: true; note?: Extract<GuestUpload, { ok: true }>; files: Extract<GuestUpload, { ok: true }>[] } | { ok: false; answer: GuestBrickAnswer }> {
         const named = Array.isArray(ask.files) ? ask.files : [];
         if (ask.note === undefined && named.length === 0) return { ok: true, files: [] };
-        if (!this.media || named.length > GUEST_FILES_MAX || (ask.note !== undefined && named.length > 0)) return { ok: false, answer: { kind: 'upload', why: 'refused' } };
+        const limits = botFileLimits();
+        const fileBytes = ask.note === undefined ? limits.guestFileMb * MiB : GUEST_FILE_BYTES_MAX;
+        const turnBytes = ask.note === undefined ? limits.guestTurnMb * MiB : GUEST_TURN_BYTES_MAX;
+        if (!this.media || named.length > limits.guestFiles || (ask.note !== undefined && named.length > 0)) return { ok: false, answer: { kind: 'upload', why: 'refused' } };
         if (ask.note !== undefined && !this.media.notes) return { ok: false, answer: { kind: 'unheard', why: 'failed' } };
         const read: Extract<GuestUpload, { ok: true }>[] = [];
         let bytes = 0;
         for (const receipt of ask.note !== undefined ? [ask.note] : named) {
-            const one = await this.media.readUpload(ask.guestId, receipt);
+            const available = Math.min(fileBytes, turnBytes - bytes);
+            if (available <= 0) return { ok: false, answer: { kind: 'upload', why: 'too-big' } };
+            const one = await this.media.readUpload(ask.guestId, receipt, available);
             if ('why' in one) {
                 // The uploader couldn't be asked just now: nothing is said to be gone, the guest sends it again in a moment
                 if (one.why === 'not-now') return { ok: false, answer: ask.note !== undefined ? { kind: 'unheard', why: 'busy' } : { kind: 'busy' } };
                 return { ok: false, answer: { kind: 'upload', why: one.why } };
             }
             bytes += one.bytes.byteLength;
-            if (bytes > GUEST_TURN_BYTES_MAX) return { ok: false, answer: { kind: 'upload', why: 'too-big' } };
+            if (one.bytes.byteLength > available) return { ok: false, answer: { kind: 'upload', why: 'too-big' } };
             read.push(one);
         }
         return ask.note !== undefined ? { ok: true, note: read[0], files: [] } : { ok: true, files: read };

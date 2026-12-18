@@ -11,6 +11,7 @@
  * Cells are always plain text or plain numbers, never formulas: a cell that starts with "=" is text in a sheet, and a CSV
  * guards it so a spreadsheet app opening the file does not run it.
  */
+import { BOT_FILE_DEFAULTS, botFileLimits, MiB } from '../services/FileLimits';
 import type * as XLSXTypes from 'xlsx';
 
 /** The spreadsheet library is big: it is loaded the first time a spreadsheet is made, not when the bot server starts. */
@@ -25,14 +26,14 @@ export function isMakeFileTool(name: string): boolean {
 
 export type MadeFileFormat = 'md' | 'csv' | 'xlsx';
 
-/** The most one chat file may be, under the uploader's own default limit (10 MB). */
-export const MAX_MADE_FILE_BYTES = 8 * 1024 * 1024;
+/** Defaults for callers that need to show the original limits. Each build uses the current settings. */
+export const MAX_MADE_FILE_BYTES = BOT_FILE_DEFAULTS.brickMakeMb * MiB;
 /** The most cells in one sheet file, so a runaway table never stalls the bot server while the file is built. */
-export const MAX_MADE_FILE_CELLS = 250_000;
+export const MAX_MADE_FILE_CELLS = BOT_FILE_DEFAULTS.brickMakeCells;
 /** Columns in one sheet: A to XFD. */
 export const MAX_SHEET_COLUMNS = 16_384;
 /** Tabs in one spreadsheet file. */
-export const MAX_MADE_FILE_TABS = 50;
+export const MAX_MADE_FILE_TABS = BOT_FILE_DEFAULTS.brickMakeTabs;
 /** A sheet cell holds at most this many characters. */
 export const MAX_SHEET_CELL_CHARS = 32_767;
 /** A sheet's tab is named in at most this many characters. */
@@ -335,6 +336,8 @@ const given = (value: unknown): boolean => value !== undefined && value !== null
 
 /** Builds the file a call asks for. Pure: nothing is sent or stored. */
 export async function buildFile(args: Record<string, unknown>): Promise<BuildResult> {
+    const limits = botFileLimits();
+    const maxBytes = limits.brickMakeMb * MiB;
     const format = typeof args.format === 'string' ? (args.format.trim().toLowerCase() as MadeFileFormat) : undefined;
     if (!format || !FORMATS.includes(format)) return invalid('format must be md, csv or xlsx.');
     const name = fileNameFor(args.name, format);
@@ -343,7 +346,7 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
         const content = typeof args.content === 'string' ? args.content : '';
         if (!content.trim()) return invalid('A Markdown file needs its text in content.');
         const bytes = Buffer.from(content.replace(/\u0000/g, ''), 'utf8');
-        if (bytes.length > MAX_MADE_FILE_BYTES) return tooBig('The text is over the size of a chat file.');
+        if (bytes.length > maxBytes) return tooBig(`The text exceeds the ${limits.brickMakeMb} MB limit for a file I can make.`);
         return { file: { name, format, mimeType: MIME.md, bytes } };
     }
 
@@ -351,9 +354,9 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
         if (given(args.sheets) && !given(args.rows)) return invalid('A CSV file is one table: send rows. For several tabs make a spreadsheet file (xlsx).');
         const table = rowsOf(args.rows, 'A CSV file');
         if ('error' in table) return invalid(table.error);
-        if (cellCount(table.rows) > MAX_MADE_FILE_CELLS) return tooBig('The table has more cells than one chat file takes.');
+        if (cellCount(table.rows) > limits.brickMakeCells) return tooBig(`The table exceeds the limit of ${limits.brickMakeCells} cells per file.`);
         const bytes = buildCsv(table.rows);
-        if (bytes.length > MAX_MADE_FILE_BYTES) return tooBig('The table is over the size of a chat file.');
+        if (bytes.length > maxBytes) return tooBig(`The table exceeds the ${limits.brickMakeMb} MB limit for a file I can make.`);
         return { file: { name, format, mimeType: MIME.csv, bytes } };
     }
 
@@ -362,7 +365,7 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
     let raw: Array<{ name: unknown; rows: unknown }>;
     if (given(args.sheets)) {
         if (!Array.isArray(args.sheets) || args.sheets.length === 0) return invalid('sheets must be a list of tabs, each with a name and rows.');
-        if (args.sheets.length > MAX_MADE_FILE_TABS) return tooBig(`A spreadsheet file takes at most ${MAX_MADE_FILE_TABS} tabs.`);
+        if (args.sheets.length > limits.brickMakeTabs) return tooBig(`A spreadsheet can have at most ${limits.brickMakeTabs} ${limits.brickMakeTabs === 1 ? 'tab' : 'tabs'}.`);
         raw = [];
         for (const sheet of args.sheets) {
             if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return invalid('Each tab needs a name and rows.');
@@ -383,11 +386,11 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
         if (widest > MAX_SHEET_COLUMNS) return invalid(`A spreadsheet tab has at most ${MAX_SHEET_COLUMNS} columns, and "${names[i]}" has ${widest}. Send fewer columns.`);
         const places = table.rows.length * widest;
         cells += places;
-        if (cells > MAX_MADE_FILE_CELLS) {
+        if (cells > limits.brickMakeCells) {
             // Mostly empty: the table is not too big in what it holds, it is shaped badly
             return places > cellCount(table.rows) * 2
                 ? invalid(`"${names[i]}" is ${table.rows.length} rows by ${widest} columns (${places} places, empty ones too), which is more than one file takes. Send a table whose rows are about the same width.`)
-                : tooBig('The tables have more cells than one chat file takes.');
+                : tooBig(`The tables exceed the limit of ${limits.brickMakeCells} cells per file.`);
         }
         if (table.rows.some((row) => row.some((cell) => typeof cell === 'string' && cell.length > MAX_SHEET_CELL_CHARS))) {
             return tooBig(`A sheet cell holds at most ${MAX_SHEET_CELL_CHARS} characters.`);
@@ -402,7 +405,7 @@ export async function buildFile(args: Record<string, unknown>): Promise<BuildRes
         console.warn('[MakeFileTool] Could not build the spreadsheet:', error instanceof Error ? error.message : error);
         return invalid('The spreadsheet could not be built from those rows.');
     }
-    if (bytes.length > MAX_MADE_FILE_BYTES) return tooBig('The spreadsheet is over the size of a chat file.');
+    if (bytes.length > maxBytes) return tooBig(`The spreadsheet exceeds the ${limits.brickMakeMb} MB limit for a file I can make.`);
     return { file: { name, format, mimeType: MIME.xlsx, bytes, tabs: tabs.length, receipt } };
 }
 

@@ -1,12 +1,13 @@
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
+import { DEFAULT_FILE_LIMITS, MB, fileLimits } from "./FileLimits";
 import { textEncodingOf } from "./fileKinds";
 
 /** Only this much of a text file is shown; the rest is one tap away as a download. */
-export const MAX_TEXT_BYTES = 1024 * 1024;
+export const MAX_TEXT_BYTES = DEFAULT_FILE_LIMITS.textPreviewMb * MB;
 /** A table shows this many rows and columns at most: more would make the panel slow. */
-export const MAX_TABLE_ROWS = 1000;
-export const MAX_TABLE_COLUMNS = 100;
+export const MAX_TABLE_ROWS = DEFAULT_FILE_LIMITS.tableRows;
+export const MAX_TABLE_COLUMNS = DEFAULT_FILE_LIMITS.tableColumns;
 
 export interface DecodedText {
     text: string;
@@ -14,8 +15,8 @@ export interface DecodedText {
     truncated: boolean;
 }
 
-/** The first megabyte of a file as text, in whichever Unicode form the file says it is in. */
-export function decodeText(bytes: Uint8Array, limit = MAX_TEXT_BYTES): DecodedText {
+/** The configured preview of a file as text, in whichever Unicode form the file says it is in. */
+export function decodeText(bytes: Uint8Array, limit = fileLimits.textPreviewMb * MB): DecodedText {
     const encoding = textEncodingOf(bytes);
     const truncated = bytes.length > limit;
     // UTF-16 takes two bytes a letter: cut on a pair so a letter is never split.
@@ -124,7 +125,7 @@ export function parseCsv(text: string, complete: boolean): ParsedTable {
     let columnsCut = false;
 
     const endCell = () => {
-        if (row.length < MAX_TABLE_COLUMNS) row.push(cell);
+        if (row.length < fileLimits.tableColumns) row.push(cell);
         else columnsCut = true;
         cell = "";
         quoted = false;
@@ -135,7 +136,7 @@ export function parseCsv(text: string, complete: boolean): ParsedTable {
         endCell();
         if (!blank) {
             totalRows++;
-            if (rows.length < MAX_TABLE_ROWS) rows.push(row);
+            if (rows.length < fileLimits.tableRows) rows.push(row);
         }
         row = [];
     };

@@ -25,10 +25,11 @@
  *  - video/*: note type only
  *  - unknown: note filename and type
  */
+import { botFileLimits, MiB } from './FileLimits';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { zipReadingOn } from './filereading/limits';
+import { sheetPreview, zipReadingOn } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
@@ -210,6 +211,7 @@ export class FileParser {
         maxChars: number,
         options: ParseOptions
     ): Promise<ParsedFile> {
+        const limits = botFileLimits();
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
         try {
@@ -217,10 +219,10 @@ export class FileParser {
             await FileParser.validateUrl(url);
             // Taken before the download: a full pool refuses here and nothing is held in memory for it
             ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
-            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
+            const buffer = await FileParser.fetchBuffer(url, limits.brickReadMb * MiB, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
+                { kind, mimeType: base.mimeType, maxChars, sheet: sheetPreview(limits), timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
                 new Uint8Array(buffer),
                 options.signal
             );
@@ -270,9 +272,10 @@ export class FileParser {
         signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
+            const maxBytes = botFileLimits().brickReadMb * MiB;
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
+            const buffer = await FileParser.fetchBuffer(url, maxBytes, signal);
             const html = new TextDecoder().decode(buffer);
             if (!html || html.length < 50) {
                 return {
@@ -336,7 +339,7 @@ export class FileParser {
      * Uses redirect: 'manual' and validates each hop to prevent redirect
      * chains from pivoting to internal or private addresses.
      */
-    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
+    private static async fetchBuffer(url: string, maxBytes = botFileLimits().brickReadMb * MiB, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
         const loaded = FileParser.loaded.getStore();
         if (loaded) {
             const file = loaded.get(url);
@@ -345,7 +348,7 @@ export class FileParser {
             return file.bytes;
         }
         const MAX_REDIRECTS = 5;
-        const MAX_BYTES = maxBytes; // 25MB cap by default (same as BotClient)
+        const MAX_BYTES = maxBytes;
         let currentUrl = url;
         for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
             // A caller that no longer wants the file (Forget) ends the download, and what it holds in the pool is given back
@@ -683,9 +686,10 @@ export class FileParser {
         signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
+            const maxBytes = botFileLimits().brickReadMb * MiB;
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
+            const buffer = await FileParser.fetchBuffer(url, maxBytes, signal);
             const text = new TextDecoder().decode(buffer);
             if (text.length > maxChars) {
                 return {

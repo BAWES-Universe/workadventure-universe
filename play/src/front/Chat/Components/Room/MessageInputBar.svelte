@@ -864,49 +864,57 @@
 
     export function handleFiles(event: CustomEvent<FileList>) {
         if (textOnly) return;
-        const incoming = [...event.detail];
+        void selectFiles([...event.detail]).catch(() => showUploadError($LL.chat.fileAttachment.reasonOther()));
+    }
 
-        // Clear previous upload errors
+    async function selectFiles(incoming: File[]) {
+        // Capture before loading. A changed room must not inherit this selection.
+        const destination = captureSendDestination(room);
+        const { refreshFileLimits, sendLimit, MB } = await import("../../../FileViewer/FileLimits");
+        const [, transport] = await Promise.all([
+            refreshFileLimits(),
+            destination.room instanceof MatrixChatRoom ? destination.room.mediaUploadCeiling?.() : undefined,
+        ]);
+        if (textOnly || destination.room !== room || !isSendDestinationOpen(destination)) return;
         clearUploadError();
-
-        // Pre-check: file count (hard rejection — no files added)
-        if (files.length + incoming.length > MAX_FILE_COUNT) {
-            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: MAX_FILE_COUNT }));
+        const brick =
+            keysHeldHere ||
+            (room instanceof MatrixChatRoom && room.includesBrick?.()) ||
+            (room instanceof ProximityChatRoom && get(room.participants).some((person) => person.bot));
+        const limit = sendLimit(brick, transport);
+        const count = Math.min(limit.count, MAX_FILE_COUNT);
+        if (files.length + incoming.length > count) {
+            showUploadError($LL.chat.fileAttachment.maxFileCount({ count }));
             return;
         }
 
-        // Run all checks per file, collect valid files and rejection reasons
-        const valid: File[] = [];
+        // Reject the selection together. An oversized attachment must not leave a partial batch.
         const reasons: string[] = [];
         for (const file of incoming) {
-            const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
-            if (UNSAFE_EXTENSIONS.includes(ext)) {
+            const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+            if (UNSAFE_EXTENSIONS.includes(extension)) {
                 reasons.push($LL.chat.fileAttachment.unsafeFileType({ name: file.name }));
-                continue;
-            }
-            if (file.size > UPLOAD_MAX_FILESIZE) {
+            } else if (file.size > limit.bytes) {
                 reasons.push(
-                    $LL.chat.fileAttachment.fileTooLarge({ name: file.name, size: UPLOAD_MAX_FILESIZE / 1048576 })
+                    $LL.chat.fileAttachment.overSendLimit({
+                        name: file.name,
+                        actual: (file.size / MB).toLocaleString(),
+                        bytes: file.size.toLocaleString(),
+                        size: limit.bytes / MB,
+                    })
                 );
-                continue;
             }
-            valid.push(file);
         }
-
-        // Add valid files to preview
-        if (valid.length > 0) {
-            const newFiles = valid.map((file) => ({ id: uuid(), file }));
-            files = [...files, ...newFiles];
-            addToPreviews(newFiles);
-        }
-
-        // Show error for rejected files
         if (reasons.length > 0) {
             showUploadError(reasons.join(" "));
+        } else if (incoming.length > 0) {
+            const additions = incoming.map((file) => ({ id: uuid(), file }));
+            files = [...files, ...additions];
+            addToPreviews(additions);
         }
 
         // Return focus to the message input so Enter sends the message instead of re-opening the file picker
-        messageInput.focus();
+        messageInput?.focus();
     }
 
     function addToPreviews(files: { id: string; file: File }[]) {

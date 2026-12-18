@@ -1,7 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher, onMount, tick } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
-    import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../../../FileViewer/textFiles";
+    import { fileLimits } from "../../../FileViewer/FileLimits";
     import { columnLetters, readSpreadsheet, type SheetView } from "../../../FileViewer/spreadsheet";
     import { listenForPinch, type PinchCentre } from "../../../FileViewer/pinchGesture";
     import type { ViewerView } from "../../../FileViewer/viewerController";
@@ -114,10 +114,10 @@
         ? [
               sheet.rowsCut
                   ? sheet.totalRows !== undefined
-                      ? $LL.chat.fileViewer.rowsCut({ shown: MAX_TABLE_ROWS, total: sheet.totalRows })
-                      : $LL.chat.fileViewer.rowsCutUnknown({ shown: MAX_TABLE_ROWS })
+                      ? $LL.chat.fileViewer.rowsCut({ shown: fileLimits.tableRows, total: sheet.totalRows })
+                      : $LL.chat.fileViewer.rowsCutUnknown({ shown: fileLimits.tableRows })
                   : "",
-              sheet.columnsCut ? $LL.chat.fileViewer.columnsCut({ shown: MAX_TABLE_COLUMNS }) : "",
+              sheet.columnsCut ? $LL.chat.fileViewer.columnsCut({ shown: fileLimits.tableColumns }) : "",
               sheet.textCut ? $LL.chat.fileViewer.cellsCut() : "",
           ]
               .filter(Boolean)
