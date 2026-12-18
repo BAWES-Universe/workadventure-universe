@@ -20,8 +20,11 @@ const stunListener = async () => {
   return { port: socket.address().port, packets: () => packets, close: () => socket.close() };
 };
 
-test("an interactive attachment stays outside the game, even on an authenticated page", async ({ page, context }) => {
+test("an interactive attachment stays outside the game, even on an authenticated page", async ({ page, context, browserName }) => {
   const stun = await stunListener();
+  // Firefox does not send STUN to a loopback address (media.peerconnection.ice.loopback is off), so even the unsandboxed control cannot reach this
+  // listener there and zero packets would prove nothing. The page's own `webrtc` check below still runs in every browser; the packet count only where the control holds.
+  const stunVisible = browserName !== "firefox";
   const host = "https://play.example.invalid/fixture?private=sentinel#secret";
   const unexpected: string[] = [];
   await context.route("**/*", async route => {
@@ -61,7 +64,7 @@ test("an interactive attachment stays outside the game, even on an authenticated
     window.addEventListener("pagehide", () => pc.close());
     window.controlConnection = pc;
   })()`);
-  await expect.poll(() => stun.packets()).toBeGreaterThan(0);
+  if (stunVisible) await expect.poll(() => stun.packets()).toBeGreaterThan(0);
   // Stop the control's own retries, so only the sandboxed page can add to the count
   await page.evaluate(() => (window as unknown as { controlConnection: RTCPeerConnection }).controlConnection.close());
   await page.waitForTimeout(500);
@@ -111,7 +114,7 @@ test("an interactive attachment stays outside the game, even on an authenticated
   });
   // Give any STUN request the page made time to arrive: none did
   await page.waitForTimeout(1500);
-  expect(stun.packets()).toBe(control);
+  if (stunVisible) expect(stun.packets()).toBe(control);
   stun.close();
   // A page can also try to navigate *itself*. The trusted shell's frame-src
   // must reject that navigation, even though the page's own CSP cannot do so.
