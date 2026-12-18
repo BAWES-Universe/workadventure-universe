@@ -6,6 +6,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { canTakeBack, type BrickReport } from "./BrickReport";
     import {
+        privateReceipts,
         readReportStatus,
         sendReportWords,
         sentReportWords,
@@ -34,6 +35,7 @@
     let wordsProblem: "failed" | "too_late" | null = null;
 
     $: taken = $takenBackReports.has(report.id);
+    $: receipt = taken ? undefined : $privateReceipts.get(report.id);
     $: offerTakeBack = !taken && canTakeBack(report, messageAt, Date.now());
     $: wordsSent = $sentReportWords.get(report.id);
     $: offerWords = !taken && !wordsSent && !!report.wordsDraft && canTakeBack(report, messageAt, Date.now());
@@ -91,6 +93,18 @@
                 <IconX font-size="20" />
             </button>
             <h2 id="report-sheet-title" class="u-display rs-title">{$LL.chat.brick.report.sheetTitle()}</h2>
+            {#if receipt}
+                <section class="rs-receipt" data-testid="privateReceipt">
+                    <strong>{$LL.chat.brick.report.receipt()} · <bdi>{receipt.reference}</bdi></strong>
+                    <div>
+                        {$LL.chat.brick.report.progress[receipt.status]()} ·
+                        {$LL.chat.brick.report.frequency[receipt.frequency]()}
+                    </div>
+                    <button type="button" on:click={() => readReportStatus(report.id, report.key)}>
+                        {$LL.chat.brick.report.update()}
+                    </button>
+                </section>
+            {/if}
             <dl class="rs-fields">
                 <div>
                     <dt>{$LL.chat.brick.report.kind()}</dt>
@@ -100,7 +114,9 @@
                 </div>
                 <div>
                     <dt>{$LL.chat.brick.report.title()}</dt>
-                    <dd data-testid="brickReportTitle">{report.title}</dd>
+                    <dd data-testid="brickReportTitle">
+                        {receipt?.symptom ? $LL.chat.brick.report.symptoms[receipt.symptom]() : report.title}
+                    </dd>
                 </div>
                 {#if report.retried}
                     <div>
@@ -159,6 +175,17 @@
 {/if}
 
 <style>
+    .rs-receipt {
+        border-inline-start: 3px solid currentColor;
+        padding-inline-start: 12px;
+        margin-block: 12px;
+        font-size: 14px;
+    }
+    .rs-receipt button {
+        color: inherit;
+        text-decoration: underline;
+        padding-block: 6px;
+    }
     .rs-scrim {
         position: fixed;
         inset: 0;

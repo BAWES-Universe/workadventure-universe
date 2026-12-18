@@ -9,7 +9,16 @@ import { botApiService } from "../../external-modules/bots/services/BotApiServic
 export const takenBackReports = writable<ReadonlySet<string>>(new Set());
 export const sentReportWords = writable<ReadonlyMap<string, string>>(new Map());
 
-const markTakenBack = (id: string) => takenBackReports.update((now) => new Set([...now, id]));
+type Receipt = NonNullable<NonNullable<Awaited<ReturnType<typeof botApiService.brickReportStatus>>>["receipt"]>;
+export const privateReceipts = writable<ReadonlyMap<string, Receipt>>(new Map());
+const markTakenBack = (id: string) => {
+    takenBackReports.update((now) => new Set([...now, id]));
+    privateReceipts.update((now) => {
+        const next = new Map(now);
+        next.delete(id);
+        return next;
+    });
+};
 const markWords = (id: string, words: string) => sentReportWords.update((now) => new Map([...now, [id, words]]));
 
 /** Takes a note back. "taken", "too_late" or "failed", as Orbit said. */
@@ -35,7 +44,11 @@ export async function sendReportWords(
 export async function readReportStatus(id: string, key: string): Promise<boolean> {
     const status = await botApiService.brickReportStatus(id, key);
     if (status?.state === "taken_back") markTakenBack(id);
-    else if (status?.state === "live" && status.words) markWords(id, status.words);
+    else if (status?.state === "live") {
+        if (status.words) markWords(id, status.words);
+        const receipt = status.receipt;
+        if (receipt) privateReceipts.update((now) => new Map(now).set(id, receipt));
+    }
     return status !== null && status !== undefined;
 }
 
