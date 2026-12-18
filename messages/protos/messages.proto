@@ -1487,9 +1487,9 @@ message BotVoiceDraftMessage {
   string botId = 1;
   string botName = 2;
   string turnId = 3;    // one stretch of speech; the words of a later one never replace an earlier one
-  string state = 4;     // "live" (words so far) | "final" (finished: the person's game sends it) | "lost" (words that didn't come through) | "cleared"
+  string state = 4;     // "live" | "retracted" | "final" | "lost" | "review" | "confirmed" (after private Send) | "cleared"
   string text = 5;
-  string reason = 6;    // "lost" only: "cap" | "gap" | "path" | "stopped" | "provider"
+  string reason = 6;    // "lost": "cap" | "gap" | "path" | "stopped" | "provider". "review": "uncertain" | "unavailable"
 }
 
 /**
@@ -1528,6 +1528,9 @@ message VoiceModeChoiceMessage {
   string listen = 2;
   // Round 8: the reply (its responseId) this person asks the bot to stop saying out loud, as if they had spoken over it. "": none. The mode is not changed by it.
   string stopSpeaking = 3;
+  // Private review actions refer only to the sender's own turn. Neither action changes voice mode.
+  optional string confirmVoiceTurn = 6;
+  optional string discardVoiceTurn = 7;
 }
 
 message SwitchMessage {

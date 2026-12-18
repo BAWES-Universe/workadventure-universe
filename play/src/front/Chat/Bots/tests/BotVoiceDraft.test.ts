@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     MAX_VOICE_DRAFTS,
+    VoiceDraftHistory,
     afterTypedSend,
     applyDraftEvent,
     cardToShow,
@@ -205,5 +206,65 @@ describe("the quieter newest word", () => {
         expect(splitTentativeWord("Actually")).toEqual({ settled: "", tentative: "Actually" });
         expect(splitTentativeWord("")).toEqual({ settled: "", tentative: "" });
         expect(splitTentativeWord("one two  ")).toEqual({ settled: "one ", tentative: "two" });
+    });
+});
+
+describe("private review of a spoken line", () => {
+    const review = {
+        ...ids,
+        kind: "review",
+        reason: "uncertain",
+        turnId: "t",
+        text: "Maybe later",
+        botSpaceUserId: "room_8",
+    } as const;
+    const confirmed = { ...ids, kind: "confirmed", turnId: "t", botSpaceUserId: "room_8" } as const;
+
+    it("only accepts known review reasons from the private event", () => {
+        const wire = { ...ids, state: "review", turnId: "t", text: "Maybe later" };
+        expect(parseBotVoiceDraft({ ...wire, reason: "uncertain" }, "Nora", "room_8")).toEqual(review);
+        expect(parseBotVoiceDraft({ ...wire, reason: "unavailable" }, "Nora")?.kind).toBe("review");
+        expect(parseBotVoiceDraft({ ...wire, reason: "vendor details" }, "Nora")).toBeUndefined();
+    });
+
+    it("requires a Send and the matching private confirmation, once", () => {
+        const history = new VoiceDraftHistory();
+        const shown = history.apply([], review);
+        expect(cardToShow(shown.drafts)).toMatchObject({ state: "review", reason: "uncertain" });
+        expect(shown.send).toBeUndefined();
+        expect(history.apply(shown.drafts, confirmed).send).toBeUndefined();
+        const waiting = sendDraft(shown.drafts, "t");
+        expect(waiting.send).toBeUndefined();
+        expect(waiting.confirm).toEqual(shown.drafts[0]);
+        expect(sendDraft(waiting.drafts, "t").confirm).toBeUndefined();
+        expect(history.apply(waiting.drafts, { ...confirmed, botSpaceUserId: "room_9" }).send).toBeUndefined();
+        const done = history.apply(waiting.drafts, confirmed);
+        expect(done.send).toEqual({ botId: "b-1", turnId: "t", text: review.text });
+        expect(history.apply(done.drafts, confirmed).send).toBeUndefined();
+        expect(history.apply(done.drafts, final("t", review.text)).send).toBeUndefined();
+    });
+
+    it.each(["edit", "discard"])("prevents late or duplicate events after %s, including a delayed Send", (action) => {
+        const history = new VoiceDraftHistory();
+        const offered = history.apply([], review);
+        const waiting = sendDraft(offered.drafts, "t").drafts;
+        const edited = editDraft(waiting, "t");
+        expect(edited.text).toBe(review.text);
+        const drafts = action === "edit" ? edited.drafts : discardDraft(waiting, "t");
+        expect(drafts).toEqual([]);
+        for (const event of [live("t", "late"), final("t", "late"), confirmed, review]) {
+            expect(history.apply(drafts, event)).toEqual({ drafts: [] });
+        }
+    });
+
+    it("holds a turn without a preview when the person types during the check", () => {
+        const history = new VoiceDraftHistory();
+        const pending = history.apply([], { ...ids, kind: "retracted", turnId: "t" }).drafts;
+        expect(cardToShow(pending)).toBeUndefined();
+        expect(history.apply(afterTypedSend(pending), final("t", "their words"))).toEqual({
+            drafts: [],
+            toComposer: "their words",
+        });
+        expect(history.apply([], final("t", "duplicate")).send).toBeUndefined();
     });
 });

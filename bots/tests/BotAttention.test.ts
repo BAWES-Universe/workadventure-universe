@@ -400,3 +400,27 @@ describe('spoken addresses in a group', () => {
         expect(a.hears(SPACE, 1, 'thanks', true)).toBe(true);
     });
 });
+
+describe('minimal facts about a real reply', () => {
+    it('never treats a grant, another speaker, another space or a new visit as the last answer', () => {
+        const { attention, advance } = setup();
+        attention.personJoined(SPACE, KHALID);
+        attention.personJoined(SPACE, SARA);
+        const none = { askedQuestion: false, secondsSinceReply: null };
+        attention.listenGranted(SPACE, KHALID);
+        attention.replied(SPACE, SARA, 'What would you like?');
+        expect(attention.replyFacts(SPACE, KHALID)).toEqual(none);
+        expect(attention.replyFacts('other', SARA)).toEqual(none);
+        attention.replied(SPACE, KHALID, 'هل نبدأ؟');
+        advance(5200);
+        attention.listenGranted(SPACE, KHALID);
+        expect(attention.replyFacts(SPACE, KHALID)).toEqual({ askedQuestion: true, secondsSinceReply: 5 });
+        attention.replied(SPACE, KHALID, 'Here it is.');
+        expect(attention.replyFacts(SPACE, KHALID)).toEqual({ askedQuestion: false, secondsSinceReply: 0 });
+        attention.personLeft(SPACE, KHALID);
+        attention.personJoined(SPACE, KHALID);
+        expect(attention.replyFacts(SPACE, KHALID)).toEqual(none);
+        attention.spaceLeft(SPACE);
+        expect(attention.replyFacts(SPACE, SARA)).toEqual(none);
+    });
+});

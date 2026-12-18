@@ -257,6 +257,8 @@ function relay() {
     let calls!: VoiceCalls;
     const listening = new ListeningBudget('bot-1', orbit, () => calls.listeningChanged());
     calls = new VoiceCalls('bot-1', game, (h) => ((handlers = h), link), undefined, undefined, undefined, listening);
+    calls.canPostSpeech = () => true;
+    calls.checkAddressed = () => ({ outcome: 'send', reason: 'addressed' });
     const person = (id: string) => ({ spaceUserId: id, uuid: `uuid-${id}`, tags: [], name: id }) as never;
     const start = (who: string) =>
         calls.handlePrivateEvent({
@@ -266,9 +268,10 @@ function relay() {
             spaceEvent: { event: { $case: 'webRtcStartMessage', webRtcStartMessage: { userId: who, initiator: false } } },
         } as never);
     const modeSets = () => sent.filter((m) => m.type === 'mode.set') as Extract<ToWorker, { type: 'mode.set' }>[];
+    let seq = 0;
     const turn = (who: string, text: string | undefined, audioMs: number, outcome: 'final' | 'cleared' | 'lost' = 'final') => {
         const lane = [...sent].reverse().find((m) => m.type === 'lane.open' && m.participantId === who) as Extract<ToWorker, { type: 'lane.open' }>;
-        handlers.onMessage({ type: 'user.turn', sessionId: lane.sessionId, participantId: who, epoch: lane.epoch, turnId: '1-1', outcome, text, audioMs } as FromWorker);
+        handlers.onMessage({ type: 'user.turn', sessionId: lane.sessionId, participantId: who, epoch: lane.epoch, turnId: '1-' + ++seq, outcome, text, audioMs } as FromWorker);
     };
     /** The group: two people in the bubble, both connected. */
     const group = async () => {
