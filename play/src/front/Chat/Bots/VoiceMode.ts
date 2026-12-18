@@ -39,10 +39,10 @@ export type VoiceBotState = "connecting" | "on" | "paused";
  */
 export type ListenState = "" | "off" | "pending" | "on" | "stopping" | "checking";
 /** Why: others_joined (it heard them hands-free until someone joined), failed (couldn't start in time), limit (used for now). */
-export type ListenReason = "" | "others_joined" | "failed" | "limit";
+export type ListenReason = "" | "others_joined" | "failed" | "limit" | "not_addressed";
 
 const LISTEN_STATES: readonly ListenState[] = ["", "off", "pending", "on", "stopping", "checking"];
-const LISTEN_REASONS: readonly ListenReason[] = ["", "others_joined", "failed", "limit"];
+const LISTEN_REASONS: readonly ListenReason[] = ["", "others_joined", "failed", "limit", "not_addressed"];
 
 export interface BotVoiceStatus {
     botId: string;
@@ -110,8 +110,9 @@ export function parseBotVoiceStatus(value: unknown, fallbackName: string): BotVo
 /**
  * What the short bar beside the Voice button says (round 8), or nothing. The bar explains a change, then folds back into the button; the
  * same words stay in the voice options. Shown for a change only, never again on its own: `before` is what the bot said last time.
- *   paused: it heard you hands-free and a friend joined. not_listening: you came into a group (once a visit). failed: it couldn't start.
- *   turning_on, listening, checking: your ask to keep listening or to stop, as it goes.
+ *   paused: it heard you hands-free and a friend joined (no longer sent: it keeps listening for its name). not_listening: you came into a group
+ *   (once a visit). failed: it couldn't start. listening: it listens for its name in your group (the group formed, or you asked it to keep listening).
+ *   turning_on, checking: your ask to keep listening or to stop, as it goes.
  */
 export type VoiceBar = "paused" | "not_listening" | "failed" | "turning_on" | "listening" | "checking";
 
@@ -124,7 +125,7 @@ export function voiceBarFor(
     if (now.listening === was && now.listeningReason === (before?.listeningReason ?? "")) return undefined;
     if (now.listening === "pending") return "turning_on";
     if (now.listening === "checking") return "checking";
-    if (now.listening === "on" && was === "pending" && now.listeningReason === "") return "listening";
+    if (now.listening === "on" && (was === "pending" || was === "") && now.listeningReason === "") return "listening";
     if (now.listening === "off") {
         if (now.listeningReason === "others_joined" && was !== "off") return "paused";
         if (now.listeningReason === "failed" && was === "pending") return "failed";
