@@ -563,6 +563,77 @@ describe('VoiceCalls: what a person says to the bot', () => {
         expect(sends).toEqual(cause === 'replacement' ? ['next'] : []);
     });
 
+    function replaceOccupant(t: ReturnType<typeof talking>, source: string) {
+        const replacement = t.person('room_7', { uuid: 'new-occupant' });
+        if (source === 'roster') t.calls.spaceUsers(SPACE, [replacement, t.person('room_8')]);
+        else if (source === 'join') t.calls.spaceUserJoined(SPACE, replacement);
+        else {
+            t.calls.spaceUserLeft(SPACE, 'room_7');
+            t.calls.spaceUserJoined(SPACE, replacement);
+        }
+    }
+
+    it.each(['roster', 'join', 'leave and return'])('never offers an earlier occupant’s live words after %s', (source) => {
+        const t = talking();
+        t.say({ type: 'user.partial', text: 'private preview' });
+        replaceOccupant(t, source);
+        t.workerDown();
+        expect(t.game.drafts.slice(1).every(([, d]) => d.state === 'cleared' && !d.text)).toBe(true);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', 'private preview')).toBe('unknown');
+    });
+
+    it.each(['roster', 'join'])('retires the old speaker and ignores stale private choices after %s', (source) => {
+        const t = talking();
+        t.calls.onSpeakerRetired = vi.fn();
+        t.say(final);
+        t.calls.checkAddressed = () => uncertain;
+        t.say({ ...final, turnId: '1-2', text: 'private review' });
+        replaceOccupant(t, source);
+        expect(t.calls.onSpeakerRetired).toHaveBeenCalledWith(SPACE, 'room_7');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        const starts = lanes(t.sent).length;
+        t.calls.handlePrivateEvent(t.event('start'));
+        expect(lanes(t.sent)).toHaveLength(starts);
+        for (const uuid of ['uuid-room_7', 'new-occupant']) {
+            t.calls.handlePrivateEvent({
+                spaceName: SPACE, receiverUserId: BOT, sender: t.person('room_7', { uuid }),
+                spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { confirmVoiceTurn: '1-2' } } },
+            } as never);
+        }
+        expect(t.game.drafts.some(([, d]) => d.state === 'confirmed')).toBe(false);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'private review')).toBe('unknown');
+    });
+
+    it.each([
+        { source: 'join', room: true }, { source: 'roster', room: true },
+        { source: 'join', room: false }, { source: 'roster', room: false },
+    ])('requires a fresh epoch after reassignment via $source (shared room = $room)', async ({ source, room }) => {
+        const t = talking({ room });
+        let signal!: AbortSignal;
+        t.calls.checkAddressed = vi.fn(async (_input, abort) => {
+            signal = abort;
+            return yes;
+        });
+        t.say(final);
+        replaceOccupant(t, source);
+        await Promise.resolve();
+        expect(signal.aborted).toBe(true);
+        const after = t.game.drafts.length;
+        t.say({ type: 'user.partial', turnId: '1-2', text: 'old words' });
+        t.say({ ...final, turnId: '1-2', text: 'old words' });
+        t.say({ ...final, turnId: '1-3', text: 'old preview', outcome: 'lost', reason: 'path' });
+        expect(t.calls.checkAddressed).toHaveBeenCalledTimes(1);
+        expect(t.game.drafts).toHaveLength(after);
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-2', 'old words')).toBe('unknown');
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-3', 'old preview')).toBe('unknown');
+        const path = t.sent.filter((m) => m.type === 'room.join' || m.type === 'lane.open').at(-1)!;
+        expect(path.epoch).toBeGreaterThan(t.epoch);
+        t.calls.checkAddressed = () => yes;
+        t.say({ ...final, epoch: path.epoch, turnId: '2-1', text: 'new input' });
+        expect(t.calls.acceptSpoken(SPACE, 'room_7', '2-1', 'new input')).toBe('new');
+    });
+
     it('drops an older recognizer final arriving after a newer worker turn', () => {
         const t = talking();
         t.calls.checkAddressed = vi.fn(() => yes);

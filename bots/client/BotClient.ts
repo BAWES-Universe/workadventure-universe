@@ -3175,6 +3175,12 @@ export class BotClient {
             return player > 0 && this.mayChat(spaceName, player, undefined, personId);
         };
         this.voice.replyFacts = (spaceName, personId) => this.attention.replyFacts(spaceName, BotClient.playerIdOf(personId));
+        this.voice.onSpeakerRetired = (spaceName, personId) => {
+            const player = BotClient.playerIdOf(personId);
+            this.attention.personLeft(spaceName, player);
+            this.lastSpoken.delete(`${spaceName}|${player}`);
+            this.readers.personLeft(spaceName, player);
+        };
         const transportTimeoutMs = voiceOrbitSettings().timeoutMs;
         this.voice.checkAddressed = (input, signal) => adminApiService.checkAddressed(input, signal, transportTimeoutMs);
         this.voice.onAddressDecision = (reason) => Sentry.metrics.count('voice.addressed', 1, { attributes: { reason } });

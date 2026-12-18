@@ -369,7 +369,7 @@ describe('the relay: a spent day', () => {
     it('leaves a person who chose text only, or listening, as they chose', async () => {
         const t = relay();
         t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
-        t.calls.handlePrivateEvent({ spaceName: SPACE, receiverUserId: BOT, sender: { spaceUserId: 'room_8', uuid: 'u8', tags: [], name: 'p' }, spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'off' } } } } as never);
+        t.calls.handlePrivateEvent({ spaceName: SPACE, receiverUserId: BOT, sender: { spaceUserId: 'room_8', uuid: 'uuid-room_8', tags: [], name: 'p' }, spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'off' } } } } as never);
         t.start('room_7');
         t.start('room_8');
         await vi.advanceTimersByTimeAsync(0);
@@ -381,7 +381,7 @@ describe('the relay: a spent day', () => {
     it('takes speaking and reading to text only', async () => {
         const t = relay();
         t.calls.spaceUsers(SPACE, [t.person('room_7'), t.person('room_8')]);
-        t.calls.handlePrivateEvent({ spaceName: SPACE, receiverUserId: BOT, sender: { spaceUserId: 'room_7', uuid: 'u7', tags: [], name: 'p' }, spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'speak_and_read' } } } } as never);
+        t.calls.handlePrivateEvent({ spaceName: SPACE, receiverUserId: BOT, sender: { spaceUserId: 'room_7', uuid: 'uuid-room_7', tags: [], name: 'p' }, spaceEvent: { event: { $case: 'voiceModeChoice', voiceModeChoice: { mode: 'speak_and_read' } } } } as never);
         t.start('room_7');
         t.start('room_8');
         await vi.advanceTimersByTimeAsync(0);

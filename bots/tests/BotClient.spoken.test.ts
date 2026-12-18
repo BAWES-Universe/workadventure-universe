@@ -262,6 +262,21 @@ describe('spoken preflight and a deliberate review Send', () => {
         expect(check).not.toHaveBeenCalled();
     });
 
+    it('does not pass a previous occupant’s grant or private question to a reused player id', async () => {
+        const t = await voiceBot();
+        const { attention } = t.bot as unknown as { attention: BotAttention };
+        attention.personJoined(SPACE, 4);
+        attention.listenGranted(SPACE, 3);
+        attention.replied(SPACE, 3, 'What did you mean?');
+        expect(t.voice.replyFacts?.(SPACE, 'room_3').askedQuestion).toBe(true);
+        await t.receive({
+            $case: 'initSpaceUsersMessage',
+            initSpaceUsersMessage: { spaceName: SPACE, users: [{ ...person, uuid: 'new-person', name: 'New person' }] },
+        });
+        expect(t.voice.replyFacts?.(SPACE, 'room_3')).toEqual({ askedQuestion: false, secondsSinceReply: null });
+        expect(attention.attention(SPACE, 3, 'go on', true)).toBe('ignored');
+    });
+
     it('a partial or rejected name cannot reopen a closed window', async () => {
         const t = await voiceBot();
         const { attention } = t.bot as unknown as { attention: BotAttention };
