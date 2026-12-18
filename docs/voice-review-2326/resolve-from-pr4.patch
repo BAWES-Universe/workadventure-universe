@@ -19,6 +19,28 @@ diff --git a/bots/client/BotClient.ts b/bots/client/BotClient.ts
                          if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                              console.log(`[Bot ${this.config.botId}] Calling behavior.onChatMessage (${spaceMessage.message.length} characters) from ${senderName} (userId: ${senderId})`);
                          }
+diff --git a/bots/voice/protocol.ts b/bots/voice/protocol.ts
+--- a/bots/voice/protocol.ts
++++ b/bots/voice/protocol.ts
+@@ -52,7 +52,7 @@
+ 
+ export type ToWorker =
+     | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
+-    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode }
++    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode; languages?: string[] }
+     | { type: 'lane.signal'; sessionId: string; participantId: string; epoch: number; signal: VoiceSignal }
+     | { type: 'lane.close'; sessionId: string; participantId: string; epoch: number; reason?: LeaveReason }
+     /** `requestId`: the worker answers with `mode.ack` once the person's audio path follows the mode (only with `participantId`). */
+@@ -64,7 +64,8 @@
+     | { type: 'session.end'; sessionId: string }
+     | { type: 'room.join'; sessionId: string; epoch: number; serverUrl: string; token: string }
+     | { type: 'room.leave'; sessionId: string; epoch: number }
+-    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode }[] }
++    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode; languages?: string[] }[] }
++    | { type: 'recognition.languages'; sessionId: string; participantId: string; epoch: number; languages: string[] }
+     /** Another voice bot came or went: the names the hearing should expect from the next stretch of speech, replacing the earlier list. */
+     | { type: 'recognition.terms'; sessionId: string; terms: string[] };
+ 
 diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
 --- a/bots/voice/VoiceCalls.ts
 +++ b/bots/voice/VoiceCalls.ts
@@ -30,7 +52,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
  import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
  import { standaloneStop, type AddressDecision, type AddressInput } from './AddressedSpeech';
  import type { SpeechTurn, TurnDecision } from './BotSpeech';
-@@ -214,6 +215,7 @@
+@@ -216,6 +217,7 @@
      onAudience?: (spaceName: string) => void;
      /** What each person's mode is, as they chose it. Missing: the default. Kept so a choice made before the audio connects still applies. */
      private readonly modes = new Map<string, VoiceMode>();
@@ -38,7 +60,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
      /** The mode the worker last got for each person's connection, which is theirs unless the daily listening limit holds it back (#1859). */
      private readonly sentModes = new Map<string, VoiceMode>();
      /** The last status each person was told, so only a change is sent. */
-@@ -354,10 +356,10 @@
+@@ -356,10 +358,10 @@
                  break;
              case 'voiceModeChoice':
                  if (this.fromAPerson(event, sender)) {
@@ -51,7 +73,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
                  }
                  break;
              case 'livekitInvitationMessage':
-@@ -418,7 +420,7 @@
+@@ -420,7 +422,7 @@
          const call: Call = { spaceName, sessionId: bubble.sessionId, participantId: person.spaceUserId, epoch };
          this.calls.set(key, call);
          const mode = this.modeOf(spaceName, person.spaceUserId);
@@ -60,7 +82,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
              this.calls.delete(key);
              this.refuse(spaceName, person.spaceUserId);
              return;
-@@ -433,7 +435,7 @@
+@@ -435,7 +437,7 @@
       * of the four modes: anything else is refused. It is kept for their later connections and sent to the worker for
       * the one they have now. Type and listen, and text only, mean the worker takes nothing from their microphone.
       */
@@ -69,7 +91,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
          if (!(PERSON_MODES as readonly string[]).includes(mode) || !['', 'keep', 'stop'].includes(listen)) {
              this.stats.rejectedFromGame++;
              return;
-@@ -450,6 +452,7 @@
+@@ -452,6 +454,7 @@
          const key = callKey(spaceName, person.spaceUserId);
          if (!modeTakesMic(mode as VoiceMode) || listen === 'stop') this.withdrawMic(spaceName, person.spaceUserId);
          this.modes.set(key, mode as VoiceMode);
@@ -77,7 +99,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
          // A mode that takes no microphone closes live input for every bot: the ask to keep listening ends with it. Moving between the two
          // modes that take it keeps the ask, and never makes a new one
          if (!modeTakesMic(mode as VoiceMode)) this.endListening(key);
-@@ -465,6 +468,34 @@
+@@ -467,6 +470,34 @@
          const room = this.rooms.get(spaceName);
          if (room) this.sendPeople(room);
          this.retell(spaceName, person.spaceUserId);
@@ -112,7 +134,7 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
      }
  
      // ---- listening in a group (round 8) ----
-@@ -887,6 +918,7 @@
+@@ -900,6 +931,7 @@
          for (const key of [...this.heldBack.keys()]) if (key.startsWith(`${spaceName}\n`)) this.forgetHold(key);
          for (const [key, live] of this.live) if (live.spaceName === spaceName) this.live.delete(key);
          for (const key of this.joined.keys()) if (key.startsWith(`${spaceName}\n`)) this.joined.delete(key);
@@ -120,24 +142,24 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
          for (const key of this.modes.keys()) if (key.startsWith(`${spaceName}\n`)) this.modes.delete(key);
          for (const key of this.told.keys()) if (key.startsWith(`${spaceName}\n`)) this.told.delete(key);
          for (const key of this.left.keys()) if (key.startsWith(`${spaceName}\n`)) this.left.delete(key);
-@@ -942,7 +974,7 @@
+@@ -955,7 +987,7 @@
  
      /** Tells the worker whose microphone it may take from the room: the people in the bubble, never a bot. */
      private sendPeople(room: Room): void {
 -        const people = [...(this.roster.get(room.spaceName)?.keys() ?? [])].slice(0, MAX_PEOPLE).map((participantId) => ({ participantId, mode: this.modeOf(room.spaceName, participantId) }));
 +        const people = [...(this.roster.get(room.spaceName)?.keys() ?? [])].slice(0, MAX_PEOPLE).map((participantId) => ({ participantId, mode: this.modeOf(room.spaceName, participantId), ...this.hints(callKey(room.spaceName, participantId)) }));
-         this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people });
-     }
- 
-@@ -1038,6 +1070,7 @@
-     private replaceSpeaker(spaceName: string, personId: string): void {
+         if (!this.post({ type: 'room.people', sessionId: room.sessionId, epoch: room.epoch, people })) return;
+         for (const { participantId, mode } of people) {
+             const returning = this.roomReturns.get(callKey(room.spaceName, participantId));
+@@ -1065,6 +1097,7 @@
          const key = callKey(spaceName, personId);
+         this.refreshing.delete(key);
          this.retiredThrough.set(key, this.epoch);
 +        this.languages.delete(key);
-         this.latest.delete(key);
-         this.withdrawMic(spaceName, personId);
-         this.end(spaceName, personId, 'left');
-@@ -2008,6 +2041,7 @@
+         const room = this.rooms.get(spaceName);
+         const uuid = this.roster.get(spaceName)?.get(personId)?.uuid;
+         if (room && uuid) this.roomReturns.set(key, { epoch: room.epoch, uuid });
+@@ -2041,6 +2074,7 @@
          this.talking.clear();
          this.lastSpeechAt.clear();
          this.modes.clear();
@@ -145,28 +167,6 @@ diff --git a/bots/voice/VoiceCalls.ts b/bots/voice/VoiceCalls.ts
          this.sentModes.clear();
          this.listening?.shutdown();
          this.told.clear();
-diff --git a/bots/voice/protocol.ts b/bots/voice/protocol.ts
---- a/bots/voice/protocol.ts
-+++ b/bots/voice/protocol.ts
-@@ -52,7 +52,7 @@
- 
- export type ToWorker =
-     | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
--    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode }
-+    | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode; languages?: string[] }
-     | { type: 'lane.signal'; sessionId: string; participantId: string; epoch: number; signal: VoiceSignal }
-     | { type: 'lane.close'; sessionId: string; participantId: string; epoch: number; reason?: LeaveReason }
-     /** `requestId`: the worker answers with `mode.ack` once the person's audio path follows the mode (only with `participantId`). */
-@@ -64,7 +64,8 @@
-     | { type: 'session.end'; sessionId: string }
-     | { type: 'room.join'; sessionId: string; epoch: number; serverUrl: string; token: string }
-     | { type: 'room.leave'; sessionId: string; epoch: number }
--    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode }[] }
-+    | { type: 'room.people'; sessionId: string; epoch: number; people: { participantId: string; mode: VoiceMode; languages?: string[] }[] }
-+    | { type: 'recognition.languages'; sessionId: string; participantId: string; epoch: number; languages: string[] }
-     /** Another voice bot came or went: the names the hearing should expect from the next stretch of speech, replacing the earlier list. */
-     | { type: 'recognition.terms'; sessionId: string; terms: string[] };
- 
 diff --git a/messages/protos/messages.proto b/messages/protos/messages.proto
 --- a/messages/protos/messages.proto
 +++ b/messages/protos/messages.proto
