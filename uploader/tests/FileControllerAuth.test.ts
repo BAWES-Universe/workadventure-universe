@@ -73,8 +73,11 @@ function body(files: { name: string; contents: string }[]) {
 describe("chat file uploads, who may upload and delete", () => {
   let server: http.Server;
   let url: string;
+  const original = global.fetch;
+  const config = jest.fn<typeof fetch>();
 
   beforeAll(async () => {
+    global.fetch = config;
     const app = express();
     app.use(bodyParser.json());
     app.use(bodyParser.urlencoded({ extended: true }));
@@ -85,10 +88,12 @@ describe("chat file uploads, who may upload and delete", () => {
   });
 
   afterAll(async () => {
+    global.fetch = original;
     await new Promise((resolve) => server.close(resolve));
   });
 
   beforeEach(() => {
+    config.mockReset().mockResolvedValue(Response.json({ values: { personFileMb: 20, brickFileMb: 10, filesPerSend: 10 } }));
     uploadFile.mockReset();
     uploadFile.mockResolvedValue("stored.txt");
     deleteFileById.mockReset();
@@ -140,12 +145,32 @@ describe("chat file uploads, who may upload and delete", () => {
     expect(uploadFile).not.toHaveBeenCalled();
   });
 
-  it("refuses a file over the size limit before storing anything, with the same answer as before", async () => {
+  it.each([19.9, 20, 20.1])("uses the inclusive person limit at %s MB", async (mb) => {
     const token = sessionToken({ identifier: "guest" });
-    const response = await post([{ name: "big.txt", contents: "x".repeat(500) }], { Authorization: token });
+    const response = await post([{ name: "sample.txt", contents: "x".repeat(Math.round(mb * 1048576)) }], { Authorization: token });
+    expect(response.status).toBe(mb > 20 ? 413 : 200);
+    if (mb > 20) expect(response.data).toEqual({ message: "file-too-big", maxFileSize: 20 * 1048576 });
+    expect(uploadFile).toHaveBeenCalledTimes(mb > 20 ? 0 : 1);
+  });
+
+  it("takes changed settings before storage, including a smaller count and no partial batch", async () => {
+    const token = sessionToken({ identifier: "guest" });
+    config.mockResolvedValueOnce(Response.json({ values: { personFileMb: 1, filesPerSend: 2 } }));
+    const response = await post([...one, { name: "over.txt", contents: "x".repeat(1048577) }], { Authorization: token });
+    expect(response.status).toBe(413);
+    expect(response.data).toEqual({ message: "file-too-big", maxFileSize: 1048576 });
+    expect(uploadFile).not.toHaveBeenCalled();
+    config.mockResolvedValueOnce(Response.json({ values: { personFileMb: 2, filesPerSend: 1 } }));
+    expect((await post([...one, ...one], { Authorization: token })).status).toBe(400);
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("preserves the separate service limit even when a person can send more", async () => {
+    const response = await post([{ name: "big.txt", contents: "x".repeat(500) }], { "x-bot-service-token": BOT_TOKEN });
     expect(response.status).toBe(413);
     expect(response.data).toEqual({ message: "file-too-big", maxFileSize: "100" });
     expect(uploadFile).not.toHaveBeenCalled();
+    expect(config).not.toHaveBeenCalled();
   });
 
   it("accepts ten files and refuses an eleventh, with the same answer as before", async () => {
