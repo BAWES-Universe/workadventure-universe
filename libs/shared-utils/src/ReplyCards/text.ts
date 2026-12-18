@@ -147,34 +147,62 @@ const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
  */
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 
+/** The Hangul jamo and syllable types that join into one syllable block (L + V + T): L before L/V/LV/LVT, LV or V before V/T, LVT or T before T. */
+type HangulType = "L" | "V" | "T" | "LV" | "LVT";
+
+function hangulTypeOf(code: number): HangulType | null {
+    if ((code >= 0x1100 && code <= 0x115f) || (code >= 0xa960 && code <= 0xa97c)) return "L";
+    if ((code >= 0x1160 && code <= 0x11a7) || (code >= 0xd7b0 && code <= 0xd7c6)) return "V";
+    if ((code >= 0x11a8 && code <= 0x11ff) || (code >= 0xd7cb && code <= 0xd7fb)) return "T";
+    if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 === 0 ? "LV" : "LVT";
+    return null;
+}
+
+function hangulJoins(before: HangulType, next: HangulType): boolean {
+    if (before === "L") return next === "L" || next === "V" || next === "LV" || next === "LVT";
+    if (before === "LV" || before === "V") return next === "V" || next === "T";
+    return next === "T"; // LVT or T
+}
+
+const GRAPHEME_EXTEND = /\p{Grapheme_Extend}/u;
+const MARK = /\p{M}/u;
+
 function approximateGraphemes(text: string): number {
     let count = 0;
-    let afterPictograph = false; // the last character that counted was a pictograph (marks after it do not change that)
+    let afterPictograph = false; // the last character that counted was a pictograph (extending marks after it do not change that)
     let joinNext = false; // a joiner came right after a pictograph: the next pictograph belongs to it
-    let flagHalf = false;
+    let flagHalf = false; // the character right before is the first half of a flag
+    let hangul: HangulType | null = null; // the character right before is a Hangul jamo or syllable of this type
     let started = false; // a mark with nothing before it (at the very start) is a character of its own
     for (const char of text) {
         const code = char.codePointAt(0) ?? 0;
         if (char === "\u200D") {
+            // Anything between two regional indicators, or two jamo, ends the pairing
+            flagHalf = false;
+            hangul = null;
             if (!started) {
                 started = true;
                 count++;
                 continue;
             }
-            // A joiner joins only right after a pictograph (marks between them are fine), and only the very next character
+            // A joiner joins only right after a pictograph (extending marks between them are fine), and only the very next character
             joinNext = afterPictograph;
             afterPictograph = false;
             continue;
         }
-        if (
+        const extends_ =
             char === "\u200C" ||
-            /\p{M}/u.test(char) ||
+            GRAPHEME_EXTEND.test(char) ||
             (code >= 0xfe00 && code <= 0xfe0f) ||
             (code >= 0x1f3fb && code <= 0x1f3ff) ||
-            (code >= 0xe0020 && code <= 0xe007f)
-        ) {
+            (code >= 0xe0020 && code <= 0xe007f);
+        if (extends_ || MARK.test(char)) {
             // A mark between the joiner and the next character ends the join (the rule wants the joiner right before the pictograph)
             joinNext = false;
+            flagHalf = false;
+            hangul = null;
+            // A spacing mark (Devanagari ा, for one) attaches to the character before it but is not an extender: a joiner after it joins nothing
+            if (!extends_) afterPictograph = false;
             if (!started) {
                 started = true;
                 count++;
@@ -182,14 +210,23 @@ function approximateGraphemes(text: string): number {
             continue;
         }
         started = true;
+        const before = hangul;
+        const type = hangulTypeOf(code);
+        hangul = type;
         const pictograph = PICTOGRAPH.test(char);
         if (joinNext && pictograph) {
             joinNext = false;
             flagHalf = false;
+            hangul = null;
             afterPictograph = true; // the sequence goes on: a joiner after this pictograph can join the next one
             continue;
         }
         joinNext = false;
+        if (before && type && hangulJoins(before, type)) {
+            flagHalf = false;
+            afterPictograph = false;
+            continue;
+        }
         const flag = code >= 0x1f1e6 && code <= 0x1f1ff;
         if (flag && flagHalf) {
             flagHalf = false;
