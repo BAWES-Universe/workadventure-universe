@@ -95,17 +95,21 @@ const CHARACTER_REFERENCE =
 
 const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
 
-/** A line that starts like a reference definition (`[label]:`, also in a list item or a quote), whatever follows the colon. */
-const REFERENCE_LABEL_LINE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:/;
+/**
+ * A line that starts like a reference definition (`[label]:`, also in a list item or a quote), whatever follows the colon. The label may run over line
+ * breaks (markdown reads `[sa\nle]` as the label "sa le"), so the match is made over the whole text, with `^` at every line start; the label is at most
+ * 600 characters, so a start costs a bounded amount of work.
+ */
+const REFERENCE_LABEL_START = /^[^\S\n]*(?:(?:[-*+]|\d{1,9}[.)])[^\S\n]+|>[^\S\n]*)*\[[^\]]{1,600}\]:/m;
 
 /**
- * True when some line of `text` is, or may be, a markdown reference definition. The destination may sit on the next line
- * and a label is matched without regard to case, so the test is deliberately wide: it asks only for `[label]:` at the start.
+ * True when `text` has, or may have, a markdown reference definition. The destination may sit on the next line, a label is matched without regard to
+ * case and may span lines, so the test is deliberately wide: it asks only for `[label]:` at the start of a line.
  * Used on the words around a card: once the card's words and these words are one body, a `![label]` or `[label]` in the card
  * would be drawn as the link or the picture that definition names, though each piece is harmless alone.
  */
 export function definesReference(text: string): boolean {
-    return text.split("\n").some((line) => REFERENCE_LABEL_LINE.test(line));
+    return REFERENCE_LABEL_START.test(text);
 }
 
 /** True when `text` has a `[` with a `]` after it: the shape a shortcut reference (`![label]`, `[label]`) needs. Linear. */
