@@ -168,7 +168,10 @@
         {#if tap}
             <div class="ks-tap" data-testid="keySheetTap">
                 <p class="ks-note">{text.keyTapIntro({ host: shownHost, where: tapWhere })}</p>
-                <code class="ks-req" data-testid="keySheetTapRequest">{tap.method} {tap.url}</code>
+                <code class="ks-req" data-testid="keySheetTapRequest"
+                    >{tap.method} {tap.url}{#each tap.headers as header}
+{header.name}: {header.value}{/each}</code
+                >
                 {#if tap.body}
                     <p class="ks-note">{text.keyTapBody()}</p>
                     <code class="ks-req" data-testid="keySheetTapBody">{tap.body}</code>

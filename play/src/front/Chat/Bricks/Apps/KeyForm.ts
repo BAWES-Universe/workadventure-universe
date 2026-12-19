@@ -13,6 +13,8 @@ export interface KeyTapCheck {
     method: string;
     url: string;
     keyIn: { in: "header" | "query"; name: string };
+    /** Every header the request carries, as sent; the key's own line says how the key is written, never its value */
+    headers: { name: string; value: string }[];
     body: string | null;
 }
 
@@ -62,7 +64,14 @@ function tapCheckOf(value: unknown): KeyTapCheck | null {
     const name = text(value.keyIn.name);
     if (!method || !/^[A-Z]{3,7}$/.test(method) || !url || !/^https:\/\/[^\s]+$/i.test(url) || !where || !name)
         return null;
-    return { method, url, keyIn: { in: where, name }, body: text(value.body) };
+    const headers = Array.isArray(value.headers)
+        ? value.headers
+              .filter(isRecord)
+              .map((header) => ({ name: text(header.name), value: text(header.value) }))
+              .filter((header): header is { name: string; value: string } => !!header.name && header.value !== null)
+              .slice(0, 10)
+        : [];
+    return { method, url, keyIn: { in: where, name }, headers, body: text(value.body) };
 }
 
 /** The form out of Orbit's answer, or nothing when it is not one. A link to a help page must be a plain https address. */

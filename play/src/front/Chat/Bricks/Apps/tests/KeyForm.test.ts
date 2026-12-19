@@ -55,9 +55,19 @@ describe("reading the safe form", () => {
             method: "GET",
             url: "https://api.shiplink.com/v1/parcels/check",
             keyIn: { in: "header", name: "X-Api-Key" },
+            headers: [
+                { name: "accept", value: "application/json" },
+                { name: "x-api-key", value: "‹your key›" },
+            ],
             body: null,
         };
         expect(parseKeyForm({ ...form, tapCheck })?.tapCheck).toEqual(tapCheck);
+        // A header that is not a name and a value is dropped, and Orbit sending none shows none
+        expect(
+            parseKeyForm({ ...form, tapCheck: { ...tapCheck, headers: [{ name: "a", value: "b" }, { name: "c" }, 3] } })
+                ?.tapCheck?.headers
+        ).toEqual([{ name: "a", value: "b" }]);
+        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, headers: undefined } })?.tapCheck?.headers).toEqual([]);
         expect(
             parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "query", name: "api_key" } } })?.tapCheck
                 ?.keyIn
