@@ -43,7 +43,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
-import { SHOW_CARDS_TOOL, isShowCardsTool, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -87,6 +87,15 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
     const entry = servers.get(name);
     if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
     return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+}
+
+/** A plain web lookup of the Brick's own: reading a page, or a search or page tool of a tool server that is not an App for the person's accounts. */
+const WEB_LOOKUP = /(^|_)(web|search|browse|crawl|scrape|extract|fetch)(_|$)/i;
+export function seesTheWebWith(name: string, servers: Map<string, ToolServerEntry>): boolean {
+    if (name === READ_WEB_PAGE_TOOL) return true;
+    const entry = servers.get(name);
+    if (!entry || entry.readyMade || entry.appAction || entry.otherApps?.length) return false;
+    return WEB_LOOKUP.test(name);
 }
 
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
@@ -2918,6 +2927,8 @@ export class AIService {
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
                             this.noteMadeMedia(pendingToolCalls, toolResults);
+                            // The addresses the Brick's own web lookups showed it (for the pictures of a card: only those are opened)
+                            this.noteSeenLinks(botId, playerId, toolResults, toolServerMap);
                             // The steps line marks each shown call done or failed before the bot carries on (#1545). Each call by the name it
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
@@ -5244,6 +5255,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
+    /**
+     * Keeps the web addresses that this turn's web lookups of the Brick's own (reading a page, a search of a plain tool server) answered. An App for the person's own accounts (mail,
+     * chat, files) is not one: its addresses were made for the person, and are never opened for a picture.
+     */
+    private noteSeenLinks(botId: string | undefined, playerId: number | undefined, toolResults: Array<{ name: string; result?: unknown }>, servers: Map<string, ToolServerEntry>): void {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return;
+        for (const tr of toolResults) {
+            if (!seesTheWebWith(tr.name, servers)) continue;
+            let text: string;
+            try {
+                text = JSON.stringify(tr.result ?? '') ?? '';
+            } catch {
+                continue;
+            }
+            linksIn(text, (memory.linksSeen ??= new Set<string>()));
+        }
+    }
+
     /** Reply cards are for a Brick's chat only (agreed rule): a bot that is not a live Brick never gets the tool, whatever else lets it chat in a direct message. */
     private cardsAllowedFor(botId?: string): boolean {
         return !!botId && this.ownBricks.has(botId);
@@ -6803,7 +6833,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 success: false,
                 error: 'Cards were already shown in this reply. Write nothing more.',
             };
-        const outcome = await runShowCards(args);
+        const outcome = await runShowCards(args, memory.linksSeen);
         console.log(reportLine(outcome.report));
         if (outcome.cards) memory.pendingCards = outcome.cards;
         return outcome.result;

@@ -19,7 +19,7 @@ const card = (title: string, secondItem = 'Mush Mini') => ({
     ],
 });
 
-async function replyWith(cardTitle: string, words = 'Two lamps to look at.', secondItem?: string) {
+async function replyWith(cardTitle: string, words = 'Two lamps to look at.', secondItem?: string, probe?: { staleLinks?: string[]; seenDuringTurn?: (links: Set<string> | undefined) => void }) {
     const { DmReplyService } = await import('../server/DmReplyService');
     const { ConversationMemory } = await import('../memory/ConversationMemory');
     const conversationMemory = new ConversationMemory();
@@ -35,6 +35,7 @@ async function replyWith(cardTitle: string, words = 'Two lamps to look at.', sec
         aiService: {
             generateBotResponseStream: async function* () {
                 const playerId = (dm as any).playerIdFor(person.matrixUserId);
+                probe?.seenDuringTurn?.(conversationMemory.getMemory(BOT, playerId)!.linksSeen);
                 conversationMemory.getMemory(BOT, playerId)!.pendingCards = made.cards;
                 yield { content: made.cards!.body, done: true };
             },
@@ -47,8 +48,22 @@ async function replyWith(cardTitle: string, words = 'Two lamps to look at.', sec
         responseProcessor: new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never),
         collectImageUrls: async () => [],
     });
+    // What an earlier turn's web lookups showed the Brick is left in the chat's memory until the next turn starts
+    if (probe?.staleLinks) {
+        const playerId = (dm as any).playerIdFor(person.matrixUserId);
+        conversationMemory.startConversation(BOT, playerId);
+        conversationMemory.getMemory(BOT, playerId)!.linksSeen = new Set(probe.staleLinks);
+    }
     return (dm as any).replyNow(BOT, person, 'lamps?', [], { roomId: '!room' });
 }
+
+describe('the addresses a turn was shown', () => {
+    it('are the turn that showed them: a new turn starts with none', async () => {
+        let seen: Set<string> | undefined | 'not asked' = 'not asked';
+        await replyWith('Desk lamps', 'Two lamps to look at.', undefined, { staleLinks: ['https://old.example/page'], seenDuringTurn: (links) => (seen = links) });
+        expect(seen).toBeUndefined();
+    });
+});
 
 describe('the words of a reply card and the prompt-leak cleanup', () => {
     it('sends an ordinary card with its words, even when a title says RULES', async () => {

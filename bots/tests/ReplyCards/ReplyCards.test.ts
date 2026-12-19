@@ -15,7 +15,10 @@ import {
     OFFERED_CARD_KINDS,
     readPieces,
     reportLine,
-    runShowCards,
+    runShowCards as runShowCardsWith,
+    linkKey,
+    linksIn,
+    SEEN_LINKS_MAX,
     showCardsDefinition,
     SHOW_CARDS_TOOL,
 } from '../../ai/ReplyCards';
@@ -25,6 +28,10 @@ import { MAX_BODY_BYTES } from '../../../libs/shared-utils/src/ReplyCards';
 import type { Thumbnail } from '../../services/ImageThumbnail';
 
 afterEach(() => vi.unstubAllEnvs());
+
+// Most tests here are about the cards, not about which addresses were seen: they see every address
+const everyAddress = { has: () => true } as unknown as ReadonlySet<string>;
+const runShowCards = (args: Record<string, unknown>, seen: ReadonlySet<string> = everyAddress) => runShowCardsWith(args, seen);
 
 const thumb: Thumbnail = {
     data: Buffer.from([0xff, 0xd8, 0xff, 0]),
@@ -111,6 +118,73 @@ describe('readPieces', () => {
         const titled = { ...lamps, title: 'picture', items: [{ ...lamps.items[0], title: 'picture' }, ...lamps.items.slice(1)] };
         const read = readPieces({ pieces: [{ card: titled }] });
         expect(read.ok).toBe(true);
+    });
+});
+
+describe('which addresses a picture is looked for at (only those the Brick was shown this turn)', () => {
+    const three = () => ({
+        pieces: [
+            { text: 'Here are three lamps worth a look.' },
+            {
+                card: {
+                    kind: 'shortlist',
+                    title: '3 lamps',
+                    items: [
+                        { title: 'Lumo Fold Lamp', source: 'Lumo Store', link: 'https://lumo-store.example/fold' },
+                        { title: 'Mush Mini', link: 'https://atelier-home.example/mush' },
+                        { title: 'Plain Desk Lamp', link: 'https://shop.example/plain?ref=1' },
+                    ],
+                },
+            },
+        ],
+    });
+
+    it('looks for none when the Brick was shown none: the links stay links, and the report says why', async () => {
+        for (const seen of [undefined, new Set<string>()]) {
+            const outcome = await runShowCardsWith(three(), seen);
+            expect(outcome.result.success).toBe(true);
+            expect(outcome.cards?.wanted).toEqual([]);
+            expect(outcome.report.misses).toEqual({ link_not_seen: 3 });
+            // the card is the same: its links are still there to open
+            expect(outcome.cards?.body).toContain('https://lumo-store.example/fold');
+            expect(outcome.cards?.blocks.segments.some((segment) => segment.card)).toBe(true);
+        }
+    });
+
+    it('looks only at the ones it was shown, the same page by its address and query (host case and fragment do not matter)', async () => {
+        const seen = new Set([linkKey('https://LUMO-store.example/fold#specs')!, linkKey('https://shop.example/plain?ref=1')!]);
+        const outcome = await runShowCardsWith(three(), seen);
+        expect(outcome.cards?.wanted.map((entry) => entry.link)).toEqual(['https://lumo-store.example/fold', 'https://shop.example/plain?ref=1']);
+        expect(outcome.report.misses).toEqual({ link_not_seen: 1 });
+        // another query is another page
+        const other = await runShowCardsWith(three(), new Set([linkKey('https://shop.example/plain?ref=2')!]));
+        expect(other.cards?.wanted).toEqual([]);
+    });
+
+    it('linkKey: the page by origin, path and query, in lower case host, and nothing for what is not a web address', () => {
+        expect(linkKey('https://Shop.Example/a/b?x=1#frag')).toBe('https://shop.example/a/b?x=1');
+        expect(linkKey('http://shop.example')).toBe('http://shop.example/');
+        expect(linkKey('mxc://server/abc')).toBeUndefined();
+        expect(linkKey('javascript:alert(1)')).toBeUndefined();
+        expect(linkKey('not an address')).toBeUndefined();
+    });
+
+    it('linksIn: finds the addresses in what a tool answered, in text and in JSON, without the punctuation after them', () => {
+        const into = new Set<string>();
+        linksIn(
+            JSON.stringify({ results: [{ url: 'https://a.example/p?q=1', snippet: 'See https://b.example/x, or (https://c.example/y).' }], md: '[d](https://d.example/z)' }),
+            into
+        );
+        expect([...into].sort()).toEqual(['https://a.example/p?q=1', 'https://b.example/x', 'https://c.example/y', 'https://d.example/z']);
+    });
+
+    it('linksIn: keeps no more than the most it may, and reads a huge answer quickly', () => {
+        const into = new Set<string>();
+        const started = Date.now();
+        linksIn(Array.from({ length: SEEN_LINKS_MAX * 3 }, (_, index) => `https://s${index}.example/p`).join(' '), into);
+        linksIn('https://' + 'a'.repeat(2_000_000), into);
+        expect(into.size).toBe(SEEN_LINKS_MAX);
+        expect(Date.now() - started).toBeLessThan(500);
     });
 });
 
