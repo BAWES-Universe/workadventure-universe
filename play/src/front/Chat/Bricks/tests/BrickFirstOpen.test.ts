@@ -12,13 +12,13 @@ describe("the first real Brick message", () => {
     it("shares the opening between pending handover, a direct link and a first send while the bot joins", async () => {
         const room = {};
         const order: string[] = [];
-        const save = vi.fn(async (): Promise<BrickHelloStatus> => {
+        const save = vi.fn((): Promise<BrickHelloStatus> => {
             if (order.length === 0) {
                 order.push("joining");
-                return "wait";
+                return Promise.resolve("wait");
             }
             order.push("hello");
-            return "saved";
+            return Promise.resolve("saved");
         });
         const opening = startBrickHello(room, "@me:chat", "brick", save);
         expect(startBrickHello(room, "@me:chat", "brick", save)).toBe(opening);
@@ -35,7 +35,7 @@ describe("the first real Brick message", () => {
     });
 
     it("remembers an existing history only for that room, account and Brick", async () => {
-        const save = vi.fn(async () => "existing" as const);
+        const save = vi.fn(() => Promise.resolve("existing" as const));
         const room = {};
         await startBrickHello(room, "@me:chat", "brick", save);
         await startBrickHello(room, "@me:chat", "brick", save);
@@ -47,7 +47,12 @@ describe("the first real Brick message", () => {
 
     it("bounds a hung sign-in and aborts the request before releasing the composer", async () => {
         const room = {};
-        const save = vi.fn((_signal: AbortSignal) => new Promise<BrickHelloStatus>(() => undefined));
+        const save = vi.fn(
+            (_signal: AbortSignal) =>
+                new Promise<BrickHelloStatus>(() => {
+                    // never settles: a hung sign-in
+                })
+        );
         const ready = startBrickHello(room, "@me:chat", "brick", save);
         await vi.advanceTimersByTimeAsync(5000);
         await ready;
@@ -58,7 +63,7 @@ describe("the first real Brick message", () => {
 
     it("stops retrying an unjoined bot and lets a later open try again", async () => {
         const room = {};
-        const save = vi.fn(async () => "wait" as const);
+        const save = vi.fn(() => Promise.resolve("wait" as const));
         const ready = startBrickHello(room, "@me:chat", "brick", save);
         await vi.advanceTimersByTimeAsync(5000);
         await ready;
@@ -66,23 +71,21 @@ describe("the first real Brick message", () => {
         expect(calls).toBeGreaterThan(1);
         await vi.advanceTimersByTimeAsync(10000);
         expect(save).toHaveBeenCalledTimes(calls);
-        const retry = vi.fn(async () => "saved" as const);
+        const retry = vi.fn(() => Promise.resolve("saved" as const));
         await startBrickHello(room, "@me:chat", "brick", retry);
         expect(retry).toHaveBeenCalledOnce();
     });
 
     it("leaves pending words free to send on an unavailable or older server", async () => {
-        for (const attempt of [
-            async () => "unavailable" as const,
-            async (): Promise<never> => {
-                throw new Error("offline");
-            },
-        ]) {
-            const room = {};
-            await expect(startBrickHello(room, "@me:chat", "brick", attempt)).resolves.toBeUndefined();
-            expect(pendingBrickHello(room)).toBeUndefined();
-            expect(vi.getTimerCount()).toBe(0);
-        }
+        const attempts = [() => Promise.resolve("unavailable" as const), () => Promise.reject(new Error("offline"))];
+        const rooms = attempts.map(() => ({}));
+        await Promise.all(
+            attempts.map((attempt, index) =>
+                expect(startBrickHello(rooms[index], "@me:chat", "brick", attempt)).resolves.toBeUndefined()
+            )
+        );
+        for (const room of rooms) expect(pendingBrickHello(room)).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it("only recognizes a literal true marker and keeps the actual Matrix sender for the partner check", () => {

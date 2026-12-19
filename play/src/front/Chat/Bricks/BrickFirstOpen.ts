@@ -42,7 +42,7 @@ export function startBrickHello(
             try {
                 const status = await attempt(stop.signal);
                 if (stop.signal.aborted) return;
-                if (status === "wait") retry = setTimeout(ask, RETRY_MS);
+                if (status === "wait") retry = setTimeout(() => void ask(), RETRY_MS);
                 else resolve(status);
             } catch {
                 resolve("unavailable");
