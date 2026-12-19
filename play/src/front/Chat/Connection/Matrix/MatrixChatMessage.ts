@@ -45,6 +45,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
+import { mentionsOfContent, mentionsUser, orderedByPills, PILL_PREFIX } from "./MatrixMentions";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -185,6 +186,8 @@ export class MatrixChatMessage implements ChatMessage {
     content: Writable<ChatMessageContent>;
     sender: ChatUser | undefined;
     isMyMessage: boolean;
+    /** Set when the message mentions this person (by the event's own list): its row is lit for them alone. */
+    mentionsMe: boolean;
     date: Date | null;
     isQuotedMessage: boolean | undefined;
     quotedMessage: ChatMessage | undefined;
@@ -271,6 +274,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
+        this.mentionsMe = this.readMentionsMe();
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -515,6 +519,13 @@ export class MatrixChatMessage implements ChatMessage {
      */
     onCardsChanged: (() => void) | undefined;
 
+    /** Whether the event's own list of mentions names this person (never what the words say). */
+    private readMentionsMe(): boolean {
+        return (
+            !this.isMyMessage &&
+            mentionsUser(this.event.getOriginalContent(), this.room.client.getUserId() ?? undefined)
+        );
+    }
     /** Told when a late decryption shows that this file is one of a send: the room puts it with the rest of its send. */
     onTagged: (() => void) | undefined;
 
@@ -522,7 +533,10 @@ export class MatrixChatMessage implements ChatMessage {
         // Until it is decrypted, the event's type is m.room.encrypted: an image or file only shows as one now.
         if (this.groupMembers === undefined) this.type = this.mapMatrixMessageTypeToChatMessage();
         const cards = this.readCards();
-        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards());
+        // The list of mentions is inside the cipher too: a message that mentions this person lights its row once it is read
+        const mentioned = this.readMentionsMe();
+        const changed = JSON.stringify(cards) !== JSON.stringify(this.currentCards()) || mentioned !== this.mentionsMe;
+        this.mentionsMe = mentioned;
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
@@ -591,7 +605,29 @@ export class MatrixChatMessage implements ChatMessage {
         this.mediaHold = undefined;
     }
 
+    /** The message's content, with the people it mentions (by the event's own list) so they are drawn as chips. */
     private getMessageContent(): ChatMessageContent {
+        const content = this.getMessageContentWithoutMentions();
+        // A forward draws its words from its own field (the body holds none), so there is nothing for a chip to stand in
+        if (this.type !== "text" || this.event.isDecryptionFailure() || content.forwarded) return content;
+        const original = this.event.getOriginalContent();
+        const mentions = mentionsOfContent(
+            original,
+            (userId) => this.room.getMember(userId)?.name,
+            this.room.client.getUserId() ?? undefined
+        );
+        if (mentions.length === 0) return content;
+        // Two people with one name are told apart by the pills of the HTML form (they stand in the order of the "@Name" in the words).
+        // The words stay the plain ones: their line breaks and code are what Markdown needs, and what a notification shows.
+        const html: unknown = original.formatted_body;
+        if (typeof html === "string" && original.format === "org.matrix.custom.html" && html.includes(PILL_PREFIX)) {
+            return { ...content, mentions: orderedByPills(html, mentions) };
+        }
+        return { ...content, mentions };
+    }
+
+    /** The words and files a message shows, a forward drawn from its own field. */
+    private getMessageContentWithoutMentions(): ChatMessageContent {
         const content = this.readMessageContent();
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;

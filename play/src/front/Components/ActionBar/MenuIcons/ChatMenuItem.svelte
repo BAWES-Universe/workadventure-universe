@@ -119,6 +119,23 @@
     // Proximity chat room is already a store, so we can use it directly
     const nbUnreadProximityChatRoomMessages = proximityChatRoom.unreadNotificationCount;
 
+    // A mention of this person that is still unread, in the nearby chat or in any group chat: the badge is gold with an @
+    const nbUnreadMentionsInRooms = derived(
+        gameManager.chatConnection.rooms,
+        (rooms, set) => {
+            const total = () =>
+                rooms.reduce((acc: number, r: ChatRoom) => acc + (r.unreadMentions ? get(r.unreadMentions) : 0), 0);
+            const unsubscribes = rooms.flatMap((room) =>
+                room.unreadMentions ? [room.unreadMentions.subscribe(() => set(total()))] : []
+            );
+            set(total());
+            return () => unsubscribes.forEach((unsub) => unsub());
+        },
+        0
+    );
+    const nbUnreadMentionsNearby = proximityChatRoom.unreadMentions;
+    $: hasUnreadMention = $nbUnreadMentionsInRooms + $nbUnreadMentionsNearby > 0;
+
     // A Brick the person never opened counts as one unread message: the same count the Brick's row and the Chats tab carry
     const nbUnopenedBricks = unopenedBrickCountOf(gameManager.chatConnection);
     // The Bricks are listed once the chats are online, so the count is right before the Chats list was ever opened
@@ -162,22 +179,31 @@
 >
     <MessageCircleIcon />
 </ActionBarButton>
-{#if $chatZoneLiveStore || totalUnreadCount > 0}
+{#if $chatZoneLiveStore || totalUnreadCount > 0 || hasUnreadMention}
     <div>
         <span class="w-4 h-4 block rounded-full absolute -top-1 start-1 animate-ping bg-white" />
         <span class="w-3 h-3 block rounded-full absolute -top-0.5 start-1.5 bg-white" />
     </div>
 {/if}
-{#if totalUnreadCount > 0}
+{#if totalUnreadCount > 0 || hasUnreadMention}
     <div
-        class="u-badge chat-unread-badge absolute -top-2 start-0 flex min-w-5 h-5 px-1 items-center justify-center text-sm font-bold leading-none tabular-nums rounded-full z-10"
+        class="{hasUnreadMention
+            ? 'chat-mention-badge'
+            : 'u-badge'} chat-unread-badge absolute -top-2 start-0 flex min-w-5 h-5 px-1 items-center justify-center text-sm font-bold leading-none tabular-nums rounded-full z-10"
         data-testid="chatUnreadBadge"
+        data-mention={hasUnreadMention ? "true" : undefined}
+        aria-label={hasUnreadMention ? $LL.chat.mentions.unreadMention() : undefined}
     >
-        {displayCount}
+        {hasUnreadMention ? "@" : displayCount}
     </div>
 {/if}
 
 <style>
+    /* A mention of this person waits: the badge is gold and says @ */
+    .chat-mention-badge {
+        background: #f2b632;
+        color: #1a1400;
+    }
     /* A thin ink ring keeps the count apart from the chat button it sits on. */
     .chat-unread-badge {
         box-shadow: 0 0 0 2px #0a0814, 0 2px 8px -2px rgba(134, 41, 252, 0.8);

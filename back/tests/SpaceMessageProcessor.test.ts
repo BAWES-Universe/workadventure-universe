@@ -15,6 +15,7 @@ describe("the nearby chat line the server passes on", () => {
                     galleryUrls: [],
                     fileNames: [],
                     voiceWaveform: [],
+                    mentions: [],
                     spoken: { botId: "b-1", turnId: "4-2" },
                 },
             },
@@ -37,6 +38,7 @@ describe("the nearby chat line the server passes on", () => {
                     galleryUrls: [],
                     fileNames: [],
                     voiceWaveform: [],
+                    mentions: [],
                 },
             },
             "room_7",
@@ -57,6 +59,7 @@ describe("the nearby chat line the server passes on", () => {
                     fileName: "Voice message.m4a",
                     voiceDurationMs: 4200,
                     voiceWaveform: [82, 512, 1024],
+                    mentions: [],
                 },
             },
             "room_7",
@@ -80,6 +83,7 @@ describe("the nearby chat line the server passes on", () => {
                         galleryUrls: [],
                         fileNames: [],
                         voiceWaveform: [],
+                        mentions: [],
                         ...(onlyFor ? { onlyFor } : {}),
                     },
                 },
@@ -91,5 +95,53 @@ describe("the nearby chat line the server passes on", () => {
         expect(forOne.$case === "spaceMessage" && forOne.spaceMessage.onlyFor).toBe("room_7");
         const forAll = send();
         expect(forAll.$case === "spaceMessage" && forAll.spaceMessage.onlyFor).toBeUndefined();
+    });
+
+    describe("who a line mentions", () => {
+        const bot = { spaceUserId: "room_12", name: "Salma", characterTextures: [] } as unknown as SpaceUser;
+        const sara = { spaceUserId: "room_9", name: "Sara", characterTextures: [] } as unknown as SpaceUser;
+        const send = (mentions: string[] | undefined, users: SpaceUser[] = [sender, bot, sara]) => {
+            const processed = eventProcessor.processPublicEvent(
+                {
+                    $case: "spaceMessage",
+                    spaceMessage: {
+                        message: "@Salma make it more modern",
+                        characterTextures: [],
+                        galleryUrls: [],
+                        fileNames: [],
+                        voiceWaveform: [],
+                        mentions: mentions ?? [],
+                    },
+                },
+                "room_7",
+                users
+            );
+            return processed.$case === "spaceMessage" ? processed.spaceMessage.mentions : undefined;
+        };
+
+        it("passes on the people the sender picked, bots included", () => {
+            expect(send(["room_12", "room_9"])).toEqual(["room_12", "room_9"]);
+        });
+
+        it("drops someone who is not in the space, and a person listed twice", () => {
+            expect(send(["room_12", "room_99", "room_12"])).toEqual(["room_12"]);
+        });
+
+        it("keeps no one when the line mentions nobody", () => {
+            expect(send(undefined)).toEqual([]);
+        });
+
+        it("keeps no more than the limit, so one line cannot fan out", () => {
+            const crowd = Array.from(
+                { length: 140 },
+                (_, i) => ({ spaceUserId: `room_${100 + i}`, name: `P${i}`, characterTextures: [] }) as unknown as SpaceUser
+            );
+            expect(
+                send(
+                    crowd.map((user) => user.spaceUserId),
+                    [sender, ...crowd]
+                )
+            ).toHaveLength(100);
+        });
     });
 });

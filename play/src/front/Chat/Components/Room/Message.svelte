@@ -239,6 +239,8 @@
     class:menu-open={menuOpen}
     class:bar-open={barOpen}
     class:top-level={replyDepth === 0}
+    class:mentions-me={message.mentionsMe === true && replyDepth === 0}
+    data-testid={message.mentionsMe === true && replyDepth === 0 ? "mentionedRow" : undefined}
     bind:this={messageRef}
     on:mouseenter={placeBar}
     on:focusin={placeBar}
@@ -467,6 +469,12 @@
 
     #message.menu-open {
         z-index: 60;
+    }
+
+    /* A message that mentions this person: its row is lit for them alone (the chip inside it is gold). */
+    #message.mentions-me {
+        background: rgba(242, 182, 50, 0.1);
+        border-radius: 12px;
     }
 
     /*

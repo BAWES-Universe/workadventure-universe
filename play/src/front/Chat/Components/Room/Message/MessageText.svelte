@@ -5,6 +5,7 @@
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
+    import { chipsInHtml, protectMentionNames, type ShownMention } from "../../../Mentions/Mentions";
     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
@@ -65,12 +66,14 @@
     // A message without code is written out at once, so it has its full height the first time it is drawn: older
     // messages added above the reader land at their size in one go, and nothing grows after (see RoomTimeline).
     // Code waits for its highlighter.
-    function render(body: string) {
+    function render(body: string, mentions: ShownMention[] | undefined) {
         const renderId = ++latestRender;
-        const healed = remend(body);
+        // A mentioned name with Markdown in it (**Sara**) stays as written, so its chip can find it
+        const healed = remend(protectMentionNames(body, mentions));
         if (!healed.includes("```")) {
             try {
-                html = linkifyBareDomains(configured(new Marked()).parse(healed) as string);
+                // The people it mentions are drawn as chips (their ids came with the message, so only they are)
+                html = chipsInHtml(linkifyBareDomains(configured(new Marked()).parse(healed) as string), mentions);
             } catch (error) {
                 console.error("Failed to parse markdown content", error);
                 html = body;
@@ -81,7 +84,7 @@
         getHighlightingMarked()
             .then((marked) => marked.parse(healed))
             .then((result) => {
-                if (renderId === latestRender) html = linkifyBareDomains(result);
+                if (renderId === latestRender) html = chipsInHtml(linkifyBareDomains(result), mentions);
             })
             .catch((error) => {
                 console.error("Failed to parse markdown content", error);
@@ -93,7 +96,7 @@
             });
     }
 
-    const unsubscriber: Unsubscriber = content.subscribe((value) => render(value.body));
+    const unsubscriber: Unsubscriber = content.subscribe((value) => render(value.body, value.mentions));
 
     onMount(() => {
         mounted = true;

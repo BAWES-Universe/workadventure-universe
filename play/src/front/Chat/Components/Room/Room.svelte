@@ -47,6 +47,7 @@
     let isEncrypted = room.isEncrypted;
     const areNotificationsMuted = room.areNotificationsMuted;
     const unreadCount = room.unreadNotificationCount;
+    const unreadMentions = room.unreadMentions ?? readable(0);
     const typingMembers = room.typingMembers;
     const messages = room.messages;
     const members = room.members;
@@ -216,6 +217,14 @@
             </span>
             {#if $areNotificationsMuted}
                 <IconBellOff font-size="12" class="shrink-0 opacity-50" aria-label={$LL.chat.oneList.muted()} />
+            {/if}
+            {#if $unreadMentions > 0}
+                <span
+                    class="shrink-0 min-w-5 h-5 px-1 rounded-full text-[11px] font-bold flex items-center justify-center"
+                    style="background: #f2b632; color: #1a1400;"
+                    data-testid="roomRowMention"
+                    aria-label={$LL.chat.mentions.unreadMention()}>@</span
+                >
             {/if}
             {#if $hasUnreadMessage}
                 {#if $unreadCount > 0}
