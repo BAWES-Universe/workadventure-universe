@@ -1,0 +1,196 @@
+.saved-gallery {
+    --edge: #ffffff20;
+    --mute: #c2bed0;
+    --hint: #ccbcff;
+    color: #fff;
+    font: 14px/1.45 Inter, system-ui, sans-serif;
+    text-align: start;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.saved-gallery * {
+    box-sizing: border-box;
+}
+.saved-gallery
+    :where(:is(button, input, textarea):is(dialog.saved-gallery *, :not(article[data-testid="discoverCard"] *))) {
+    font: inherit;
+    font-weight: 600;
+    line-height: 1.4;
+    color: inherit;
+    margin: 0;
+    border-radius: 14px;
+    padding: 9px 13px;
+    min-height: 44px;
+    background: #ffffff0e;
+    border: 1px solid var(--edge);
+    cursor: pointer;
+    max-width: 100%;
+    touch-action: manipulation;
+}
+.saved-gallery button:hover:not(:disabled):is(dialog.saved-gallery *, :not(article[data-testid="discoverCard"] *)) {
+    background-color: #ffffff20;
+}
+.saved-gallery button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.saved-gallery :is(input, textarea) {
+    display: block;
+    margin-top: 5px;
+    color: #fff;
+    font-weight: 400;
+    width: 100%;
+    cursor: text;
+    user-select: text;
+}
+.saved-gallery p,
+.saved-gallery h2,
+.saved-gallery h3 {
+    margin: 0;
+}
+.saved-gallery h2 {
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+.saved-gallery h3 {
+    font-size: 16px;
+    font-weight: 650;
+}
+.saved-gallery small {
+    font-weight: 400;
+    color: var(--mute);
+    font-size: 13px;
+}
+.saved-gallery .buttons,
+.saved-gallery .between {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+.saved-gallery .between {
+    justify-content: space-between;
+}
+.saved-gallery .buttons button {
+    flex: 1 1 auto;
+}
+.saved-gallery .stack {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+}
+.saved-gallery button.primary {
+    color: white;
+    background: linear-gradient(115deg, #8225f0, #474fea);
+    border: 0;
+    font-weight: 650;
+}
+.saved-gallery button.danger {
+    color: #ffbcb9;
+}
+.saved-gallery button.text-action {
+    background: transparent;
+    border: 0;
+    color: var(--hint);
+    font-size: 13px;
+    padding: 6px 2px;
+}
+.saved-gallery button.row {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    text-align: start;
+    gap: 10px;
+}
+.saved-gallery .row > span {
+    display: grid;
+    min-width: 0;
+}
+.saved-gallery
+    :where(
+        :is(button, input, textarea):is(dialog.saved-gallery *, :not(article[data-testid="discoverCard"] *))
+    ):focus-visible {
+    outline: 2px solid #d7c9ff;
+    outline-offset: -2px;
+}
+.saved-gallery [role="alert"] {
+    color: #ffc5cb;
+}
+.saved-gallery .box {
+    padding: 12px;
+    border: 1px solid var(--edge);
+    border-radius: 16px;
+    background: #ffffff07;
+}
+.saved-gallery .strip {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(136px, 40%);
+    overflow-x: auto;
+    gap: 10px;
+    padding: 2px;
+    scroll-snap-type: x proximity;
+}
+.saved-gallery .strip > * {
+    scroll-snap-align: start;
+}
+.saved-gallery .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(135px, 100%), 1fr));
+    gap: 12px;
+    align-items: start;
+}
+.saved-gallery .tiles > * {
+    min-width: 0;
+}
+.saved-gallery .cover {
+    display: block;
+    flex: none;
+    height: 42px;
+    width: 42px;
+    border-radius: 10px;
+    background: conic-gradient(#181131 25%, #8b214a 25% 50%, #fff4b9 50% 75%, #30245a 75%);
+}
+.saved-gallery .buttons .pill {
+    border-radius: 30px;
+}
+.saved-gallery .bio {
+    white-space: pre-wrap;
+    color: #ddd7ec;
+}
+.saved-gallery form {
+    margin: 0;
+}
+.saved-gallery h2,
+.saved-gallery h3 {
+    font-family: inherit;
+    text-transform: none;
+}
+
+/* Let the open menu determine the card's minimum height. The Game's
+   article layout otherwise clips the last action when a label wraps. */
+article.discover-card.ph-no-capture:has(.tools) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: start;
+}
+article.discover-card:has(.tools) .open {
+    grid-area: 1 / 1;
+}
+article.discover-card:has(.tools) .credit {
+    grid-area: 2 / 1;
+}
+article.discover-card:has(.tools) .actions.compact {
+    position: relative;
+    inset: auto;
+    grid-area: 1 / 1 / 3 / 2;
+    margin: 5px;
+    flex-wrap: nowrap;
+}
+article.discover-card:has(.tools) .actions.compact .tools {
+    position: static;
+    overflow-wrap: anywhere;
+}

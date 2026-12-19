@@ -1,0 +1,504 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { writable } from "svelte/store";
+import { galleryRequest } from "../../../../common/SavedGallery";
+import { savedWords } from "../../../../i18n/savedGallery";
+import Discover from "../Discover.svelte";
+import OpenActions from "../OpenActions.svelte";
+import { starChanged } from "../model";
+import MakerVisit from "./MakerVisit.svelte";
+import {
+    asCard,
+    copyPublicAddress,
+    listCollections,
+    move,
+    toggleEntry,
+    type Collection,
+    type Entry,
+    type Maker,
+} from "./api";
+
+const fixture = vi.hoisted(() => ({
+    post: vi.fn(),
+    open: vi.fn(),
+    signIn: vi.fn(),
+    share: vi.fn(),
+    gallery: vi.fn(),
+    pin: vi.fn(),
+    signedIn: true,
+    token: "session",
+}));
+vi.mock("../../../../i18n/i18n-svelte", () => ({ locale: writable("en-US") }));
+vi.mock("../../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: () => fixture.signedIn, getAuthToken: () => fixture.token },
+}));
+vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
+vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://game.example/" }));
+vi.mock("../target", () => ({ openCard: fixture.open, signIn: fixture.signIn }));
+vi.mock("../open", () => ({ openDiscover: fixture.gallery }));
+vi.mock("../../DailyPublishing/calendar", () => ({ openProject: fixture.pin }));
+vi.mock("../../DailyPublishing/api", () => ({ loadProfile: vi.fn() }));
+
+const w = savedWords("en");
+const page: Entry = {
+    kind: "artifact",
+    subjectId: "quiz",
+    title: "Pixel Quiz",
+    version: 3,
+    listingId: "listed-page",
+    makerName: "Sara",
+    makerHandle: "sara",
+    brickName: "Scout",
+    artifactKind: "app",
+    reviewReplacement: false,
+    unavailable: false,
+};
+const template: Entry = {
+    ...page,
+    kind: "brick_template",
+    listingId: "listed-template",
+    artifactKind: null,
+    subjectId: "music",
+    title: "Music companion",
+    makerName: "Omar",
+    makerHandle: null,
+};
+const privateCollection: Collection = {
+    id: "one",
+    title: "Game night",
+    intro: "For friends",
+    state: "private",
+    entries: [page, template],
+    curated: false,
+};
+const curated: Collection = {
+    ...privateCollection,
+    id: "arcade",
+    curated: true,
+    state: "public",
+    title: "Friday Arcade",
+    entries: [page],
+};
+const maker: Maker = {
+    name: "Sara",
+    handle: "sara",
+    bio: "I make small games.",
+    picture: ["https://play.example/woka.png"],
+    items: [page, template],
+    collections: [{ ...curated, curated: false, state: "public" }],
+    pin: { artifactId: "quiz", title: "Pixel Quiz", why: "A new ending", kind: "app", version: 3 },
+};
+const cursor = { listedAt: "2026-12-15", listingId: "last" };
+let view: { $destroy: () => void } | undefined;
+let current: Collection;
+let settings: { name: string; handle: string; bio: string; enabled: boolean } | null;
+
+function mount() {
+    const gallery = new Discover({ target: document.body, props: { visible: true } });
+    view = gallery;
+    return gallery;
+}
+function lookup(name: string): HTMLButtonElement | undefined {
+    return Array.from(document.querySelectorAll("button")).find(
+        (node) =>
+            node.dataset.testid === name ||
+            node.getAttribute("aria-label") === name ||
+            node.textContent?.trim() === name
+    );
+}
+function required(name: string) {
+    const element = lookup(name);
+    if (!element) throw new Error("Missing button " + name);
+    return element;
+}
+async function click(name: string) {
+    await vi.waitFor(() => expect(lookup(name), name).toBeDefined(), { interval: 5, timeout: 550 });
+    required(name).click();
+    await tick();
+}
+const shown = (text: string) =>
+    vi.waitFor(() => expect(document.body.textContent).toContain(text), { interval: 5, timeout: 550 });
+async function input(index: number, value: string) {
+    const field = document.querySelectorAll("input")[index];
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+    await tick();
+}
+function called(action: string) {
+    return fixture.post.mock.calls.filter(([, body]) => body.action === action).map(([, body]) => body);
+}
+
+beforeEach(async () => {
+    await import("../../ArtifactApi");
+    vi.resetAllMocks();
+    fixture.token = "session";
+    fixture.signedIn = true;
+    current = { ...privateCollection };
+    settings = null;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: fixture.share } });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        try {
+            if (typeof init.body !== "string") throw new Error("Expected JSON");
+            const result = await fixture.post(url.split("/artifacts/")[1], JSON.parse(init.body));
+            return { ok: true, json: () => Promise.resolve(result) };
+        } catch (error) {
+            return {
+                ok: false,
+                status: (error as { status?: number })?.status ?? 503,
+                json: () => Promise.resolve({ error: "refused" }),
+            };
+        }
+    });
+    fixture.post.mockImplementation((path: string, body) => {
+        if (path === "discover/shelves") return { shelves: [{ id: "new", label: { en: "New", ar: "جديد" } }] };
+        if (path === "discover/page") return { items: [asCard(page)], next: null };
+        if (path === "discover/starred")
+            return body.after
+                ? { items: [{ ...asCard(template), starred: true }], next: null }
+                : { items: [{ ...asCard(page), starred: true }], next: cursor };
+        if (path === "discover/detail")
+            return { item: asCard(body.listingId === template.listingId ? template : page), collections: [] };
+        if (path === "makers") {
+            if (body.action === "me") return { profile: settings };
+            if (body.action === "save") {
+                settings = { name: body.name, handle: body.handle, bio: body.bio, enabled: body.enabled };
+                return { profile: settings };
+            }
+            if (body.action === "disable" && settings) return { profile: { ...settings, enabled: false } };
+            return { maker };
+        }
+        if (path !== "collections") throw new Error("Unknown route");
+        switch (body.action) {
+            case "curated":
+                return { collections: [curated] };
+            case "mine":
+                return { collections: [current] };
+            case "get":
+                return { collection: body.id === curated.id ? curated : current };
+            case "remove":
+                current = { ...current, entries: current.entries.filter((e) => e.subjectId !== body.subjectId) };
+                break;
+            case "reorder":
+                current = { ...current, entries: [...current.entries].reverse() };
+                break;
+            case "publish":
+            case "replace":
+                current = { ...current, state: "checking" };
+                break;
+            case "private":
+                current = { ...current, state: "private" };
+                break;
+            case "rename":
+                current = { ...current, title: body.title, intro: body.intro };
+                break;
+            case "delete":
+                return { deleted: true };
+            case "create":
+                current = { ...current, id: "new", title: body.title, intro: body.intro, entries: [] };
+                break;
+            case "add":
+                current = { ...current, entries: [page] };
+                break;
+            default:
+                throw new Error("Unknown action");
+        }
+        return { collection: current };
+    });
+});
+
+afterEach(() => {
+    view?.$destroy();
+    view = undefined;
+    document.body.innerHTML = "";
+    Reflect.deleteProperty(navigator, "clipboard");
+    vi.unstubAllGlobals();
+});
+
+describe("Saving in Discover", () => {
+    it("keeps both kinds in a private view and replays the keyset cursor on return", async () => {
+        const gallery = mount();
+        await click("savedStarred");
+        await shown(w.privateStars);
+        await click(w.more);
+        await shown(template.title);
+        expect(document.body.textContent).toContain(page.title);
+        expect(fixture.post).toHaveBeenCalledWith("discover/starred", { after: cursor });
+        gallery.$set({ visible: false });
+        await tick();
+        expect(document.body.textContent).not.toContain(template.title);
+        gallery.$set({ visible: true });
+        await shown(template.title);
+        const before = fixture.post.mock.calls.length;
+        starChanged("artifact", "quiz", false);
+        await vi.waitFor(() =>
+            expect(fixture.post.mock.calls.slice(before)).toContainEqual(["discover/starred", { after: undefined }])
+        );
+    });
+    it("lets guests browse curated work, without private rows or collection writes", async () => {
+        fixture.signedIn = false;
+        mount();
+        await shown(curated.title);
+        expect(lookup("savedStarred")).toBeUndefined();
+        expect(lookup("myCollections")).toBeUndefined();
+        expect(fixture.post.mock.calls.map(([path]) => path)).not.toContain("discover/starred");
+        await click("discoverMenu");
+        await click("collectionAdd");
+        await click(w.signIn);
+        // A late private read must not slip past the guest prompt.
+        await vi.dynamicImportSettled();
+        expect(fixture.signIn).toHaveBeenCalledOnce();
+        expect(called("mine")).toHaveLength(0);
+        expect(called("add")).toHaveLength(0);
+    });
+    it("opens the team row read-only and checks the version before sharing the address", async () => {
+        mount();
+        await click("curatedCollection");
+        await shown(w.byTeam);
+        expect(lookup(w.delete)).toBeUndefined();
+        expect(lookup(w.edit)).toBeUndefined();
+        await click(page.title);
+        expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ listingId: page.listingId, version: 3 }));
+        await click(w.copy);
+        await shown(w.copied);
+        expect(fixture.share).toHaveBeenCalledWith("https://orbit.example/collections/arcade");
+        expect(called("get")).toHaveLength(2);
+    });
+    it("creates from a card and adds only the selected subject and version", async () => {
+        mount();
+        await click("discoverMenu");
+        await click("collectionAdd");
+        await shown(w.privateNote);
+        document.querySelectorAll<HTMLButtonElement>("dialog button.row")[1].click();
+        await tick();
+        await input(1, "Puzzle week");
+        await click(w.create);
+        await shown("Puzzle week");
+        await vi.waitFor(() =>
+            expect(called("add")).toEqual([
+                { action: "add", id: "new", kind: "artifact", subjectId: "quiz", version: 3 },
+            ])
+        );
+        expect(called("create")).toEqual([{ action: "create", title: "Puzzle week", intro: "" }]);
+        expect(called("publish")).toHaveLength(0);
+    });
+    it("keeps the open page picker usable for a private original absent from Discover", async () => {
+        fixture.post.mockRejectedValueOnce({ status: 404 });
+        view = new OpenActions({ target: document.body, props: { id: "quiz", version: 3 } });
+        await click("collectionAdd");
+        await shown("Game night");
+        const toggle = document.querySelector<HTMLButtonElement>("dialog button[aria-pressed=true]");
+        expect(toggle).toBeTruthy();
+        toggle?.click();
+        await vi.waitFor(() =>
+            expect(called("remove")).toEqual([{ action: "remove", id: "one", kind: "artifact", subjectId: "quiz" }])
+        );
+    });
+    it("submits a chat hint for an open nearby page and keeps it out of Orbit's edit body", async () => {
+        current = { ...current, entries: [] };
+        const chat = { kind: "nearby" as const, ref: "test-room" };
+        view = new OpenActions({ target: document.body, props: { id: "quiz", version: 3, chat } });
+        await click("collectionAdd");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("dialog button.choice")?.click();
+        await vi.waitFor(() => expect(called("add")[0]?.chat).toEqual(chat));
+        const parsed = galleryRequest("collections", called("add")[0], true);
+        expect(parsed?.chat).toEqual(chat);
+        expect(parsed?.body).not.toHaveProperty("chat");
+        expect(
+            galleryRequest("collections", { ...called("add")[0], chat: { ...chat, inChat: true } }, true)
+        ).toBeUndefined();
+    });
+    it("renames and deletes a personal collection only on confirmation", async () => {
+        mount();
+        await click("myCollections");
+        await shown(current.title);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.edit);
+        await input(0, "New name");
+        await click(w.save);
+        await shown("New name");
+        expect(called("rename")).toEqual([{ action: "rename", id: "one", title: "New name", intro: current.intro }]);
+        await click(w.delete);
+        expect(called("delete")).toHaveLength(0);
+        await click(w.cancel);
+        await click(w.delete);
+        await click(w.delete);
+        await vi.waitFor(() => expect(called("delete")).toEqual([{ action: "delete", id: "one" }]));
+    });
+    it("reorders with both identities, removes and waits for the check before offering share", async () => {
+        mount();
+        await click("myCollections");
+        await shown(current.title);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.down);
+        await vi.waitFor(() =>
+            expect(called("reorder")[0]?.order).toEqual([
+                { kind: "brick_template", subjectId: "music" },
+                { kind: "artifact", subjectId: "quiz" },
+            ])
+        );
+        await click(w.remove);
+        await vi.waitFor(() => expect(called("remove")[0]?.subjectId).toBe("music"));
+        await click(w.publish);
+        await shown(w.checking);
+        expect(lookup(w.copy)).toBeUndefined();
+        await click(w.hide);
+        await shown(w.publish);
+        expect(called("private")).toEqual([{ action: "private", id: "one" }]);
+    });
+    it("exposes D13 review only to the owner and accepts only the version actually opened", async () => {
+        current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
+        const gallery = mount();
+        await click("myCollections");
+        await shown(w.replacement);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.replacement);
+        expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ version: 3, subjectId: "quiz" }));
+        expect(called("replace")).toHaveLength(0);
+        gallery.$set({ visible: false });
+        await tick();
+        gallery.$set({ visible: true });
+        await click(w.accept);
+        await shown(w.checking);
+        expect(called("replace")).toEqual([
+            { action: "replace", id: "one", kind: "artifact", subjectId: "quiz", version: 3 },
+        ]);
+    });
+    it("a second replacement needs a fresh review, and access loss hides the acceptance action", async () => {
+        current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
+        const gallery = mount();
+        await click("myCollections");
+        await shown(w.replacement);
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await click(w.replacement);
+        await shown(w.accept);
+        gallery.$set({ visible: false });
+        await tick();
+        current = { ...current, entries: [{ ...page, reviewReplacement: true, version: 4 }] };
+        gallery.$set({ visible: true });
+        await shown(w.replacement);
+        expect(lookup(w.accept)).toBeUndefined();
+        gallery.$set({ visible: false });
+        await tick();
+        current = { ...current, entries: [{ ...page, title: "", reviewReplacement: true, unavailable: true }] };
+        gallery.$set({ visible: true });
+        await shown(w.unavailable);
+        expect(required(w.replacement).disabled).toBe(true);
+        expect(called("replace")).toHaveLength(0);
+    });
+    it("blocks private, checking and withdrawn addresses without publishing anything", async () => {
+        const hidden = ["private", "checking", "cant_verify", "needs_changes"] as const;
+        await Promise.all(
+            hidden.map((state) => expect(copyPublicAddress({ collection: { ...current, state } })).rejects.toThrow())
+        );
+        expect(fixture.post).not.toHaveBeenCalled();
+        await expect(copyPublicAddress({ collection: { ...current, state: "public" } })).rejects.toThrow();
+        expect(fixture.share).not.toHaveBeenCalled();
+        expect(called("publish")).toHaveLength(0);
+    });
+    it("allows overlapping subject IDs of different kinds and never moves outside the list", async () => {
+        expect(move(current, 0, -1)).toBeUndefined();
+        expect(move(current, 1, 1)).toBeUndefined();
+        await toggleEntry(current, { kind: "brick_template", subjectId: "quiz", version: 1 });
+        expect(called("add")).toEqual([
+            { action: "add", id: "one", kind: "brick_template", subjectId: "quiz", version: 1 },
+        ]);
+    });
+    it("drops a private read that crossed a session boundary", async () => {
+        fixture.post.mockImplementationOnce(() => {
+            fixture.token = "another";
+            return { collections: [current] };
+        });
+        await expect(listCollections("mine")).rejects.toThrow("Session changed");
+    });
+});
+
+describe("Maker visibility", () => {
+    it("opens a maker in the gallery from the chosen name and returns without exposing an identifier", async () => {
+        mount();
+        await click("discoverMakerName");
+        await shown(maker.bio);
+        expect(called("get")).toContainEqual({ action: "get", handle: maker.handle });
+        expect(document.body.textContent).toContain("A new ending");
+        expect(document.body.textContent).toContain(template.title);
+        expect(document.body.textContent).toContain(curated.title);
+        expect(document.querySelector('[data-testid="discoverSearch"]')).toBeNull();
+        await click("savedBack");
+        expect(document.querySelector('[data-testid="discoverSearch"]')).toBeTruthy();
+    });
+    it("saves privately, previews the visitor response, opts in explicitly and opts out", async () => {
+        mount();
+        await click("myMakerPage");
+        await shown(w.handle);
+        await input(0, "sara");
+        await input(1, "Sara");
+        await input(2, maker.bio);
+        await click(w.save);
+        await vi.waitFor(() => expect(required(w.preview).disabled).toBe(false));
+        expect(called("save")[0]).toEqual({
+            action: "save",
+            handle: "sara",
+            name: "Sara",
+            bio: maker.bio,
+            enabled: false,
+        });
+        await click(w.preview);
+        await shown(maker.bio);
+        expect(called("preview")).toEqual([{ action: "preview" }]);
+        expect(lookup(w.sharePage)).toBeUndefined();
+        await click("savedBack");
+        await click(w.optIn);
+        await shown(w.optOut);
+        expect(called("save")[1]?.enabled).toBe(true);
+        await click(w.optOut);
+        await shown(w.optIn);
+        expect(called("disable")).toHaveLength(1);
+    });
+    it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
+        const close = vi.fn();
+        view = new MakerVisit({ target: document.body, props: { uuid: "visit-sara", close } });
+        await shown("A new ending");
+        expect(called("visit")).toEqual([{ action: "visit", userId: "visit-sara" }]);
+        document.querySelector<HTMLButtonElement>(".project")?.click();
+        expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "quiz", version: 3 }));
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        expect(fixture.gallery).toHaveBeenCalledWith(undefined, "sara");
+        expect(close).toHaveBeenCalled();
+    });
+    it("keeps a refused visit card empty and removes the previous person's pin", async () => {
+        const visit = new MakerVisit({ target: document.body, props: { uuid: "sara", close: vi.fn() } });
+        view = visit;
+        await shown("A new ending");
+        fixture.post.mockRejectedValueOnce({ status: 404 });
+        visit.$set({ uuid: "omar" });
+        await tick();
+        await vi.waitFor(() => expect(called("visit")).toHaveLength(2));
+        expect(document.body.textContent?.trim()).toBe("");
+    });
+    it("keeps guest routes closed to edits, strips extras and rejects client authority", () => {
+        for (const action of ["create", "mine", "publish", "private", "replace", "add", "delete", "pin", "candidates"])
+            expect(galleryRequest("collections", { action, id: "one" }, false)).toBeUndefined();
+        expect(galleryRequest("collections", { action: "mine" }, false)).toBeUndefined();
+        expect(galleryRequest("makers", { action: "disable" }, false)).toBeUndefined();
+        expect(galleryRequest("makers", { action: "preview" }, false)).toBeUndefined();
+        expect(
+            galleryRequest("collections", { action: "mine", viewer: { person: { signedIn: true } } }, true)
+        ).toBeUndefined();
+        expect(galleryRequest("collections", { action: "constructor" }, true)).toBeUndefined();
+        expect(
+            galleryRequest("collections", { action: "replace", kind: "artifact", subjectId: "quiz", id: "one" }, true)
+        ).toBeUndefined();
+        const read = galleryRequest("makers", { action: "get", handle: "sara" }, false);
+        expect(read?.output.parse({ maker: { ...maker, members: ["x"], userId: "hidden", presence: true } })).toEqual({
+            maker,
+        });
+        const guest = galleryRequest("collections", { action: "get", id: "one" }, false);
+        expect(guest?.output.safeParse({ collection: privateCollection }).success).toBe(false);
+        expect(guest?.output.safeParse({ collection: curated }).success).toBe(true);
+    });
+    it("keeps matching Arabic controls, including D13 and opt-out", () => {
+        const ar = savedWords("ar-SA");
+        expect(Object.keys(ar).sort()).toEqual(Object.keys(w).sort());
+        for (const value of Object.values(ar)) expect(value).toMatch(/[\u0600-\u06ff]/);
+    });
+});

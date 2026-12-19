@@ -8,7 +8,7 @@
     export let visible: boolean;
     let shell: DailyPublishing;
     let tab: "yours" | "discover" | "library" = "yours";
-    let focus: { artifactId?: string } | undefined;
+    let focus: { artifactId?: string; maker?: string } | undefined;
     export function shared(result: ShareResult, date?: string) {
         return shell.shared(result, date);
     }
