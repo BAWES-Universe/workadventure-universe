@@ -248,6 +248,30 @@ describe('a Brick card reply on Matrix', () => {
         expect(JSON.stringify(pictureEvents()[0][1]).length).toBeLessThan(1_000);
     });
 
+    it.each([0, 1])(
+        'starts no upload when the Brick is deleted in the very turn between the answer to who is in the chat and the upload (turns after the answer: %i)',
+        async (turns) => {
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            client.sendMessage.mockResolvedValue('$words');
+            await bridge.onEvent(invite());
+            const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
+            let calls = 0;
+            (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
+                // the first answer is for the check before the lookup; the next ones are asked right before each upload
+                if (++calls < 2) return real(...args);
+                // the Brick is deleted right after this answer is given: 0 turns lands before the check ends (caught by it), 1 turn lands between the end of the check and the upload
+                // (a later turn would be after the upload has begun, which nothing can undo)
+                let later: Promise<void> = Promise.resolve();
+                for (let turn = 0; turn < turns; turn++) later = later.then(() => undefined);
+                void later.then(() => (bridge as any).purgedBots.add(BOT));
+                return true;
+            };
+            await bridge.onEvent(message('lamps?'));
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            expect(client.uploadMedia).not.toHaveBeenCalled();
+        }
+    );
+
     it("puts nothing in the chat's media once the Brick is being deleted", async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
