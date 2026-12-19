@@ -178,6 +178,17 @@ describe('which addresses a picture is looked for at (only those the Brick was s
         expect([...into].sort()).toEqual(['https://a.example/p?q=1', 'https://b.example/x', 'https://c.example/y', 'https://d.example/z']);
     });
 
+    it('linksIn: a long run of full stops inside a text is read in linear time, and the address keeps what it should', () => {
+        const into = new Set<string>();
+        const started = Date.now();
+        // a public text file can hold this: the run has no end that would strip it, so a regex for "trailing punctuation" is tried again from every dot
+        linksIn('see https://a.example/' + '.'.repeat(40_000) + 'x', into);
+        linksIn('and https://b.example/page' + '.'.repeat(40_000), into);
+        expect(Date.now() - started).toBeLessThan(250);
+        expect(into.has('https://b.example/page')).toBe(true);
+        expect([...into].filter((key) => key.startsWith('https://a.example/'))).toHaveLength(1);
+    });
+
     it('linksIn: keeps no more than the most it may, and reads a huge answer quickly', () => {
         const into = new Set<string>();
         const started = Date.now();

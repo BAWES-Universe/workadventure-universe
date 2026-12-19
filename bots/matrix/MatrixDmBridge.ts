@@ -4295,11 +4295,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const deadline = setTimeout(() => job.abort(), Math.max(0, timeLeft()));
         deadline.unref?.();
         // `signal` is the step's own (the upload's): a read in that step ends with it too
+        // In time: there is budget left and the budget's signal has not fired (an answer that settles after the deadline but before the timer's callback runs sees an unfired signal)
+        const inTime = () => timeLeft() > 0 && !job.signal.aborted;
         const aloneNow = async (signal?: AbortSignal) => {
             if (!stillOurs()) return false;
             const joined = signal ? anySignal(job.signal, signal) : undefined;
             try {
-                return (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, joined?.signal ?? job.signal)) === true && stillOurs();
+                return (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, joined?.signal ?? job.signal)) === true && inTime() && stillOurs();
             } finally {
                 joined?.release();
             }
@@ -4354,7 +4356,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The last look is the send's own: `still` is asked as the request starts (nothing awaited between it and the request), and the request is bounded by
             // the budget's signal, so a join recorded since, a clearing begun since, or no time left, and nothing goes
-            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>, { signal: job.signal, still: stillOurs });
+            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>, { signal: job.signal, still: () => inTime() && stillOurs() });
             if (sent === undefined) outcomeReason = 'event_suppressed';
             else stored = 0;
         } catch {

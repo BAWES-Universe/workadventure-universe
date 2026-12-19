@@ -481,6 +481,58 @@ describe('a Brick card reply on Matrix', () => {
         expect(stoppedAfter).toBeLessThan(1_450);
     });
 
+    it('sends no picture event when the last look at the chat is answered after the budget ended but before the deadline timer ran (the signal has not fired yet)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 1_500;
+        let calls = 0;
+        let first = 0;
+        // reads: before the words, the first look, one before each upload, the last look (the fifth): that one is answered late, in the same turn of the event loop as the
+        // deadline's timer was due, so the budget's signal has not been aborted when the answer is used
+        client.getJoinedMembers.mockImplementation(async () => {
+            calls++;
+            if (calls === 1) first = Date.now();
+            if (calls === 5) while (Date.now() - first < 1_600);
+            return [ALICE, BOT_USER];
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(5), { timeout: 4_000 });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+        } finally {
+            log.mockRestore();
+        }
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
+    it('starts no upload when the look at the chat before it is answered after the budget ended but before the deadline timer ran', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 1_500;
+        let calls = 0;
+        let first = 0;
+        // the third read is the one before the first upload
+        client.getJoinedMembers.mockImplementation(async () => {
+            calls++;
+            if (calls === 1) first = Date.now();
+            if (calls === 3) while (Date.now() - first < 1_600);
+            return [ALICE, BOT_USER];
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(3), { timeout: 4_000 });
+            await new Promise((resolve) => setTimeout(resolve, 300));
+        } finally {
+            log.mockRestore();
+        }
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
     it('stops the picture event when the budget ends while it is on its way, and the words are untouched', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');

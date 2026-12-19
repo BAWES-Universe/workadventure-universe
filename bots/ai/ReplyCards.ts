@@ -56,12 +56,19 @@ export { linkKey };
 export const SEEN_LINKS_MAX = 500;
 const SEEN_TEXT_MAX = 400_000;
 
+/** The address without the sentence punctuation after it: one scan back from the end (a regex for it is scanned again from every start of a long run of dots). */
+function withoutTrailingPunctuation(address: string): string {
+    let end = address.length;
+    while (end > 0 && '.,;:!?'.includes(address[end - 1])) end--;
+    return address.slice(0, end);
+}
+
 /** Adds the web addresses in `text` (what a tool answered) to `into`, by `linkKey`. One pass, no backtracking. */
 export function linksIn(text: string, into: Set<string>): void {
     const sample = text.length > SEEN_TEXT_MAX ? text.slice(0, SEEN_TEXT_MAX) : text;
     for (const match of sample.matchAll(/https?:\/\/[^\s"'<>\\)\]}]+/g)) {
         if (into.size >= SEEN_LINKS_MAX) return;
-        const key = linkKey(match[0].replace(/[.,;:!?]+$/, ''));
+        const key = linkKey(withoutTrailingPunctuation(match[0]));
         if (key) into.add(key);
     }
 }
