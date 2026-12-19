@@ -89,8 +89,12 @@ export function applyCardPictures(body: unknown, blocks: unknown, update: unknow
         if (!isIndex(entry.segment) || !isIndex(entry.item) || !isRecord(entry.picture)) return undefined;
         const card = next.segments[entry.segment]?.card;
         if (!card || card.kind !== "shortlist") return undefined;
-        const item = card.items[entry.item];
-        if (!item) return undefined;
+        // The blocks are the message's own raw content: a card the parser dropped (no list of items, an item that is not an object) can sit at
+        // that place, and is turned away here instead of throwing
+        const items: unknown = (card as { items?: unknown }).items;
+        if (!Array.isArray(items)) return undefined;
+        const item: unknown = items[entry.item];
+        if (!isRecord(item)) return undefined;
         item.picture = entry.picture as unknown as ReplyPicture;
     }
     const after = parseReplyBlocks(body, next);
