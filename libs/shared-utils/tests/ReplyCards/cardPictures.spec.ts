@@ -246,6 +246,28 @@ describe("the pictures event (no words, only picture references for a reply that
         ).toBeUndefined();
     });
 
+    it.each([
+        ["a card with no list of items", { kind: "shortlist", title: "Odd" }],
+        ["a card whose items are not a list", { kind: "shortlist", title: "Odd", items: "lamps" }],
+        ["a card whose item is a number", { kind: "shortlist", title: "Odd", items: [7, 8] }],
+        ["a card whose item is nothing", { kind: "shortlist", title: "Odd", items: [null, null] }],
+    ])("turns away an entry for %s that the parser dropped, without throwing", (_name, odd) => {
+        const made = reply();
+        const raw = clone(made.blocks) as unknown as { segments: Array<{ text?: string; card?: unknown }> };
+        // the odd card stands for the words " Odd" at the end of the reply
+        raw.segments.push({ text: " Odd", card: odd });
+        const body = `${made.body} Odd`;
+        // the parser turns the odd card back into words, so the reply still reads as a reply with cards
+        const read = parseReplyBlocks(body, raw);
+        expect(read.hasCards).toBe(true);
+        expect(read.dropped.some((reason) => reason.startsWith("card_dropped"))).toBe(true);
+        const target = raw.segments.length - 1;
+        expect(() => applyCardPictures(body, raw, update(entry(0, "mxc://matrix.test/x", target)))).not.toThrow();
+        expect(applyCardPictures(body, raw, update(entry(0, "mxc://matrix.test/x", target)))).toBeUndefined();
+        // the real card of the same reply still takes its picture
+        expect(applyCardPictures(body, raw, update(entry(0)))).toBeDefined();
+    });
+
     it("reads a reply whose words were changed as another reply: the body it is applied to is the message's own", () => {
         const { body, blocks } = reply();
         expect(applyCardPictures(`${body}!`, blocks, update(entry(0)))).toBeUndefined();
