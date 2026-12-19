@@ -869,3 +869,78 @@ describe('A reply made from a file review\'s notes', () => {
         expect(JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls])).toContain('Hello!');
     });
 });
+
+describe('owner cards travel with the exact reply', () => {
+    const at = Date.UTC(2026, 11, 17);
+    const owner = { ownerId: 'user-alice', ownerUuid: 'uuid-alice', isDefault: true };
+
+    function direct(brick: typeof owner | undefined = owner) {
+        const dm = makeBridge();
+        dm.deps.getBotConfig.mockResolvedValue({ botId: BRICK, name: 'Brick', enabled: true, aiProviderRef: 'universe-ai', roomUrl: '', brick });
+        return dm;
+    }
+
+    it('sends a single words event, whitelists markers, and confirms only the event it sent', async () => {
+        const { bridge, client, deps } = direct();
+        const keep = vi.fn();
+        deps.reply.mockResolvedValue({
+            text: 'Here’s where you are.', media: [], keep,
+            bricks: [
+                { kind: 'usage', at, remaining: 999, other: 'private' },
+                { kind: 'asked', category: 'apps', at, amount: 123 },
+                { kind: 'jobs', at: at - 1 }, { kind: 'jobs', at, jobs: ['private'] },
+            ],
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('How much is left?'));
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage.mock.calls[0][2]).toEqual({
+            msgtype: 'm.text', body: 'Here’s where you are.',
+            'universe.brick_usage': { at }, 'universe.brick_asked': { at, category: 'apps' }, 'universe.brick_jobs': { at },
+        });
+        expect(keep).toHaveBeenCalledWith('$evt');
+    });
+
+    it('keeps the existing made and report cards when a usage marker is on the same answer', async () => {
+        const { bridge, client, deps } = direct();
+        deps.reply.mockResolvedValue({ text: 'Here.', media: [], bricks: [
+            { kind: 'made', id: 'b2', name: 'Recipes', line: null, look: null, made: true },
+            { kind: 'report', id: 'note-1', key: 'note-key', noteKind: 'idea', sentAt: at },
+            { kind: 'usage', at }, { kind: 'asked', category: 'computer', at },
+        ] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me.'));
+        expect(client.sendMessage.mock.calls[0][2]).toMatchObject({
+            'universe.brick_usage': { at }, 'universe.brick_asked': { at, category: 'computer' },
+            'universe.brick_made': [{ name: 'Recipes' }], 'universe.brick_reports': [{ id: 'note-1' }],
+        });
+    });
+
+    it('drops invalid times and categories without changing an ordinary answer', async () => {
+        const { bridge, client, deps } = direct();
+        deps.reply.mockResolvedValue({ text: 'Hello.', media: [], bricks: [
+            { kind: 'usage', at: -1 }, { kind: 'usage', at: 0 }, { kind: 'jobs', at: 0.5 },
+            { kind: 'asked', category: 'ai', at }, { kind: 'other', at },
+        ] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Hello'));
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(client.sendText).toHaveBeenCalledWith(BRICK_USER, ROOM, 'Hello.');
+    });
+
+    it.each(['guest', 'visitor', 'group', 'room bot'])('does not send or confirm private words in a %s chat', async (caseName) => {
+        const { bridge, client, deps } = direct();
+        if (caseName === 'room bot') deps.getBotConfig.mockResolvedValue({ botId: BRICK, name: 'Other', enabled: true, aiProviderRef: 'universe-ai', roomUrl: 'room' });
+        deps.checkAccess.mockResolvedValue({ allowed: true, reason: null, user: { uuid: caseName === 'visitor' ? 'another' : owner.ownerUuid, name: 'Alice', isGuest: caseName === 'guest' } });
+        const keep = vi.fn();
+        deps.reply.mockImplementation(async () => {
+            if (caseName === 'group') await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@bob:matrix.test', event_id: '$join-bob', state_key: '@bob:matrix.test', content: { membership: 'join' } });
+            return { text: 'Private answer', media: [], keep, bricks: [{ kind: 'usage', at }] };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me.'));
+        expect(JSON.stringify([client.sendText.mock.calls, client.sendMessage.mock.calls])).not.toMatch(/Private answer|universe\.brick_usage/);
+        expect(keep).not.toHaveBeenCalled();
+    });
+});
