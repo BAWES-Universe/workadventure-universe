@@ -323,4 +323,29 @@ describe('Gate (decoders for the whole server)', () => {
         // The place is free again, not held for the one that gave up
         expect(await gate.acquire(10)).toBe(true);
     });
+
+    it('takes a waiter out of the line when its run is cancelled: no place is handed to it, and its timer is gone', async () => {
+        const gate = new Gate(1);
+        expect(await gate.acquire(10)).toBe(true);
+        const run = new AbortController();
+        const cancelled = gate.acquire(60_000, run.signal);
+        const live = gate.acquire(60_000);
+        const waiting = () => (gate as unknown as { waiting: unknown[] }).waiting.length;
+        expect(waiting()).toBe(2);
+        run.abort();
+        expect(await cancelled).toBe(false);
+        expect(waiting()).toBe(1);
+        // the place goes to the one still waiting, not to the cancelled job
+        gate.release();
+        expect(await live).toBe(true);
+        expect(waiting()).toBe(0);
+    });
+
+    it('turns away a waiter whose run already ended without taking a place', async () => {
+        const gate = new Gate(1);
+        const run = new AbortController();
+        run.abort();
+        expect(await gate.acquire(10, run.signal)).toBe(false);
+        expect(await gate.acquire(10)).toBe(true);
+    });
 });

@@ -141,12 +141,14 @@ describe('a decoder that is killed keeps its place until it has exited', () => {
         const waiting = reasonOf(makeThumbnail(picture, 'image/png', undefined, run.signal));
         await vi.advanceTimersByTimeAsync(0);
         run.abort();
-        // a place frees up: the waiting picture is let in, finds its run over and starts nothing
-        spawned[0].emit('exit', 0, null);
-        spawned[0].emit('close', 1, null);
+        // the run ended: the picture leaves the line at once (no place had to free up for it), and starts nothing
         await vi.advanceTimersByTimeAsync(0);
         expect(await waiting).toBe('decode_failed');
         expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        // a place frees up: nobody is waiting for it any more, so the next picture gets it
+        spawned[0].emit('exit', 0, null);
+        spawned[0].emit('close', 1, null);
+        await vi.advanceTimersByTimeAsync(0);
         // its place is free again: the next picture gets a decoder
         const next = reasonOf(makeThumbnail(picture, 'image/png'));
         await vi.advanceTimersByTimeAsync(0);

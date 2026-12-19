@@ -68,22 +68,34 @@ export class Gate {
 
     constructor(private readonly places: number) {}
 
-    /** Resolves true when the caller has a place (and must call `release`), false when none came free in time. */
-    acquire(waitMs: number): Promise<boolean> {
+    /**
+     * Resolves true when the caller has a place (and must call `release`), false when none came free in time or `signal` was aborted while
+     * waiting (the waiter leaves the line at once and its timer is cleared: a cancelled job is never handed a place it would only give back).
+     */
+    acquire(waitMs: number, signal?: AbortSignal): Promise<boolean> {
+        if (signal?.aborted) return Promise.resolve(false);
         if (this.running < this.places) {
             this.running++;
             return Promise.resolve(true);
         }
         return new Promise<boolean>((resolve) => {
-            const turn = () => {
+            const leave = () => {
                 clearTimeout(timer);
-                resolve(true);
-            };
-            const timer = setTimeout(() => {
+                signal?.removeEventListener('abort', onAbort);
                 const at = this.waiting.indexOf(turn);
                 if (at >= 0) this.waiting.splice(at, 1);
+            };
+            const turn = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', onAbort);
+                resolve(true);
+            };
+            const onAbort = () => {
+                leave();
                 resolve(false);
-            }, waitMs);
+            };
+            const timer = setTimeout(onAbort, waitMs);
+            signal?.addEventListener('abort', onAbort, { once: true });
             this.waiting.push(turn);
         });
     }
@@ -372,7 +384,7 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
     // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
     const wait = deadline === undefined ? DECODE_QUEUE_WAIT_MS : Math.min(DECODE_QUEUE_WAIT_MS, deadline - Date.now());
     if (wait <= 0) throw new PictureRefused('budget');
-    if (!(await decoders.acquire(wait))) throw new PictureRefused('busy');
+    if (!(await decoders.acquire(wait, signal))) throw new PictureRefused(signal?.aborted ? 'decode_failed' : 'busy');
     // The caller's time ran out while this waited for a place: no decoder is started, the place goes back
     if (deadline !== undefined && Date.now() >= deadline) {
         decoders.release();
