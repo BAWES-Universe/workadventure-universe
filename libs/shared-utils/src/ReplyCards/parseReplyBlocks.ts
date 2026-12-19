@@ -146,8 +146,10 @@ export function parseReplyBlocks(body: unknown, blocks: unknown): ParsedReply {
     if (raw.map((segment) => segment.text).join("") !== body) return textOnly(body, ["segment_mismatch"]);
 
     // A definition anywhere in the body (the Brick's own words, or a card that will not be drawn) names links and pictures that a
-    // `![label]` or `[label]` in a drawn card's words would then become, once the card is shown as text
-    const bodyDefinesReference = raw.some((segment) => definesReference(segment.text));
+    // `![label]` or `[label]` in a drawn card's words would then become, once the card is shown as text. The whole body is
+    // read, not each piece: the pieces are one body to a reader, so a definition cut across two pieces (`[sa` + `le]: https://...`)
+    // is still a definition
+    const bodyDefinesReference = definesReference(body);
 
     const dropped: ParseReason[] = [];
     const segments: ParsedSegment[] = [];
