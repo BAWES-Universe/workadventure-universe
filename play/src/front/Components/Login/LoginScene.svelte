@@ -5,7 +5,7 @@
     import { MAX_USERNAME_LENGTH } from "../../Enum/EnvironmentVariable";
     import logoImg from "../images/logo.svg";
     import poweredByWorkAdventureImg from "../images/Powered_By_WorkAdventure_Big.png";
-    import bgMap from "../images/map-exemple.png";
+    import bgMap from "../images/map-exemple-blur-960.webp";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { joinDesktopStore } from "../../Stores/JoinDesktopStore";
     import { LL } from "../../../i18n/i18n-svelte";

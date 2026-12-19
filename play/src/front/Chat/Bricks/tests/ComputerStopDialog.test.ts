@@ -137,6 +137,14 @@ describe("Stop inside the Watch dialog (#2252)", () => {
         target = document.createElement("div");
         document.body.appendChild(target);
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        // Svelte times a transition with now() (performance.now(): milliseconds since the test worker started) and compares it with the stamp that
+        // requestAnimationFrame hands over, which jsdom counts from when its window was made. So a 200 ms outro really takes 200 ms plus however long the
+        // worker had lived before this file started: about half a second on a quiet machine, over a second (the wait of waitFor) on a busy CI runner. That
+        // was the red run. Hand over the same clock now() reads, so an outro lasts what it says.
+        const frame = window.requestAnimationFrame.bind(window);
+        vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+            frame(() => callback(performance.now()))
+        );
     });
     afterEach(() => {
         piece?.$destroy();
