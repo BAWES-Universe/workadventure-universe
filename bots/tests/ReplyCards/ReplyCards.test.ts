@@ -568,7 +568,7 @@ describe('the answer checks leave the cards alone (shieldCards)', () => {
     });
 });
 
-describe('the quiet picture update (addPictures)', () => {
+describe('the pictures event (addPictures)', () => {
     const sentReply = async () => {
         const cards = (await runShowCards(pieces())).cards!;
         return { cards, sent: { body: cards.body, blocks: cards.blocks } };
@@ -591,9 +591,9 @@ describe('the quiet picture update (addPictures)', () => {
             },
         });
         expect(stored).toEqual(['1.0']);
-        expect(picturesOf(outcome.blocks!)).toEqual(['mxc://matrix.test/one', undefined, undefined]);
-        // The words are the same to the letter: only the card field has a picture more
-        expect(outcome.blocks!.segments.map((segment) => segment.text).join('')).toBe(sent.body);
+        // One entry for the item that got a picture, and nothing else: no word of the reply is in what is sent
+        expect(outcome.pictures).toEqual([{ segment: 1, item: 0, picture: { source: 'page', media: 'mxc://matrix.test/one' } }]);
+        expect(JSON.stringify(outcome.pictures)).not.toContain(sent.body.slice(0, 12));
         expect(outcome.report).toMatchObject({
             wanted: 2,
             found: 1,
@@ -610,12 +610,12 @@ describe('the quiet picture update (addPictures)', () => {
             finder: finderAnswering([{ miss: 'no_image' }, { miss: 'no_image' }]),
             store: async () => 'mxc://matrix.test/x',
         });
-        expect(none.blocks).toBeUndefined();
+        expect(none.pictures).toBeUndefined();
         const failing = await addPictures(sent, cards.wanted, {
             finder: finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]),
             store: async () => null,
         });
-        expect(failing.blocks).toBeUndefined();
+        expect(failing.pictures).toBeUndefined();
         expect(failing.report).toMatchObject({
             found: 2,
             stored: 0,
@@ -625,7 +625,7 @@ describe('the quiet picture update (addPictures)', () => {
             finder: finderAnswering([{ thumbnail: thumb }]),
             store: async () => Promise.reject(new Error('down')),
         });
-        expect(throwing.blocks).toBeUndefined();
+        expect(throwing.pictures).toBeUndefined();
     });
 
     it('never replaces a picture an item already has', async () => {
@@ -636,7 +636,8 @@ describe('the quiet picture update (addPictures)', () => {
             finder: finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]),
             store: async (picture) => `mxc://matrix.test/new-${picture.item}`,
         });
-        expect(picturesOf(outcome.blocks!)).toEqual(['mxc://matrix.test/old', 'mxc://matrix.test/new-1', undefined]);
+        // Only the item that had none gets an entry: the picture that was there is never replaced
+        expect(outcome.pictures).toEqual([{ segment: 1, item: 1, picture: { source: 'page', media: 'mxc://matrix.test/new-1' } }]);
     });
 
     it('is over at the budget when a picture never comes: nothing is left running and the tiles stay', async () => {
@@ -654,7 +655,7 @@ describe('the quiet picture update (addPictures)', () => {
             budgetMs: 150,
         });
         expect(Date.now() - started).toBeLessThan(1_000);
-        expect(outcome.blocks).toBeUndefined();
+        expect(outcome.pictures).toBeUndefined();
         expect(askedToStop).toBe(true);
     });
 
@@ -666,7 +667,7 @@ describe('the quiet picture update (addPictures)', () => {
             store: (_picture, signal) => ((storeSignal = signal), new Promise(() => undefined)),
             budgetMs: 1_200,
         });
-        expect(outcome.blocks).toBeUndefined();
+        expect(outcome.pictures).toBeUndefined();
         expect(storeSignal?.aborted).toBe(true);
     });
 
@@ -677,7 +678,7 @@ describe('the quiet picture update (addPictures)', () => {
             finder,
             store: async () => 'mxc://matrix.test/x',
         });
-        expect(outcome.blocks).toBeUndefined();
+        expect(outcome.pictures).toBeUndefined();
         expect(finder.findEach).not.toHaveBeenCalled();
     });
 

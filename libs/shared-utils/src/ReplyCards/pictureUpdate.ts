@@ -28,8 +28,8 @@ function shortlistOnlyAddsPictures(before: ShortlistCard, after: ShortlistCard):
 
 /**
  * Whether `after` is `before` with pictures added to items that had none: the same words, the same cards, the same items, in the same
- * order, and nothing else different. This is the only change a Brick's quiet picture update (the same message, edited once) may make, and
- * it is the one rule both the bot server (before it sends the update) and the game (before it accepts one) apply. A picture that was
+ * order, and nothing else different. This is the only change a Brick's picture update (the pictures event of `cardPictures.ts`, which carries no words) may make
+ * to the reply it points at, and `applyCardPictures` applies it on both sides (the bot server before it sends the event, the game before it accepts one). A picture that was
  * there is never replaced or removed, and a word, a link or a price never changes.
  */
 export function onlyAddsPictures(before: ParsedReply, after: ParsedReply): boolean {

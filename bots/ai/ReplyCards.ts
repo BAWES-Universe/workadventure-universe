@@ -18,9 +18,11 @@ import {
     parseReplyBlocks,
     MAX_PICTURES_PER_REPLY,
     buildReplyBlocks,
-    onlyAddsPictures,
+    CARD_PICTURES_VERSION,
+    applyCardPictures,
     validateCard,
     CardRejected,
+    type CardPictureEntry,
     type ReplyBlocks,
     type ReplyCard,
     type ReplyPiece,
@@ -432,12 +434,11 @@ export function pictureReportLine(report: PictureUpdateReport): string {
 }
 
 /**
- * The quiet picture update of a reply whose words are already sent (agreed rules D5): looks for each wanted item's own picture, stores what
- * was found in the chat, and gives back the card field with those pictures added, or nothing to send. ONE budget covers it all (finding,
+ * The pictures of a reply whose words are already sent (agreed rules D5): looks for each wanted item's own picture, stores what was found in
+ * the chat, and gives back the picture entries to send (the pictures event, no words), or nothing to send. ONE budget covers it all (finding,
  * redrawing and storing run in parallel, a page shared by two items is fetched once, and everything still running when the budget is spent
- * is cancelled). The field it gives back is read with the parser the game uses and must differ from the one that was sent ONLY by pictures
- * added to items that had none (`onlyAddsPictures`, the same rule the game applies before it accepts the update); if it does not, nothing is sent
- * and the tiles stay. Never throws.
+ * is cancelled). The entries it gives back are read with the rule the game applies before it accepts the event (`applyCardPictures`: only
+ * pictures added to shortlist items that had none); if they do not pass, nothing is sent and the tiles stay. Never throws.
  *
  * `store` puts a thumbnail in the chat and returns its media reference (`mxc://...`), or nothing when it could not; it is told to stop when
  * the budget is spent.
@@ -450,7 +451,7 @@ export async function addPictures(
         store: (picture: CardPicture, signal: AbortSignal) => Promise<string | null | undefined>;
         budgetMs?: number;
     }
-): Promise<{ blocks?: ReplyBlocks; report: PictureUpdateReport }> {
+): Promise<{ pictures?: CardPictureEntry[]; report: PictureUpdateReport }> {
     const started = Date.now();
     const budget = deps.budgetMs ?? CARD_PICTURES_BUDGET_MS;
     const report: PictureUpdateReport = { wanted: wanted.length, found: 0, stored: 0, misses: {}, ms: 0 };
@@ -491,20 +492,19 @@ export async function addPictures(
         await Promise.race([lookups, new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))]);
         report.stored = stored.length;
         if (stored.length === 0) return { report };
-        const blocks = JSON.parse(JSON.stringify(sent.blocks)) as ReplyBlocks;
+        // One entry for each item that was given a picture, and only for an item that had none
+        const pictures: CardPictureEntry[] = [];
         for (const entry of stored) {
-            const card = blocks.segments[entry.segment]?.card;
+            const card = sent.blocks.segments[entry.segment]?.card;
             const item = card && card.kind === 'shortlist' ? card.items[entry.item] : undefined;
-            if (item && !item.picture) item.picture = { source: 'page', media: entry.mxc };
+            if (item && !item.picture) pictures.push({ segment: entry.segment, item: entry.item, picture: { source: 'page', media: entry.mxc } });
         }
-        // Read back with the game's own parser: the update may only add pictures to items that had none, or it is not sent
-        const before = parseReplyBlocks(sent.body, sent.blocks);
-        const after = parseReplyBlocks(sent.body, blocks);
-        if (after.dropped.length > 0 || !onlyAddsPictures(before, after)) {
+        // Read back with the game's own rule: the pictures must be exactly pictures added to items of the reply that went out, or nothing is sent
+        if (pictures.length === 0 || !applyCardPictures(sent.body, sent.blocks, { v: CARD_PICTURES_VERSION, pictures })) {
             miss('reference');
             return { report };
         }
-        return { blocks, report };
+        return { pictures, report };
     } catch {
         miss('build_failed');
         return { report };
