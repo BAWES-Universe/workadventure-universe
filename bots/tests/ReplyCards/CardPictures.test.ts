@@ -651,3 +651,107 @@ describe('CardPictureFinder: the fetches of one reply and of the whole server', 
         expect(answers[1]).toHaveProperty('thumbnail');
     });
 });
+
+describe('CardPictureFinder: CodeRabbit review of 19 Dec', () => {
+    const og = (address: string) => `<meta property="og:image" content="${address}">`;
+    const ld = (own: string) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Lumo Fold Lamp', image: own })}</script>`;
+
+    it('keeps the Product-image requirement after a redirect: an unlisted photo of the same site is no evidence for an item only a Product matches', async () => {
+        const listed = 'https://lumo-store.example/lamp.png';
+        const unlisted = 'https://lumo-store.example/chair-large.png';
+        // the page is about a chair, a lamp is listed on it with its own picture; that picture's address sends on to another photo of the shop
+        const page = product(og(listed) + ld(listed), 'Oak Dining Chair');
+        const sent = redirectingFetcher(
+            { [PAGE]: { body: page, contentType: 'text/html' }, [unlisted]: { body: png(), contentType: 'image/png' } },
+            { [listed]: unlisted }
+        );
+        expect(await new CardPictureFinder(sent.fetcher).find(item, soon())).toEqual({ miss: 'fetch_refused_url' });
+        expect(sent.asked).not.toContain(unlisted);
+        // the listed picture itself, with no redirect, is still the item's picture
+        const direct = redirectingFetcher({ [PAGE]: { body: page, contentType: 'text/html' }, [listed]: { body: png(), contentType: 'image/png' } }, {});
+        expect(await new CardPictureFinder(direct.fetcher).find(item, soon())).toHaveProperty('thumbnail');
+        // a page whose own title matches keeps its ordinary same-site photo redirects
+        const own = redirectingFetcher(
+            { [PAGE]: { body: product(og('https://lumo-store.example/p.png')), contentType: 'text/html' }, [unlisted]: { body: png(), contentType: 'image/png' } },
+            { 'https://lumo-store.example/p.png': unlisted }
+        );
+        expect(await new CardPictureFinder(own.fetcher).find(item, soon())).toHaveProperty('thumbnail');
+    });
+
+    it('reads nested Product pictures in bounded time and bounded depth, and keeps strings and { url } entries', () => {
+        // a page can nest an image list as deep as its size allows: only six levels are read, and only 50 entries of a list
+        const depth = 2000;
+        const nested = '["https://x.example/leaf.jpg",'.repeat(depth) + '"https://x.example/too-deep.jpg"' + ']'.repeat(depth);
+        const started = Date.now();
+        const facts = readPageFacts(`<script type="application/ld+json">{"@type":"Product","name":"Lamp","image":${nested}}</script>`);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(facts.productImages).not.toContain('https://x.example/too-deep.jpg');
+        const plain = readPageFacts(
+            `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Lamp', image: ['https://x.example/a.jpg', { url: 'https://x.example/b.jpg' }, 'https://x.example/c.jpg'] })}</script>`
+        );
+        expect(plain.productImages).toEqual(['https://x.example/a.jpg', 'https://x.example/b.jpg', 'https://x.example/c.jpg']);
+        const wide = readPageFacts(
+            `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Lamp', image: Array.from({ length: 500 }, (_, n) => `https://x.example/${n}.jpg`) })}</script>`
+        );
+        expect(wide.productImages.length).toBeLessThanOrEqual(50);
+    });
+
+    it('charges the wait for a place against the fetch: a place that frees up at the deadline starts nothing, and an earlier one gets only what is left', async () => {
+        const held: number[] = [];
+        for (let place = 0; place < MAX_CONCURRENT_CARD_FETCHES; place++) if (await cardFetches.acquire(0)) held.push(place);
+        expect(held).toHaveLength(MAX_CONCURRENT_CARD_FETCHES);
+        const seenTimeouts: number[] = [];
+        const fetcher = {
+            async fetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+                seenTimeouts.push(options.timeoutMs);
+                return { body: Buffer.from(product()), contentType: 'text/html', finalUrl: url };
+            },
+        } as unknown as SafeFetcher;
+        try {
+            // a place frees up 400 ms into a 600 ms budget: the page fetch gets at most the 200 ms left, not a fresh 600
+            const finder = new CardPictureFinder(fetcher);
+            const pending = finder.find(item, Date.now() + 600);
+            setTimeout(() => cardFetches.release(), 400);
+            await pending;
+            held.pop();
+            expect(seenTimeouts).toHaveLength(1);
+            expect(seenTimeouts[0]).toBeLessThanOrEqual(220);
+            // a place that is handed over after the time is spent: nothing is fetched, and the place goes straight back
+            seenTimeouts.length = 0;
+            const acquire = vi.spyOn(cardFetches, 'acquire').mockImplementation(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 150));
+                return true;
+            });
+            const release = vi.spyOn(cardFetches, 'release').mockImplementation(() => undefined);
+            try {
+                expect(await finder.find(item, Date.now() + 100)).toEqual({ miss: 'page_timeout' });
+                expect(seenTimeouts).toEqual([]);
+                expect(release).toHaveBeenCalledTimes(1);
+            } finally {
+                acquire.mockRestore();
+                release.mockRestore();
+            }
+        } finally {
+            for (let place = 0; place < held.length; place++) cardFetches.release();
+        }
+    });
+
+    it('hands a late answer over as a budget miss (an item in flight when the budget ended), not as a picture', async () => {
+        vi.useFakeTimers();
+        try {
+            const finder = new CardPictureFinder(fakeFetcher({}).fetcher);
+            // the answer comes after the budget, and before the timer that ends the run has run
+            vi.spyOn(finder, 'find').mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 500);
+                return { miss: 'no_image' as const } as never;
+            });
+            const results: unknown[] = [];
+            await finder.findEach([{ title: 'Lamp one', link: PAGE }], 200, (_index, result) => {
+                results.push(result);
+            });
+            expect(results).toEqual([{ miss: 'budget' }]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
