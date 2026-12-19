@@ -270,6 +270,21 @@ describe('SafeFetcher', () => {
         expect(cut.body.length).toBe(1000);
     });
 
+    it('keeps nothing and joins nothing once a truncated body is complete, even when the rest of it unpacks huge', async () => {
+        const concat = vi.spyOn(Buffer, 'concat');
+        try {
+            const cut = await anyAddress().fetch(url('/gzip-bomb'), { ...html, truncate: true });
+            expect(cut.body.length).toBe(1000);
+            const joinedAtTheEnd = concat.mock.calls.length;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            expect(concat.mock.calls.length).toBe(joinedAtTheEnd);
+            // the only join of this answer's chunks is the one that made the body
+            expect(concat.mock.results.filter((result) => (result.value as Buffer).length === 1000)).toHaveLength(1);
+        } finally {
+            concat.mockRestore();
+        }
+    });
+
     it('counts the decoded bytes: a small file that unpacks huge is stopped at the same cap', async () => {
         expect(await reasonOf(anyAddress().fetch(url('/gzip-bomb'), html))).toBe('too_big');
         const packed = await anyAddress().fetch(url('/gzip'), html);
