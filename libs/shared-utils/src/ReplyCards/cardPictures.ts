@@ -74,7 +74,11 @@ const isIndex = (value: unknown): value is number => typeof value === "number" &
  */
 export function applyCardPictures(body: unknown, blocks: unknown, update: unknown): ParsedReply | undefined {
     if (!isRecord(update) || update.v !== CARD_PICTURES_VERSION || !Array.isArray(update.pictures)) return undefined;
+    // Nothing but the version, the pictures and the pointer at the words: an event that carries anything else (a body, say) is not this event, so a later change
+    // cannot send words along with the pictures by accident
+    if (!hasOnly(update, ["v", "pictures", "m.relates_to"])) return undefined;
     const entries = update.pictures as unknown[];
+    // Also the bound on the work: an event with more entries than a reply may hold is turned away before any entry is read
     if (entries.length < 1 || entries.length > MAX_PICTURES_PER_REPLY) return undefined;
     const before = parseReplyBlocks(body, blocks);
     if (!before.hasCards || !isRecord(blocks) || !Array.isArray(blocks.segments)) return undefined;
