@@ -309,6 +309,58 @@ describe('a Brick card reply on Matrix', () => {
         expect(client.uploadMedia).not.toHaveBeenCalled();
     });
 
+    it('counts the first look at who is in the chat in the one picture budget: a slow answer ends the picture work with no lookup, no upload and no event', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 300;
+        const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
+        (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
+            await new Promise((resolve) => setTimeout(resolve, 1_200));
+            return real(...args);
+        };
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true));
+            // the late answer changes nothing
+            await new Promise((resolve) => setTimeout(resolve, 1_300));
+        } finally {
+            log.mockRestore();
+        }
+        expect(found.runs).toBe(0);
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(pictureEvents()).toHaveLength(0);
+        // the words went out first and are untouched
+        expect(cardSends()).toHaveLength(1);
+    });
+
+    it('counts the last look at who is in the chat in the same budget: if it is not answered in time, the stored pictures are not sent', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 2_000;
+        const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
+        let calls = 0;
+        (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
+            // the first look, and the one before each upload, are quick; the last one, right before the event, is not
+            if (++calls <= 3) return real(...args);
+            await new Promise((resolve) => setTimeout(resolve, 3_500));
+            return real(...args);
+        };
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true), { timeout: 4_000 });
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+        } finally {
+            log.mockRestore();
+        }
+        expect(calls).toBe(4);
+        expect(client.uploadMedia).toHaveBeenCalledTimes(2);
+        expect(pictureEvents()).toHaveLength(0);
+    }, 15_000);
+
     it('sends no event when someone joined after the pictures were stored and before the event went out', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
