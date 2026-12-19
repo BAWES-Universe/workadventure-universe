@@ -26,7 +26,7 @@ const lamps = {
 const args = { pieces: [{ text: 'Two lamps to look at.' }, { card: lamps }] };
 
 function serviceWithMemory() {
-    const memory: { pendingCards?: PendingCards; dmRoomId: string } = { dmRoomId: '!room:chat' };
+    const memory: { pendingCards?: PendingCards; linksSeen?: Set<string>; dmRoomId: string } = { dmRoomId: '!room:chat' };
     const service = new AIService({ getMemory: () => memory } as never, null!, '');
     // b1 is a live Brick (cards are for a Brick's chat only)
     service.noteBrick('b1', { isDefault: false });
@@ -56,6 +56,61 @@ describe('is universe_show_cards offered', () => {
         const { service } = serviceWithMemory();
         expect(await offered(service, 'world', { getAllPeople: () => [] })).not.toContain('universe_show_cards');
         expect(await offered(service, 'world')).not.toContain('universe_show_cards');
+    });
+});
+
+describe('the addresses the Brick was shown this turn (the only ones a picture is looked for at)', () => {
+    const answered = (name: string, result: unknown) => [{ id: 'r1', name, result }];
+    const links = (memory: { linksSeen?: Set<string> }) => [...(memory.linksSeen ?? [])].sort();
+
+    it("keeps the addresses of the Brick's own page reading and of a plain search tool, and none from anything else", () => {
+        const { service, memory } = serviceWithMemory();
+        const page = { url: 'https://reader.example/page', content: 'Try https://lumo-store.example/fold or https://atelier-home.example/mush.' };
+        const servers = new Map<string, any>([
+            ['tavily_search', { serverName: 'tavily' }],
+            ['search_mail', { serverName: 'gmail', readyMade: true }],
+            ['search_files', { serverName: 'drive', appAction: { slug: 'DRIVE_SEARCH' } }],
+            ['get_messages', { serverName: 'plain' }],
+            ['send_message', { serverName: 'plain' }],
+        ]);
+        service['noteSeenLinks']('b1', 7, answered('read_web_page', page), servers);
+        expect(links(memory)).toEqual(['https://atelier-home.example/mush', 'https://lumo-store.example/fold', 'https://reader.example/page']);
+
+        const other = serviceWithMemory();
+        service['noteSeenLinks'].call(other.service, 'b1', 7, answered('tavily_search', { results: [{ url: 'https://found.example/lamp' }] }), servers);
+        expect(links(other.memory)).toEqual(['https://found.example/lamp']);
+
+        // an App for the person's own accounts shows addresses made for them; a name that is not a lookup is not one
+        for (const name of ['search_mail', 'search_files', 'get_messages', 'send_message', 'universe_show_cards', 'not_in_the_list']) {
+            const one = serviceWithMemory();
+            one.service['noteSeenLinks']('b1', 7, answered(name, { text: 'https://private.example/confirm?token=abc' }), servers);
+            expect(links(one.memory), name).toEqual([]);
+        }
+    });
+
+    it('a card is given pictures to look for only at those addresses, and the rest stay plain links', async () => {
+        const { service, memory } = serviceWithMemory();
+        service['noteSeenLinks']('b1', 7, answered('read_web_page', { url: 'https://lumo-store.example/fold', content: 'x' }), new Map());
+        const results = await service['executeToolCalls'](
+            [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
+            undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
+            false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+        );
+        expect(results[0].result.success).toBe(true);
+        expect(memory.pendingCards?.wanted.map((entry) => entry.link)).toEqual(['https://lumo-store.example/fold']);
+        // the link the Brick was never shown is still in the card
+        expect(memory.pendingCards?.body).toContain('https://atelier-home.example/mush');
+    });
+
+    it('a Brick that was shown nothing gets no lookup at all', async () => {
+        const { service, memory } = serviceWithMemory();
+        const results = await service['executeToolCalls'](
+            [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
+            undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
+            false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+        );
+        expect(results[0].result.success).toBe(true);
+        expect(memory.pendingCards?.wanted).toEqual([]);
     });
 });
 
@@ -105,6 +160,8 @@ describe('a call to universe_show_cards', () => {
 
     it('ends the turn with the reply: the body is the line, the cards wait for the send, and the words are not held for a missing picture', async () => {
         const { service, memory } = serviceWithMemory();
+        // both links were shown to the Brick by its own web lookups this turn
+        memory.linksSeen = new Set(['https://lumo-store.example/fold', 'https://atelier-home.example/mush']);
         const results = await call(service);
         expect(results[0].result.success).toBe(true);
         expect(sharedLineOf(results)).toContain('Two lamps to look at.');
