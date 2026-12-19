@@ -27,7 +27,7 @@ import {
     type ReplyCard,
     type ReplyPiece,
 } from '../../libs/shared-utils/src/ReplyCards';
-import { CardPictureFinder, type PictureMiss } from '../services/CardPictures';
+import { CardPictureFinder, type PictureMiss, type PictureResult } from '../services/CardPictures';
 import type { Thumbnail } from '../services/ImageThumbnail';
 
 /**
@@ -466,30 +466,39 @@ export async function addPictures(
         // Finding gets all the budget but the share kept for storing; a picture found is stored while the others are still being looked for
         const deadline = started + budget;
         const stored: { segment: number; item: number; mxc: string }[] = [];
+        // What each handler does with its answer (storing the picture) is waited for here, under this run's own deadline: the lookup does not wait for it
+        const handlers: Promise<void>[] = [];
+        const handle = async (index: number, answer: PictureResult) => {
+            if (!('thumbnail' in answer)) {
+                miss(answer.miss);
+                return;
+            }
+            report.found++;
+            const left = deadline - Date.now();
+            if (left <= 0 || stop.signal.aborted) {
+                miss('not_stored');
+                return;
+            }
+            const picture: CardPicture = { segment: wanted[index].segment, item: wanted[index].item, thumbnail: answer.thumbnail };
+            const mxc = await storeWithin((signal) => {
+                return deps.store(picture, anyOf(signal, stop.signal));
+            }, left);
+            if (mxc) stored.push({ segment: picture.segment, item: picture.item, mxc });
+            else miss('not_stored');
+        };
+        const stopped = new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }));
         const lookups = finder.findEach(
             wanted,
             Math.max(0, budget - STORE_RESERVE_MS),
-            async (index, answer) => {
-                if (!('thumbnail' in answer)) {
-                    miss(answer.miss);
-                    return;
-                }
-                report.found++;
-                const left = deadline - Date.now();
-                if (left <= 0 || stop.signal.aborted) {
-                    miss('not_stored');
-                    return;
-                }
-                const picture: CardPicture = { segment: wanted[index].segment, item: wanted[index].item, thumbnail: answer.thumbnail };
-                const mxc = await storeWithin((signal) => {
-                    return deps.store(picture, anyOf(signal, stop.signal));
-                }, left);
-                if (mxc) stored.push({ segment: picture.segment, item: picture.item, mxc });
-                else miss('not_stored');
+            (index, answer) => {
+                const work = handle(index, answer);
+                handlers.push(work.catch(() => undefined));
+                return work;
             },
             stop.signal
         );
-        await Promise.race([lookups, new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))]);
+        // The lookup is done once every answer was handed over; the stores that answers started are waited for after that, and the whole run ends with its budget
+        await Promise.race([lookups.then(() => Promise.all(handlers)), stopped]);
         report.stored = stored.length;
         if (stored.length === 0) return { report };
         // One entry for each item that was given a picture, and only for an item that had none

@@ -138,6 +138,13 @@ function decodedPath(pathname: string): string | undefined {
 /** Names that mean "not this item's photo". A product can be called `hero` or `pixel` (a phone): those count only as a spacer or a tracking pixel would be named. */
 const NOT_A_PHOTO = /(?:^|[/_.-])(?:logo|favicon|sprite|icon|banner|placeholder|default[-_]?(?:image|img)|header|social[-_]?share|og[-_]?default|blank\.(?:gif|png|jpe?g|webp)|spacer|(?:tracking[-_]?|1x1[-_]?)pixel|pixel\.(?:gif|png))(?:[/_.-]|$)/i;
 
+/** An address as the request that is made for it (the part after # is never sent): two addresses with the same request are the same picture. */
+function withoutFragment(address: URL): string {
+    const copy = new URL(address.href);
+    copy.hash = '';
+    return copy.href;
+}
+
 /**
  * The part of a host that is one site's, by the Public Suffix List (its private part too): `shop.lumo-store.example` and
  * `www.lumo-store.example` are the same site, while `alice.github.io` and `bob.github.io` are two. A host the list does not
@@ -306,7 +313,7 @@ export class CardPictureFinder {
         );
         for (const entry of matching.flatMap((own) => own.images)) {
             try {
-                named.add(new URL(entry, page.finalUrl).href);
+                named.add(withoutFragment(new URL(entry, page.finalUrl)));
             } catch {
                 // an address that is not one names nothing
             }
@@ -319,11 +326,11 @@ export class CardPictureFinder {
         const evidence = (address: URL): PictureMiss | undefined => {
             if (NOT_A_PHOTO.test(address.pathname)) return 'logo_or_banner';
             // Another site's picture counts only when the page names it again as the product's own (schema.org)
-            if (siteOf(address.hostname) !== pageSite && !named.has(address.href)) return 'other_site';
-            if (productOnly && !named.has(address.href)) return 'title_mismatch';
+            if (siteOf(address.hostname) !== pageSite && !named.has(withoutFragment(address))) return 'other_site';
+            if (productOnly && !named.has(withoutFragment(address))) return 'title_mismatch';
             return undefined;
         };
-        if (productOnly && !named.has(image.href)) return { miss: 'title_mismatch' };
+        if (productOnly && !named.has(withoutFragment(image))) return { miss: 'title_mismatch' };
         const refused = evidence(image);
         if (refused) return { miss: refused };
         if (remaining() <= 0) return { miss: 'budget' };
@@ -360,7 +367,9 @@ export class CardPictureFinder {
     private async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
         // The time of this fetch runs from now: what the wait for a place takes is taken from it, so a place that frees up at the deadline starts nothing
         const until = Date.now() + options.timeoutMs;
-        if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs))))) throw new SafeFetchError('busy');
+        if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs)), options.signal))) {
+            throw new SafeFetchError(options.signal?.aborted ? 'timeout' : 'busy');
+        }
         try {
             const timeoutMs = until - Date.now();
             if (options.signal?.aborted || timeoutMs <= 0) throw new SafeFetchError('timeout');
@@ -379,7 +388,7 @@ export class CardPictureFinder {
      * Looks up the pictures of a list of items, a few at a time, inside ONE time budget, and hands each answer to `onResult` as soon as it
      * is ready (so a picture can be stored while the others are still being looked for). A page or picture address that two items share is
      * fetched once. When the budget is spent, or `signal` is aborted, every fetch still running is cancelled (its connection is closed) and
-     * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over. Never throws.
+     * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over (not when the handlers are done with them: a handler that never ends does not hold the lookup, and its own failure is only its item's). Never throws.
      */
     async findEach(
         items: { title: string; link?: string }[],
@@ -411,12 +420,12 @@ export class CardPictureFinder {
             },
         };
         const answered = new Set<number>();
-        const handing: Promise<void>[] = [];
         const hand = (index: number, result: PictureResult) => {
             if (answered.has(index)) return;
             answered.add(index);
-            // An answer handed over that throws at once (not only one that rejects later) loses only its own item: the async wrapper turns both into a rejection that is caught here
-            handing.push((async () => onResult(index, result))().catch(() => undefined));
+            // An answer handed over that throws at once (not only one that rejects later) loses only its own item: the async wrapper turns both into a rejection that is caught here.
+            // What a handler does with it (an upload, say) is the caller's to wait for under the caller's own deadline: this lookup does not wait on it
+            void (async () => onResult(index, result))().catch(() => undefined);
         };
         let next = 0;
         const worker = async () => {
@@ -437,7 +446,6 @@ export class CardPictureFinder {
             cancel.abort();
         }
         items.forEach((_, index) => hand(index, { miss: 'budget' }));
-        await Promise.all(handing);
     }
 
     /**

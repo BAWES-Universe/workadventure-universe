@@ -270,6 +270,48 @@ describe('CardPictureFinder.find', () => {
         expect('thumbnail' in (await new CardPictureFinder(named.fetcher).find(item, soon()))).toBe(true);
     });
 
+    it('compares the request, not the address with its # part: og:image with a fragment and the Product without one are the same picture', async () => {
+        const away = '<meta property="og:image" content="https://pics.other.example/lamp.png#gallery">';
+        const ld = `<script type="application/ld+json">{"@type":"Product","name":"Lumo Fold Lamp","image":"https://pics.other.example/lamp.png"}</script>`;
+        const named = fakeFetcher({
+            [PAGE]: { body: product(away + ld), contentType: 'text/html' },
+            'https://pics.other.example/lamp.png#gallery': { body: png(), contentType: 'image/png' },
+            'https://pics.other.example/lamp.png': { body: png(), contentType: 'image/png' },
+        });
+        expect('thumbnail' in (await new CardPictureFinder(named.fetcher).find(item, soon()))).toBe(true);
+        // and the other way round
+        const reversed = fakeFetcher({
+            [PAGE]: {
+                body: product(
+                    '<meta property="og:image" content="https://pics.other.example/lamp.png">' +
+                        ld.replace('lamp.png', 'lamp.png#fromproduct')
+                ),
+                contentType: 'text/html',
+            },
+            'https://pics.other.example/lamp.png': { body: png(), contentType: 'image/png' },
+        });
+        expect('thumbnail' in (await new CardPictureFinder(reversed.fetcher).find(item, soon()))).toBe(true);
+        // a fragment does not make another picture the product's own
+        const other = fakeFetcher({
+            [PAGE]: { body: product('<meta property="og:image" content="https://pics.other.example/chair.png#lamp.png">' + ld), contentType: 'text/html' },
+            'https://pics.other.example/chair.png#lamp.png': { body: png(), contentType: 'image/png' },
+        });
+        expect(await new CardPictureFinder(other.fetcher).find(item, soon())).toEqual({ miss: 'other_site' });
+    });
+
+    it('a handler that never ends does not hold the lookup: it settles once every answer was handed over', async () => {
+        const finder = new CardPictureFinder(fakeFetcher({}).fetcher);
+        vi.spyOn(finder, 'find').mockResolvedValue({ miss: 'no_image' as const } as never);
+        const handed: number[] = [];
+        const started = Date.now();
+        await finder.findEach([{ title: 'Lamp one', link: PAGE }, { title: 'Lamp two', link: PAGE }], 5_000, (index) => {
+            handed.push(index);
+            return new Promise<void>(() => undefined);
+        });
+        expect(handed.sort()).toEqual([0, 1]);
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
     it("takes another site's picture only from the Product that is this item (a name and its pictures stay together)", async () => {
         const away = '<meta property="og:image" content="https://pics.other.example/chair.png">';
         const both =
