@@ -67,6 +67,8 @@ export interface WantedPicture {
 export const CARD_PICTURES_BUDGET_MS = 4_000;
 export const STORE_RESERVE_MS = 1_000;
 export const PICTURE_LOOKUP_BUDGET_MS = CARD_PICTURES_BUDGET_MS - STORE_RESERVE_MS;
+/** Kept out of what finding and storing may use: the last look at who is in the chat, made right before the pictures event goes out, is part of the same budget. */
+export const FINAL_CHECK_RESERVE_MS = 500;
 
 /** How long storing the pictures may take: what finding them (`lookupMs`) left of the one budget. Nothing left means nothing is stored. */
 export function storeBudgetMs(lookupMs: number): number {
