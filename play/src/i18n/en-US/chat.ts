@@ -2172,6 +2172,13 @@ const chat: BaseTranslation = {
             keyField: "Your {short:string} key",
             keyFind: "Where do I find it?",
             keyChecked: "Checked once with “{check:string}”. Nothing is sent or charged.",
+            keyTapIntro:
+                "To test the key first, Universe can send this one request to {host:string}, with your key in {where:string}. Nothing is sent unless you tap “Check and save”.",
+            keyTapInHeader: "the “{name:string}” header",
+            keyTapInQuery: "the “{name:string}” part of the address",
+            keyTapBody: "With this content:",
+            keyCheckSave: "Check and save",
+            keySaveOnly: "Save without checking",
             keyPayments:
                 "Pages you make can take a payment through it: buyers are sent to {hosts:string} to pay, and a payment counts only when the service itself says {paid:string}.",
             keyPaymentsModes: "A test key never counts as a real payment.",
