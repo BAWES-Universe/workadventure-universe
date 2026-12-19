@@ -8,7 +8,7 @@
  * - Usage tracking
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
@@ -32,13 +32,13 @@ import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
 import type { ToolHeading } from '../mcp/ToolCatalog';
-import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
+import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
 import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import { AppActionSorter } from '../mcp/AppActionSorter';
 import { ToolPolicySource } from '../mcp/ToolPolicy';
 import type { ToolApprovals } from '../mcp/ToolApprovals';
-import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownerNoteText, settleOutcomeOf, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type SettleOutcome } from '../mcp/AppUse';
+import { alreadyAskedLine, appNotUsedLine, narrowToReturns, SHARED_FAILED_LINE, ownUseOutcomeOf, settleOutcomeOf, validAppUseId, type AppUseAnswer, type AppUseCheck, type AppUseContext, type AppUseRequest, type AppUseSettle, type OwnerNote, type AppUseSettlement } from '../mcp/AppUse';
 import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
@@ -206,11 +206,79 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
 
-/** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
-/** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
+/** Retry delivery of the same outcome only. The App call itself is never repeated here. */
 export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 
+/** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 const PERSON_BACK_WAIT_MS = 1500;
+
+/** Never repair an App batch into an action the model did not finish specifying. */
+function parseAppBatch(input: unknown): Record<string, unknown> | null {
+    try {
+        const args = typeof input === 'string' ? JSON.parse(input) : input;
+        return batchParts(args) ? args as Record<string, unknown> : null;
+    } catch {
+        return null;
+    }
+}
+
+/** A reply owns its guard across tool rounds. Rewriting the same reply keeps it, a new message starts fresh. */
+function appAttempts(memory?: BotPlayerMemory, fresh = false) {
+    const uncertain = (!fresh && memory?.sharedUncertain) || new Set<string>();
+    const completed = (!fresh && memory?.completedBatchWrites) || new Set<string>();
+    const inFlight = (!fresh && memory?.sharedInFlight) || new Map<string, Promise<unknown>>();
+    if (memory) {
+        memory.sharedUncertain = uncertain;
+        memory.completedBatchWrites = completed;
+        memory.sharedInFlight = inFlight;
+    }
+    return { uncertain, completed, inFlight };
+}
+
+/** One model call can dispatch to several Apps. Claim each write before approvals or counting,
+ * so a parallel copy waits for the original and consumes neither a card nor a second place. */
+class AppWrites {
+    private readonly pending = new Map<string, (answer: unknown) => void>();
+
+    constructor(private readonly attempts: ReturnType<typeof appAttempts>) {}
+
+    claim(key: string | undefined, context: AppUseContext): Promise<unknown> | undefined {
+        if (!key || this.pending.has(key)) return undefined;
+        if (this.attempts.uncertain.has(key)) return Promise.resolve({ error: alreadyAskedLine('unknown', context), outcome: 'uncertain' });
+        if (this.attempts.completed.has(key)) {
+            return Promise.resolve({ error: 'A matching action already finished in an earlier batch. This call was not sent. Do not repeat it.', outcome: 'not_sent' });
+        }
+        const previous = this.attempts.inFlight.get(key);
+        if (previous) return previous;
+        this.attempts.inFlight.set(key, new Promise((resolve) => { this.pending.set(key, resolve); }));
+        return undefined;
+    }
+
+    finish(key: string | undefined, answer: unknown, uncertain = false, completed = false): void {
+        if (!key) return;
+        const resolve = this.pending.get(key);
+        if (!resolve) return;
+        if (uncertain) this.attempts.uncertain.add(key);
+        else if (completed) this.attempts.completed.add(key);
+        this.attempts.inFlight.delete(key);
+        this.pending.delete(key);
+        resolve(answer);
+    }
+
+    close(): void {
+        // A card or a limit on another App can end the plan before this group is dispatched.
+        for (const key of this.pending.keys()) this.finish(key, { error: 'The App call did not start.', outcome: 'not_sent' });
+    }
+}
+
+/** Identify what goes to a particular grant, independent of the model's id and object key order. */
+function appWriteKey(entry: ToolServerEntry, name: string, args: Record<string, unknown>, heading: ToolHeading | undefined, requester: string | undefined, forOthers = false) {
+    if (!forOthers && (entry.readyMade || heading === 'looksUp')) return undefined;
+    const sent = forOthers && entry.sharedJob
+        ? Object.fromEntries(Object.entries(args ?? {}).filter(([key]) => entry.sharedJob?.inputs.includes(key)))
+        : (args ?? {});
+    return createHash('sha256').update(stableJson([entry.serverId, forOthers, requester, name, sent])).digest('hex');
+}
 
 /**
  * A write that was cut off at the reply's length limit and has no save that makes up for it yet: which kind it was, and what it was about, as far as the
@@ -547,35 +615,30 @@ export class AIService {
         this.approvals = approvals;
     }
 
-    /** Where the check before every use of an App on a connection is asked (#2001). */
+    /** Every tool server is checked, including Apps set up directly on a bot. */
     useAppUse(check: AppUseCheck): void {
         this.appUse = check;
     }
 
-    /** Where what a try at a shared job came to is told (#2006), and where the owner is told once that the day's uses ran out. */
+    /** Orbit takes own connection receipts and shared job outcomes. Only a shared job may need an owner notice. */
     useAppSettle(settle: AppUseSettle, tellOwner?: (botId: string, note: OwnerNote) => Promise<void>): void {
         this.appSettle = settle;
         this.ownerNotes = tellOwner;
     }
 
-    /**
-     * Tells Orbit what a shared try came to. Never throws. When Orbit does not take it, only the telling is tried again, a few times a
-     * little later and with the same call id and outcome (Orbit takes a repeat of it as the same word): the App is never called again for
-     * it. A try nobody could tell Orbit about stays counted, which is the safe side.
-     */
-    private async settleShared(use: { botId: string; callId: string }, serverId: string, result: unknown): Promise<SettleOutcome> {
-        const outcome = settleOutcomeOf(result);
+    /** Retry just the report with the same call id. Orbit accepts it once, even if its first acknowledgement was lost. */
+    private async settleUse(use: { botId: string; callId: string }, serverId: string, outcome: AppUseSettlement): Promise<void> {
         const settle = this.appSettle;
-        if (!settle) return outcome;
+        if (!settle) return;
         const tell = async (): Promise<boolean> => {
             try {
                 return (await settle(use.botId, serverId, use.callId, outcome)) !== false;
-            } catch (error) {
-                console.warn('[AIService] Could not settle a shared try:', error instanceof Error ? error.message : error);
+            } catch {
+                console.warn('[AIService] Could not report the App outcome');
                 return false;
             }
         };
-        if (await tell()) return outcome;
+        if (await tell()) return;
         const later = (index: number): void => {
             if (index >= SETTLE_RETRY_MS.length) return;
             setTimeout(() => {
@@ -585,7 +648,6 @@ export class AIService {
             }, SETTLE_RETRY_MS[index]).unref?.();
         };
         later(0);
-        return outcome;
     }
 
     /** Who a line about a shared App is about: the App's name, and its owner when the Brick knows them. */
@@ -682,6 +744,7 @@ export class AIService {
     ): Promise<any> {
         // Set when someone else is asking for a job its owner shared (#2006); an error then reaches them in the bot's words only
         let shared: { returns: string[] | null } | undefined;
+        let ownUse = false;
         // Someone else asks for the job: what is sent to the App is held to the inputs the owner picked, here, whatever Orbit says
         const visitor = use?.forOthers === true;
         // The owner's note that this ask took the day's last use, held until the try is settled
@@ -704,40 +767,95 @@ export class AIService {
                     toolTimeoutMs(toolTimeoutSeconds) ?? REQUEST_TIMEOUT
                 );
             }
-            // An App on a connection is checked with Orbit on every use, right before it runs: a lend taken back, a day's uses
-            // spent or a switch turned off stops it at once. No answer is a no.
-            // Someone else asking for a job its owner shared (#2006) is told so here: what comes back is held to what was picked, and what
-            // the try came to is told to Orbit, which only gives the use back for a failure it can be sure of
-            if (entry.connectionId) {
-                const answer: AppUseAnswer = use && this.appUse ? await this.appUse(use.botId, entry.serverId, { ...use, tool: toolName, argumentNames: Object.keys(args ?? {}) }) : { allowed: false, reason: 'unavailable' };
-                // A refused ask used nothing, so the owner is told at once. When this ask took the day's last use, the owner is told once it is known
-                // that the use stays taken: a use given back because the job never ran leaves the day open, and nothing is said then
-                if (!answer.allowed) this.tellOwner(use?.botId ?? '', answer.ownerNote);
-                else if (answer.shared && use) heldNote = answer.ownerNote;
-                else if (!visitor) this.tellOwner(use?.botId ?? '', answer.ownerNote);
-                if (!answer.allowed) {
-                    const context = this.appContextOf(entry, use?.botId ?? '');
-                    const reason = answer.reason ?? 'gone';
-                    // A refusal only someone asking for a shared job can meet names the App; the owner's own refusals read as before
-                    const sharedReason = reason === 'not_shared' || reason === 'busy' || reason === 'already_asked' || (reason === 'limit_reached' && use?.requesterKey && !use.forOwner && answer.resetsAt);
-                    return {
-                        error: reason === 'already_asked' ? alreadyAskedLine(answer.earlier, context) : appNotUsedLine(reason, sharedReason ? context : {}),
-                        outcome: 'not_sent',
-                    };
-                }
-                shared = answer.shared;
-                // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
-                // sent, so the use is given back.
-                if (visitor && !shared && use) {
-                    const refused = { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
-                    await this.settleShared(use, entry.serverId, refused);
-                    return refused;
+            // The server id also names Apps added directly to a Brick, which have no connection id.
+            // Ask about every execution, including an approved card or a goal. Only Orbit decides which receipt it needs.
+            if (!use || ![use.botId, entry.serverId, use.callId].every(validAppUseId) || !toolName.trim() || !this.appUse || (entry.botId && entry.botId !== use.botId)) {
+                return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            }
+            let answer: AppUseAnswer;
+            // Visitors use Orbit's shared quota protocol, independent of the own-receipt store.
+            const direct = !visitor && !entry.readyMade;
+            // An approved card or scheduled job can reach this point without
+            // going through the model's batch parser. Check the final payload.
+            if (direct && isBatchTool(toolName) && !batchParts(args)) {
+                return { error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' };
+            }
+            if (abortSignal?.aborted || (!entry.readyMade && (!this.appSettle || (direct && this.appSettle.available?.() === false)))) {
+                return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            }
+            const attemptId = direct ? randomUUID() : undefined;
+            const receipt = this.appSettle;
+            const intent = attemptId ? [use.botId, entry.serverId, use.callId, attemptId] as const : undefined;
+            // The server installs all three persistence methods together. Prove
+            // that the store accepts a write before Orbit can issue a grant.
+            if (intent && receipt?.prepare) {
+                if (!receipt.dispatch || !receipt.cancel || !await receipt.prepare(...intent).catch(() => false)) {
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
                 }
             }
-            // A ready-made App is reached only through Orbit, which holds the key its link needs: with no route through Orbit (no address for it, or no
-            // check of who asks, as on a call a person approved on a card) its stored link is never called, whatever else is known about it
-            if (entry.readyMade && !(entry.orbitUrl && use)) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
-            let sharedTry = !!shared && !!use;
+            try {
+                answer = await this.appUse(use.botId, entry.serverId, { ...use, ...(attemptId ? { attemptId } : {}), tool: toolName, argumentNames: Object.keys(args ?? {}) });
+            } catch {
+                answer = { allowed: false, reason: 'unavailable' };
+            }
+            // Orbit may have committed even though the response was lost. Withdraw
+            // only this authorization attempt. No tool has been contacted yet.
+            if (intent) {
+                const withdraw = () => this.settleUse(use, entry.serverId, { ownUse: true, outcome: 'failed', attemptId: intent[3] });
+                if (!answer || typeof answer.allowed !== 'boolean') answer = { allowed: false, reason: 'unavailable' };
+                if (!answer.allowed) {
+                    if (!answer.reason || answer.reason === 'unavailable' || answer.reason === 'busy') await withdraw();
+                    else await receipt?.cancel?.(...intent).catch(() => undefined);
+                } else if (answer.shared && !answer.ownUse) {
+                    await receipt?.cancel?.(...intent).catch(() => undefined);
+                } else if (answer.ownUse !== true || answer.shared) {
+                    await withdraw();
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                } else if (abortSignal?.aborted) {
+                    await withdraw();
+                    return { error: 'The request was cancelled before the App was called.', outcome: 'not_sent', cancelled: true };
+                } else if (receipt?.dispatch && !await receipt.dispatch(...intent).catch(() => false)) {
+                    // No App call on an expired intent, a rejected transition,
+                    // or a missing Redis acknowledgement. Only Orbit can release it.
+                    await withdraw();
+                    return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                }
+            }
+            // A refused ask used nothing, so the owner is told at once. When this ask took the day's last use, the owner is told once it is known
+            // that the use stays taken: a use given back because the job never ran leaves the day open, and nothing is said then
+            if (!answer.allowed) this.tellOwner(use.botId, answer.ownerNote);
+            else if (answer.shared) heldNote = answer.ownerNote;
+            else if (!visitor) this.tellOwner(use.botId, answer.ownerNote);
+            if (!answer.allowed) {
+                const context = this.appContextOf(entry, use.botId);
+                const reason = answer.reason ?? 'gone';
+                // A duplicate tells us nothing about the earlier execution until Orbit has a final result.
+                const pendingRepeat = reason === 'already_asked' && answer.earlier !== 'done' && answer.earlier !== 'refunded';
+                const sharedReason = reason === 'not_shared' || reason === 'busy' || reason === 'already_asked' || (reason === 'limit_reached' && use?.requesterKey && !use.forOwner && answer.resetsAt);
+                return {
+                    error: reason === 'already_asked' ? alreadyAskedLine(answer.earlier, context) : appNotUsedLine(reason, sharedReason ? context : {}),
+                    outcome: pendingRepeat ? 'uncertain' : 'not_sent',
+                };
+            }
+            shared = answer.shared;
+            ownUse = answer.ownUse === true;
+            const needsReport = ownUse || !!shared;
+            if (needsReport && (entry.readyMade || !this.appSettle || (ownUse && shared))) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            // The caller may have stopped while Orbit was reserving this attempt. Nothing has been sent to the App.
+            if (abortSignal?.aborted) {
+                if (needsReport) await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'failed' } : 'failed');
+                return { error: 'The request was cancelled before the App was called.', outcome: 'not_sent', cancelled: true };
+            }
+            // Someone else's try runs only when Orbit said what may come back, even if that is the whole answer: no word, no run. Nothing was
+            // sent, so the use is given back.
+            if (visitor && !shared) {
+                const refused = { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+                await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'failed' } : 'failed');
+                return refused;
+            }
+            // Hosted links run only through Orbit. Every direct call needs an explicit reservation, even on a Brick-only row.
+            if (entry.readyMade ? !entry.orbitUrl : !needsReport) return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            let pending = needsReport;
             try {
                 const rawResult = await MCPConnector.executeToolCall(
                     entry.serverId,
@@ -751,9 +869,10 @@ export class AIService {
                     abortSignal,
                     toolTimeoutMs(toolTimeoutSeconds),
                     // A ready-made App is reached only through Orbit, which holds the key its link needs
-                    entry.readyMade && entry.orbitUrl && use
+                    entry.readyMade && entry.orbitUrl
                         ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
-                        : undefined
+                        : undefined,
+                    needsReport
                 );
                 // The tool server turned the sign-in away: Orbit is told, and the bot stops calling it (#1819)
                 const refused = signInRefusalOf(rawResult);
@@ -761,15 +880,26 @@ export class AIService {
                     const adminApiToken = this.adminApiService?.['adminApiToken'];
                     if (adminApiToken) MCPConnector.noteRefused(entry, { adminApiUrl: this.adminApiUrl, adminApiToken }, refused);
                 }
-                // What the try came to is told to Orbit before anything else is done with it: a use is given back only for a failure that is sure
-                if (sharedTry && use) {
-                    sharedTry = false;
-                    const settled = await this.settleShared(use, entry.serverId, rawResult);
-                    if (settled !== 'failed') this.tellOwner(use.botId, heldNote);
+                // Report before processing any files. A later upload failure cannot change a confirmed App outcome.
+                if (pending) {
+                    const outcome: AppUseSettlement = ownUse ? { ownUse: true, outcome: ownUseOutcomeOf(rawResult) } : settleOutcomeOf(rawResult);
+                    pending = false;
+                    await this.settleUse(use, entry.serverId, outcome);
+                    if (shared && outcome !== 'failed') this.tellOwner(use.botId, heldNote);
+                    if (rawResult == null || (typeof rawResult === 'object' && !Array.isArray(rawResult) && typeof rawResult.error !== 'string')) {
+                        return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
+                    }
                 }
                 // Process MCP resource blobs (base64 binary data) by uploading to CDN
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
+                // A tool can report failure after changing something. The receipt
+                // says failed, but the write guard and count must prevent replay.
+                // Mask the original failure for a visitor before changing the outcome.
+                if (needsReport && MCPConnector.mayHaveExecuted?.(rawResult)) {
+                    return { ...(narrowed as Record<string, unknown>), outcome: 'uncertain',
+                        hint: 'The App reported an error after the call. It may have made a change. Do not repeat the action.' };
+                }
                 if (Array.isArray(narrowed)) {
                     const processed = await this.processMcpResourceContent(narrowed);
                     return processed.content;
@@ -777,9 +907,9 @@ export class AIService {
                 return narrowed;
             } catch (afterSend) {
                 // Something broke after the use was taken and before Orbit was told what it came to: it may have run, so the try stays counted
-                if (sharedTry && use) {
-                    await this.settleShared(use, entry.serverId, { error: 'unknown' });
-                    this.tellOwner(use.botId, heldNote);
+                if (pending) {
+                    await this.settleUse(use, entry.serverId, ownUse ? { ownUse: true, outcome: 'unknown' } : 'unknown');
+                    if (shared) this.tellOwner(use.botId, heldNote);
                 }
                 throw afterSend;
             }
@@ -790,7 +920,7 @@ export class AIService {
             console.error(`[AIService] Error executing MCP tool ${toolName}: ${kind}`);
             Sentry.captureException(sanitizedError(mcpError, `MCP tool ${toolName} failed (${kind})`), { tags: { area: 'bot-tools' } });
             // It may have run (the use stays counted): never run again
-            if (shared) return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
+            if (shared || ownUse) return { error: SHARED_FAILED_LINE, outcome: 'uncertain', hint: 'It may have run, so do not call it again.' };
             return { error: `MCP tool error: ${mcpError.message || 'Unknown error'}` };
         }
     }
@@ -869,6 +999,7 @@ export class AIService {
     private readonly sessionOwners = new SessionOwners();
 
     private async runJoinedLookup(input: {
+        writes: AppWrites;
         botId: string;
         callId: string;
         toolName: string;
@@ -890,7 +1021,12 @@ export class AIService {
             requests.map(async ({ app, args }) => ({ app, args, verdict: await this.toolGate.decide(this.gateCallFor(botId, toolName, app, person, botClient, args)) }))
         );
         const refused = decided.find(({ verdict }) => verdict.kind === 'refuse');
-        const usable = decided.filter(({ verdict }) => verdict.kind !== 'refuse');
+        const requester = person.signedIn ? person.identifier ?? undefined : undefined;
+        const usable = decided.flatMap(({ app, args, verdict }) => {
+            if (verdict.kind === 'refuse') return [];
+            const key = appWriteKey(app, toolName, args, verdict.heading, requester);
+            return [{ app, args, verdict, key, previous: input.writes.claim(key, this.appContextOf(app, botId)) }];
+        });
         // No App allows it: the first App's refusal stands
         if (usable.length === 0) return this.toolNotRun(refused!.verdict as Extract<GateDecision, { kind: 'refuse' }>);
         // An App that asks first shows its card, one after another; the first card shown ends the reply. What the person's approval runs is that
@@ -898,8 +1034,8 @@ export class AIService {
         let card: unknown;
         // An App that asks first whose OK is already given (a remembered approval) is asked like one that needs none
         const approved = new Set<string>();
-        for (const { app, args, verdict } of usable) {
-            if (verdict.kind !== 'ask') continue;
+        for (const { app, args, verdict, previous } of usable) {
+            if (verdict.kind !== 'ask' || previous) continue;
             // eslint-disable-next-line no-await-in-loop
             const asked = await this.askForOk(botId, toolName, app, args, verdict, playerId, botClient, spaceName);
             if (asked.kind === 'result') {
@@ -909,13 +1045,13 @@ export class AIService {
             approved.add(app.serverId);
         }
         const waiting = card !== undefined;
-        const going = waiting ? usable.filter(({ app, verdict }) => verdict.kind === 'run' || approved.has(app.serverId)) : usable;
+        const going = waiting ? usable.filter(({ app, verdict, previous }) => previous || verdict.kind === 'run' || approved.has(app.serverId)) : usable;
         if (waiting && going.length === 0) return card;
         // A lookup that makes new things (a person's own link whose search was reviewed as such) counts toward the Brick's limit, as on the
         // ordinary path; the one that would pass it asks first, and a call that proves it made nothing gives its count back
         const releases = new Map<string, () => void>();
-        for (const { app, args, verdict } of going) {
-            if (verdict.kind !== 'run' || verdict.heading !== 'makesNew') continue;
+        for (const { app, args, verdict, previous } of going) {
+            if (previous || verdict.kind !== 'run' || verdict.heading !== 'makesNew') continue;
             // eslint-disable-next-line no-await-in-loop
             const counted = await this.checkHowMany(botId, toolName, app, args, verdict, playerId, botClient, spaceName);
             if (counted.kind === 'result') {
@@ -925,18 +1061,18 @@ export class AIService {
             }
             if (counted.release) releases.set(app.serverId, counted.release);
         }
-        const asker = this.gatePerson(botId, playerId, botClient, spaceName);
         const answers = await Promise.all(
-            going.map(async ({ app, args, verdict }) => ({
-                app: app.serverName ?? '',
-                answer: await this.callWithSessionFallback(app, toolName, args, input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
+            going.map(async ({ app, args, verdict, key, previous }) => {
+                if (previous) return { app: app.serverName ?? '', answer: await previous };
+                const answer = await this.callWithSessionFallback(app, toolName, args, input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                     botId,
-                    // Each App's call is its own try
                     callId: requests.length === 1 ? input.callId : `${input.callId}:${app.serverId}`,
-                    ...(verdict.kind !== 'refuse' && verdict.heading ? { heading: verdict.heading } : {}),
-                    ...(asker.signedIn && asker.identifier ? { requesterKey: asker.identifier } : {}),
-                }),
-            }))
+                    ...(verdict.heading ? { heading: verdict.heading } : {}),
+                    ...(requester ? { requesterKey: requester } : {}),
+                });
+                input.writes.finish(key, answer, settleOutcomeOf(answer) === 'unknown');
+                return { app: app.serverName ?? '', answer };
+            })
         );
         for (const { app, answer } of answers.map((one, at) => ({ app: going[at].app, answer: one.answer }))) if (['failed', 'notSent'].includes(outcomeOf(answer))) releases.get(app.serverId)?.();
         for (const [at, one] of answers.entries()) this.sessionOwners.note(botId, one.answer, going[at].app.serverId);
@@ -1926,8 +2062,6 @@ export class AIService {
             forgetSettledStarts(memory?.computerStarts);
             // A question Brick asked before cancelling or stopping a job is answered by this message only, and only when it is a clear yes (checked in code); this turn's controls start clean
             startControlTurn(memory?.computerControls, message);
-            memory?.sharedUncertain?.clear();
-            memory?.sharedInFlight?.clear();
             memory?.sentAgain?.clear();
             memory?.cardsAgain?.clear();
             memory?.filesMade?.clear();
@@ -1935,6 +2069,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const attempts = appAttempts(turnMemory, !isRetry);
         const computerTurn = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
@@ -2884,7 +3019,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn);
+                            }, computerTurn, attempts);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -5333,10 +5468,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             let finished = false;
             for (const call of pending) {
                 if (!(await opts.permit())) return { ended: 'not_permitted' };
-                const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    // Routing and approval happen in runTool. A scheduled batch
+                    // can reach a direct App, so validate the original JSON here.
+                    const args = isBatchTool(call.name) ? parseAppBatch(call.arguments) : this.safeParseToolArgs(call.arguments || '{}');
+                    text = args ? await opts.runTool(call.name, args)
+                        : JSON.stringify({ error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' });
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -6014,7 +6152,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         reportTurn?: ReportTurn,
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
-        computerTurn?: ComputerRequest
+        computerTurn?: ComputerRequest,
+        attempts = appAttempts(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined)
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
@@ -6040,6 +6179,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Execute all tool calls in parallel for better performance
         const toolPromises = validToolCalls.map(async (asked) => {
             let toolCall = asked;
+            const writes = new AppWrites(attempts);
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
             try {
@@ -6539,13 +6679,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // Someone else is offered only what its owner shared (#2006); the check with Orbit at the call holds it again
                         const found = toolServerMap?.get(toolCall.name);
                         const shareable = forOthers ? (sharedForOthers(found) ? found : undefined) : found;
-                        const parsedArgs = typeof toolCall.arguments === 'string'
-                            ? this.safeParseToolArgs(toolCall.arguments)
-                            : toolCall.arguments || {};
+                        let parsedArgs: Record<string, unknown>;
+                        if (shareable && isBatchTool(toolCall.name) && appsOf(shareable).some((entry) => !entry.readyMade && !entry.keyApp)) {
+                            // An own batch must identify every action before a card, count or dispatch. Repairing truncated
+                            // JSON could silently change a write or let an unreadable group through as one opaque call.
+                            const batch = parseAppBatch(toolCall.arguments);
+                            if (!batch) {
+                                result = { error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' };
+                                break;
+                            }
+                            parsedArgs = batch;
+                        } else {
+                            parsedArgs = typeof toolCall.arguments === 'string'
+                                ? this.safeParseToolArgs(toolCall.arguments)
+                                : toolCall.arguments || {};
+                        }
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
                         // (each App's link only knows its own actions: Calendar's are never found by asking Gmail's link)
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
-                            result = await this.runJoinedLookup({ botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
+                            result = await this.runJoinedLookup({ writes, botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
                             break;
                         }
                         // A link tool of several ready-made Apps goes through the App that allows it, as it was offered
@@ -6571,7 +6723,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
+                                    result = await this.runAppBatch({ writes, botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
@@ -6592,64 +6744,38 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 result = { error: appNotUsedLine('not_shared', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'not_sent' };
                                 break;
                             }
-                            if (verdict.kind === 'ask' && !forOthers) {
-                                // A card in a direct message asks for the OK; the call waits there, not here (#1657)
-                                const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
-                                if (asked.kind === 'result') {
-                                    result = asked.result;
-                                    break;
-                                }
-                            }
-                            let release: (() => void) | undefined;
-                            if (verdict.kind === 'run' && verdict.heading === 'makesNew' && !forOthers) {
-                                // Runs right away, until a request would make more than the bot's limit (#1662)
-                                const counted = await this.checkHowMany(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
-                                if (counted.kind === 'result') {
-                                    result = counted.result;
-                                    break;
-                                }
-                                release = counted.release;
-                            }
-                            // A job that may have run for someone else is not sent again in this reply, whatever the model asks (#2006): the same job with the
-                            // same inputs gets the answer of the first try. Orbit never runs the same call twice either, but each ask here is a new call
-                            const memory = forOthers && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                            // The key is of what would be sent, not of what the model wrote: an extra input nobody picked is dropped before the App is
-                            // called, so a repeat that differs only by it is the same job
-                            const sentArgs: Record<string, unknown> =
-                                forOthers && mcpServerConfig.sharedJob
-                                    ? Object.fromEntries(Object.entries(parsedArgs ?? {}).filter(([name]) => mcpServerConfig.sharedJob?.inputs.includes(name)))
-                                    : (parsedArgs ?? {});
-                            const repeatKey = `${toolCall.name}:${stableJson(sentArgs)}`;
-                            if (memory?.sharedUncertain?.has(repeatKey)) {
-                                result = { error: alreadyAskedLine('unknown', this.appContextOf(mcpServerConfig, botId ?? '')), outcome: 'uncertain' };
+                            // Join before asking for approval or counting makes. Parallel copies consume just one place.
+                            const claim = this.claimAppWrite(writes, mcpServerConfig, botId ?? '', toolCall.name, parsedArgs, verdict.heading, runsAs, forOthers);
+                            if (claim.previous) {
+                                result = await claim.previous;
                                 break;
                             }
-                            // The same job with the same inputs asked twice in one round (the calls of a round start together) is one try: the second
-                            // waits for the first and is given its answer, so it is neither counted nor sent a second time
-                            const alongside = memory?.sharedInFlight?.get(repeatKey);
-                            if (alongside) {
-                                result = await alongside;
-                                break;
-                            }
-                            if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
-                            const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
-                                botId: botId!,
-                                callId: toolCall.id,
-                                ...(verdict.heading ? { heading: verdict.heading } : {}),
-                                ...(forOthers ? { forOthers: true } : {}),
-                                ...(runsAs ? { requesterKey: runsAs } : {}),
-                            });
-                            if (memory) (memory.sharedInFlight ??= new Map()).set(repeatKey, running);
-                            try {
-                                result = await running;
-                            } finally {
-                                if (memory?.sharedInFlight?.get(repeatKey) === running) memory.sharedInFlight.delete(repeatKey);
-                            }
-                            if (memory && result && typeof result === 'object' && !Array.isArray(result) && (result as { outcome?: unknown }).outcome === 'uncertain') {
-                                (memory.sharedUncertain ??= new Set()).add(repeatKey);
-                            }
-                            // A call that proved it made nothing doesn't count toward the limit
-                            if (release && ['failed', 'notSent'].includes(outcomeOf(result))) release();
+                            let dispatched = false;
+                            const run = async () => {
+                                if (verdict.kind === 'ask' && !forOthers) {
+                                    const asked = await this.askForOk(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                    if (asked.kind === 'result') return asked.result;
+                                }
+                                let release: (() => void) | undefined;
+                                if (verdict.kind === 'run' && verdict.heading === 'makesNew' && !forOthers) {
+                                    const counted = await this.checkHowMany(botId!, toolCall.name, mcpServerConfig, parsedArgs, verdict, playerId, botClient, spaceName);
+                                    if (counted.kind === 'result') return counted.result;
+                                    release = counted.release;
+                                }
+                                if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                                dispatched = true;
+                                const answer = await this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
+                                    botId: botId!,
+                                    callId: toolCall.id,
+                                    ...(verdict.heading ? { heading: verdict.heading } : {}),
+                                    ...(forOthers ? { forOthers: true } : {}),
+                                    ...(runsAs ? { requesterKey: runsAs } : {}),
+                                });
+                                if (release && ['failed', 'notSent'].includes(outcomeOf(answer))) release();
+                                return answer;
+                            };
+                            result = await run();
+                            claim.finish(result, dispatched);
                             if (botId && !forOthers && mcpServerConfig.readyMade && isJoinedLookup(toolCall.name)) this.sessionOwners.note(botId, result, mcpServerConfig.serverId);
                             // What a ready-made App's own lookups answer (its search, its schemas) never shows the Brick an action that is Off for it
                             // Every App under this name counts, not only the one that answered: the first entry holds them all
@@ -6674,6 +6800,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     endedAt: Date.now(),
                     ...(sentGitHub.has(toolCall.id) ? { gitHubSent: true as const } : {}),
                 };
+            } finally {
+                writes.close();
             }
         });
 
@@ -6902,6 +7030,72 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return { kind: 'parts', parts: judged.sort((a, b) => a.index - b.index) };
     }
 
+    private appBatchOutcomes(answer: unknown, slugs: string[], own: boolean): PartOutcome[] {
+        if (own) {
+            const receipt = settleOutcomeOf(answer);
+            if (receipt === 'unknown') return MCPConnector.batchActionOutcomesOf?.(answer, slugs) ?? slugs.map(() => 'uncertain');
+            // A strict rejection such as JSON-RPC invalid params is final even if the text starts with "Tool error:".
+            if (receipt === 'failed') return slugs.map(() => outcomeOf(answer));
+        }
+        return batchOutcomes(answer, slugs, outcomeOf(answer));
+    }
+
+    /** Exact copies can share the answer. A different group containing the same write cannot:
+     * a result for [A, B] says nothing about C in [A, C]. Claim the group and its actions together
+     * before awaiting anything, using the same action key for a standalone invocation. */
+    private claimAppWrite(
+        writes: AppWrites,
+        entry: ToolServerEntry,
+        botId: string,
+        name: string,
+        args: Record<string, unknown>,
+        heading: ToolHeading | undefined,
+        requester: string | undefined,
+        forOthers = false
+    ) {
+        const key = appWriteKey(entry, name, args, heading, requester, forOthers);
+        const context = this.appContextOf(entry, botId);
+        let previous = writes.claim(key, context);
+        const actions = new Map<string, number[]>();
+        // The split path already built the exact payload with batchOf. On either path the wire name is
+        // authoritative. For example, send-mail and send_mail can be two different tools on the same server.
+        const batch = key && !forOthers && !entry.keyApp && isBatchTool(name)
+            ? batchParts(args)?.map((part) => ({ slug: part.raw.tool_slug as string, args: part.args }))
+            : undefined;
+        const skipped = { error: 'A matching action was already requested in this reply. This call was not sent. Check the earlier result.', outcome: 'not_sent' };
+        if (key && !previous && !forOthers && !entry.keyApp) {
+            for (const [index, part] of (batch ?? [{ slug: name, args }]).entries()) {
+                const action = appWriteKey(entry, '\u0000action:' + part.slug, part.args, heading, requester)!;
+                const indices = actions.get(action);
+                if (indices) {
+                    indices.push(index);
+                    continue;
+                }
+                previous = writes.claim(action, context);
+                if (previous) {
+                    // Release the rest immediately. None of these new actions was sent.
+                    writes.finish(key, skipped);
+                    for (const claimed of actions.keys()) writes.finish(claimed, skipped);
+                    break;
+                }
+                actions.set(action, [index]);
+            }
+        }
+        const finish = (answer: unknown, dispatched: boolean, outcomes?: PartOutcome[]) => {
+            if (!key || previous) return;
+            const unknown = dispatched && (entry.keyApp ? outcomeOf(answer) === 'uncertain' : settleOutcomeOf(answer) === 'unknown');
+            const parts = outcomes ?? (dispatched && batch ? this.appBatchOutcomes(answer, batch.map((part) => part.slug), true) : undefined);
+            writes.finish(key, answer, unknown || parts?.includes('uncertain'));
+            for (const [action, indices] of actions) {
+                const uncertain = parts ? indices.some((index) => parts[index] === 'uncertain') : unknown;
+                // A retry of a partial batch must not repeat successful writes either.
+                const completed = unknown && indices.some((index) => parts?.[index] === 'succeeded');
+                writes.finish(action, uncertain ? { error: alreadyAskedLine('unknown', context), outcome: 'uncertain' } : skipped, uncertain, completed);
+            }
+        };
+        return { previous, finish };
+    }
+
     /**
      * A ready-made App's batch call, judged per action (game "Ask, Do, Ignore" for Bricks). Off parts are never sent and are named
      * in the answer; parts that run right away (or that an "allow more" covers) run now, one batch per App and heading, so a lent
@@ -6910,6 +7104,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * off. A call where everything runs right away in one App and heading answers exactly as before.
      */
     private async runAppBatch(input: {
+        writes: AppWrites;
         botId: string;
         callId: string;
         toolName: string;
@@ -6936,6 +7131,22 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const entry = group[0]?.entry;
             return input.sessionFrom && entry?.readyMade && entry.serverId !== input.sessionFrom ? (withoutSession(batch) ?? batch) : batch;
         };
+        // An owner's server can share the batch tool's name with hosted Apps. Only its
+        // own normalized group goes to it, even when the surrounding batch changes.
+        const asker = this.gatePerson(botId, playerId, botClient, spaceName);
+        const requester = asker.signedIn ? asker.identifier ?? undefined : undefined;
+        const ownGroups = new Map<string, AppPart[]>();
+        for (const part of input.parts) {
+            if (!part.whole || part.entry.readyMade || part.decision.kind === 'refuse') continue;
+            const group = ownGroups.get(part.entry.serverId) ?? [];
+            group.push(part);
+            ownGroups.set(part.entry.serverId, group);
+        }
+        const claims = new Map<string, ReturnType<AIService['claimAppWrite']>>();
+        for (const group of ownGroups.values()) {
+            const part = group[0];
+            claims.set(part.entry.serverId, this.claimAppWrite(input.writes, part.entry, botId, input.toolName, batchFor(group), part.heading, requester));
+        }
         const byIndex = (a: AppPart, b: AppPart) => a.index - b.index;
         const notDone: string[] = [];
         const asking: AppPart[] = [];
@@ -6943,7 +7154,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const part of input.parts) {
             if (part.decision.kind === 'refuse') {
                 if (!notDone.includes(part.decision.line)) notDone.push(part.decision.line);
-            } else if (part.decision.kind === 'ask') asking.push(part);
+            } else if (part.decision.kind === 'ask' && !claims.get(part.entry.serverId)?.previous) asking.push(part);
             else running.push(part);
         }
         const actionEntry = (part: AppPart) => appActionEntry(part.entry, part.slug, part.title);
@@ -6988,12 +7199,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (answer.kind === 'run') running = [...running, ...group].sort(byIndex);
             else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
         }
+        // Each group that goes on is claimed BEFORE its makes are counted (the AppWrites contract): an exact copy of it, in this reply, gets the first
+        // one's answer and never reaches the count, so it cannot show a second card. The group is what will be sent, one per App and heading.
+        const groupKey = (part: AppPart) => `${part.entry.serverId}|${part.heading}`;
+        const early = new Map<string, ReturnType<AIService['claimAppWrite']>>();
+        const earlySize = new Map<string, number>();
+        for (const part of running) {
+            if (claims.has(part.entry.serverId)) continue;
+            const key = groupKey(part);
+            earlySize.set(key, (earlySize.get(key) ?? 0) + 1);
+            if (early.has(key)) continue;
+            const group = running.filter((other) => groupKey(other) === key);
+            early.set(key, this.claimAppWrite(input.writes, part.entry, botId, input.toolName, batchFor(group), part.heading, requester));
+        }
         // Each action that makes new things counts toward the bot's "Asks before making more than" on its own
         const releases = new Map<AppPart, () => void>();
         const heldBack: Record<string, unknown>[] = [];
         const countedApps = new Set<string>();
         for (const part of [...running]) {
-            if (part.heading !== 'makesNew' || part.decision.kind !== 'run') continue;
+            if (part.heading !== 'makesNew' || part.decision.kind !== 'run' || claims.get(part.entry.serverId)?.previous || early.get(groupKey(part))?.previous) continue;
             // An App judged as one batch is counted as that one call, once
             if (part.whole && countedApps.has(part.entry.serverId)) continue;
             const together = part.whole ? running.filter((other) => other.whole && other.entry.serverId === part.entry.serverId) : [part];
@@ -7022,29 +7246,48 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const key = `${part.entry.serverId}|${part.heading}`;
             groups.set(key, [...(groups.get(key) ?? []), part]);
         }
+        // A group the count held back, wholly or in part, is not what was claimed: let it go (a copy waiting on it is told it was not sent) and
+        // claim what is really sent when it is sent
+        for (const [key, claim] of early) {
+            if (groups.get(key)?.length === earlySize.get(key)) continue;
+            claim.finish({ error: 'The App call did not start.', outcome: 'not_sent' }, false);
+            early.delete(key);
+        }
         const oneApp = new Set(running.map((part) => part.entry.serverId)).size <= 1;
-        const asker = this.gatePerson(botId, playerId, botClient, spaceName);
+        const sent: Array<string | null> = [];
         // One after another, in the order they were asked: a later action may need what an earlier one made or changed
         const results: Array<{ group: AppPart[]; answer: Awaited<ReturnType<AIService['callMcpTool']>>; outcomes: PartOutcome[] }> = [];
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
-            if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
-            const answer = await this.callWithSessionFallback(entry, input.toolName, batchFor(group), input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
-                botId,
-                callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
-                heading,
-                ...(asker.signedIn && asker.identifier ? { requesterKey: asker.identifier } : {}),
-            });
+            const batch = batchFor(group);
+            const claim = claims.get(entry.serverId) ?? early.get(`${entry.serverId}|${heading}`) ?? this.claimAppWrite(input.writes, entry, botId, input.toolName, batch, heading, requester);
+            let answer: unknown;
+            if (claim.previous) {
+                for (const part of group) releases.get(part)?.();
+                answer = await claim.previous;
+            } else {
+                if (group.some((part) => isGitHubAction(part.slug))) input.sentGitHub?.();
+                sent.push(entry.connectionId ?? null);
+                answer = await this.callWithSessionFallback(entry, input.toolName, batch, input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
+                    botId,
+                    callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
+                    heading,
+                    ...(requester ? { requesterKey: requester } : {}),
+                });
+            }
             // Each action's own result in the answer says whether it was done; a call that failed fails them all
-            results.push({ group, answer, outcomes: batchOutcomes(answer, group.map((part) => part.slug), outcomeOf(answer)) });
+            const outcomes = this.appBatchOutcomes(answer, group.map((part) => part.slug), !entry.readyMade);
+            claim.finish(answer, !claim.previous, outcomes);
+            results.push({ group, answer, outcomes });
         }
-        if (results.length > 0) input.sentTo?.(results.map(({ group }) => group[0].entry.connectionId ?? null));
+        if (sent.length > 0) input.sentTo?.(sent);
         const outcomeOfPart = new Map<AppPart, PartOutcome>();
         for (const { group, outcomes } of results) group.forEach((part, at) => outcomeOfPart.set(part, outcomes[at]));
         // The things it made go back to the limit when the call that would have made them proved it made nothing
         for (const [part, outcome] of outcomeOfPart) if (outcome === 'failed' || outcome === 'notSent') releases.get(part)?.();
-        // A tool's own error is no plain failure: some of its actions may have run, so it is told in the summary below, not handed over as "failed"
-        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return results[0].answer;
+        // Only summarize a lone tool error as possibly run if the receipt leaves some action uncertain.
+        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1
+            && !(toolErrorMayHaveRun(results[0].answer) && results[0].outcomes.includes('uncertain'))) return results[0].answer;
         // A card that could not be shown is a part not done, never the whole call failing when other parts ran
         const cardProblem = (value: Record<string, unknown> | undefined) => (value && typeof value.error === 'string' ? value.error : undefined);
         const shownAsks = asked.filter(({ result }) => !cardProblem(result));

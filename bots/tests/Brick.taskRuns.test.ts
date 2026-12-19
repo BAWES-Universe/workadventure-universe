@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
+import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { AIService } from '../ai/AIService';
 import {
     BrickRunner,
@@ -682,6 +683,25 @@ describe('each model call of a run is on the books, one row each, under the runâ
     }
     const base = { botId: 'brick-1', providerId: 'universe-ai', system: 's', user: 'u', tools: [], maxSteps: 4, final: 'finish_check', usage: { runId: 'run-1', attempt: 2, userId: 'sara-uuid' } };
     const done = (tokens: number) => ({ content: '', done: true, metadata: { tokensUsed: tokens, promptTokens: tokens - 10, completionTokens: 10 } });
+
+    it('checks the original scheduled batch before routing or approval, while unrelated tools retain argument repair', async () => {
+        const batch = { tools: [{ tool_slug: 'ADD_NOTE', arguments: { text: 'example' } }] };
+        const good = JSON.stringify(batch);
+        const { ai } = service([[{ content: '', done: false, toolCalls: [
+            { id: 'cut', name: APP_BATCH_TOOL, arguments: good.slice(0, -2) },
+            { id: 'invalid', name: APP_BATCH_TOOL, arguments: '{"tools":[{}]}' },
+            { id: 'normal', name: 'read_web_page', arguments: '{"url":"https://example.test/"' },
+            { id: 'valid', name: APP_BATCH_TOOL, arguments: good },
+            { id: 'done', name: 'finish_check', arguments: '{"result":"nothing_new"}' },
+        ] }, done(100)]]);
+        const runTool = vi.fn(async () => '{"ok":true}');
+        expect(await ai.runBrickTask({ ...base, permit: async () => true, runTool })).toEqual({ ended: 'final' });
+        expect(runTool.mock.calls).toEqual([
+            ['read_web_page', { url: 'https://example.test/' }],
+            [APP_BATCH_TOOL, batch],
+            ['finish_check', { result: 'nothing_new' }],
+        ]);
+    });
 
     it('gives the rounds of a run the room a chat reply has: older answers are set aside to a line, a longer one is cut and says so', async () => {
         const seen: { content: string; name: string }[][] = [];

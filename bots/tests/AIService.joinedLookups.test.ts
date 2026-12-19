@@ -63,7 +63,8 @@ function twoApps(gmail: ServerPolicy, calendar: ServerPolicy, options: { failing
     const check = vi.fn(async () => ({ kind: 'allowed', allowed: true }));
     const read = vi.fn(async (_bot: string, serverId: string) => (serverId === 'cal1' ? calendar : gmail));
     service['toolGate'] = new ToolGate({ read } as never, { check } as never, { canManageBotTools: async () => false });
-    service.useAppUse(vi.fn(async () => ({ allowed: true })) as never);
+    service.useAppUse(async (_bot, serverId) => serverId.startsWith('own') ? { allowed: true, ownUse: true } : { allowed: true });
+    service.useAppSettle(async () => true);
     service['noteBrick']('b1', { isDefault: false, ownerId: 'o1' }, 'Sam');
     const propose = vi.fn(async () => ({ kind: 'waiting', result: { status: 'waiting_for_ok', message: 'A card was shown.' } }));
     service.useApprovals({ propose, remembered: vi.fn(async () => false), settings: async () => ({ askBeforeMaking: null }) } as never);
@@ -212,6 +213,267 @@ describe('the schemas of actions on a Brick with Gmail and Calendar', () => {
         const { callTool, askedOf } = twoApps(gmailPolicy(), calendarPolicy());
         await callTool(SCHEMAS, { tool_slugs: ['SLACK_SEND_MESSAGE'] });
         expect(askedOf()).toEqual(['g1', 'cal1']);
+    });
+});
+
+describe('an owner’s write behind a tool name shared with a hosted App', () => {
+    function ownWrites(name: string, setting: ToolSetting = 'rightAway', kind: ServerPolicy['kind'] = 'tools') {
+        const { service, execute, askedOf, propose } = twoApps(gmailPolicy(), calendarPolicy());
+        const settle = vi.fn(async () => true);
+        service.useAppSettle(settle);
+        const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
+        const policy: ServerPolicy = {
+            serverId: own.serverId, kind, state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
+            tools: new Map<string, PolicyTool>([name, 'CUSTOM_CREATE_ITEM', 'send-mail', 'send_mail', 'SEND_MAIL'].map((tool) =>
+                [tool, { name: tool, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting }])),
+        };
+        const read = vi.fn(async (_bot: string, serverId: string) => serverId === own.serverId ? policy : gmailPolicy());
+        service['toolGate'] = new ToolGate({ read } as never, { check: vi.fn(async () => ({ kind: 'allowed', allowed: true })) } as never, { canManageBotTools: async () => false });
+        const memory = { userUuid: 'uuid-khalid', dmRoomId: '!dm:matrix.test', playerName: 'Khalid' };
+        service['conversationMemory'] = { getMemory: () => memory } as never;
+        const servers = new Map<string, ToolServerEntry>([[name, { ...own, otherApps: [GMAIL] }]]);
+        const run = (...calls: Array<[string, unknown]>) => service['executeToolCalls'](
+            calls.map(([id, args]) => ({ id, name, arguments: JSON.stringify(args) })), undefined, undefined, servers, 'uuid-khalid', undefined, 'b1', 7
+        );
+        const direct = (id: string, tool: string, args: unknown) => service['executeToolCalls'](
+            [{ id, name: tool, arguments: JSON.stringify(args) }], undefined, undefined, new Map([[tool, own]]), 'uuid-khalid', undefined, 'b1', 7
+        );
+        const raw = (id: string, args: string, split: boolean) => service['executeToolCalls'](
+            [{ id, name, arguments: args }], undefined, undefined, split ? servers : new Map([[name, own]]), 'uuid-khalid', undefined, 'b1', 7
+        );
+        const count = vi.spyOn(service as never, 'checkHowMany' as never).mockResolvedValue({ kind: 'run' } as never);
+        execute.mockImplementation(async (serverId) => serverId === own.serverId
+            ? { error: 'No response', outcome: 'uncertain' } as never
+            : text({ successful: true, data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', successful: true }] } }) as never);
+        return { execute, askedOf, run, count, direct, raw, read, propose, settle };
+    }
+
+    const create = (args: unknown) => ({ tool_slug: 'CUSTOM_CREATE_ITEM', arguments: args });
+    const same = { tools: [create({ name: 'item', data: { a: 1, b: 2 } })] };
+    const a = same.tools[0];
+    const b = create({ name: 'B' });
+    const c = create({ name: 'C' });
+
+    it.each(['rightAway', 'asksFirst'] as const)('rejects unreadable own batches before asking, counting or dispatching (%s)', async (setting) => {
+        const { raw, count, read, propose, execute } = ownWrites(BATCH, setting);
+        const malformed = [
+            JSON.stringify({ tools: [] }),
+            JSON.stringify({ tools: [a, create('{"bad":')] }),
+            JSON.stringify({ tools: [a, create([1, 2])] }),
+            JSON.stringify({ tools: [a, { tool_slug: 'أرسل', arguments: {} }] }),
+            JSON.stringify({ tools: [{ tool_slug: '送信' }] }),
+            JSON.stringify(same).slice(0, -1),
+        ];
+        for (const split of [false, true]) {
+            for (const [index, args] of malformed.entries()) {
+                const [reply] = await raw(`invalid-${split}-${index}`, args, split);
+                expect(reply.result).toMatchObject({ outcome: 'not_sent' });
+            }
+        }
+        expect(read).not.toHaveBeenCalled();
+        expect(propose).not.toHaveBeenCalled();
+        expect(count).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('keeps independent advertised tools distinct by wire name across standalone and grouped actions', async () => {
+        const { direct, run, execute, count } = ownWrites(BATCH);
+        const args = { body: 'hello' };
+        const group = (tool_slug: string) => ({ tools: [{ tool_slug, arguments: args }] });
+        await direct('hyphen', 'send-mail', args);
+        await direct('underscore', 'send_mail', args);
+        await run(['uppercase', group('SEND_MAIL')]);
+        await run(['hyphen-repeat', group('send-mail')]);
+        await direct('uppercase-repeat', 'SEND_MAIL', args);
+        expect(execute.mock.calls.map((call) => call[2])).toEqual(['send-mail', 'send_mail', BATCH]);
+        expect(count).toHaveBeenCalledTimes(3);
+    });
+
+    it('uses the actual wire slug for an unsplit batch, including whitespace', async () => {
+        const { direct, run, execute } = ownWrites(BATCH);
+        const padded = { tools: [{ ...a, tool_slug: ' CUSTOM_CREATE_ITEM ' }] };
+        await direct('padded', BATCH, padded);
+        await run(['trimmed', padded]);
+        await direct('trimmed-repeat', BATCH, same);
+        expect(execute.mock.calls.map((call) => call[3])).toEqual([padded, same]);
+    });
+
+    it.each(['direct', 'split'])('releases the make count after a verified %s RPC rejection, keeping unconfirmed calls held', async (path) => {
+        const { direct, run, count, execute } = ownWrites(BATCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        execute.mockResolvedValueOnce({ error: 'Tool error: Invalid params', outcome: 'failed' } as never);
+        const call = (id: string) => path === 'direct' ? direct(id, BATCH, same) : run([id, same]);
+        const [refused] = await call('invalid-params');
+        expect(refused.result.outcome).toBe('failed');
+        expect(release).toHaveBeenCalledTimes(1);
+        const [ambiguous] = await call('unconfirmed');
+        expect(ambiguous.result.outcome).toBe('uncertain');
+        await call('unconfirmed-repeat');
+        expect(count).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(2);
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('records a matched tool failure but holds the write and its make count when it might have run', async () => {
+        const { direct, run, count, execute, settle } = ownWrites(BATCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        // These answers have identical words. Only the second is a tool result with isError.
+        const toolError = { error: 'Tool error: Invalid params', outcome: 'failed' };
+        vi.spyOn(MCPConnector, 'mayHaveExecuted').mockImplementation((answer) => answer === toolError);
+        execute.mockResolvedValueOnce({ ...toolError } as never).mockResolvedValueOnce(toolError as never);
+        const call = (id: string) => direct(id, a.tool_slug, a.arguments);
+        const [refusal] = await call('refused');
+        expect(refusal.result.outcome).toBe('failed');
+        expect(release).toHaveBeenCalledTimes(1);
+        const [first] = await call('may-have-run');
+        expect(first.result.outcome).toBe('uncertain');
+        const [again] = await call('new-id');
+        expect(again.result.outcome).toBe('uncertain');
+        const [group] = await run(['new-batch', { tools: [a, b] }]);
+        expect(group.result.outcome).toBe('uncertain');
+        expect(settle).toHaveBeenCalledWith('b1', 'own1', 'may-have-run', { ownUse: true, outcome: 'failed' });
+        expect(settle).toHaveBeenCalledTimes(2);
+        expect(count).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(2);
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains a joined own write after isError while the hosted lookup still runs', async () => {
+        const { run, count, execute, settle, askedOf } = ownWrites(SEARCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        const toolError = { error: 'Tool error: Save failed', outcome: 'failed' };
+        vi.spyOn(MCPConnector, 'mayHaveExecuted').mockImplementation((answer) => answer === toolError);
+        execute.mockImplementation(async (serverId) => serverId === 'own1' ? toolError as never : text({ successful: true, data: { results: [] } }) as never);
+        const args = { queries: [{ use_case: 'items' }] };
+        await run(['first', args]);
+        await run(['second', args]);
+        expect(askedOf().filter((id) => id === 'own1')).toHaveLength(1);
+        expect(askedOf().filter((id) => id === 'g1')).toHaveLength(2);
+        expect(settle).toHaveBeenCalledWith('b1', 'own1', 'first:own1', { ownUse: true, outcome: 'failed' });
+        expect(count).toHaveBeenCalledTimes(1);
+        expect(release).not.toHaveBeenCalled();
+    });
+
+    it.each(['direct', 'split'])('guards each uncertain action from a %s batch across regrouping and standalone calls', async (path) => {
+        const { run, direct, count, askedOf } = ownWrites(BATCH);
+        const group = { tools: [a, b] };
+        if (path === 'direct') await direct('first', BATCH, group);
+        else await run(['first', group]);
+        const alias = create(JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }));
+        for (const [i, tools] of [[a], [b, a], [a, c], [c, alias], [alias]].entries()) {
+            const [reply] = await run([`again-${i}`, { tools, thought: 'new plan', session_id: 'new-session' }]);
+            expect(reply.result.outcome).toBe('uncertain');
+        }
+        const [single] = await direct('single', a.tool_slug, a.arguments);
+        expect(single.result.outcome).toBe('uncertain');
+        const [subset] = await direct('subset', BATCH, { tools: [b] });
+        expect(subset.result.outcome).toBe('uncertain');
+        expect(askedOf()).toEqual(['own1']);
+        expect(count).toHaveBeenCalledTimes(1);
+        // C was never sent and remains available.
+        await direct('fresh', c.tool_slug, c.arguments);
+        expect(askedOf()).toEqual(['own1', 'own1']);
+    });
+
+    it('keeps a standalone uncertain action out of a later batch', async () => {
+        const { run, direct, count, askedOf } = ownWrites(BATCH);
+        await direct('single', a.tool_slug, a.arguments);
+        const [again] = await run(['batch', { tools: [b, a] }]);
+        expect(again.result.outcome).toBe('uncertain');
+        expect(askedOf()).toEqual(['own1']);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims overlapping groups before counting and never shares a different group’s result', async () => {
+        const { run, count, execute } = ownWrites(BATCH);
+        const replies = await run(['ab', { tools: [a, b] }], ['ca', { tools: [c, a] }]);
+        expect(replies.map((reply) => reply.result.outcome)).toEqual(['uncertain', 'uncertain']);
+        expect(replies[0].result.error).not.toEqual(replies[1].result.error);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['direct', 'split'])('protects confirmed and unresolved writes separately after a partial %s reply', async (path) => {
+        const { run, direct, execute } = ownWrites(BATCH);
+        const group = { tools: [a, b] };
+        const partial = { error: 'Only A was confirmed.', outcome: 'uncertain' };
+        execute.mockResolvedValueOnce(partial as never);
+        vi.spyOn(MCPConnector, 'batchActionOutcomesOf').mockReturnValueOnce(['succeeded', 'uncertain']);
+        if (path === 'direct') await direct('first', BATCH, group);
+        else await run(['first', group]);
+        const [unresolved] = await run(['unresolved', { tools: [b] }]);
+        expect(unresolved.result).toMatchObject({ outcome: 'uncertain' });
+        const [unresolvedDirect] = await direct('unresolved-direct', BATCH, { tools: [b] });
+        expect(unresolvedDirect.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        execute.mockResolvedValue(text({ successful: true, data: { results: [{ index: 0, successful: true }] } }) as never);
+        await run(['confirmed', same]);
+        const [duplicate] = await direct('again', BATCH, same);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(duplicate.result).toMatchObject({ outcome: 'not_sent' });
+        expect(duplicate.result.error).toContain('already finished');
+        await run(['unrelated', { tools: [c] }]);
+        expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not count or dispatch the same normalized write again when another App is added to the batch', async () => {
+        const { run, askedOf, count } = ownWrites(BATCH);
+        const [first] = await run(['call-1', same]);
+        expect(first.result.outcome).toBe('uncertain');
+        const repeat = create(JSON.stringify({ data: { b: 2, a: 1 }, name: 'item' }));
+        const [again] = await run(['call-2', { tools: [repeat, { tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }] }]);
+        expect(again.result.summary).toContain('Not sure');
+        expect(askedOf()).toEqual(['own1', 'g1']);
+        expect(count).toHaveBeenCalledTimes(1);
+        await run(['call-3', { tools: [create({ name: 'another' })] }]);
+        expect(askedOf()).toEqual(['own1', 'g1', 'own1']);
+    });
+
+    it('joins parallel copies and stops a new id after an uncertain own action inside a successful envelope', async () => {
+        const { run, execute, count } = ownWrites(BATCH);
+        execute.mockImplementation(async () => text({ successful: false }) as never);
+        const replies = await run(['a', same], ['b', same]);
+        expect(replies[0].result).toEqual(replies[1].result);
+        const [again] = await run(['c', same]);
+        expect(again.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims a group judged action by action before its makes are counted, so a copy in the same reply never reaches the count', async () => {
+        const { run, count, execute } = ownWrites(BATCH, 'rightAway', 'appActions');
+        const replies = await run(['a', same], ['b', same]);
+        expect(count).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(replies[0].result).toEqual(replies[1].result);
+    });
+
+    it('guards the actions that were really sent when the count held one back, never the one that was not', async () => {
+        const { run, count, execute } = ownWrites(BATCH, 'rightAway', 'appActions');
+        count.mockResolvedValueOnce({ kind: 'result', result: { status: 'waiting_for_ok', message: 'Over the limit: a card.' } } as never);
+        // A waits on a card; only B goes, and its answer is not sure
+        await run(['first', { tools: [a, b] }]);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect((execute.mock.calls[0][3] as { tools: unknown[] }).tools).toEqual([b]);
+        // B is guarded, A is not (it was never sent)
+        const [again] = await run(['second', { tools: [b] }]);
+        expect(again.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        await run(['third', { tools: [a] }]);
+        expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('still asks the hosted search when an owner’s tool of the same name may have made something', async () => {
+        const { run, askedOf, count } = ownWrites(SEARCH);
+        const args = { queries: [{ use_case: 'items' }] };
+        await run(['search-1', args]);
+        await run(['search-2', args]);
+        expect(askedOf().filter((id) => id === 'own1')).toHaveLength(1);
+        expect(askedOf().filter((id) => id === 'g1')).toHaveLength(2);
+        expect(count).toHaveBeenCalledTimes(1);
     });
 });
 

@@ -5,8 +5,9 @@
  */
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AIService } from '../ai/AIService';
-import { appNotUsedLine, askOrbitAboutAppUse, orbitHeadingOf, useBody, type AppUseCheck } from '../mcp/AppUse';
+import { AIService, SETTLE_RETRY_MS } from '../ai/AIService';
+import { appNotUsedLine, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
+import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { MCPConnector } from '../mcp/MCPConnector';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -31,6 +32,17 @@ describe('what Orbit is sent', () => {
     });
 });
 
+describe('the address the service token is sent to', () => {
+    it('is https only, with no user info, query or fragment, and no trailing slash', () => {
+        expect(orbitBase('https://orbit.example')).toBe('https://orbit.example');
+        expect(orbitBase('HTTPS://orbit.example///')).toBe('https://orbit.example');
+        expect(orbitBase('https://orbit.example:8443/base/')).toBe('https://orbit.example:8443/base');
+        for (const address of ['http://orbit.example', 'HTTP://orbit.example', 'http://127.0.0.1:3000', 'ftp://orbit.example', '//orbit.example', 'orbit.example', '', 'https://user:pass@orbit.example', 'https://token@orbit.example', 'https://orbit.example?x=1', 'https://orbit.example/#top', 'https://orbit.example?']) {
+            expect(orbitBase(address), address).toBeUndefined();
+        }
+    });
+});
+
 describe('asking Orbit', () => {
     it('posts to the App\'s use route with the service token', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, viaConnection: true } });
@@ -39,6 +51,42 @@ describe('asking Orbit', () => {
         expect(post.mock.calls[0][0]).toBe('https://orbit.example/api/bots/bot%201/mcp-servers/srv%2F1/use');
         expect(post.mock.calls[0][1]).toEqual({ callId: 'c9', heading: 'lookUp' });
         expect((post.mock.calls[0][2] as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer svc');
+        expect(post.mock.calls[0][2]?.maxRedirects).toBe(0);
+    });
+
+    it.each(['http://orbit.example', 'http://localhost:3000', 'https://token@orbit.example', 'not a URL'])('refuses %s before sending credentials', async (adminApiUrl) => {
+        const post = vi.spyOn(axios, 'post');
+        const side = () => ({ ...SIDE, adminApiUrl });
+        expect(await askOrbitAboutAppUse(side)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'unavailable' });
+        expect(await settleWithOrbit(side)('b', 's', 'c', { ownUse: true, outcome: 'ok' })).toBe(false);
+        expect(await settleWithOrbit(side)('b', 's', 'c', 'failed')).toBe(false);
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { status: 200, data: { status: 'ok' }, acknowledged: true },
+        { status: 200, data: { status: 'unknown' }, acknowledged: false },
+        { status: 200, data: {}, acknowledged: false },
+        { status: 204, data: null, acknowledged: false },
+        { status: 302, data: { status: 'ok' }, acknowledged: false },
+        { status: 404, data: { error: 'Not found' }, acknowledged: false },
+        { status: 409, data: { error: 'No matching open call' }, acknowledged: true },
+        { status: 409, data: { error: 'This try already ended another way' }, acknowledged: false },
+    ])('acknowledges an own receipt from $status $data only when Orbit confirms it', async ({ status, data, acknowledged }) => {
+        const post = vi.spyOn(axios, 'post').mockResolvedValueOnce({ status, data });
+        expect(await settleWithOrbit(() => SIDE)('b', 's', 'c', { ownUse: true, outcome: 'ok' })).toBe(acknowledged);
+        expect(post.mock.calls[0][2]?.maxRedirects).toBe(0);
+    });
+
+    it.each(['failed', 'unknown'] as const)('acknowledges Orbit accepting an own %s receipt', async (outcome) => {
+        vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { status: outcome } });
+        expect(await settleWithOrbit(() => SIDE)('b', 's', 'c', { ownUse: true, outcome })).toBe(true);
+    });
+
+    it('does not accept a grant in a redirect response', async () => {
+        const post = vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 307, data: { allowed: true, ownUse: true } });
+        expect(await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'unavailable' });
+        expect(post).toHaveBeenCalledTimes(1);
     });
 
     it('hands back each reason Orbit gives, `incomplete` too', async () => {
@@ -53,11 +101,11 @@ describe('asking Orbit', () => {
         expect(await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'paused' });
     });
 
-    it('takes a missing App (404) and a reason it does not know as no', async () => {
+    it('distinguishes a verified missing App from an unrecognized reply', async () => {
         vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 404, data: { allowed: false, reason: 'gone' } });
         expect(await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'gone' });
         vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason: 'something new' } });
-        expect(await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'gone' });
+        expect(await askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c' })).toEqual({ allowed: false, reason: 'unavailable' });
     });
 
     it('lets nothing through when Orbit cannot be asked', async () => {
@@ -100,17 +148,20 @@ const call = (ai: AIService, servers: Map<string, object> = LENT, id = 'call-7')
 describe('every use of an App on a connection', () => {
     it('asks Orbit with the call id, the heading and who is asking, then runs it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
-        const [result] = await call(service(check));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const ai = service(check);
+        ai.useAppSettle(async () => true);
+        const [result] = await call(ai);
         expect(result.result).toBe('done');
-        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-7', heading: 'looksUp', requesterKey: 'u-sara', tool: 'search', argumentNames: [] });
+        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', callId: 'call-7', attemptId: expect.any(String), heading: 'looksUp', requesterKey: 'u-sara', tool: 'search', argumentNames: [] });
         expect(execute).toHaveBeenCalledTimes(1);
     });
 
     it('asks again for each call, with its own id', async () => {
         vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
         const ai = service(check);
+        ai.useAppSettle(async () => true);
         await call(ai, LENT, 'a');
         await call(ai, LENT, 'b');
         expect(check.mock.calls.map((c) => c[2].callId)).toEqual(['a', 'b']);
@@ -119,7 +170,9 @@ describe('every use of an App on a connection', () => {
     it('never runs a use Orbit did not allow, and tells the bot to carry on without it', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         for (const reason of ['limit_reached', 'not_lent', 'incomplete', 'gone'] as const) {
-            const [result] = await call(service(async () => ({ allowed: false, reason })));
+            const ai = service(async () => ({ allowed: false, reason }));
+            ai.useAppSettle(async () => true);
+            const [result] = await call(ai);
             expect(result.result.error).toContain('Carry on without it');
             expect(result.result.outcome).toBe('not_sent');
         }
@@ -129,7 +182,9 @@ describe('every use of an App on a connection', () => {
     it('sends no heading when the tool has none, so Orbit answers `incomplete` and the use does not run', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
         const check = vi.fn<AppUseCheck>(async (_b, _s, request) => (request.heading ? { allowed: true } : { allowed: false, reason: 'incomplete' }));
-        const [result] = await call(service(check, null));
+        const ai = service(check, null);
+        ai.useAppSettle(async () => true);
+        const [result] = await call(ai);
         expect(check.mock.calls[0][2]).not.toHaveProperty('heading');
         expect(execute).not.toHaveBeenCalled();
         expect(result.result.error).toContain('App');
@@ -142,22 +197,26 @@ describe('every use of an App on a connection', () => {
         expect(result.result.error).toContain("can't check that App");
     });
 
-    it('does not ask for an App set up on the bot itself, as before', async () => {
-        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
+    it('checks an App set up on the bot itself and stops on refusal or missing access to Orbit', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
         const check = vi.fn<AppUseCheck>(async () => ({ allowed: false, reason: 'gone' }));
-        const [result] = await call(service(check), OWN);
-        expect(check).not.toHaveBeenCalled();
-        expect(result.result).toBe('done');
-        expect(execute).toHaveBeenCalledTimes(1);
+        const ai = service(check);
+        ai.useAppSettle(async () => true);
+        const [result] = await call(ai, OWN);
+        expect(check).toHaveBeenCalledWith('b1', 's2', expect.objectContaining({ callId: 'call-7', tool: 'search' }));
+        expect(result.result.outcome).toBe('not_sent');
+        expect((await call(service(), OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it('asks for a use a person approved on a card too, with the saved heading and the attempt id', async () => {
         const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue('done' as never);
-        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
         const ai = service(check);
+        ai.useAppSettle(async () => true);
         const entry = LENT.get('search') as never;
         expect(await ai.runApprovedTool('b1', entry, 'search', {}, 'u-sara', 60, { heading: 'deletesOrSends', callId: 'attempt-3' })).toBe('done');
-        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', requesterKey: 'u-sara', heading: 'deletesOrSends', callId: 'attempt-3', tool: 'search', argumentNames: [] });
+        expect(check).toHaveBeenCalledWith('b1', 's1', { botId: 'b1', requesterKey: 'u-sara', heading: 'deletesOrSends', callId: 'attempt-3', attemptId: expect.any(String), tool: 'search', argumentNames: [] });
         expect(execute).toHaveBeenCalledTimes(1);
         // With no heading and call id it cannot be asked about: not run
         execute.mockClear();
@@ -167,9 +226,298 @@ describe('every use of an App on a connection', () => {
     });
 });
 
+describe('own connection receipts', () => {
+    const allowed = async () => ({ allowed: true, ownUse: true as const });
+
+    it('checks a Brick-only App before dispatch and reports the same attempt without any argument values or results', async () => {
+        const post = vi.spyOn(axios, 'post')
+            .mockResolvedValueOnce({ status: 200, data: { allowed: true, viaConnection: false, ownUse: true } })
+            .mockResolvedValueOnce({ status: 200, data: { status: 'ok' } });
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([{ type: 'text', text: 'private answer' }]);
+        const ai = service(askOrbitAboutAppUse(() => SIDE));
+        ai.useAppSettle(settleWithOrbit(() => SIDE));
+        await ai.runApprovedTool('bot 1', OWN.get('search')!, 'search', { query: 'private query' }, 'u-sara', 60, { callId: 'attempt-1', heading: 'looksUp' });
+        const url = 'https://orbit.example/api/bots/bot%201/mcp-servers/s2/use';
+        expect(post.mock.calls.map(([path, body]) => [path, body])).toEqual([
+            [url, { callId: 'attempt-1', attemptId: expect.any(String), requesterKey: 'u-sara', tool: 'search', heading: 'lookUp', argumentNames: ['query'] }],
+            [url + '/settle', { callId: 'attempt-1', ownUse: true, outcome: 'ok' }],
+        ]);
+        expect((post.mock.calls[1][2] as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer svc');
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(execute.mock.invocationCallOrder[0]).toBeGreaterThan(post.mock.invocationCallOrder[0]);
+        expect(execute.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[1]);
+        expect(execute.mock.calls[0][11]).toBe(true);
+    });
+
+    it('passes the goal step id through and refuses a repeat before it can reach the App', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+        const check = vi.fn<AppUseCheck>().mockResolvedValueOnce(await allowed()).mockResolvedValueOnce({ allowed: false, reason: 'already_asked', earlier: 'done' });
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const ai = service(check);
+        ai.useAppSettle(settle);
+        const step = () => ai.runApprovedTool('b1', LENT.get('search')!, 'search', {}, 'u-sara', undefined, { callId: 'run:step', heading: 'looksUp' });
+        await step();
+        expect(await step()).toMatchObject({ outcome: 'not_sent' });
+        expect(check.mock.calls.map(([, , use]) => use.callId)).toEqual(['run:step', 'run:step']);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(settle.mock.calls).toEqual([['b1', 's1', 'run:step', { ownUse: true, outcome: 'ok' }]]);
+    });
+
+    it.each([
+        { result: { error: 'refused', outcome: 'failed' }, outcome: 'failed' },
+        { result: { error: 'offline', outcome: 'not_sent' }, outcome: 'failed' },
+        { result: { error: 'timed out', outcome: 'uncertain' }, outcome: 'unknown' },
+        { result: null, outcome: 'unknown' },
+        { result: { ok: true }, outcome: 'unknown' },
+    ])('reports $outcome from $result and never repeats a call', async ({ result, outcome }) => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue(result);
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const ai = service(allowed);
+        ai.useAppSettle(settle);
+        await call(ai);
+        expect(settle.mock.calls).toEqual([['b1', 's1', 'call-7', { ownUse: true, outcome }]]);
+        expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a thrown call once as unknown and keeps private failure details out of the reply', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockRejectedValue(new Error('private failure'));
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const ai = service(allowed);
+        ai.useAppSettle(settle);
+        const [answer] = await call(ai, OWN);
+        expect(answer.result.outcome).toBe('uncertain');
+        expect(JSON.stringify(answer.result)).not.toContain('private failure');
+        expect(settle.mock.calls).toEqual([['b1', 's2', 'call-7', { ownUse: true, outcome: 'unknown' }]]);
+        expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('repeats only the identical receipt when its acknowledgement is lost', async () => {
+        vi.useFakeTimers();
+        try {
+            const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+            const settle = vi.fn<AppUseSettle>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+            const ai = service(allowed);
+            ai.useAppSettle(settle);
+            await call(ai);
+            await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS[0]);
+            expect(settle).toHaveBeenCalledTimes(2);
+            for (const report of settle.mock.calls) expect(report).toEqual(['b1', 's1', 'call-7', { ownUse: true, outcome: 'ok' }]);
+            expect(execute).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('will not proceed without an attempt id, on a conflicting grant, or if the own receipt cannot be reported', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        await ai.runApprovedTool('b1', OWN.get('search')!, 'search', {}, 'u-sara');
+        expect(check).not.toHaveBeenCalled();
+        await call(ai, OWN);
+        await call(ai, LENT);
+        expect(check).not.toHaveBeenCalled();
+        vi.spyOn(axios, 'post').mockResolvedValue({ status: 200, data: { allowed: true, ownUse: true, shared: { returns: null } } });
+        const conflicting = service(askOrbitAboutAppUse(() => SIDE));
+        conflicting.useAppSettle(async () => true);
+        await call(conflicting);
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('reserves nothing on direct connections while receipt storage is unavailable', async () => {
+        const check = vi.fn<AppUseCheck>(allowed);
+        const settle = Object.assign(vi.fn<AppUseSettle>(async () => true), { available: () => false });
+        const ai = service(check);
+        ai.useAppSettle(settle);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect((await call(ai, LENT))[0].result.outcome).toBe('not_sent');
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+        expect(settle).not.toHaveBeenCalled();
+    });
+
+    it('withdraws the exact attempted reservation when the permission reply is lost', async () => {
+        const post = vi.spyOn(axios, 'post')
+            .mockRejectedValueOnce(new Error('timeout'))
+            .mockResolvedValueOnce({ status: 200, data: { status: 'failed' } });
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const ai = service(askOrbitAboutAppUse(() => SIDE));
+        ai.useAppSettle(settleWithOrbit(() => SIDE));
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
+        const id = (post.mock.calls[0][1] as { attemptId: string }).attemptId;
+        expect(id).toHaveLength(36);
+        expect(post.mock.calls[1][1]).toEqual({ callId: 'call-7', ownUse: true, outcome: 'failed', attemptId: id });
+    });
+
+    it.each([{}, null, { reason: 'gone' }, { allowed: 'true' }, { allowed: true }, { allowed: false },
+        { allowed: true, ownUse: true, reason: 'gone' }, { allowed: false, reason: 'gone', ownUse: true }])(
+        'withdraws the exact permission attempt on a malformed reply %j', async (data) => {
+            const post = vi.spyOn(axios, 'post')
+                .mockResolvedValueOnce({ status: 200, data })
+                .mockResolvedValueOnce({ status: 200, data: { status: 'failed' } });
+            const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+            const ai = service(askOrbitAboutAppUse(() => SIDE));
+            ai.useAppSettle(settleWithOrbit(() => SIDE));
+            expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+            expect(execute).not.toHaveBeenCalled();
+            expect(post).toHaveBeenCalledTimes(2);
+            const { attemptId } = post.mock.calls[0][1] as { attemptId: string };
+            expect(attemptId).toHaveLength(36);
+            expect(post.mock.calls[1][1]).toEqual({ callId: 'call-7', ownUse: true, outcome: 'failed', attemptId });
+        }
+    );
+
+    function receiptStore() {
+        return Object.assign(vi.fn<AppUseSettle>(async () => true), {
+            prepare: vi.fn(async (..._ids: string[]) => true),
+            dispatch: vi.fn(async (..._ids: string[]) => true),
+            cancel: vi.fn(async (..._ids: string[]) => undefined),
+        });
+    }
+
+    it.each([{}, { ownUse: true }, { shared: { returns: [] } }, { readyMade: true }, { paidBy: { kind: 'person' } }])(
+        'accepts a 404 refusal only without grant evidence %j', async (fields) => {
+            vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 404, data: { allowed: false, reason: 'gone', ...fields } });
+            const store = receiptStore();
+            const ai = service(askOrbitAboutAppUse(() => SIDE));
+            ai.useAppSettle(store);
+            const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+            expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+            expect(store.dispatch).not.toHaveBeenCalled();
+            expect(execute).not.toHaveBeenCalled();
+            const [bot, server, callId, attemptId] = store.prepare.mock.calls[0];
+            if (Object.keys(fields).length) {
+                expect(store.cancel).not.toHaveBeenCalled();
+                expect(store).toHaveBeenCalledWith(bot, server, callId, { ownUse: true, outcome: 'failed', attemptId });
+            } else {
+                expect(store.cancel).toHaveBeenCalledWith(bot, server, callId, attemptId);
+                expect(store).not.toHaveBeenCalled();
+            }
+        }
+    );
+
+    it('records the intent before Orbit and commits uncertainty before any App I/O', async () => {
+        const store = receiptStore();
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        ai.useAppSettle(store);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+        await call(ai, OWN);
+        const ids = ['b1', 's2', 'call-7', check.mock.calls[0][2].attemptId];
+        expect(store.prepare.mock.calls).toEqual([ids]);
+        expect(store.dispatch.mock.calls).toEqual([ids]);
+        expect(store.prepare.mock.invocationCallOrder[0]).toBeLessThan(check.mock.invocationCallOrder[0]);
+        expect(check.mock.invocationCallOrder[0]).toBeLessThan(store.dispatch.mock.invocationCallOrder[0]);
+        expect(store.dispatch.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+        expect(store).toHaveBeenCalledWith('b1', 's2', 'call-7', { ownUse: true, outcome: 'ok' });
+        expect(store.cancel).not.toHaveBeenCalled();
+    });
+
+    it.each(['prepare', 'dispatch'] as const)('fails closed on a rejected %s write', async (stage) => {
+        const store = receiptStore();
+        store[stage].mockRejectedValueOnce(new Error('Read only'));
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        ai.useAppSettle(store);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
+        if (stage === 'prepare') {
+            expect(check).not.toHaveBeenCalled();
+            expect(store).not.toHaveBeenCalled();
+        } else {
+            const attemptId = check.mock.calls[0][2].attemptId;
+            expect(store).toHaveBeenCalledWith('b1', 's2', 'call-7', { ownUse: true, outcome: 'failed', attemptId });
+        }
+    });
+
+    it('discards a prepared intent after an explicit refusal without reporting a failed App call', async () => {
+        const store = receiptStore();
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: false, reason: 'gone' }));
+        const ai = service(check);
+        ai.useAppSettle(store);
+        await call(ai, OWN);
+        expect(store.cancel).toHaveBeenCalledWith('b1', 's2', 'call-7', check.mock.calls[0][2].attemptId);
+        expect(store.dispatch).not.toHaveBeenCalled();
+        expect(store).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unreadable approved batch before asking for permission or taking a reservation', async () => {
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        const store = receiptStore();
+        ai.useAppSettle(store);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const args = { tools: [{ tool_slug: 'CREATE_ITEM', arguments: '{' }] };
+        const reply = await ai.runApprovedTool('b1', OWN.get('search')!, APP_BATCH_TOOL, args, 'u-sara', undefined, { callId: 'batch', heading: 'makesNew' });
+        expect(reply).toMatchObject({ outcome: 'not_sent' });
+        expect(store.prepare).not.toHaveBeenCalled();
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unreplayable call ID before authorization', async () => {
+        const check = vi.fn<AppUseCheck>(allowed);
+        const ai = service(check);
+        ai.useAppSettle(async () => true);
+        await call(ai, OWN, 'x'.repeat(201));
+        expect(check).not.toHaveBeenCalled();
+    });
+
+    it('releases a reservation when the reply is cancelled while Orbit checks it', async () => {
+        const controller = new AbortController();
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const ai = service(async () => {
+            controller.abort();
+            return allowed();
+        });
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        ai.useAppSettle(settle);
+        const [reply] = await ai['executeToolCalls']([{ id: 'c', name: 'search', arguments: '{}' }], signedIn as never, undefined, OWN as never, undefined, 'room', 'b1', 7, controller.signal);
+        expect(reply.result).toMatchObject({ outcome: 'not_sent', cancelled: true });
+        expect(execute).not.toHaveBeenCalled();
+        expect(settle.mock.calls).toEqual([['b1', 's2', 'c', { ownUse: true, outcome: 'failed', attemptId: expect.any(String) }]]);
+    });
+
+    it('stops direct calls when Orbit allowed them without a reservation, including a Brick-only server', async () => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+        const settle = vi.fn<AppUseSettle>(async () => true);
+        const ai = service(async () => ({ allowed: true }));
+        ai.useAppSettle(settle);
+        expect((await call(ai, LENT))[0].result.outcome).toBe('not_sent');
+        expect((await call(ai, OWN))[0].result.outcome).toBe('not_sent');
+        expect(execute).not.toHaveBeenCalled();
+        expect(settle.mock.calls).toEqual(['s1', 's2'].map((serverId) => [
+            'b1', serverId, 'call-7', { ownUse: true, outcome: 'failed', attemptId: expect.any(String) },
+        ]));
+    });
+
+    it.each([undefined, 'unknown', 'running', 'unrecognized'])('holds the count on a duplicate with earlier state %s', async (earlier) => {
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const ai = service(async () => ({ allowed: false, reason: 'already_asked', earlier }));
+        ai.useAppSettle(async () => true);
+        const [answer] = await call(ai, OWN);
+        expect(answer.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).not.toHaveBeenCalled();
+    });
+});
+
 describe('a ready-made App', () => {
     const READY = new Map([['send_email', { serverId: 's3', serverUrl: 'https://stored.link/mcp', authType: 'none', fingerprint: 'fp', connectionId: 'conn-2', readyMade: true, orbitUrl: 'https://orbit.example' }]]);
-    const json = (body: unknown) => ({ jsonrpc: '2.0', id: '2', result: body });
+    const json = (id: string, body: unknown) => ({ jsonrpc: '2.0', id, result: body });
+
+    it('can reach a hosted link while direct receipt storage is unavailable', async () => {
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true }));
+        const ai = service(check);
+        ai.useAppSettle(Object.assign(async () => true, { available: () => false }));
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue([]);
+        await ai.runApprovedTool('bot-x', READY.get('send_email')!, 'send_email', {}, 'u-sara', undefined, { heading: 'deletesOrSends', callId: 'c' });
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenCalledTimes(1);
+    });
 
     it('is sent through Orbit\'s link route, never to the stored link, with the call id', async () => {
         vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
@@ -178,7 +526,7 @@ describe('a ready-made App', () => {
             messages.push({ url, body, auth: config?.headers?.Authorization });
             if (body.message.method === 'initialize') return { data: { status: 200, contentType: 'application/json', sessionId: 'sess-1', body: '{}' } };
             if (body.message.method === 'notifications/initialized') return { data: { status: 202, contentType: null, sessionId: null, body: '' } };
-            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json({ content: [{ type: 'text', text: 'sent' }] })) } };
+            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json(body.message.id, { content: [{ type: 'text', text: 'sent' }] })) } };
         });
         const ai = service(async () => ({ allowed: true }));
         const [result] = await ai['executeToolCalls']([{ id: 'call-9', name: 'send_email', arguments: '{}' }], signedIn as never, undefined, READY as never, undefined, 'room', 'bot-x', 7);
@@ -270,7 +618,7 @@ describe('a ready-made App', () => {
             // The link answers 404 to a session it no longer knows
             if (!sessions.live.has(body.sessionId)) return { data: { status: 404, contentType: null, sessionId: null, body: '' } };
             if (method === 'tools/list') return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify({ jsonrpc: '2.0', id: 'check', result: { tools: [] } }) } };
-            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json({ content: [{ type: 'text', text: 'sent' }] })) } };
+            return { data: { status: 200, contentType: 'application/json', sessionId: null, body: JSON.stringify(json(body.message.id, { content: [{ type: 'text', text: 'sent' }] })) } };
         };
 
         it('is not dropped by a late failure of an older request that used another session under the same key', async () => {
@@ -280,7 +628,7 @@ describe('a ready-made App', () => {
             const sent: any[] = [];
             const base = link(sessions, sent);
             let failA!: (error: Error) => void;
-            vi.spyOn(axios, 'post').mockImplementation((async (url: string, body: any, config: any) => {
+            vi.spyOn(axios, 'post').mockImplementation((async (url: string, body: any) => {
                 if (body.message.method === 'tools/call' && body.callId === 'A') {
                     sent.push(body);
                     return new Promise((_resolve, reject) => void (failA = reject));
