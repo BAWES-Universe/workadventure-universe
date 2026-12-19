@@ -4264,7 +4264,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the event that would use it is refused by then, and the file would stay.
                     // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
                     // the checks that can change while that is asked are made again after it
-                    if (!(await aloneNow())) return null;
+                    // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
+                    if (!(await aloneNow()) || !stillOurs()) return null;
                     return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
                 },
             });
