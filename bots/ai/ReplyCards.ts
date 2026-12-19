@@ -4,8 +4,8 @@
  * The model writes its reply as ordered pieces: its own words and cards (a shortlist, say). The server checks every card
  * with the one shared parser, writes the body and the `universe.blocks` field from the same pieces (so they cannot
  * disagree), and the reply goes out at once as ONE event, with a letter tile for each item. The model never gives a picture:
- * once the words are sent, the server looks for each item's own picture in the background and adds what it found with ONE quiet
- * update of the same message (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
+ * once the words are sent, the server looks for each item's own picture in the background and sends what it found as ONE event of its
+ * own that points at the words and carries no word (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
  * question card does: its words are the whole reply, so there is no second model call.
  *
  * There is no switch: a Brick offers the tool in its direct messages. A game that does not draw cards yet (an older app) shows the
@@ -417,7 +417,7 @@ export function cardsForReply(pending: PendingCards | undefined, sentText: strin
 }
 
 
-/** What the quiet picture update did, as counts and reason codes only (never a word, an address or a picture). */
+/** What the pictures event did, as counts and reason codes only (never a word, an address or a picture). */
 export interface PictureUpdateReport {
     wanted: number;
     found: number;
