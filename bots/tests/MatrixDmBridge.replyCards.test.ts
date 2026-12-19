@@ -386,6 +386,43 @@ describe('a Brick card reply on Matrix', () => {
             expect(client.redactEvent.mock.calls.map((call: any[]) => call[2])).not.toContain('$words');
         });
 
+        it('keeps a take-back that failed and tries it again with the same transaction id until the homeserver takes it', async () => {
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            editSent();
+            client.getHistoryVisibilityAt.mockImplementation(async (_user: string, _room: string, event: string) => (event === '$edit' ? 'world_readable' : 'shared'));
+            (bridge as any).redactionRetryDelaysMs = [10, 10];
+            // down twice (a 503, then a dropped connection), then up
+            client.redactEvent.mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('socket hang up')).mockResolvedValue(undefined);
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(client.redactEvent).toHaveBeenCalledTimes(3));
+            warn.mockRestore();
+            // every try is for the edit and carries the same transaction id (one redaction in the room, not three)
+            const tries = client.redactEvent.mock.calls.map((call: any[]) => [call[2], call[3]]);
+            expect(new Set(tries.map((entry: any[]) => entry.join('|'))).size).toBe(1);
+            expect(tries[0][0]).toBe('$edit');
+            await vi.waitFor(() => expect((bridge as any).pendingRedactions.size).toBe(0));
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            expect(client.redactEvent).toHaveBeenCalledTimes(3);
+        });
+
+        it('makes one last try when the bridge stops, and leaves no timer behind', async () => {
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            editSent();
+            client.getHistoryVisibilityAt.mockImplementation(async (_user: string, _room: string, event: string) => (event === '$edit' ? 'world_readable' : 'shared'));
+            (bridge as any).redactionRetryDelaysMs = [60_000];
+            client.redactEvent.mockRejectedValueOnce(new Error('503')).mockResolvedValue(undefined);
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            await bridge.onEvent(invite());
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect((bridge as any).pendingRedactions.size).toBe(1));
+            await bridge.stop(50);
+            warn.mockRestore();
+            expect(client.redactEvent).toHaveBeenCalledTimes(2);
+            expect((bridge as any).pendingRedactions.size).toBe(0);
+        });
+
         it('takes the edit back when the setting at the edit cannot be read', async () => {
             found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
             editSent();

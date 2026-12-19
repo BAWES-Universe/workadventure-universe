@@ -69,7 +69,11 @@ export const TRANSCRIPT_KEY = 'universe.transcript';
  * The most the one quiet picture edit may weigh as JSON. A Matrix event may not pass 65,536 bytes, and an encrypted one grows by about a third (base64) plus
  * its wrapper (the same sums as `MAX_BODY_BYTES` in the card limits): 3/4 of the room left after 2,048 bytes of wrapper.
  */
-export const MAX_PICTURE_EDIT_BYTES = Math.floor(((65_536 - 2_048) * 3) / 4);
+export /** Why a picture update is taken back (shown in the room's history of redactions). */
+const PICTURE_EDIT_TAKEN_BACK = 'The chat changed while the pictures were added';
+/** The most picture updates kept waiting to be taken back at once: past it the newest is not kept (and says so in the log). */
+const MAX_PENDING_REDACTIONS = 500;
+const MAX_PICTURE_EDIT_BYTES = Math.floor(((65_536 - 2_048) * 3) / 4);
 const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
@@ -752,6 +756,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private joinRetryDelaysMs = [1000, 4000];
     /** Waits between tries of the plain note that takes the place of a key-refused card that was taken back. */
     private plainNoteRetryDelaysMs = [1000, 4000];
+    /**
+     * Picture updates that were found to have gone into a room that no longer reads as it did, and not yet taken back (the redaction failed: the homeserver was down or
+     * slow). Each is tried again, with the one transaction id every time, until it succeeds: the last delay repeats. Kept in memory only (this server has no store for it);
+     * a stop makes one last try.
+     */
+    private pendingRedactions = new Map<string, { botUserId: string; roomId: string; eventId: string; attempts: number; timer?: NodeJS.Timeout }>();
+    private redactionRetryDelaysMs = [2_000, 10_000, 30_000, 120_000, 600_000];
 
     constructor(
         private config: MatrixAppServiceConfig,
@@ -795,6 +806,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         this.unplacedTimer = undefined;
         clearTimeout(this.botRemovalTimer);
         this.botRemovalTimer = undefined;
+        // A picture update still waiting to be taken back gets one last try, and no timer is left behind
+        const takingBack = [...this.pendingRedactions.values()];
+        for (const entry of takingBack) clearTimeout(entry.timer);
+        await Promise.allSettled(takingBack.map((entry) => this.client.redactEvent(entry.botUserId, entry.roomId, entry.eventId, `picture-edit-${entry.eventId}`, PICTURE_EDIT_TAKEN_BACK)));
+        this.pendingRedactions.clear();
         // Parked sends stay where they are kept (the store holds them for the next process, and this one's own copies go with it)
         for (const timer of this.parkTimers.values()) clearTimeout(timer);
         this.parkTimers.clear();
@@ -4332,9 +4348,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 if (!keep) {
                     console.log('[ReplyCards] picture_edit_redacted:visibility_changed');
-                    await this.client.redactEvent(botUserId, roomId, sent, `picture-edit-${sent}`, 'The chat changed while the pictures were added').catch((error) => {
-                        console.warn(`[MatrixDmBridge] Could not take back the picture update in ${roomId}:`, error?.message ?? error);
-                    });
+                    await this.takeBackPictureEdit(botUserId, roomId, sent);
                 }
             }
         } catch {
@@ -4344,6 +4358,38 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Pictures that reached the chat's media but not a message are counted, so a deployment where they pile up is seen (a Matrix client cannot delete a file)
             if (stored > 0) console.log(`[ReplyCards] picture_unused:${outcomeReason}=${stored}`);
         }
+    }
+
+    /**
+     * Takes back a picture update that went into a room that changed (redacts it). A redaction that fails is not dropped: it is kept and tried again (see `pendingRedactions`),
+     * with the same transaction id each time, until the homeserver takes it. Never throws.
+     */
+    private async takeBackPictureEdit(botUserId: string, roomId: string, eventId: string): Promise<void> {
+        const key = `${roomId}|${eventId}`;
+        if (this.pendingRedactions.has(key)) return;
+        if (this.pendingRedactions.size >= MAX_PENDING_REDACTIONS) {
+            console.warn('[ReplyCards] picture_edit_redaction_dropped:too_many_waiting');
+            return;
+        }
+        this.pendingRedactions.set(key, { botUserId, roomId, eventId, attempts: 0 });
+        await this.tryRedaction(key);
+    }
+
+    private async tryRedaction(key: string): Promise<void> {
+        const entry = this.pendingRedactions.get(key);
+        if (!entry) return;
+        entry.timer = undefined;
+        try {
+            await this.client.redactEvent(entry.botUserId, entry.roomId, entry.eventId, `picture-edit-${entry.eventId}`, PICTURE_EDIT_TAKEN_BACK);
+            this.pendingRedactions.delete(key);
+            return;
+        } catch (error) {
+            console.warn(`[MatrixDmBridge] Could not take back the picture update in ${entry.roomId} (tried ${entry.attempts + 1} times, will try again):`, (error as Error)?.message ?? error);
+        }
+        if (this.stopping) return;
+        const delay = this.redactionRetryDelaysMs[Math.min(entry.attempts++, this.redactionRetryDelaysMs.length - 1)];
+        entry.timer = setTimeout(() => void this.tryRedaction(key), delay);
+        entry.timer.unref?.();
     }
 
     /** The blocks with a picture reference of the longest kind a Matrix server gives on every item that is wanted a picture: what the edit weighs at most. */

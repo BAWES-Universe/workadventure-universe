@@ -128,7 +128,35 @@ describe('a decoder that is killed keeps its place until it has exited', () => {
         expect(await waiting).toBe('decode_failed');
         const before = spawned.length;
         expect(await reasonOf(makeThumbnail(picture, 'image/png', undefined, run.signal))).toBe('decode_failed');
-        spawned[before]?.emit('exit', null, 'SIGKILL');
+        // ... and not even one started and killed again: the count of children is the same as before
+        expect(spawned).toHaveLength(before);
+    });
+
+    it('starts no child for a picture whose run ended while it waited for a place, and gives that place back', async () => {
+        const picture = png();
+        const run = new AbortController();
+        const first = Array.from({ length: MAX_CONCURRENT_DECODES }, () => reasonOf(makeThumbnail(picture, 'image/png')));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        const waiting = reasonOf(makeThumbnail(picture, 'image/png', undefined, run.signal));
+        await vi.advanceTimersByTimeAsync(0);
+        run.abort();
+        // a place frees up: the waiting picture is let in, finds its run over and starts nothing
+        spawned[0].emit('exit', 0, null);
+        spawned[0].emit('close', 1, null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await waiting).toBe('decode_failed');
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        // its place is free again: the next picture gets a decoder
+        const next = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES + 1);
+        for (const child of spawned.slice(1)) {
+            child.emit('exit', 0, null);
+            child.emit('close', 1, null);
+        }
+        await next;
+        await Promise.all(first);
     });
 
     it('gives the place back when the decoder package cannot be found, so later pictures are not turned away as busy', async () => {
