@@ -13,7 +13,8 @@ import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
 import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
-import { GUEST_BRICK_ID } from "./GuestBrick";
+import { GUEST_BRICK_ID, parseGuestChat } from "./GuestBrick";
+import { startBrickHello } from "./BrickFirstOpen";
 import { openGuestBrickChat } from "./GuestBrickStore";
 import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
 import { PendingBrickChatRoom, type PendingSend } from "./PendingBrickChat";
@@ -132,6 +133,24 @@ async function carryTyped(room: ChatRoom, typed: string): Promise<void> {
     });
 }
 
+/** Opening a real, empty DM is the only trigger. The bot checks the account, the room and its history again. */
+export function prepareBrickHello(brickId: string, room: ChatRoom): Promise<void> {
+    const chatId = localUserStore.getChatId();
+    if (!chatId || !get(userIsConnected) || room.type !== "direct" || get(room.messages).length)
+        return Promise.resolve();
+    return startBrickHello(room, chatId, brickId, async (signal) => {
+        if (!get(userIsConnected) || chatId !== localUserStore.getChatId()) return "unavailable";
+        const bricks = get(myBricksStore);
+        if (!bricks || (room.isLoadingMessages && get(room.isLoadingMessages))) return "wait";
+        const brick = bricks.find((one) => one.id === brickId);
+        if (!brick?.enabled) return "unavailable";
+        if (get(room.messages).length) return "existing";
+        // The guest conversation supplies the opening. Never send a second greeting ahead of it.
+        if (brick.isDefault && parseGuestChat(localUserStore.getGuestBrickChat(), null, Date.now())) return "existing";
+        return botApiService.saveBrickHello(brickId, chatId, room.id, signal);
+    });
+}
+
 /**
  * Shows the chat with a Brick once it is there. When the Brick's own screen was open for it, what the person wrote
  * meanwhile goes into the chat first, one message at a time and in order, and the chat takes the screen's place only if the
@@ -149,8 +168,12 @@ async function reveal(brickId: string, room: ChatRoom): Promise<void> {
         showRoom(room);
         return;
     }
+    const hello = prepareBrickHello(brickId, room);
     const result = await pending.handOver({
-        send: (send) => sendConfirmed(room, send),
+        send: async (send) => {
+            await hello;
+            await sendConfirmed(room, send);
+        },
         carry: (typed) => carryTyped(room, typed),
         showReal: () => showRoom(room),
     });

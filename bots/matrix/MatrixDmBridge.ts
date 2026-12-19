@@ -4,6 +4,7 @@ import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
 import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
+import { readOpening, saveOpening, type OpeningStatus } from './BrickOpening';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { BotConfiguration } from '../server/AdminApiService';
@@ -1177,6 +1178,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
             return again.roomId ? { roomId: again.roomId } : { wait: true };
         }
         return { create: true, botChatId };
+    }
+
+    /** Called only after the session's own Brick list supplied its words. Never create a room or take over another DM here. */
+    async saveBrickHello(botId: string, chatId: string, roomId: string, words: string, ownerUuid: string): Promise<OpeningStatus> {
+        if (this.saysNothing(botId) || botIdFromMatrixId(this.config.domain, chatId)) return 'unavailable';
+        try {
+            const known = await this.lookUpDirectRoom(botId, chatId);
+            if (!known.roomId) return 'wait'; // The invite may still be joining.
+            if (known.roomId !== roomId) return 'unavailable';
+            const config = await this.deps.getBotConfig(botId, true);
+            if (!config?.brick || config.enabled === false || config.brick.deleted || (config.brick.ownerUuid && config.brick.ownerUuid !== ownerUuid)) return 'unavailable';
+            const access = await this.access(botId, chatId, true);
+            if (accessCheckFailed(access)) return 'wait';
+            if (!mayChat(access) || access.user?.isGuest || access.user?.uuid !== ownerUuid) return 'unavailable';
+            const bot = this.botUserId(botId);
+            const alone = () => !this.saysNothing(botId) && this.stillTheirs(roomId, bot, chatId);
+            return await saveOpening(this.client, { bot, roomId, alone }, words, (content, txn) =>
+                this.say(botId, () => this.client.sendMessage(bot, roomId, content, txn))
+            );
+        } catch {
+            return 'wait';
+        }
     }
 
     /**
@@ -2758,6 +2781,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                savedHello: config.brick && !user.isGuest && (!config.brick.ownerUuid || config.brick.ownerUuid === user.uuid)
+                    ? () => readOpening(this.client, { bot: botUserId, roomId: event.room_id, alone: () => this.stillTheirs(event.room_id, botUserId, event.sender) })
+                    : undefined,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission

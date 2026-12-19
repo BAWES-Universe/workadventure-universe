@@ -1,3 +1,4 @@
+import type { BrickHelloStatus } from "../../../Chat/Bricks/BrickFirstOpen";
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
@@ -2563,6 +2564,22 @@ export class BotApiService {
         const result = ((await response.json()) as { result?: unknown } | null)?.result;
         if (result === "sent" || result === "already" || result === "wait") return result;
         throw new Error("The bot server answered with something the game does not understand");
+    }
+
+    /** The server chooses and persists the Brick's own first words, never text from a device. */
+    async saveBrickHello(
+        botId: string,
+        chatId: string,
+        roomId: string,
+        signal: AbortSignal
+    ): Promise<BrickHelloStatus> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/brick-hello`, {
+            method: "POST",
+            body: JSON.stringify({ chatId, roomId }),
+            signal,
+        });
+        const status = ((await response.json()) as { status?: unknown } | null)?.status;
+        return status === "saved" || status === "existing" || status === "wait" ? status : "unavailable";
     }
 
     /**

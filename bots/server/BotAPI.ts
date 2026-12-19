@@ -263,6 +263,8 @@ export interface BotAPIOptions {
      * only when Matrix DMs are on. `chatId` is the person's chat address, already checked to be theirs.
      */
     directChat?: (botId: string, chatId: string) => Promise<{ roomId: string } | { create: true } | { wait: true }>;
+    /** Save the first words in the owner's empty DM. The bridge verifies the actual room and its history. */
+    saveBrickHello?: (botId: string, chatId: string, roomId: string, words: string, ownerUuid: string) => Promise<'saved' | 'existing' | 'wait' | 'unavailable'>;
     /**
      * Brings a guest's chat with the Brick for guests into the signed-in person's own Brick (game #1997): `chatId` is the
      * person's chat address, already checked to be theirs, and `botId` already checked to be their own Brick.
@@ -324,6 +326,7 @@ export class BotAPI {
     private noteHearing: BotAPIOptions['noteHearing'];
     private dmRoom: BotAPIOptions['dmRoom'];
     private directChat: BotAPIOptions['directChat'];
+    private saveBrickHello: BotAPIOptions['saveBrickHello'];
     private brickChanged: BotAPIOptions['brickChanged'];
     private carryGuestChat: BotAPIOptions['carryGuestChat'];
     private carryBrick: BotAPIOptions['carryBrick'];
@@ -349,6 +352,7 @@ export class BotAPI {
         this.noteHearing = options.noteHearing;
         this.dmRoom = options.dmRoom;
         this.directChat = options.directChat;
+        this.saveBrickHello = options.saveBrickHello;
         this.brickChanged = options.brickChanged;
         this.carryGuestChat = options.carryGuestChat;
         this.carryBrick = options.carryBrick;
@@ -1096,6 +1100,46 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error finding the direct chat of bot ${botId}:`, error);
                 res.status(500).json({ error: 'Could not find the chat' });
+            }
+        });
+
+        // The device names only the DM. Orbit verifies both the chat account and ownership, and supplies the words.
+        this.app.post('/api/bots/:botId/brick-hello', requireSession, async (req: BotAPIRequest, res: Response) => {
+            if (!this.saveBrickHello) {
+                res.status(404).json({ status: 'unavailable' });
+                return;
+            }
+            const { botId } = req.params;
+            const { chatId, roomId } = req.body ?? {};
+            if (
+                !/^[A-Za-z0-9_-]{1,64}$/.test(botId) ||
+                typeof chatId !== 'string' || !/^@[^\s:]{1,255}:[^\s]{1,255}$/.test(chatId) || chatId.length > 255 ||
+                typeof roomId !== 'string' || !/^![^\s]{1,254}$/.test(roomId) ||
+                Object.keys(req.body).some((key) => key !== 'chatId' && key !== 'roomId')
+            ) {
+                res.status(400).json({ status: 'unavailable' });
+                return;
+            }
+            try {
+                const access = await this.adminApiService.checkDmAccess(botId, chatId);
+                if (!access.allowed && (access.reason ?? '').startsWith('admin_api_')) {
+                    res.status(503).json({ status: 'wait' });
+                    return;
+                }
+                if (!access.allowed || !access.user || !req.sessionUuid || access.user.uuid !== req.sessionUuid || !req.sessionToken) {
+                    res.status(403).json({ status: 'unavailable' });
+                    return;
+                }
+                const words = await this.adminApiService.brickHelloForSession(req.sessionToken, botId, access.user.name);
+                if (!words) {
+                    res.status(403).json({ status: 'unavailable' });
+                    return;
+                }
+                const status = await this.saveBrickHello(botId, chatId, roomId, words, req.sessionUuid);
+                res.json({ status });
+            } catch {
+                // Never log the session, the response body or the first message.
+                res.status(503).json({ status: 'wait' });
             }
         });
 

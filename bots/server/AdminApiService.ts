@@ -3315,6 +3315,27 @@ export class AdminApiService {
         }
     }
 
+    /** Only the owner's live Brick list can supply a saved hello (including one made by another Brick). */
+    async brickHelloForSession(sessionToken: string, botId: string, personName: string | null): Promise<string | null> {
+        if (!this.adminApiUrl || !/^orb_sess_v2_[0-9a-f]{64}$/.test(sessionToken) || !botId) return null;
+        const base = new URL(this.adminApiUrl);
+        if (!canSendSessionTo(base)) return null;
+        const response = await axios.get<{ bricks?: unknown }>(resolveAdminApiEndpoint(base, 'api/bricks'), {
+            headers: { Authorization: `Bearer ${sessionToken}`, 'Cache-Control': 'no-store' },
+            timeout: 5_000,
+            maxRedirects: 0,
+        });
+        const cards = response.data?.bricks;
+        if (response.status !== 200 || !Array.isArray(cards)) throw new Error('Could not read the owner’s Bricks');
+        const brick = cards.find((card) => card?.id === botId);
+        if (brick?.enabled !== true || brick.deletedAt != null || typeof brick.name !== 'string' || !brick.name.trim()) return null;
+        if (typeof brick.hello === 'string' && brick.hello.trim()) return brick.hello.trim();
+
+        // Same fixed words as chat.brick.hello and helloNoName. No model call.
+        const name = personName?.trim();
+        return `Hi${name ? ' ' + name : ''}, I'm ${brick.name.trim()}, your own helper in Universe. Ask me anything, hand me a job, or give me a goal and I'll keep at it while you're away.`;
+    }
+
     /**
      * Ask the Admin API whether the person behind an Orbit session may manage a bot. The Admin API answers a bot's
      * configuration only to people who can manage bots in that bot's room (or super admins), so a 200 means yes and
