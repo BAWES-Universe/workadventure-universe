@@ -5,17 +5,43 @@ A Brick's direct-message reply can carry cards between its paragraphs. The cards
 ```json
 {
   "msgtype": "m.text",
-  "body": "Three warm lamps.\n\n3 desk lamps\n\n1. Lumo Fold Lamp · …\n\nWant me to compare them?",
+  "body": "Two warm lamps.\n\n2 desk lamps\n\n1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://lumo-store.example/fold\n2. Mush Mini · Atelier Home · KWD 9.900 · ★ 4.4 · Soft glow, runs on battery · https://atelier-home.example/mush\n\nWant me to compare them?",
   "universe.blocks": {
     "v": 1,
     "segments": [
-      { "text": "Three warm lamps.\n\n" },
-      { "text": "3 desk lamps\n\n1. Lumo Fold Lamp · …", "card": { "kind": "shortlist", "items": [ … ] } },
+      { "text": "Two warm lamps.\n\n" },
+      {
+        "text": "2 desk lamps\n\n1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://lumo-store.example/fold\n2. Mush Mini · Atelier Home · KWD 9.900 · ★ 4.4 · Soft glow, runs on battery · https://atelier-home.example/mush",
+        "card": {
+          "kind": "shortlist",
+          "title": "2 desk lamps",
+          "items": [
+            {
+              "title": "Lumo Fold Lamp",
+              "source": "Lumo Store",
+              "price": "KWD 14.500",
+              "rating": 4.6,
+              "caption": "Warm light, folds flat",
+              "link": "https://lumo-store.example/fold"
+            },
+            {
+              "title": "Mush Mini",
+              "source": "Atelier Home",
+              "price": "KWD 9.900",
+              "rating": 4.4,
+              "caption": "Soft glow, runs on battery",
+              "link": "https://atelier-home.example/mush"
+            }
+          ]
+        }
+      },
       { "text": "\n\nWant me to compare them?" }
     ]
   }
 }
 ```
+
+This example is a test (`parseReplyBlocks.spec.ts` reads it): it must stay complete and valid.
 
 ## The rules that keep it safe
 
@@ -25,6 +51,7 @@ A Brick's direct-message reply can carry cards between its paragraphs. The cards
 - **No words of its own.** `plainText` uses only the card's own words and neutral symbols (`·`, `★`, `✓`, `→`, `○`), so it reads the same in Arabic and English.
 - **Limits** are named constants in `limits.ts`, with their industry sources in the build brief.
 - **Who sent it** is not the parser's business: the game reads the field only from a bot's `m.text` event that has not been edited or redacted (`play/src/front/Chat/Bots/ReplyBlocks.ts`).
+- **One exception: the picture update.** Words and layout never change after they are sent, but the bot that sent a reply may send ONE `m.replace` edit of it that adds pictures to shortlist items that had none (`universe.blocks` with the same segments, the same words and cards, and only new `picture` references; `onlyAddsPictures` in `pictureUpdate.ts` is the one rule, applied by the bot before it sends and by the game before it accepts). A picture that was there is never replaced or removed. Any other edit makes the message plain text again. What a client does with the update is its own part: a client that has no rule for it keeps the first version (the words and the tiles), which is complete by itself.
 
 The bot server writes both the body and the field with `buildReplyBlocks(pieces)`, which reads its own result back with the same parser and builds nothing if any card would be dropped.
 

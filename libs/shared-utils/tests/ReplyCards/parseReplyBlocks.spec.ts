@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
     MAX_BLOCKS_BYTES,
@@ -35,6 +37,21 @@ function replyWith(card: unknown, text: string) {
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+describe("the example in the README", () => {
+    it("is complete, valid JSON that parses to its card, with the card's exact plain text in the segment and the body", () => {
+        const readme = readFileSync(resolve(process.cwd(), "src/ReplyCards/README.md"), "utf8");
+        const block = /```json\n([\s\S]*?)\n```/.exec(readme)?.[1];
+        expect(block).toBeDefined();
+        const wire = JSON.parse(block as string) as { body: string; "universe.blocks": ReplyBlocks };
+        const read = parseReplyBlocks(wire.body, wire["universe.blocks"]);
+        expect(read.dropped).toEqual([]);
+        expect(read.hasCards).toBe(true);
+        const card = read.segments.find((segment) => segment.card)?.card as ReplyCard;
+        expect(card.kind).toBe("shortlist");
+        expect(wire.body).toBe(`Two warm lamps.\n\n${plainText(card)}\n\nWant me to compare them?`);
+    });
+});
+
 describe("parseReplyBlocks: good replies", () => {
     it("draws every kind of card from its fixture, in English and Arabic", () => {
         for (const card of [...oneOfEachKind, lampShortlistAr]) {
@@ -49,9 +66,12 @@ describe("parseReplyBlocks: good replies", () => {
 
     it("keeps every destination link in the plain version, in order", () => {
         const text = plainText(lampShortlist);
-        expect(text).toContain("https://lumo-store.example/fold");
-        expect(text).toContain("https://atelier-home.example/mush");
-        expect(text).toContain("https://brightdesk.example/arm");
+        // The destinations, in the order of the items: swapping two of them must fail this
+        expect(text.match(/https:\/\/[^\s·]+/g)).toEqual([
+            "https://lumo-store.example/fold",
+            "https://atelier-home.example/mush",
+            "https://brightdesk.example/arm",
+        ]);
         expect(text.split("\n")[0]).toBe("3 desk lamps");
         expect(text).toContain(
             "1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://"
@@ -419,11 +439,13 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         const card = {
             kind: "facts",
             title: "![shot]",
-            facts: [{ label: "[shot]", value: "https://pictures.example/p.png" }],
+            facts: [{ label: "[shot]", value: "pictures.example" }],
         };
-        // Each field alone is harmless; the card's text has `- [shot]: https://...` in it
+        // Each field alone is harmless (the value has no address in it, so no field check refuses it); the card's text has `- [shot]: pictures.example` in it,
+        // and only the check of the whole card's text can refuse that
         expect(() => readText("[shot]", MAX_TITLE_CHARS)).not.toThrow();
-        expect(plainText(card as unknown as ReplyCard)).toMatch(/^- \[shot\]: https:/m);
+        expect(() => readText("pictures.example", MAX_TITLE_CHARS)).not.toThrow();
+        expect(plainText(card as unknown as ReplyCard)).toMatch(/^- \[shot\]: pictures\.example/m);
         const { body, blocks } = reply(card);
         const read = parseReplyBlocks(body, blocks as unknown as ReplyBlocks);
         expect(read.hasCards).toBe(false);
@@ -676,7 +698,7 @@ describe("buildReplyBlocks", () => {
         ]);
         expect(built.ok).toBe(true);
         if (!built.ok) return;
-        expect(built.reply.body.startsWith("A\n\nB\n\n")).toBe(true);
+        expect(built.reply.body).toBe(`A\n\nB\n\n${plainText(oneOfEachKind[5])}\n\n${plainText(oneOfEachKind[7])}`);
         expect(parseReplyBlocks(built.reply.body, built.reply.blocks).segments.filter((s) => s.card)).toHaveLength(2);
     });
 

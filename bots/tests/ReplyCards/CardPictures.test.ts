@@ -754,4 +754,25 @@ describe('CardPictureFinder: CodeRabbit review of 19 Dec', () => {
             vi.useRealTimers();
         }
     });
+
+    it('a handler that throws at once loses only its own item: the others are still handed their answers', async () => {
+        const finder = new CardPictureFinder(fakeFetcher({}).fetcher);
+        vi.spyOn(finder, 'find').mockResolvedValue({ miss: 'no_image' as const } as never);
+        const handed: number[] = [];
+        await expect(
+            finder.findEach(
+                [
+                    { title: 'Lamp one', link: PAGE },
+                    { title: 'Lamp two', link: PAGE },
+                    { title: 'Lamp three', link: PAGE },
+                ],
+                2_000,
+                (index) => {
+                    handed.push(index);
+                    if (index === 0) throw new Error('boom');
+                }
+            )
+        ).resolves.toBeUndefined();
+        expect(handed.sort()).toEqual([0, 1, 2]);
+    });
 });
