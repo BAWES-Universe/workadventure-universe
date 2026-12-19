@@ -1,5 +1,5 @@
 import {
-    onlyAddsPictures,
+    applyCardPictures,
     parseReplyBlocks,
     REPLY_BLOCKS_FIELD,
     type ParsedReply,
@@ -51,24 +51,22 @@ export function readReplyBlocks(
 }
 
 /**
- * A Brick's quiet picture update: after its reply went out with letter tiles (the words never wait for pictures), the Brick edits the SAME
- * message once, and the edit only adds pictures to items that had none. That edit is not a change of the words: the message shows no
- * "edited" mark and its cards stay live. Anything else an edit does (a changed word, link or price, another order, a removed or replaced
- * picture, a different body) is a real edit, and then the words win and no card is drawn.
+ * The pictures of a Brick's reply. After its reply went out with letter tiles (the words never wait for pictures), the Brick sends ONE event of its own
+ * that points at the words and carries only picture references: it has no words, so the reply is never edited and nothing shows as changed. The
+ * pictures count only when that event comes from the very sender of the words, the words are a Brick's own direct reply that is still as it was sent
+ * (not edited, not removed), and `applyCardPictures` (the rule the bot server applies too) accepts them: only pictures added to shortlist items that
+ * had none. Anything else is ignored and the tiles stay.
  *
- * Returns the cards of the updated message, or undefined when the edit is not exactly that.
+ * Returns the cards of the reply with the pictures, or undefined when the update is not exactly that.
  */
-export function readQuietPictureUpdate(
+export function readCardPictures(
     sender: string | null | undefined,
+    updateSender: string | null | undefined,
     original: Record<string, unknown>,
-    replacement: Record<string, unknown>,
+    update: unknown,
     state: Omit<ReplyEventState, "edited">
 ): ParsedReply | undefined {
-    const before = readReplyBlocks(sender, original, { ...state, edited: false });
-    if (!before) return undefined;
-    // The edit is read as a fresh message of the same sender, so every rule of a Brick's reply applies to it too
-    const after = readReplyBlocks(sender, replacement, { ...state, edited: false });
-    if (!after) return undefined;
-    if (original.body !== replacement.body) return undefined;
-    return onlyAddsPictures(before, after) ? after : undefined;
+    if (!sender || updateSender !== sender) return undefined;
+    if (!readReplyBlocks(sender, original, { ...state, edited: false })) return undefined;
+    return applyCardPictures(original.body, original[REPLY_BLOCKS_FIELD], update);
 }

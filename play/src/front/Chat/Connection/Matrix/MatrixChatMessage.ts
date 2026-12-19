@@ -4,9 +4,9 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
-import { REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
-import { readQuietPictureUpdate, readReplyBlocks } from "../../Bots/ReplyBlocks";
+import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
@@ -251,6 +251,8 @@ export class MatrixChatMessage implements ChatMessage {
     private isShown = false;
     private mediaHold: MatrixMediaHold | undefined;
     private myReactions = new Map<string, MyReaction>();
+    /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
+    private pictureEvents = new Map<string, MatrixEvent>();
 
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
@@ -493,9 +495,9 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /**
-     * The cards of a Brick's reply. A message the Brick edited once to add pictures (its quiet picture update: only pictures added to items
-     * that had none, the same words) keeps its cards, with the new pictures, and shows no "edited" mark; any other edit is a real edit and
-     * draws no card.
+     * The cards of a Brick's reply, with the pictures its pictures event brought (the Brick sends ONE event of its own that points at the words and
+     * carries only picture references; the words are never edited for it). The first pictures event that passes the rule counts; none that does leaves
+     * the tiles. An edited or removed message draws no card at all.
      */
     private readReplyCards(sender: string | undefined, content: Record<string, unknown>) {
         // Most messages carry no cards: nothing to read, and nothing to look up
@@ -505,46 +507,61 @@ export class MatrixChatMessage implements ChatMessage {
             direct: this.isDirect,
             homeserver: this.room.client.getDomain(),
         };
-        if (this.event.replacingEventId() === undefined)
-            return readReplyBlocks(sender, content, { ...state, edited: false });
-        const quiet = this.quietPictureUpdate(sender, content, state);
-        return quiet ?? readReplyBlocks(sender, content, { ...state, edited: true });
+        const read = readReplyBlocks(sender, content, {
+            ...state,
+            edited: this.event.replacingEventId() !== undefined,
+        });
+        if (!read) return undefined;
+        for (const update of this.picturesEvents()) {
+            const withPictures = readCardPictures(
+                sender,
+                update.getSender(),
+                content,
+                update.getOriginalContent(),
+                state
+            );
+            if (withPictures) return withPictures;
+        }
+        return read;
     }
 
-    private quietPictureUpdate(
-        sender: string | undefined,
-        original: Record<string, unknown>,
-        state: { redacted: boolean; direct: boolean; homeserver: string | null | undefined }
-    ) {
-        const replacing = this.event.replacingEvent();
-        // Only the Brick's own edit counts: a message can only be edited by its sender, and the edit is checked to be from it again here
-        if (!replacing || replacing.getSender() !== sender) return undefined;
-        // The content comes from the very event whose sender was just checked. A server-bundled edit that says something else is another edit,
-        // and then the newest of them is no quiet update: the words win
-        const checked = replacing.getOriginalContent()["m.new_content"];
-        const edit = checked && typeof checked === "object" ? (checked as Record<string, unknown>) : undefined;
-        const newest = this.newestEdit().content;
-        if (!edit || !newest || JSON.stringify(newest) !== JSON.stringify(edit)) return undefined;
-        return readQuietPictureUpdate(sender, original, edit, state);
+    /** The pictures events that point at this message, oldest first: the ones the room timeline holds and the ones told to this message. Removed ones are left out. */
+    private picturesEvents(): MatrixEvent[] {
+        const found = new Map(this.pictureEvents);
+        const related = this.room
+            .getUnfilteredTimelineSet()
+            .relations.getChildEventsForEvent(this.id, RelationType.Reference, CARD_PICTURES_EVENT);
+        for (const event of related?.getRelations() ?? []) {
+            const id = event.getId();
+            if (id) found.set(id, event);
+        }
+        return [...found.values()]
+            .filter((event) => event.getType() === CARD_PICTURES_EVENT && !event.isRedacted())
+            .filter((event) => {
+                const relation = event.getRelation();
+                return relation?.rel_type === RelationType.Reference && relation.event_id === this.id;
+            })
+            .sort((a, b) => a.getTs() - b.getTs());
     }
 
     /**
-     * The Brick's edit of this message arrived. When it is only its quiet picture update, the cards take the new pictures and the message
-     * stays unmarked and live (returns true, nothing else changes); any other edit is left to the usual edit handling (returns false).
+     * A pictures event for this message arrived. The cards take its pictures when they pass the rule (returns true); anything else changes nothing.
+     * The message is never marked as edited for it: the words were not touched.
      */
-    public takeQuietPictureUpdate(sender: string | undefined, newContent: Record<string, unknown>): boolean {
-        if (!sender || sender !== this.event.getSender()) return false;
+    public takePicturesEvent(event: MatrixEvent): boolean {
+        const id = event.getId();
+        if (!id) return false;
         if (!Object.prototype.hasOwnProperty.call(this.event.getOriginalContent(), REPLY_BLOCKS_FIELD)) return false;
-        // A message already changed by a real edit keeps its "edited" mark: a later picture-only edit never clears it
-        if (get(this.isModified)) return false;
-        const updated = readQuietPictureUpdate(sender, this.event.getOriginalContent(), newContent, {
-            redacted: this.event.isRedacted(),
-            direct: this.isDirect,
-            homeserver: this.room.client.getDomain(),
-        });
-        if (!updated) return false;
-        this.replyCards = updated;
-        this.isModified.set(false);
+        this.pictureEvents.set(id, event);
+        return this.refreshPictures();
+    }
+
+    /** The cards are read again (a pictures event arrived or was removed). Returns whether they changed. */
+    public refreshPictures(): boolean {
+        if (!Object.prototype.hasOwnProperty.call(this.event.getOriginalContent(), REPLY_BLOCKS_FIELD)) return false;
+        const next = this.readReplyCards(this.event.getSender(), this.event.getOriginalContent());
+        if (JSON.stringify(next) === JSON.stringify(this.replyCards)) return false;
+        this.replyCards = next;
         this.onCardsChanged?.();
         return true;
     }
@@ -888,19 +905,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private getIsModified() {
-        if (this.event.replacingEventId() === undefined) return false;
-        // The Brick's one quiet picture update is not an edit of its words
-        return !this.isQuietPictureUpdate();
-    }
-
-    private isQuietPictureUpdate(): boolean {
-        return this.replyCards !== undefined && this.brickDirect && this.newestEdit().content !== undefined
-            ? this.quietPictureUpdate(this.event.getSender(), this.event.getOriginalContent(), {
-                  redacted: this.event.isRedacted(),
-                  direct: this.isDirect,
-                  homeserver: this.room.client.getDomain(),
-              }) !== undefined
-            : false;
+        return this.event.replacingEventId() !== undefined;
     }
 
     public getFormattedBody(): string {

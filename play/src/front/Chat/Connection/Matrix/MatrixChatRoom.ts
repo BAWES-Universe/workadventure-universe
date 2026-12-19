@@ -29,6 +29,7 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
+import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
     ChatRoom,
@@ -588,7 +589,17 @@ export class MatrixChatRoom
             if (event.getType() === "m.reaction") {
                 this.handleNewMessageReaction(event, this.messages);
             }
+            // The pictures of a Brick's card reply: an event of its own that points at the words (never an edit of them). A message
+            // read from history finds its own in the timeline's relations when it is built
+            if (event.getType() === CARD_PICTURES_EVENT) this.handleCardPictures(event);
         });
+    }
+
+    /** A pictures event of a Brick's card reply came in live: the message it points at (if the list holds it) takes it when it passes the rule. */
+    private handleCardPictures(event: MatrixEvent) {
+        // The message checks the kind of relation itself, and that the event is its Brick's own
+        const target = event.getRelation()?.event_id;
+        if (target) this.messages.get(target)?.takePicturesEvent(event);
     }
 
     private enqueueListWork(work: () => Promise<void>): void {
@@ -842,17 +853,12 @@ export class MatrixChatRoom
                     this.detachedMessages.get(event_id);
                 if (target !== undefined && target.senderId !== editor) return;
                 const newBody = newContent.body;
-                // A Brick's quiet picture update of its reply (only pictures added to its cards) changes no word and marks nothing as edited
-                const quiet =
-                    this.messages.get(event_id)?.takeQuietPictureUpdate(event.getSender(), newContent) ?? false;
-                if (!quiet) {
-                    // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
-                    const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
-                    // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
-                    if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
-                        edited.modifyWords(newBody);
-                    else edited?.modifyContent(newBody);
-                }
+                // A file held for its gallery, or kept inside one, is edited too: it is shown with the edit when the gallery is
+                const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
+                // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
+                if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
+                    edited.modifyWords(newBody);
+                else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -879,6 +885,10 @@ export class MatrixChatRoom
                         break;
                     case "m.reaction":
                         this.handleReactionDeletion(redactionEvent, sourceEventId);
+                        break;
+                    case CARD_PICTURES_EVENT:
+                        // A removed pictures event has no content left to say which message it was for: the cards that hold one read again
+                        this.messages.forEach((message) => message.refreshPictures());
                         break;
                 }
             }
