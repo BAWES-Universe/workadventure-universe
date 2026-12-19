@@ -1,6 +1,6 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { BotAsk } from "../Bots/BotAsk";
-import { STARTER_IDEAS, type AppOffer, type BrickOffer } from "./Brick";
+import { STARTER_IDEAS, type AppOffer, type BrickCard, type BrickOffer } from "./Brick";
 
 /**
  * The fixed words of a person's own Brick (game #1995): its hello, the ways to start under it, and the ideas under its
@@ -54,6 +54,21 @@ export function brickStartersCard(ll: TranslationFunctions): BotAsk {
         { id: STARTER_APPS, label: ll.chat.brick.connectMyApps(), line: ll.chat.brick.connectMyAppsLine() },
         { id: STARTER_GOAL, label: ll.chat.brick.giveGoal(), line: ll.chat.brick.giveGoalLine() },
         { id: STARTER_MAKE, label: ll.chat.brick.makeAnother(), line: ll.chat.brick.makeAnotherLine() },
+    ]);
+}
+
+export const BRICK_START_CARD = "brick.start";
+export const START_GO = "start";
+
+/**
+ * The one card in the empty chat of a Brick another Brick made for its owner (8 Dec), in place of the list of ways to start:
+ * it already knows its job, so the only question is whether to start. The job is the Brick's own line ("Keeps your mum's
+ * recipes"). A tap sends the person's own words, and the Brick begins; nothing runs before that.
+ */
+export function brickStartCard(brick: Pick<BrickCard, "name" | "description">, ll: TranslationFunctions): BotAsk {
+    const job = brick.description?.trim() || brick.name;
+    return ownCard(BRICK_START_CARD, ll.chat.brick.startOnTitle({ job }), [
+        { id: START_GO, label: ll.chat.brick.startButton(), line: "" },
     ]);
 }
 

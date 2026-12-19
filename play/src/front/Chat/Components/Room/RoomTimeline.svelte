@@ -91,6 +91,7 @@
         BRICK_APP_CARD,
         BRICK_NEW_JOB_CARD,
         BRICK_OFFER_CARD,
+        BRICK_START_CARD,
         BRICK_STARTERS_CARD,
         newJobTap,
         STARTER_APPS,
@@ -103,8 +104,10 @@
         brickIdeaWords,
         brickIdeasCard,
         brickOfferCard,
+        brickStartCard,
         brickStartersCard,
     } from "../../Bricks/BrickHello";
+    import BrickMadeByLine from "../../Bricks/BrickMadeByLine.svelte";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
@@ -723,6 +726,9 @@
             : shownHello
             ? guestRoom
                 ? guestStartersCard($LL)
+                : // A Brick another Brick made already knows its job: one question, "Start?", instead of the list of ways to start
+                ownBrick?.madeBy
+                ? brickStartCard(ownBrick, $LL)
                 : brickStartersCard($LL)
             : guestRoom
             ? guestKeepCard($LL)
@@ -795,6 +801,11 @@
                     await botApiService.declineBrickOffer(ownBrick.id, offer.topic);
                 }
                 closeBrickCard(tappedKey);
+                return true;
+            }
+            if (card.id === BRICK_START_CARD) {
+                // The person's own words: the Brick, which already knows its job, begins with the first step. Until this tap, nothing runs.
+                matrixRoom.sendMessage($LL.chat.brick.startGo());
                 return true;
             }
             if (card.id === BRICK_STARTERS_CARD) {
@@ -895,6 +906,10 @@
     // A tap on one of the ways to start while the Brick's chat is being made: each says what it says in the person's words,
     // kept with what they wrote and sent once the chat is there (the Apps page opens at once, nothing is sent for it)
     function tapPendingCard(card: BotAsk, choices: string[]): boolean {
+        if (pendingRoom && card.id === BRICK_START_CARD) {
+            pendingRoom.sendMessage($LL.chat.brick.startGo());
+            return true;
+        }
         if (!pendingRoom || card.id !== BRICK_STARTERS_CARD) return false;
         const choice = choices[0];
         if (choice === STARTER_APPS) {
@@ -934,6 +949,8 @@
           shownAsk.ask.question
             ? $LL.chat.botAsk.typeYourOwnAnswer()
             : $LL.chat.botAsk.typeSomethingElse()
+        : brickCard?.id === BRICK_START_CARD
+        ? $LL.chat.brick.tellItFirst()
         : brickCard
         ? $LL.chat.botAsk.typeYourOwnAnswer()
         : botState === "resting"
@@ -1711,6 +1728,7 @@
                                     </div>
                                 {/if}
                                 <Message message={shownHello.message} plain />
+                                {#if ownBrick && !guestRoom}<BrickMadeByLine brick={ownBrick} />{/if}
                             </li>
                         {/key}
                     {:else if !showLoading}
@@ -1749,6 +1767,7 @@
                                 </div>
                             {/if}
                             <Message message={shownHello.message} plain />
+                            {#if ownBrick && !guestRoom}<BrickMadeByLine brick={ownBrick} />{/if}
                         </li>
                     {/key}
                 {/if}
@@ -1950,7 +1969,9 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                            headLine={brickCard.id === BRICK_START_CARD
+                                ? $LL.chat.brick.readyHead({ name: ownBrick.name })
+                                : brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
                                 ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
                                 : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}

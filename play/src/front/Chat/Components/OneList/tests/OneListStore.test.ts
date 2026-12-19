@@ -456,6 +456,7 @@ describe("the row of a person's own Brick before its chat exists (#1995)", () =>
         isDefault: false,
         createdAt: "2026-11-11T10:00:00.000Z",
         hello: null,
+        madeBy: null,
     };
 
     it("is sorted in by when the Brick was made, and is never unread", () => {
