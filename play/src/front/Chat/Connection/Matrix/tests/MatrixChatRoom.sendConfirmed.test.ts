@@ -28,9 +28,11 @@ import { MatrixChatRoom } from "../MatrixChatRoom";
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
     const echoes = new Set<(event: unknown) => void>();
+    let made = 0;
     Object.assign(room, {
+        cardTapTransactions: new Map<string, string>(),
         matrixRoom: {
-            client: { sendMessage, makeTxnId: () => "m1.7" },
+            client: { sendMessage, makeTxnId: () => (made++ === 0 ? "m1.7" : `m1.${7 + made}`) },
             roomId: "!brick:chat.example.com",
             getPendingEvents: () => [],
             on: (name: string, listener: (event: unknown) => void) => {
@@ -110,5 +112,25 @@ describe("a message the chat server confirms (what was written while a Brick's c
         );
         holder.echo = echo;
         await expect(room.sendMessageConfirmed("hi")).rejects.toThrow("offline");
+    });
+
+    it("tries a tap that got no answer again as the SAME transaction (the server makes no second event), and a new tap as a new one", async () => {
+        const sendMessage = vi
+            .fn()
+            .mockRejectedValueOnce(new Error("answer lost"))
+            .mockResolvedValue({ event_id: "$sent" });
+        const { room } = roomSending(sendMessage);
+        const pick = { event: "$words", card: 1, item: 0 };
+        await expect(room.sendMessageConfirmed("I prefer the first", pick)).rejects.toThrow("answer lost");
+        await room.sendMessageConfirmed("I prefer the first", pick);
+        expect(sendMessage.mock.calls[0][2]).toBe("m1.7");
+        expect(sendMessage.mock.calls[1][2]).toBe("m1.7");
+        // it went: the same pick later is a new send, and another pick never shares it
+        await room.sendMessageConfirmed("I prefer the first", pick);
+        expect(sendMessage.mock.calls[2][2]).not.toBe("m1.7");
+        await expect(
+            room.sendMessageConfirmed("I prefer the second", { event: "$words", card: 1, item: 1 })
+        ).resolves.toBeUndefined();
+        expect(sendMessage.mock.calls[3][2]).not.toBe(sendMessage.mock.calls[2][2]);
     });
 });
