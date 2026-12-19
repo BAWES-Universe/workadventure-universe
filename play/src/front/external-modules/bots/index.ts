@@ -94,7 +94,7 @@ export function openBotEditorFromMenu(): void {
 }
 
 /**
- * Open one bot's page in the bot editor, for "Use my AI key" on the reply limit card (#1159). The editor loads this
+ * Open one bot's page in the bot editor (the room's Bot editor; used by the tool sign-in card). The editor loads this
  * room's bots as it opens; the bot is picked once that load is done, or the editor stays on its list.
  */
 export function openBotPage(botId: string): void {
