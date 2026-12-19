@@ -192,7 +192,7 @@ export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-
  * child still counts until it has exited, so no more than the cap run at the same time), or `KILL_GRACE_MS` after the kill
  * when it does not go. It is called exactly once, whatever happens.
  */
-function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): Promise<Thumbnail> {
+function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, signal?: AbortSignal): Promise<Thumbnail> {
     return new Promise((resolve, reject) => {
         const fail = () => reject(new PictureRefused('decode_failed'));
         let released = false;
@@ -225,8 +225,14 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): P
             if (done) return;
             done = true;
             clearTimeout(timer);
+            signal?.removeEventListener('abort', onStop);
             action();
         };
+        // The caller's run ending (its budget spent) ends the child too: the place stays taken until the child is really gone (giveBack on exit)
+        function onStop() {
+            kill();
+            end(fail);
+        }
         const timer = setTimeout(() => {
             kill();
             end(fail);
@@ -258,6 +264,8 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void): P
                 resolve({ data: jpeg, mime: 'image/jpeg', width, height });
             })
         );
+        if (signal?.aborted) return onStop();
+        signal?.addEventListener('abort', onStop, { once: true });
         child.stdin.end(input);
     });
 }
@@ -337,7 +345,7 @@ export interface Thumbnail {
  * The thumbnail of a picture, or a `PictureRefused` saying why not. `declaredType` is the content type the server gave:
  * it must agree with the file's own bytes.
  */
-export async function makeThumbnail(input: Buffer, declaredType: string, deadline?: number): Promise<Thumbnail> {
+export async function makeThumbnail(input: Buffer, declaredType: string, deadline?: number, signal?: AbortSignal): Promise<Thumbnail> {
     const type = sniffType(input);
     if (!type) throw new PictureRefused('unsupported_type');
     if (DECLARED[declaredType.toLowerCase()] !== type) throw new PictureRefused('type_mismatch');
@@ -365,6 +373,8 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
         decoders.release();
         throw new PictureRefused('budget');
     }
-    // The place goes back when the child is gone, not when the answer is: decodeInChild gives it back
-    return decodeInChild(input, DECODE_TIMEOUT_MS, () => decoders.release());
+    // The child gets what is left of the caller's time, not a fresh allowance, and ends with the caller's run. The place goes back when the
+    // child is gone, not when the answer is: decodeInChild gives it back
+    const allowance = deadline === undefined ? DECODE_TIMEOUT_MS : Math.min(DECODE_TIMEOUT_MS, deadline - Date.now());
+    return decodeInChild(input, allowance, () => decoders.release(), signal);
 }

@@ -173,6 +173,18 @@ describe('runShowCards', () => {
         expect(outcome.cards?.withoutLink).toBe(8);
     });
 
+    it('counts every item of the reply, also the ones whose picture is not looked for (two cards of five linked items: ten, not eight)', async () => {
+        const five = (name: string) => ({
+            kind: 'shortlist',
+            title: name,
+            items: Array.from({ length: 5 }, (_, n) => ({ title: `${name} lamp ${n}`, link: `https://lumo-store.example/${name}-${n}` })),
+        });
+        const outcome = await runShowCards({ pieces: [{ text: 'Two lists.' }, { card: five('first') }, { card: five('second') }] });
+        expect(outcome.result.success).toBe(true);
+        expect(outcome.cards?.wanted).toHaveLength(8);
+        expect(outcome.report).toMatchObject({ cards: 2, items: 10 });
+    });
+
     it('asks for at most eight pictures in one reply', async () => {
         const many = (name: string) => ({
             kind: 'shortlist',

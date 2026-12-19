@@ -162,6 +162,24 @@ describe('SafeFetcher', () => {
         expect(seenPaths).toEqual(['/redirect']);
     });
 
+    it('does not connect when the caller stopped while its own address check ran (the stop came before the hop listened for it)', async () => {
+        seenPaths.length = 0;
+        const stop = new AbortController();
+        const reason = await reasonOf(
+            anyAddress().fetch(url('/ok'), {
+                ...html,
+                signal: stop.signal,
+                // the check itself ends the caller's run, and still says yes
+                allowUrl: () => {
+                    stop.abort();
+                    return true;
+                },
+            })
+        );
+        expect(reason).toBe('timeout');
+        expect(seenPaths).toEqual([]);
+    });
+
     it('asks the caller about each address before it is requested: a redirect it refuses is never fetched', async () => {
         const asked: string[] = [];
         seenPaths.length = 0;
