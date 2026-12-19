@@ -338,12 +338,9 @@ export function wholeReplyOf(pending: PendingCards): string {
     return pending.blocks.segments.map((segment) => segment.text).join('');
 }
 
-/** The words of the cards alone, one line each: what a card carries to the person without passing the answer checks as free text. */
-export function cardWordsOf(pending: PendingCards): string {
-    return pending.blocks.segments
-        .filter((segment) => segment.card)
-        .map((segment) => segment.text)
-        .join('\n');
+/** The words of each card alone (its title and items, one line each): what a card carries to the person without passing the answer checks as free text. */
+export function cardTextsOf(pending: PendingCards): string[] {
+    return pending.blocks.segments.filter((segment) => segment.card).map((segment) => segment.text);
 }
 
 export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
