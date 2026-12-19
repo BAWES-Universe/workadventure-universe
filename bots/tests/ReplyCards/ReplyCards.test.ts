@@ -189,6 +189,25 @@ describe('which addresses a picture is looked for at (only those the Brick was s
         expect([...into].filter((key) => key.startsWith('https://a.example/'))).toHaveLength(1);
     });
 
+    it('linksIn and linkKey: no shape of a long text or address makes them slow (every regex of the seen-link code was swept)', () => {
+        const shapes = [
+            'https://a.example/' + '.'.repeat(49_000) + 'x',
+            'https://a.example/' + '.,;:!?'.repeat(8_000) + 'x',
+            'https://'.repeat(6_000),
+            'https://a '.repeat(5_000),
+            'https://a.example/' + '/'.repeat(49_000),
+            'https://a.example/?' + 'a=b&'.repeat(12_000),
+            'https://a.example/' + '%41'.repeat(16_000),
+            ('https://a.example/' + '.'.repeat(100) + ' ').repeat(400),
+        ];
+        const started = Date.now();
+        for (const text of shapes) {
+            linksIn(text, new Set());
+            linkKey(text.slice(0, 49_000));
+        }
+        expect(Date.now() - started).toBeLessThan(500);
+    });
+
     it('linksIn: keeps no more than the most it may, and reads a huge answer quickly', () => {
         const into = new Set<string>();
         const started = Date.now();
