@@ -77,7 +77,8 @@
     }
 
     async function send(confirmChange = false, checkNow = false) {
-        if (!canSend) return;
+        // Two taps in the same moment send once: `canSend` is only updated after the tap's own work, so the flag is read here
+        if (busy || !canSend) return;
         busy = true;
         checkingNow = checkNow;
         problem = undefined;
@@ -168,13 +169,14 @@
         {#if tap}
             <div class="ks-tap" data-testid="keySheetTap">
                 <p class="ks-note">{text.keyTapIntro({ host: shownHost, where: tapWhere })}</p>
-                <code class="ks-req" data-testid="keySheetTapRequest"
-                    >{tap.method} {tap.url}{#each tap.headers as header}
-{header.name}: {header.value}{/each}</code
+                <code class="ks-req" dir="ltr" data-testid="keySheetTapRequest"
+                    >{tap.method}
+                    {tap.url}{#each tap.headers as header}
+                        {header.name}: {header.value}{/each}</code
                 >
                 {#if tap.body}
                     <p class="ks-note">{text.keyTapBody()}</p>
-                    <code class="ks-req" data-testid="keySheetTapBody">{tap.body}</code>
+                    <code class="ks-req" dir="ltr" data-testid="keySheetTapBody">{tap.body}</code>
                 {/if}
             </div>
         {/if}
@@ -196,7 +198,10 @@
         {#if done || !form}
             <PageButton tall go testId="keySheetClose" on:click={onClose}>{text.keyClose()}</PageButton>
         {:else}
-            <PageButton tall testId="keySheetCancel" on:click={onClose}>{text.cancel()}</PageButton>
+            <!-- A request that was sent cannot be taken back: closing is not offered while the check runs -->
+            <PageButton tall disabled={busy && checkingNow} testId="keySheetCancel" on:click={onClose}
+                >{text.cancel()}</PageButton
+            >
             {#if confirming}
                 <PageButton
                     tall

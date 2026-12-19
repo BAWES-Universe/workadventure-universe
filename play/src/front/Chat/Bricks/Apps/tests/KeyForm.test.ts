@@ -61,36 +61,60 @@ describe("reading the safe form", () => {
             ],
             body: null,
         };
-        expect(parseKeyForm({ ...form, tapCheck })?.tapCheck).toEqual(tapCheck);
+        const onShipLink = { ...form, host: "api.shiplink.com" };
+        expect(parseKeyForm({ ...onShipLink, tapCheck })?.tapCheck).toEqual(tapCheck);
+        // The request is shown only when it goes to the host the form names
+        expect(
+            parseKeyForm({
+                ...form,
+                host: "api.examplepay.com",
+                tapCheck: { ...tapCheck, url: "https://api.shiplink.com/x" },
+            })?.tapCheck
+        ).toBeNull();
+        expect(
+            parseKeyForm({
+                ...form,
+                host: "api.shiplink.com",
+                tapCheck: { ...tapCheck, url: "https://API.shiplink.com/x" },
+            })?.tapCheck?.url
+        ).toBe("https://API.shiplink.com/x");
         // A header that is not a name and a value is dropped, and Orbit sending none shows none
         expect(
-            parseKeyForm({ ...form, tapCheck: { ...tapCheck, headers: [{ name: "a", value: "b" }, { name: "c" }, 3] } })
-                ?.tapCheck?.headers
+            parseKeyForm({
+                ...onShipLink,
+                tapCheck: { ...tapCheck, headers: [{ name: "a", value: "b" }, { name: "c" }, 3] },
+            })?.tapCheck?.headers
         ).toEqual([{ name: "a", value: "b" }]);
-        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, headers: undefined } })?.tapCheck?.headers).toEqual([]);
         expect(
-            parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "query", name: "api_key" } } })?.tapCheck
-                ?.keyIn
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, headers: undefined } })?.tapCheck?.headers
+        ).toEqual([]);
+        expect(
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, keyIn: { in: "query", name: "api_key" } } })
+                ?.tapCheck?.keyIn
         ).toEqual({
             in: "query",
             name: "api_key",
         });
-        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, body: '{"id":"check"}' } })?.tapCheck?.body).toBe(
+        expect(parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, body: '{"id":"check"}' } })?.tapCheck?.body).toBe(
             '{"id":"check"}'
         );
         // No tap when Orbit sent none, or when any part is not what the form can show as the exact request
-        expect(parseKeyForm(form)?.tapCheck).toBeNull();
-        expect(parseKeyForm({ ...form, tapCheck: undefined })?.tapCheck).toBeNull();
+        expect(parseKeyForm(onShipLink)?.tapCheck).toBeNull();
+        expect(parseKeyForm({ ...onShipLink, tapCheck: undefined })?.tapCheck).toBeNull();
         expect(
-            parseKeyForm({ ...form, tapCheck: { ...tapCheck, url: "http://api.shiplink.com/x" } })?.tapCheck
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, url: "http://api.shiplink.com/x" } })?.tapCheck
         ).toBeNull();
-        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, url: "https://a.example/x y" } })?.tapCheck).toBeNull();
-        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, method: "get it" } })?.tapCheck).toBeNull();
         expect(
-            parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "body", name: "k" } } })?.tapCheck
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, url: "https://a.example/x y" } })?.tapCheck
         ).toBeNull();
-        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "header" } } })?.tapCheck).toBeNull();
-        expect(parseKeyForm({ ...form, tapCheck: "GET https://x.example" })?.tapCheck).toBeNull();
+        expect(parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, method: "get it" } })?.tapCheck).toBeNull();
+        expect(
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, keyIn: { in: "body", name: "k" } } })?.tapCheck
+        ).toBeNull();
+        expect(
+            parseKeyForm({ ...onShipLink, tapCheck: { ...tapCheck, keyIn: { in: "header" } } })?.tapCheck
+        ).toBeNull();
+        expect(parseKeyForm({ ...onShipLink, tapCheck: "GET https://x.example" })?.tapCheck).toBeNull();
     });
 
     it("drops a help link that is not a plain https address", () => {

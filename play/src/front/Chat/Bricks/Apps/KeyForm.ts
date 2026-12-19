@@ -74,6 +74,19 @@ function tapCheckOf(value: unknown): KeyTapCheck | null {
     return { method, url, keyIn: { in: where, name }, headers, body: text(value.body) };
 }
 
+/** The request is shown only when it goes to the very host the sentence above it names, so the two can never say different things. */
+function tapOnTheHost(tap: KeyTapCheck | null, host: string): KeyTapCheck | null {
+    if (!tap) return null;
+    try {
+        const target = new URL(tap.url);
+        return target.hostname.toLowerCase() === host.toLowerCase() || target.host.toLowerCase() === host.toLowerCase()
+            ? tap
+            : null;
+    } catch {
+        return null;
+    }
+}
+
 /** The form out of Orbit's answer, or nothing when it is not one. A link to a help page must be a plain https address. */
 export function parseKeyForm(value: unknown): KeyFormView | undefined {
     const form = isRecord(value) && isRecord(value.form) ? value.form : value;
@@ -97,7 +110,7 @@ export function parseKeyForm(value: unknown): KeyFormView | undefined {
         source: text(form.source),
         differentSite: form.differentSite === true,
         check: text(form.check),
-        tapCheck: tapCheckOf(form.tapCheck),
+        tapCheck: tapOnTheHost(tapCheckOf(form.tapCheck), host),
         payments:
             isRecord(form.payments) && textList(form.payments.checkoutHosts).length > 0
                 ? {
