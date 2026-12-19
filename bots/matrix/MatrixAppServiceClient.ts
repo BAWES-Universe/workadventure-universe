@@ -198,13 +198,18 @@ export class MatrixAppServiceClient {
 
     /** Sends a message as this user. A retry passes the first try's `txnId`, so Matrix keeps one message, not two. */
     async sendMessage(userId: string, roomId: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+        return this.sendEvent(userId, roomId, 'm.room.message', content, txnId);
+    }
+
+    /** Sends an event of any type as this user (a message is `m.room.message`). A retry passes the first try's `txnId`. */
+    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
         // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
         // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
         const before = secretsHiddenCount();
         const safe = hideSecretsInContent(content);
         if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,
+            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${encodeURIComponent(txnId)}`,
             safe,
             { params: { user_id: userId } }
         );
@@ -270,12 +275,13 @@ export class MatrixAppServiceClient {
     }
 
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
-    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string): Promise<string> {
+    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
             params: { user_id: userId, ...(filename ? { filename } : {}) },
             headers: { 'Content-Type': contentType },
             maxBodyLength: 50 * 1024 * 1024,
             timeout: 60000,
+            ...(signal ? { signal } : {}),
         });
         return response.data?.content_uri;
     }

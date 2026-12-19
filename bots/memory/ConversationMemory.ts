@@ -176,6 +176,8 @@ export interface BotPlayerMemory {
     pendingNewJob?: { title: string; running?: string; ask?: boolean };
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
+    /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
+    pendingCards?: import('../ai/ReplyCards').PendingCards;
     /**
      * This turn is the person's tap on "Start a new job" (GPT's sixth answer, finding 6): the job is started afresh, so "try again" is NOT offered to the model in it (a
      * continuation would be refused again). Set for the turn only. Runtime only.

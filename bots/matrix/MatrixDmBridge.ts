@@ -27,6 +27,8 @@ import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
+import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
+import { addPictures, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
@@ -63,7 +65,7 @@ export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
-const HEARD_A_KEY = '\u0000key';
+export const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 /** On a person's message: the starter they tapped under a Brick's hello (game #1995). The message is the starter's own words. */
@@ -670,6 +672,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private purgedBots = new Set<string>();
     /** Rooms being cleared right now per Brick (a chat closed for a gone Brick is cleared without its purge having begun): it says nothing meanwhile. */
     private clearingRooms = new Map<string, number>();
+    /** How many times the clearing of a room has begun in this process (never taken back): a pictures event made for words sent before it must not go out after it. */
+    private clearEpochs = new Map<string, number>();
     /** Profile writes started for a Brick and not finished yet, so a purge can wait for them before it clears the profile. */
     private profileWork = new Map<string, Set<Promise<unknown>>>();
     /** Where a room's history was last read to by a purge that ran out of pages, so the next try goes on from there. */
@@ -1770,6 +1774,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * redactions are all in, and a link that cannot be dropped keeps the room joined so the next try finds it again.
      */
     private purgeRoom(botId: string, userId: string, roomId: string): Promise<void> {
+        // From the moment a room's clearing is asked for, what was made for words sent before it never goes out (even when this try fails and is run again)
+        this.clearEpochs.set(roomId, (this.clearEpochs.get(roomId) ?? 0) + 1);
         // One at a time per room: a chat being closed and a purge reaching the same room share the one run
         const running = this.roomPurges.get(roomId);
         if (running) return running;
@@ -2437,6 +2443,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const out = {
             sendMessage: (user: string, room: string, content: Record<string, unknown>, txnId?: string) => this.say(botId, () => (txnId ? this.client.sendMessage(user, room, content, txnId) : this.client.sendMessage(user, room, content))),
             sendText: (user: string, room: string, text: string) => this.say(botId, () => this.client.sendText(user, room, text)),
+            sendEvent: (user: string, room: string, type: string, content: Record<string, unknown>) => this.say(botId, () => this.client.sendEvent(user, room, type, content)),
         };
 
         const language = detectLanguage(String(content.body ?? ''));
@@ -2887,9 +2894,32 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
-            const reports = reply.bricks?.flatMap((note) => (note.kind === 'report' ? [{ id: note.id, key: note.key, kind: note.noteKind, area: note.area, title: note.title, failure: note.failure, retried: note.retried, ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}), sentAt: note.sentAt }] : [])) ?? [];
-            // Checked right before the words go (no wait between): a third person who joined while the reply was made must never get a note's
-            // take-back key or the person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them
+            const reports =
+                reply.bricks?.flatMap((note) =>
+                    note.kind === 'report'
+                        ? [
+                              {
+                                  id: note.id,
+                                  key: note.key,
+                                  kind: note.noteKind,
+                                  area: note.area,
+                                  title: note.title,
+                                  failure: note.failure,
+                                  retried: note.retried,
+                                  ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}),
+                                  sentAt: note.sentAt,
+                              },
+                          ]
+                        : []
+                ) ?? [];
+            // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
+            // pictures are looked for after the words went out and sent as one event of their own, with no words (addCardPictures)
+            const cardsField = reply.text && reply.cards ? this.cardsField(reply.text, reply.cards) : {};
+            // Which clearing of this room the words belong to: a clearing that begins after this point (even one that fails) ends the pictures for them
+            const clearEpoch = this.clearEpochs.get(event.room_id) ?? 0;
+            // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
+            // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
+            // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
             if (reply.roomLink && reply.text) {
@@ -2898,17 +2928,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...cardsField,
                     ...reportField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...reportField });
-            } else if (reply.text && reportsHere.length > 0) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
+            } else if (reply.text && (reportsHere.length > 0 || cardsField[REPLY_BLOCKS_FIELD])) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }
@@ -2916,6 +2947,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
+            // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
+            // no item wants one
+            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendEvent(botUserId, event.room_id, CARD_PICTURES_EVENT, content));
+            }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
@@ -4168,6 +4205,91 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not read an attachment:', (error as Error)?.message ?? error);
             return { text: caption, attachments: [], failed: true };
+        }
+    }
+
+    /**
+     * The `universe.blocks` field of a reply's cards, as it goes out WITH the words: letter tiles for every item, no picture yet (the words never
+     * wait for a picture; `addCardPictures` adds them afterwards, once). The field is read back with the parser the game uses: if it would not draw,
+     * the words go alone. Never throws.
+     */
+    private cardsField(text: string, cards: ReplyCardsToSend): Record<string, ReplyBlocks> {
+        try {
+            const read = parseReplyBlocks(text, cards.blocks);
+            if (read.dropped.length > 0 || !read.hasCards) {
+                console.log(`[ReplyCards] card_dropped:${read.dropped[0] ?? 'no_cards'}`);
+                return {};
+            }
+            return { [REPLY_BLOCKS_FIELD]: cards.blocks };
+        } catch {
+            console.log('[ReplyCards] card_dropped:build_failed');
+            return {};
+        }
+    }
+
+    /**
+     * The pictures of a reply whose words are already in the chat (agreed rules D5). It looks for each item's own picture, stores what it found in this chat (an
+     * `mxc://` reference: on Matrix anyone signed in who knows the address can open it, so only pictures that are public anyway, shop photos, are stored this way)
+     * and sends ONE event of its own (`app.universe.card_pictures`) that points at the words and carries nothing but those picture references: no word of the reply is
+     * repeated, so it can show nobody anything the reply did not. It runs in the background after the words went out: the reply never waits for it, and when
+     * anything is late, refused or does not pass the rule (`applyCardPictures`: only pictures added to items that had none), nothing is sent and the tiles stay.
+     * Never throws.
+     */
+    private async addCardPictures(
+        botUserId: string,
+        botId: string,
+        roomId: string,
+        matrixUserId: string,
+        clearEpoch: number,
+        wordsEventId: string,
+        body: string,
+        blocks: ReplyBlocks,
+        cards: ReplyCardsToSend,
+        send: (content: Record<string, unknown>) => Promise<unknown>
+    ): Promise<void> {
+        let stored = 0;
+        let outcomeReason = 'update_failed';
+        // Nothing is stored or sent into a chat that was cleared since the words (or is being cleared, even by a try that failed), of a Brick being deleted, or that is
+        // no longer the person's and the Brick's alone (asked of the homeserver again right before each step, as for every send to that person): the pictures would be for
+        // nothing there, and they show what the reply was about to anyone else in the room
+        const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
+        const aloneNow = async () => stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && stillOurs();
+        try {
+            if (!(await aloneNow())) {
+                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+                return;
+            }
+            const outcome = await addPictures({ body, blocks }, cards.wanted, {
+                store: async (picture, signal) => {
+                    // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the event that would use it is refused by then, and the file would stay.
+                    // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
+                    // the checks that can change while that is asked are made again after it
+                    // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
+                    if (!(await aloneNow()) || !stillOurs()) return null;
+                    return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
+                },
+            });
+            stored = outcome.report.stored;
+            console.log(pictureReportLine(outcome.report));
+            if (!outcome.pictures) {
+                outcomeReason = 'not_used';
+                return;
+            }
+            // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing
+            if (!(await aloneNow())) {
+                outcomeReason = 'chat_not_theirs';
+                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+                return;
+            }
+            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>);
+            if (sent === undefined) outcomeReason = 'event_suppressed';
+            else stored = 0;
+        } catch {
+            // A lost picture event costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
+            console.log('[ReplyCards] picture_refused:update_failed');
+        } finally {
+            // Pictures that reached the chat's media but not an event are counted, so a deployment where they pile up is seen (a Matrix client cannot delete a file)
+            if (stored > 0) console.log(`[ReplyCards] picture_unused:${outcomeReason}=${stored}`);
         }
     }
 
