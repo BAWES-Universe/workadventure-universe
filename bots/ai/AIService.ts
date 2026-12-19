@@ -89,13 +89,14 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
     return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
 }
 
-/** A plain web lookup of the Brick's own: reading a page, or a search or page tool of a tool server that is not an App for the person's accounts. */
-const WEB_LOOKUP = /(^|_)(web|search|browse|crawl|scrape|extract|fetch)(_|$)/i;
-export function seesTheWebWith(name: string, servers: Map<string, ToolServerEntry>): boolean {
+/**
+ * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
+ * added (their mail, files or chat, a search App of their own) is never one, whatever its tools are called: it may carry the person's own sign-in,
+ * and a name says nothing about whose data it reads.
+ */
+export function seesTheWebWith(name: string, listing: InstantListing | null): boolean {
     if (name === READ_WEB_PAGE_TOOL) return true;
-    const entry = servers.get(name);
-    if (!entry || entry.readyMade || entry.appAction || entry.otherApps?.length) return false;
-    return WEB_LOOKUP.test(name);
+    return InstantOffers.toolNamed(listing, name)?.kind === 'research';
 }
 
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
@@ -2928,7 +2929,7 @@ export class AIService {
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
                             this.noteMadeMedia(pendingToolCalls, toolResults);
                             // The addresses the Brick's own web lookups showed it (for the pictures of a card: only those are opened)
-                            this.noteSeenLinks(botId, playerId, toolResults, toolServerMap);
+                            this.noteSeenLinks(botId, playerId, toolResults, instantListing);
                             // The steps line marks each shown call done or failed before the bot carries on (#1545). Each call by the name it
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
@@ -5254,16 +5255,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return reviewAppSteps(results, appOf, counts, ask, () => !!abortSignal?.aborted);
     }
 
-    /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
     /**
-     * Keeps the web addresses that this turn's web lookups of the Brick's own (reading a page, a search of a plain tool server) answered. An App for the person's own accounts (mail,
-     * chat, files) is not one: its addresses were made for the person, and are never opened for a picture.
+     * Keeps the web addresses that this turn's web lookups of the Brick's own (reading a page, a research App Orbit marks as one) answered. Anything else (an App or a tool
+     * server for the person's own accounts: mail, chat, files) is not one: its addresses were made for the person, and are never opened for a picture.
      */
-    private noteSeenLinks(botId: string | undefined, playerId: number | undefined, toolResults: Array<{ name: string; result?: unknown }>, servers: Map<string, ToolServerEntry>): void {
+    private noteSeenLinks(botId: string | undefined, playerId: number | undefined, toolResults: Array<{ name: string; result?: unknown }>, listing: InstantListing | null): void {
         const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory) return;
         for (const tr of toolResults) {
-            if (!seesTheWebWith(tr.name, servers)) continue;
+            if (!seesTheWebWith(tr.name, listing)) continue;
             let text: string;
             try {
                 text = JSON.stringify(tr.result ?? '') ?? '';
@@ -5279,6 +5279,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return !!botId && this.ownBricks.has(botId);
     }
 
+    /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
     private brickToolsOn(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService): boolean {
         const admin = adminApiService ?? this.adminApiService;
         return !botClient && !!botId && this.helperBricks.has(botId) && !!admin?.isConfigured?.();

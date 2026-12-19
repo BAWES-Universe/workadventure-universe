@@ -63,34 +63,32 @@ describe('the addresses the Brick was shown this turn (the only ones a picture i
     const answered = (name: string, result: unknown) => [{ id: 'r1', name, result }];
     const links = (memory: { linksSeen?: Set<string> }) => [...(memory.linksSeen ?? [])].sort();
 
-    it("keeps the addresses of the Brick's own page reading and of a plain search tool, and none from anything else", () => {
+    const research = (name: string, kind?: 'research') => ({ name, toolkit: 'x', description: 'd', inputSchema: {}, fromMicros: 0, ...(kind ? { kind } : {}) });
+    const listing = { ready: true, reason: null, tools: [research('exa.search', 'research'), research('drive.list')] } as never;
+
+    it("keeps the addresses of the Brick's own page reading and of a research App Orbit marks as one, and none from anything else", () => {
         const { service, memory } = serviceWithMemory();
         const page = { url: 'https://reader.example/page', content: 'Try https://lumo-store.example/fold or https://atelier-home.example/mush.' };
-        const servers = new Map<string, any>([
-            ['tavily_search', { serverName: 'tavily' }],
-            ['search_mail', { serverName: 'gmail', readyMade: true }],
-            ['search_files', { serverName: 'drive', appAction: { slug: 'DRIVE_SEARCH' } }],
-            ['get_messages', { serverName: 'plain' }],
-            ['send_message', { serverName: 'plain' }],
-        ]);
-        service['noteSeenLinks']('b1', 7, answered('read_web_page', page), servers);
+        service['noteSeenLinks']('b1', 7, answered('read_web_page', page), null);
         expect(links(memory)).toEqual(['https://atelier-home.example/mush', 'https://lumo-store.example/fold', 'https://reader.example/page']);
 
         const other = serviceWithMemory();
-        service['noteSeenLinks'].call(other.service, 'b1', 7, answered('tavily_search', { results: [{ url: 'https://found.example/lamp' }] }), servers);
+        service['noteSeenLinks'].call(other.service, 'b1', 7, answered('instant_app_exa_search', { results: [{ url: 'https://found.example/lamp' }] }), listing);
         expect(links(other.memory)).toEqual(['https://found.example/lamp']);
+    });
 
-        // an App for the person's own accounts shows addresses made for them; a name that is not a lookup is not one
-        for (const name of ['search_mail', 'search_files', 'get_messages', 'send_message', 'universe_show_cards', 'not_in_the_list']) {
+    it("never keeps the addresses of a tool server the owner added, whatever its tools are called (it may carry the person's own sign-in)", () => {
+        // a mail or files server of their own, named like a lookup, is not marked by Orbit as a web search
+        for (const name of ['search_emails', 'fetch_message', 'web_search', 'tavily_search', 'brave_web_search', 'crawl_site', 'search_mail', 'get_messages', 'universe_show_cards', 'not_in_the_list', 'instant_app_drive_list']) {
             const one = serviceWithMemory();
-            one.service['noteSeenLinks']('b1', 7, answered(name, { text: 'https://private.example/confirm?token=abc' }), servers);
+            one.service['noteSeenLinks']('b1', 7, answered(name, { text: 'https://private.example/confirm?token=abc' }), listing);
             expect(links(one.memory), name).toEqual([]);
         }
     });
 
     it('a card is given pictures to look for only at those addresses, and the rest stay plain links', async () => {
         const { service, memory } = serviceWithMemory();
-        service['noteSeenLinks']('b1', 7, answered('read_web_page', { url: 'https://lumo-store.example/fold', content: 'x' }), new Map());
+        service['noteSeenLinks']('b1', 7, answered('read_web_page', { url: 'https://lumo-store.example/fold', content: 'x' }), null);
         const results = await service['executeToolCalls'](
             [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
             undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
@@ -98,6 +96,8 @@ describe('the addresses the Brick was shown this turn (the only ones a picture i
         );
         expect(results[0].result.success).toBe(true);
         expect(memory.pendingCards?.wanted.map((entry) => entry.link)).toEqual(['https://lumo-store.example/fold']);
+        // what the Brick was shown goes with the item, so the redirects of its page are kept to it
+        expect([...(memory.pendingCards?.wanted[0].seen ?? [])]).toEqual(['https://lumo-store.example/fold']);
         // the link the Brick was never shown is still in the card
         expect(memory.pendingCards?.body).toContain('https://atelier-home.example/mush');
     });
