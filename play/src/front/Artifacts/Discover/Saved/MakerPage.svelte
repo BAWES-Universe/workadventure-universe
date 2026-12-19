@@ -7,6 +7,8 @@
     import { imageSource, makerPage, type Collection, type Entry } from "./api";
     import ShareAddress from "./ShareAddress.svelte";
 
+    // Types the entry each slot receives (let:entry). Svelte reads this interface; nothing in the script does.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     interface $$Slots {
         default: { entry: Entry };
     }

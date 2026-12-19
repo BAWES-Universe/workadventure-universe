@@ -19,7 +19,7 @@
         <span class="brick"><i /><i /></span>
     {:else if format === "app"}
         <span class="pixels">
-            {#each [0, 1, 2, 3, 4, 5, 6, 7] as index}
+            {#each [0, 1, 2, 3, 4, 5, 6, 7] as index (index)}
                 <i class:lit={index === tone + 2} />
             {/each}
         </span>

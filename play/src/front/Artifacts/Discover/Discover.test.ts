@@ -431,7 +431,7 @@ describe("Discover in the artifact window", () => {
     });
 
     it("never offers a disallowed copy or opens a replacement when the copy fails", async () => {
-        const actions = new OpenActions({ target: list, props: { id: "quiz", version: 3 } });
+        const actions = new OpenActions({ target: list, props: { id: "quiz", version: 3, canCopy: false } });
         view = actions;
         await arrived(words.report);
         expect(text()).not.toContain(words.myCopy);

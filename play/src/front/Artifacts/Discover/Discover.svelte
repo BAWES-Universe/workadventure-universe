@@ -3,9 +3,9 @@
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { SEARCH_MAX } from "../../../common/Discover";
+    import { localUserStore } from "../../Connection/LocalUserStore";
     import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
-    import { localUserStore } from "../../Connection/LocalUserStore";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";

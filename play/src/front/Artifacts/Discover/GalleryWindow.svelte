@@ -2,9 +2,9 @@
     import { onDestroy } from "svelte";
     import DailyPublishing from "../DailyPublishing/DailyPublishing.svelte";
     import type { ShareResult } from "../DailyPublishing/calendar";
-    import { destination, inDiscover } from "./open";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
+    import { destination, inDiscover } from "./open";
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
     import SavedTabs from "./Saved/SavedTabs.svelte";
@@ -24,6 +24,7 @@
             if (visible && tab === "yours")
                 failure = (error as { status?: number })?.status === 404 ? "gone" : "offline";
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- A second tap returns until this open finishes.
             opening = false;
         }
     }
