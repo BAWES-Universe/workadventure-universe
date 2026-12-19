@@ -272,12 +272,17 @@ describe('a Brick card reply on Matrix', () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         try {
             await bridge.onEvent(message('lamps?'));
-            await vi.waitFor(() => expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] picture_refused:chat_not_theirs'));
+            // the pictures were found, but none was stored (the chat is no longer theirs alone): the run ends with its report
+            await vi.waitFor(() =>
+                expect(log.mock.calls.map((call) => String(call[0])).some((line) => line.startsWith('[ReplyCards] pictures wanted=') && line.includes('picture_refused:not_stored=2'))).toBe(true)
+            );
         } finally {
             found.before = undefined;
             log.mockRestore();
         }
         expect(pictureEvents()).toHaveLength(0);
+        // and nothing was uploaded for them either: the members are asked again right before each upload
+        expect(client.uploadMedia).not.toHaveBeenCalled();
     });
 
     it('sends no event when someone joined after the pictures were stored and before the event went out', async () => {
