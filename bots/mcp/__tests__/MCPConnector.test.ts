@@ -7,7 +7,7 @@
  * 3. discoverTools graceful degradation (unreachable server returns empty)
  * 4. executeToolCall sends correct JSON-RPC and returns result
  * 5. executeToolCall 60s timeout behaviour (REQUEST_TIMEOUT)
- * 6. Auth injection: none/bearer/api-key
+ * 6. Reject legacy secrets, use Orbit for authenticated Apps
  * 7. AIService integration: buildTools includes MCP tools
  * 8. AIService integration: executeToolCalls routes MCP tools correctly
  */
@@ -72,8 +72,7 @@ const MOCK_CONFIGS = [
         botId: 'bot-123',
         name: 'Weather Server',
         serverUrl: 'https://weather.example.com/mcp',
-        authType: 'bearer' as const,
-        authConfig: 'weather-token-abc',
+        authType: 'none' as const,
         enabled: true,
     },
     {
@@ -81,8 +80,7 @@ const MOCK_CONFIGS = [
         botId: 'bot-123',
         name: 'Math Server',
         serverUrl: 'https://math.example.com/mcp',
-        authType: 'api-key' as const,
-        authConfig: 'math-key-xyz',
+        authType: 'none' as const,
         enabled: true,
     },
     {
@@ -197,7 +195,7 @@ describe('MCPConnector', () => {
             // Mock admin API returning MCP server configs
             mockedAxios.get.mockResolvedValueOnce({ data: MOCK_CONFIGS });
 
-            // Mock tools/list for weather server (bearer auth)
+            // Mock tools/list for a public weather server
             mockedAxios.post.mockImplementation(async (url: string, body: any, config?: any) => {
                 if (url === 'https://weather.example.com/mcp') {
                     if (body?.method === 'initialize') {
@@ -208,7 +206,7 @@ describe('MCPConnector', () => {
                         id: '1',
                         method: 'tools/list',
                     });
-                    expect(config?.headers?.Authorization).toBe('Bearer weather-token-abc');
+                    expect(config?.headers?.Authorization).toBeUndefined();
                     expect(config?.headers?.['Content-Type']).toBe('application/json');
                     return { data: MOCK_WEATHER_TOOLS_RESPONSE };
                 }
@@ -221,7 +219,7 @@ describe('MCPConnector', () => {
                         id: '1',
                         method: 'tools/list',
                     });
-                    expect(config?.headers?.['X-API-Key']).toBe('math-key-xyz');
+                    expect(config?.headers?.['X-API-Key']).toBeUndefined();
                     expect(config?.headers?.['Content-Type']).toBe('application/json');
                     return { data: MOCK_MATH_TOOLS_RESPONSE };
                 }
@@ -472,8 +470,7 @@ describe('MCPConnector', () => {
                 'https://weather.example.com/mcp',
                 'get_weather',
                 { location: 'Paris' },
-                'bearer',
-                'weather-token-abc'
+                'none'
             );
 
             expect(result).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
@@ -516,8 +513,7 @@ describe('MCPConnector', () => {
                 'https://weather.example.com/mcp',
                 'get_weather',
                 { location: 'Paris' },
-                'bearer',
-                'weather-token-abc'
+                'none'
             );
 
             expect(result).toEqual({ error: 'No answer. May have finished', outcome: 'uncertain', hint: expect.stringContaining('Do not call this tool again') });
@@ -1248,51 +1244,71 @@ describe('MCPConnector', () => {
         });
     });
 
-    describe('auth injection', () => {
-        it('sends Bearer token for bearer auth type', async () => {
-            mockedAxios.post.mockResolvedValue({ data: MOCK_WEATHER_CALL_RESPONSE });
-
-            await MCPConnector.executeToolCall(
-                'server-1',
-                'https://weather.example.com/mcp',
-                'get_weather',
-                { location: 'Paris' },
-                'bearer',
-                'my-token'
-            );
-
-            expect(mockedAxios.post).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.any(Object),
-                expect.objectContaining({
-                    headers: expect.objectContaining({
-                        Authorization: 'Bearer my-token',
-                    }),
-                })
-            );
+    describe('credential boundary', () => {
+        it.each([
+            ['refused', 'not_sent'],
+            ['unknown', 'uncertain'],
+        ])('classifies an own App proxy 403 with code %s without resubmitting the call', async (code, outcome) => {
+            vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
+            try {
+                const link = { orbitUrl: 'https://orbit.example', botId: 'b', serverId: 's', orbitLink: true, authRevision: 'v1', callId: 'c', requesterKey: 'p' };
+                mockedAxios.post.mockImplementation(async (_url: string, body: any) => {
+                    if (body.message.method !== 'tools/call') return { data: { status: 200 } };
+                    throw makeAxiosError(403, { code });
+                });
+                const answer = await MCPConnector.executeToolCall('s', 'urn:orbit:app:s', 'search', {}, 'oauth', undefined, undefined, 'p', undefined, undefined, link, true);
+                expect(answer).toMatchObject({ outcome });
+                const calls = mockedAxios.post.mock.calls.filter(([, body]: any[]) => body.message.method === 'tools/call');
+                expect(calls).toHaveLength(1);
+                expect(calls[0][1]).toMatchObject({ authRevision: 'v1', callId: 'c', requesterKey: 'p' });
+            } finally {
+                vi.unstubAllEnvs();
+            }
         });
 
-        it('sends X-API-Key for api-key auth type', async () => {
-            mockedAxios.post.mockResolvedValue({ data: MOCK_WEATHER_CALL_RESPONSE });
+        it('rejects secret-bearing server rows, unknown revisions and query credentials without any request to the App', async () => {
+            const base = { id: 'srv', name: 'test', botId: 'bot', authType: 'none', serverUrl: 'https://app.example/mcp', enabled: true };
+            mockedAxios.get.mockResolvedValueOnce({ data: [
+                { ...base, authConfig: 'secret' }, { ...base, headers: { 'X-Key': 'secret' } },
+                { ...base, orbitLink: true }, { ...base, authType: 'oauth' },
+                { ...base, serverUrl: 'https://app.example/mcp?key=secret' },
+            ] });
+            const found = await MCPConnector.discoverToolsWithMapping('bot', 'https://orbit.example', 'admin', 'svc');
+            expect(found.tools).toEqual([]);
+            expect(mockedAxios.post).not.toHaveBeenCalled();
+        });
 
-            await MCPConnector.executeToolCall(
-                'server-1',
-                'https://weather.example.com/mcp',
-                'get_weather',
-                { location: 'Paris' },
-                'api-key',
-                'my-api-key'
-            );
-
-            expect(mockedAxios.post).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.any(Object),
-                expect.objectContaining({
-                    headers: expect.objectContaining({
-                        'X-API-Key': 'my-api-key',
-                    }),
-                })
-            );
+        it('caches the public grant identity only and reapplies Look only on a cache hit', async () => {
+            vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
+            const server = { id: 's7', botId: 'test-cache', name: 'App', serverUrl: 'urn:orbit:app:s7', authType: 'oauth', orbitLink: true, authRevision: 'rev1', enabled: true, lookOnly: 'app', readTools: ['read'] };
+            const discover = async (row: Record<string, unknown>) => {
+                mockedAxios.get.mockImplementation(async (url: string) => url.endsWith('/mcp-servers') ? { data: [row] } : { data: { tools: [] } });
+                return MCPConnector.discoverToolsWithMapping('test-cache', 'https://orbit.example', 'admin', 'svc');
+            };
+            const tools = ['read', 'write'].map(name => ({ name, inputSchema: { type: 'object' } }));
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) => ({
+                data: { status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.message.id, result: { tools } }) },
+            }));
+            try {
+                const found = await discover(server);
+                expect(found.tools.map(tool => tool.function.name)).toEqual(['read']);
+                const item = found.toolServerMap.get('read');
+                expect(item).toMatchObject({ serverId: 's7', orbitLink: true, authRevision: 'rev1', readTools: ['read'] });
+                expect(item).not.toHaveProperty('authConfig');
+                expect(item).not.toHaveProperty('headers');
+                expect((await discover({ ...server, readTools: [] })).tools).toEqual([]);
+                expect((await discover({ ...server, lookOnly: undefined, readTools: undefined })).tools).toEqual([]);
+                const changed = (await discover({ ...server, authRevision: 'rev2' })).toolServerMap.get('read');
+                expect(changed?.fingerprint).not.toBe(item?.fingerprint);
+                expect(mockedAxios.post.mock.calls.every(([url]) => url === 'https://orbit.example/api/bots/test-cache/mcp-servers/s7/link')).toBe(true);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+        it.each(['bearer', 'api-key', 'oauth'])('refuses legacy %s credentials before any direct contact', async type => {
+            const result = await MCPConnector.executeToolCall('server', 'https://weather.example.com/mcp', 'read', {}, type, 'sensitive');
+            expect(result).toMatchObject({ outcome: 'not_sent' });
+            expect(mockedAxios.post).not.toHaveBeenCalled();
         });
 
         it('does not set auth headers for none auth type', async () => {
@@ -1316,7 +1332,7 @@ describe('MCPConnector', () => {
                 })
             );
         });
-        it('sends nothing when a key has a character that cannot go in a header, and logs which header', async () => {
+        it('sends no key and never records it in the logs', async () => {
             const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
             const result = await MCPConnector.executeToolCall(
@@ -1330,7 +1346,7 @@ describe('MCPConnector', () => {
 
             expect(mockedAxios.post).not.toHaveBeenCalled();
             expect(result).toMatchObject({ outcome: 'not_sent' });
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('the "X-API-Key" header has text that cannot be sent'));
+            expect(warn).not.toHaveBeenCalled();
             warn.mockRestore();
         });
 
@@ -1445,7 +1461,7 @@ describe('MCPConnector', () => {
             const search = { name: 'COMPOSIO_SEARCH_TOOLS', description: 'Search tools', inputSchema: { type: 'object', properties: {} } };
             // Orbit lists the oldest App first: Gmail. Calendar answers first, Gmail last
             for (const slowest of ['gmail', 'calendar']) {
-                mockedAxios.get.mockResolvedValueOnce({ data: [app('gmail', 'Gmail'), app('calendar', 'Calendar')] });
+                mockedAxios.get.mockResolvedValueOnce({ data: [app('gmail', 'Gmail'), app('calendar', 'Calendar')].map(row => ({ ...row, botId: 'bot-order-' + slowest })) });
                 // The slowest App's list is held back until the other App has answered
                 let fastAnswered!: () => void;
                 const fast = new Promise<void>((resolve) => (fastAnswered = resolve));
@@ -1470,7 +1486,7 @@ describe('MCPConnector', () => {
         it("leaves out a ready-made App the person also has their own copy of: only their own copy is offered, and the ready-made link is never asked", async () => {
             vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
             const readyMade = (id: string, name: string, ownCopyServerId: string | null) => ({ id, botId: 'bot-own', name, serverUrl: `https://${id}.link/mcp`, authType: 'none' as const, enabled: true, readyMade: true, connectionId: `conn-${id}`, ownCopyServerId });
-            const own = { id: 'own-exa', botId: 'bot-own', name: 'Exa', serverUrl: 'https://mcp.exa.ai/mcp', authType: 'api-key' as const, authConfig: undefined, enabled: true, readyMade: false, connectionId: 'conn-own-exa', ownCopyServerId: null };
+            const own = { id: 'own-exa', botId: 'bot-own', name: 'Exa', serverUrl: 'https://mcp.exa.ai/mcp', authType: 'none' as const, enabled: true, readyMade: false, connectionId: 'conn-own-exa', ownCopyServerId: null };
             mockedAxios.get.mockResolvedValueOnce({ data: [readyMade('rm-exa', 'Exa', 'own-exa'), readyMade('rm-gmail', 'Gmail', null), own] });
             const batch = { name: 'COMPOSIO_MULTI_EXECUTE_TOOL', description: 'Run actions', inputSchema: { type: 'object', properties: {} } };
             const search = { name: 'web_search_exa', description: 'Search the web', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } };
@@ -1601,16 +1617,16 @@ describe('MCPConnector', () => {
             expect(weatherConfig).toBeDefined();
             expect(weatherConfig!.serverId).toBe('server-1');
             expect(weatherConfig!.serverUrl).toBe('https://weather.example.com/mcp');
-            expect(weatherConfig!.authType).toBe('bearer');
-            expect(weatherConfig!.authConfig).toBe('weather-token-abc');
+            expect(weatherConfig!.authType).toBe('none');
+            expect(weatherConfig).not.toHaveProperty('authConfig');
 
             // calculate → math server
             const mathConfig = result.toolServerMap.get('calculate');
             expect(mathConfig).toBeDefined();
             expect(mathConfig!.serverId).toBe('server-2');
             expect(mathConfig!.serverUrl).toBe('https://math.example.com/mcp');
-            expect(mathConfig!.authType).toBe('api-key');
-            expect(mathConfig!.authConfig).toBe('math-key-xyz');
+            expect(mathConfig!.authType).toBe('none');
+            expect(mathConfig).not.toHaveProperty('authConfig');
 
             // Disabled server tools should NOT be mapped
             expect(result.toolServerMap.has('disabled_tool')).toBe(false);
@@ -1982,8 +1998,7 @@ describe('AIService MCP integration', () => {
         toolServerMap.set('get_weather', {
             serverId: 'server-1',
             serverUrl: 'https://weather.example.com/mcp',
-            authType: 'bearer',
-            authConfig: 'weather-token-abc',
+            authType: 'none',
         });
 
         // Simulate what AIService does: look up tool name in map
@@ -1995,8 +2010,7 @@ describe('AIService MCP integration', () => {
             config.serverUrl,
             'get_weather',
             { location: 'Paris' },
-            config.authType,
-            config.authConfig
+            config.authType
         );
 
         expect(Array.isArray(result)).toBe(true);

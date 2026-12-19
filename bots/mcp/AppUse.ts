@@ -77,6 +77,8 @@ export function orbitHeadingOf(heading: ToolHeading | undefined): OrbitHeading |
 }
 
 export interface AppUseRequest {
+    /** Existing Instant task or scheduler run only. An unlinked call stays separate. */
+    taskKey?: string;
     /** Identifies one permission request in case its response never reaches the caller. */
     attemptId?: string;
     /** Who is asking, as the bot server knows them (their WorkAdventure uuid). A guest has none. */
@@ -127,6 +129,7 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
     const heading = orbitHeadingOf(request.heading);
     return {
         callId: request.callId,
+        ...(request.taskKey ? { taskKey: request.taskKey } : {}),
         ...(request.attemptId ? { attemptId: request.attemptId } : {}),
         ...(request.requesterKey ? { requesterKey: request.requesterKey } : {}),
         ...(request.forOwner === true ? { forOwner: true } : {}),

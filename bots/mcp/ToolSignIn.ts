@@ -77,9 +77,9 @@ export function isNoAnswer(status: number | undefined): boolean {
 }
 
 /** Which credentials a state was seen with, so a new sign-in or a new key is tried at once. Never leaves the process. */
-export function credentialsKey(server: { authType: string; authConfig?: string; headers?: Record<string, string> }): string {
+export function credentialsKey(server: { authType: string; authRevision?: string }): string {
     return createHash('sha256')
-        .update(JSON.stringify([server.authType, server.authConfig ?? '', server.headers ?? {}]))
+        .update(JSON.stringify([server.authType, server.authRevision ?? '']))
         .digest('hex')
         .slice(0, 16);
 }
@@ -104,8 +104,7 @@ export interface SeenServer {
     id: string;
     name: string;
     authType: string;
-    authConfig?: string;
-    headers?: Record<string, string>;
+    authRevision?: string;
     /** Set when the server is an App's connection (#2001) */
     connectionId?: string | null;
     readyMade?: boolean;

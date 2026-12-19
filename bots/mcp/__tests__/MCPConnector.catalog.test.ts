@@ -13,7 +13,7 @@ const http = vi.mocked(axios, true);
 http.isAxiosError.mockImplementation((err: unknown) => (err as { isAxiosError?: boolean })?.isAxiosError === true);
 
 const ORBIT = 'https://orbit.test';
-const SERVER = { id: 'srv-1', botId: 'bot-1', name: 'Linear', serverUrl: 'https://linear.example/mcp', authType: 'bearer', authConfig: 'key-sara', enabled: true };
+const SERVER = { id: 'srv-1', botId: 'bot-1', name: 'Linear', serverUrl: 'https://linear.example/mcp', authType: 'none', authRevision: 'account-A', enabled: true };
 const tool = (name: string, extra: Record<string, unknown> = {}) => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: {} }, ...extra });
 const answer = (tools: unknown[], nextCursor?: string) => ({ data: { jsonrpc: '2.0', id: '1', result: { tools, ...(nextCursor ? { nextCursor } : {}) } } });
 
@@ -256,7 +256,7 @@ describe('a server that says its list changed', () => {
                 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n' +
                 'event: message\ndata: {"jsonrpc":"2.0","id":"2","result":{"content":[{"type":"text","text":"done"}]}}\n\n',
         };
-        const result = await MCPConnector.executeToolCall('srv-1', SERVER.serverUrl, 'a', {}, 'bearer', 'key-sara', undefined, 'p1');
+        const result = await MCPConnector.executeToolCall('srv-1', SERVER.serverUrl, 'a', {}, 'none', undefined, undefined, 'p1');
         expect(result).toEqual([{ type: 'text', text: 'done' }]);
 
         pages = [answer([tool('a'), tool('a_new')])];
@@ -266,7 +266,7 @@ describe('a server that says its list changed', () => {
     it('keeps the list when the server says nothing about it', async () => {
         pages = [answer([tool('a')])];
         await discover();
-        await MCPConnector.executeToolCall('srv-1', SERVER.serverUrl, 'a', {}, 'bearer', 'key-sara', undefined, 'p1');
+        await MCPConnector.executeToolCall('srv-1', SERVER.serverUrl, 'a', {}, 'none', undefined, undefined, 'p1');
         pages = [answer([tool('a'), tool('other')])];
         expect((await discover()).tools.map((t) => t.function.name)).toEqual(['a']);
     });
