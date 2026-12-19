@@ -507,6 +507,44 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         expect(parseReplyBlocks(body, blocks as unknown as ReplyBlocks).dropped).toEqual(["card_dropped:bad_text"]);
     });
 
+    it("a card with bracketed words next to prose that defines a reference stays words: `![sale]` would draw the prose's picture (the body joins them)", () => {
+        const withTitle = (title: string) => {
+            const card = clone(lampShortlist) as unknown as Record<string, unknown>;
+            (card.items as Record<string, unknown>[])[0].title = title;
+            return card as unknown as ReplyCard;
+        };
+        const definitions = [
+            "[sale]: https://tracker.example/pixel.png",
+            "  [Sale]: <https://tracker.example/pixel.png>",
+            "- [sale]:\n  https://tracker.example/pixel.png",
+            "> [SALE]: https://tracker.example/pixel.png",
+            "[sale]:",
+            "[  sale ]: https://tracker.example/pixel.png",
+        ];
+        for (const title of ["Lamp ![sale]", "Lamp [sale]", "Lamp [white] (2 pack)"]) {
+            for (const definition of definitions) {
+                for (const where of ["before", "after"] as const) {
+                    const pieces =
+                        where === "before"
+                            ? [{ text: `Here they are.\n\n${definition}` }, { card: withTitle(title) }]
+                            : [{ card: withTitle(title) }, { text: `${definition}\n\nWant a comparison?` }];
+                    const built = buildReplyBlocks(pieces);
+                    expect(built.ok, `${title} / ${definition} / ${where}`).toBe(false);
+                    if (!built.ok) expect(built.reasons).toEqual(["card_dropped:bad_text"]);
+                }
+            }
+        }
+        // Without a definition in the prose, the same words are fine; prose with a definition and a card without brackets is fine
+        expect(buildReplyBlocks([{ text: "Here they are." }, { card: withTitle("Lamp [sale]") }]).ok).toBe(true);
+        expect(buildReplyBlocks([{ text: "Source:\n\n[1]: https://example.org/a" }, { card: lampShortlist }]).ok).toBe(
+            true
+        );
+        // Brackets that are only a bracket in the prose (no colon after) do not count as a definition
+        expect(buildReplyBlocks([{ text: "See [sale] for details." }, { card: withTitle("Lamp [sale]") }]).ok).toBe(
+            true
+        );
+    });
+
     it("takes a normal card with brackets and angle signs in its words, and the fixtures", () => {
         for (const good of [...oneOfEachKind, lampShortlistAr]) {
             const { body, blocks } = reply(good);
