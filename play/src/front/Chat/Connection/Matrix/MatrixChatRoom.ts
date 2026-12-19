@@ -1136,6 +1136,13 @@ export class MatrixChatRoom
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
         const txnId = this.matrixRoom.client.makeTxnId();
+        // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
+        // request itself fails, and then they were sent, not lost
+        let local: MatrixEvent | undefined;
+        const onEcho = (event: MatrixEvent) => {
+            if (event.getTxnId() === txnId) local = event;
+        };
+        this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
             await this.matrixRoom.client.sendMessage(
                 this.matrixRoom.roomId,
@@ -1150,10 +1157,15 @@ export class MatrixChatRoom
             );
         } catch (error) {
             // The event the chat kept for a try again is dropped: only the person's own next try may send these words
-            for (const eventId of dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId)) {
+            const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
+            for (const eventId of dropped) {
                 this.notSentEvents.delete(eventId);
             }
+            // Nothing was left to drop and the server's copy replaced the local one (or says sent): the words went, so this is not a failure
+            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
             throw error;
+        } finally {
+            this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
         }
     }
 

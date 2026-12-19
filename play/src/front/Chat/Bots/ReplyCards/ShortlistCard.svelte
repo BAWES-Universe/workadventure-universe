@@ -5,6 +5,7 @@
     import CardPicture from "./CardPicture.svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./replyCardsContext";
     import { compareWords, pickWords, shownSource, shownTitle, siteOfLink, type PickTemplates } from "./replyCardWords";
+    import { changeTaps, currentTaps, messageCardTaps, tapsOf, type MessageCardTaps } from "./cardTaps";
     import { IconExternalLink } from "@wa-icons";
 
     export let card: ShortlistCard;
@@ -19,16 +20,21 @@
     export let messageId: string | undefined = undefined;
     /** Which piece of the reply this card is (counted from 0): two cards in one reply can have the same item numbers. */
     export let cardIndex = 0;
+    /**
+     * What this card's buttons did, kept by the message (not by this card): the reply shown as text and back draws the card again, and a tap
+     * that is on its way or was sent is still that. A card drawn alone keeps its own.
+     */
+    export let taps: MessageCardTaps = messageCardTaps();
 
     const actions = hasContext(REPLY_CARDS_CONTEXT) ? getContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT) : undefined;
     // A card acts only for the account it was drawn for
     const drawnFor = actions?.accountId() ?? null;
 
-    /** What is being sent now ("pick-2", "compare"): while it is, no other tap sends anything. */
-    let pending: string | undefined;
-    /** What was sent, and what could not be. */
-    let sent = new Set<string>();
-    let failed: string | undefined;
+    // What is being sent now ("pick-2", "compare"): while it is, no other tap sends anything. What was sent, and what could not be.
+    $: mine = tapsOf($taps, cardIndex);
+    $: pending = mine.pending;
+    $: sent = mine.sent;
+    $: failed = mine.failed;
 
     $: say = {
         pick: (values) => $LL.chat.replyCards.pickWords(values),
@@ -39,23 +45,22 @@
 
     async function send(key: string, words: string, pick: { item?: number; compare?: true }) {
         // A second tap while one is on its way, a card of an edited message, or a chat that is no longer this account's: nothing is sent
-        if (pending !== undefined || !actions || stale || sent.has(key)) return;
+        const now = currentTaps(taps, cardIndex);
+        if (now.pending !== undefined || !actions || stale || now.sent.has(key)) return;
         if (!actions.usable() || actions.accountId() !== drawnFor) {
-            failed = key;
+            changeTaps(taps, cardIndex, (before) => ({ ...before, failed: key }));
             return;
         }
-        pending = key;
-        failed = undefined;
+        changeTaps(taps, cardIndex, (before) => ({ ...before, pending: key, failed: undefined }));
         try {
             await actions.send(words, messageId ? { event: messageId, card: cardIndex, ...pick } : undefined);
-            sent = new Set(sent).add(key);
+            changeTaps(taps, cardIndex, (before) => ({ ...before, sent: new Set(before.sent).add(key) }));
         } catch (error) {
             console.warn("A card's choice could not be sent", error instanceof Error ? error.name : "error");
-            failed = key;
+            changeTaps(taps, cardIndex, (before) => ({ ...before, failed: key }));
         } finally {
-            // Only this tap ever set `pending` (a second tap returned at the top), so nothing else can have changed it meanwhile
-            // eslint-disable-next-line require-atomic-updates
-            pending = undefined;
+            // Only this tap ever set `pending` (a second tap returned at the top)
+            changeTaps(taps, cardIndex, (before) => ({ ...before, pending: undefined }));
         }
     }
 
@@ -63,7 +68,7 @@
     function lineOf(
         key: string,
         sending: string | undefined,
-        done: Set<string>,
+        done: ReadonlySet<string>,
         notSent: string | undefined,
         words: { sending: () => string; sent: () => string; failed: () => string }
     ): string {

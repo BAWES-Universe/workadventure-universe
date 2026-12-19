@@ -14,6 +14,7 @@
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
     import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
+    import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
@@ -212,6 +213,8 @@
     // A Brick's reply with cards (reply cards): drawn for a message that is neither edited nor deleted and
     // whose words are still the ones the cards were written for. "Show as text" turns this one reply back into its words, on this device only.
     let showAsText = false;
+    // What the cards' buttons did lives here, not in the cards: showing the reply as text and back draws them again
+    const cardTaps = messageCardTaps();
     $: replyCards = message.replyCards;
     $: cardsBody = replyCards ? replyCards.segments.map((segment) => segment.text).join("") : undefined;
     $: cardsDrawn =
@@ -390,6 +393,7 @@
                             {content}
                             botName={sender?.username ?? ""}
                             messageId={id}
+                            taps={cardTaps}
                             on:updateMessageBody={updateMessageBody}
                         />
                         {#if !linkIsInACard}

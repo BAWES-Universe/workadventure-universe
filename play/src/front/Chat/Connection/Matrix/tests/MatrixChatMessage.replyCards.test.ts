@@ -203,6 +203,25 @@ describe("MatrixChatMessage replyCards", () => {
         expect(firstPicture(message)).toEqual([undefined, undefined, undefined]);
     });
 
+    it("does not promote a second pictures event when the first one that was drawn is removed", () => {
+        setEnv();
+        const message = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
+        let removed = false;
+        const first = pictureEvent({ id: "$p1", ts: 5 });
+        (first as unknown as { isRedacted: () => boolean }).isRedacted = () => removed;
+        expect(message.takePicturesEvent(first)).toBe(true);
+        // a second one that would pass is told while the first still counts: nothing changes
+        expect(message.takePicturesEvent(pictureEvent({ id: "$p2", ts: 9, media: "mxc://matrix.test/other" }))).toBe(
+            false
+        );
+        removed = true;
+        expect(message.refreshPictures()).toBe(true);
+        expect(firstPicture(message)).toEqual([undefined, undefined, undefined]);
+        // and it stays on the tiles when the room tells it again
+        expect(message.refreshPictures()).toBe(false);
+        expect(firstPicture(message)).toEqual([undefined, undefined, undefined]);
+    });
+
     it("draws nothing, pictures or not, once the words are edited (a real edit: the words win)", () => {
         setEnv();
         timelinePictures = [pictureEvent()];

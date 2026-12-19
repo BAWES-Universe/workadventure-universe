@@ -253,6 +253,8 @@ export class MatrixChatMessage implements ChatMessage {
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
+    /** The pictures event whose pictures were drawn: once one was, only it counts (another one is never promoted when it is removed). */
+    private acceptedPictures: string | undefined;
 
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
@@ -496,8 +498,9 @@ export class MatrixChatMessage implements ChatMessage {
 
     /**
      * The cards of a Brick's reply, with the pictures its pictures event brought (the Brick sends ONE event of its own that points at the words and
-     * carries only picture references; the words are never edited for it). The first pictures event that passes the rule counts; none that does leaves
-     * the tiles. An edited or removed message draws no card at all.
+     * carries only picture references; the words are never edited for it). The first pictures event that passes the rule counts, and from then on only
+     * that one does: if it is removed the tiles come back, and no other event is promoted in its place. None that passes leaves the tiles. An edited or
+     * removed message draws no card at all.
      */
     private readReplyCards(sender: string | undefined, content: Record<string, unknown>) {
         // Most messages carry no cards: nothing to read, and nothing to look up
@@ -512,7 +515,10 @@ export class MatrixChatMessage implements ChatMessage {
             edited: this.event.replacingEventId() !== undefined,
         });
         if (!read) return undefined;
-        for (const update of this.picturesEvents()) {
+        const events = this.picturesEvents();
+        for (const update of this.acceptedPictures
+            ? events.filter((event) => event.getId() === this.acceptedPictures)
+            : events) {
             const withPictures = readCardPictures(
                 sender,
                 update.getSender(),
@@ -520,7 +526,10 @@ export class MatrixChatMessage implements ChatMessage {
                 update.getOriginalContent(),
                 state
             );
-            if (withPictures) return withPictures;
+            if (withPictures) {
+                this.acceptedPictures = update.getId() ?? undefined;
+                return withPictures;
+            }
         }
         return read;
     }

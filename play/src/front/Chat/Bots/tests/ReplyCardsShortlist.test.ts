@@ -32,6 +32,7 @@ import ShortlistCardView from "../ReplyCards/ShortlistCard.svelte";
 import ReplyCardsView from "../ReplyCards/ReplyCards.svelte";
 import { REPLY_CARDS_CONTEXT, type CardPick, type ReplyCardsActions } from "../ReplyCards/replyCardsContext";
 import { letterOf } from "../ReplyCards/letterTile";
+import { messageCardTaps, type MessageCardTaps } from "../ReplyCards/cardTaps";
 
 const card = lampShortlist as ShortlistCard;
 
@@ -53,7 +54,7 @@ function actionsWith(overrides: Partial<ReplyCardsActions> = {}) {
 
 describe("the shortlist card", () => {
     let target: HTMLElement;
-    let shown: { $destroy: () => void } | undefined;
+    let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
 
     beforeEach(() => {
         strings = "en-US";
@@ -68,7 +69,14 @@ describe("the shortlist card", () => {
 
     function draw(
         actions: ReplyCardsActions | undefined,
-        props: { stale?: boolean; card?: ShortlistCard; messageId?: string; cardIndex?: number; botName?: string } = {}
+        props: {
+            stale?: boolean;
+            card?: ShortlistCard;
+            messageId?: string;
+            cardIndex?: number;
+            botName?: string;
+            taps?: MessageCardTaps;
+        } = {}
     ) {
         shown = new ShortlistCardView({
             target,
@@ -78,10 +86,17 @@ describe("the shortlist card", () => {
                 stale: props.stale ?? false,
                 messageId: props.messageId,
                 cardIndex: props.cardIndex,
+                ...(props.taps ? { taps: props.taps } : {}),
             },
             context: new Map(actions ? [[REPLY_CARDS_CONTEXT, actions]] : []),
         });
         return target;
+    }
+    /** The card goes (the reply is shown as text): what it was drawn in is emptied. */
+    function leave() {
+        shown?.$destroy();
+        shown = undefined;
+        target.replaceChildren();
     }
     const buttons = (label: string) =>
         Array.from(target.querySelectorAll("button")).filter((button) => button.textContent?.trim() === label);
@@ -278,6 +293,57 @@ describe("the shortlist card", () => {
         expect(target.textContent).toContain("Sent");
     });
 
+    it("keeps what a tap did when the reply is drawn again (shown as text and back), a tap still on its way included", async () => {
+        let finish: () => void = () => undefined;
+        const slowSend = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const { actions } = actionsWith({ send: slowSend });
+        const taps = messageCardTaps();
+        draw(actions, { taps });
+        buttons("I prefer this")[0].click();
+        await tick();
+        expect(target.textContent).toContain("Sending");
+        // the person shows the reply as text and back: a new card is drawn on the same message
+        leave();
+        draw(actions, { taps });
+        await tick();
+        expect(target.textContent).toContain("Sending");
+        // no second message goes while the first is on its way, from the new card either
+        buttons("I prefer this")[1].click();
+        await tick();
+        expect(slowSend).toHaveBeenCalledTimes(1);
+        finish();
+        await tick();
+        await tick();
+        expect(target.textContent).toContain("Sent");
+        leave();
+        draw(actions, { taps });
+        await tick();
+        expect(target.textContent).toContain("Sent");
+        expect(buttons("I prefer this")[0].disabled).toBe(true);
+    });
+
+    it("keeps a failed send and lets it be tried again after the card is drawn again", async () => {
+        const failing = vi.fn(() => Promise.reject(new Error("offline")));
+        const { actions } = actionsWith({ send: failing });
+        const taps = messageCardTaps();
+        draw(actions, { taps });
+        buttons("I prefer this")[0].click();
+        await tick();
+        await tick();
+        leave();
+        draw(actions, { taps });
+        await tick();
+        expect(buttons("I prefer this")[0].disabled).toBe(false);
+        buttons("I prefer this")[0].click();
+        await tick();
+        expect(failing).toHaveBeenCalledTimes(2);
+    });
+
     it("does not send the same pick twice after it went", async () => {
         const { actions, send } = actionsWith();
         draw(actions);
@@ -373,7 +439,7 @@ describe("the shortlist card", () => {
 
 describe("a picture of a card", () => {
     let target: HTMLElement;
-    let shown: { $destroy: () => void } | undefined;
+    let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
     beforeEach(() => {
         strings = "en-US";
         target = document.createElement("div");
@@ -410,6 +476,44 @@ describe("a picture of a card", () => {
         shown.$destroy();
         shown = undefined;
         expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws a picture that comes after the words on the same card, and goes back to the tile when it is taken away", async () => {
+        const releases: Array<ReturnType<typeof vi.fn>> = [];
+        const hold = vi.fn((reference: string) => {
+            const release = vi.fn();
+            releases.push(release);
+            return { url: Promise.resolve<string | undefined>(`blob:${reference.split("/").pop()}`), release };
+        });
+        const { actions } = actionsWith({ holdPicture: hold });
+        shown = new ShortlistCardView({
+            target,
+            props: {
+                card: { kind: "shortlist", items: [{ title: "Lumo Fold Lamp", source: "Lumo Store" }] },
+                botName: "Nora",
+            },
+            context: new Map([[REPLY_CARDS_CONTEXT, actions]]),
+        });
+        await tick();
+        expect(hold).not.toHaveBeenCalled();
+        expect(target.querySelector(".tile")).not.toBeNull();
+        // the pictures event arrives: the same card instance gets the picture
+        shown.$set({ card: withPicture("mxc://matrix.test/abc") });
+        await tick();
+        await tick();
+        expect(target.querySelector("img")?.getAttribute("src")).toBe("blob:abc");
+        // another picture replaces it: the first is let go
+        shown.$set({ card: withPicture("mxc://matrix.test/def") });
+        await tick();
+        await tick();
+        expect(releases[0]).toHaveBeenCalledTimes(1);
+        expect(target.querySelector("img")?.getAttribute("src")).toBe("blob:def");
+        // the pictures event is removed: the tile comes back and the hold is let go
+        shown.$set({ card: { kind: "shortlist", items: [{ title: "Lumo Fold Lamp", source: "Lumo Store" }] } });
+        await tick();
+        expect(releases[1]).toHaveBeenCalledTimes(1);
+        expect(target.querySelector("img")).toBeNull();
+        expect(target.querySelector(".tile")).not.toBeNull();
     });
 
     it("falls back to the tile when the picture cannot be had, and keeps the words and buttons", async () => {
@@ -485,7 +589,7 @@ describe("a picture of a card", () => {
 
 describe("a reply with cards between its words", () => {
     let target: HTMLElement;
-    let shown: { $destroy: () => void } | undefined;
+    let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
     beforeEach(() => {
         strings = "en-US";
         target = document.createElement("div");

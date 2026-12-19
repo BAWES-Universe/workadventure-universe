@@ -20,20 +20,32 @@ vi.mock("../../../Stores/ChatStore.ts", async () => {
 vi.mock("../MatrixChatMessage", () => ({ MatrixChatMessage: class {} }));
 
 import { get } from "svelte/store";
+import { EventStatus, RoomEvent } from "matrix-js-sdk";
 import type { ChatMessage } from "../../ChatConnection";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
+    const echoes = new Set<(event: unknown) => void>();
     Object.assign(room, {
         matrixRoom: {
             client: { sendMessage, makeTxnId: () => "m1.7" },
             roomId: "!brick:chat.example.com",
             getPendingEvents: () => [],
+            on: (name: string, listener: (event: unknown) => void) => {
+                if (name === RoomEvent.LocalEchoUpdated) echoes.add(listener);
+            },
+            off: (name: string, listener: (event: unknown) => void) => {
+                if (name === RoomEvent.LocalEchoUpdated) echoes.delete(listener);
+            },
         },
     });
-    return { room, sendMessage };
+    /** The SDK's word that a local copy was made or changed */
+    const echo = (event: unknown) => {
+        for (const listener of [...echoes]) listener(event);
+    };
+    return { room, sendMessage, echo, echoes };
 }
 
 describe("a message the chat server confirms (what was written while a Brick's chat was made)", () => {
@@ -59,6 +71,44 @@ describe("a message the chat server confirms (what was written while a Brick's c
 
     it("tells the caller when the chat server did not take it", async () => {
         const { room } = roomSending(vi.fn(() => Promise.reject(new Error("offline"))));
+        await expect(room.sendMessageConfirmed("hi")).rejects.toThrow("offline");
+    });
+
+    it("counts as sent when the server's copy came back by sync before the request failed", async () => {
+        const echoed = { getTxnId: () => "m1.7", status: null };
+        const holder: { echo?: (event: unknown) => void } = {};
+        const { room, echo, echoes } = roomSending(
+            vi.fn(() => {
+                holder.echo?.(echoed);
+                return Promise.reject(new Error("timeout"));
+            })
+        );
+        holder.echo = echo;
+        await expect(room.sendMessageConfirmed("brief at 8?")).resolves.toBeUndefined();
+        expect(echoes.size).toBe(0);
+        // the same for a copy the server says is sent
+        const sentCopy = { getTxnId: () => "m1.7", status: EventStatus.SENT };
+        const second = roomSending(
+            vi.fn(() => {
+                second.echo(sentCopy);
+                return Promise.reject(new Error("timeout"));
+            })
+        );
+        await expect(second.room.sendMessageConfirmed("again")).resolves.toBeUndefined();
+    });
+
+    it("is still a failure when the only copy seen is another message's or one that never went", async () => {
+        const other = { getTxnId: () => "m9.9", status: null };
+        const unsent = { getTxnId: () => "m1.7", status: EventStatus.NOT_SENT };
+        const holder: { echo?: (event: unknown) => void } = {};
+        const { room, echo } = roomSending(
+            vi.fn(() => {
+                holder.echo?.(other);
+                holder.echo?.(unsent);
+                return Promise.reject(new Error("offline"));
+            })
+        );
+        holder.echo = echo;
         await expect(room.sendMessageConfirmed("hi")).rejects.toThrow("offline");
     });
 });

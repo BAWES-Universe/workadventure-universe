@@ -14,24 +14,41 @@
     let url: string | undefined;
     let failed = false;
     let hold: { release: () => void } | undefined;
+    /** Which reference is being drawn: an answer for an older one (the picture changed or was taken away meanwhile) is dropped. */
+    let drawn: string | undefined;
 
-    // One box of one size from the first draw, so a picture that arrives late never moves the chat: placeholder, then picture, or the tile
-    if (actions && isOwnServerMedia(reference, actions.accountId())) {
-        const held = actions.holdPicture(reference as string);
-        hold = held;
-        held.url
-            .then((resolved) => {
-                if (resolved) url = resolved;
-                else failed = true;
-            })
-            .catch(() => {
-                failed = true;
-            });
-    } else {
-        failed = true;
+    function release() {
+        hold?.release();
+        hold = undefined;
     }
 
-    onDestroy(() => hold?.release());
+    // One box of one size from the first draw, so a picture that arrives late never moves the chat: placeholder, then picture, or the tile.
+    // The reference can change while the card stays (the pictures event came after the words, or was removed): the old hold is let go first.
+    function load(next: string | undefined) {
+        drawn = next;
+        release();
+        url = undefined;
+        failed = false;
+        if (actions && isOwnServerMedia(next, actions.accountId())) {
+            const held = actions.holdPicture(next as string);
+            hold = held;
+            held.url
+                .then((resolved) => {
+                    if (drawn !== next) return;
+                    if (resolved) url = resolved;
+                    else failed = true;
+                })
+                .catch(() => {
+                    if (drawn === next) failed = true;
+                });
+        } else {
+            failed = true;
+        }
+    }
+
+    $: load(reference);
+
+    onDestroy(release);
 </script>
 
 <span class="picture-box" aria-hidden="true">
