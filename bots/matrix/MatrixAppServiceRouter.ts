@@ -3,18 +3,9 @@ import { timingSafeEqual } from 'crypto';
 import type { MatrixAppServiceConfig } from './MatrixConfig';
 import { BEAT_EVERY_MS, type ClosedWhy, type EventInbox, type InboxEntry } from './MatrixEventInbox';
 import type { NoticeOutbox } from './MatrixNoticeOutbox';
+import type { MatrixEvent } from './MatrixEvent';
 
-/** A Matrix event as Synapse pushes it to an application service. */
-export interface MatrixEvent {
-    type: string;
-    room_id: string;
-    sender: string;
-    event_id: string;
-    state_key?: string;
-    content: Record<string, any>;
-    origin_server_ts?: number;
-    unsigned?: Record<string, any>;
-}
+export type { MatrixEvent };
 
 /** What the router gives the handler with an event. */
 export interface EventHooks {

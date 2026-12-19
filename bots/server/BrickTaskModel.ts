@@ -72,6 +72,10 @@ export class ModelTaskRunner implements BrickTaskModel {
                 if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
                     return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
                 }
+                // A goal's own question or evidence is sent as written: a later receipt that changes a thing it names would leave the old claim next to the new state
+                if ((read.result.kind === 'ask' || read.result.kind === 'reached') && !apps?.waiting() && reads.changes([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
+                    return JSON.stringify({ error: 'A later receipt or reversal you read changes the state of a thing you named. Use its newest state and rewrite your message and evidence to match, then call finish_check again.' });
+                }
                 finish = args;
                 result = read.result;
                 return JSON.stringify({ ok: true });
