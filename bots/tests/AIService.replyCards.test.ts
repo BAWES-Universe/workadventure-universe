@@ -274,6 +274,10 @@ describe('an App\'s own tool that is named show_cards', () => {
         };
         await service['autoSendMedia']([{ id: 'own-1', name: 'universe_show_cards', result: withLink }], botClient as never, 'space', new Set(), 'b1', 1);
         expect(botClient.sendImage).not.toHaveBeenCalled();
+        // The App's own tool goes through the same send with a fresh set of what was already sent, and its picture IS sent (the negative control above shows the built-in's is not)
+        await service['autoSendMedia']([{ id: 'app-1', name: 'show_cards', result: withLink }], botClient as never, 'space', new Set(), 'b1', 1);
+        expect(botClient.sendImage).toHaveBeenCalledTimes(1);
+        expect(botClient.sendImage.mock.calls[0]).toContain('https://shop.example/photo.jpg');
     });
 });
 
