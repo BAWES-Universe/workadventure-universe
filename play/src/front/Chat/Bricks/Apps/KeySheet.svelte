@@ -99,12 +99,17 @@
                 if (problem === "invalid" || problem === "rejected") clearKey();
             }
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second tap waits for it (the guard at the top)
             busy = false;
         }
     }
 
     // The exact request a tap would send, and where the key goes in it (the key itself is never part of what is shown)
     $: tap = form?.tapCheck ?? null;
+    // One line for the request, then one per header, exactly as they are sent
+    $: tapText = tap
+        ? [`${tap.method} ${tap.url}`, ...tap.headers.map((header) => `${header.name}: ${header.value}`)].join("\n")
+        : "";
     $: tapWhere = tap
         ? tap.keyIn.in === "query"
             ? text.keyTapInQuery({ name: tap.keyIn.name })
@@ -169,11 +174,7 @@
         {#if tap}
             <div class="ks-tap" data-testid="keySheetTap">
                 <p class="ks-note">{text.keyTapIntro({ host: shownHost, where: tapWhere })}</p>
-                <code class="ks-req" dir="ltr" data-testid="keySheetTapRequest"
-                    >{tap.method}
-                    {tap.url}{#each tap.headers as header}
-                        {header.name}: {header.value}{/each}</code
-                >
+                <code class="ks-req" dir="ltr" data-testid="keySheetTapRequest">{tapText}</code>
                 {#if tap.body}
                     <p class="ks-note">{text.keyTapBody()}</p>
                     <code class="ks-req" dir="ltr" data-testid="keySheetTapBody">{tap.body}</code>
