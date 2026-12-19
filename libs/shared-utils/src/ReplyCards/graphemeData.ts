@@ -152,3 +152,12 @@ export const INDIC_LINKER: readonly number[] = [
     0x1a60, 0x1a60, 0x1b44, 0x1b44, 0x1bab, 0x1bab, 0xa9c0, 0xa9c0, 0xaaf6, 0xaaf6, 0x10a3f, 0x10a3f, 0x11133, 0x11133,
     0x113d0, 0x113d0, 0x1193e, 0x1193e, 0x11a47, 0x11a47, 0x11a99, 0x11a99, 0x11f42, 0x11f42,
 ];
+
+/** HANGUL_L (a leading consonant: joins a vowel after it, not a trailing consonant; not the syllable block) */
+export const HANGUL_L: readonly number[] = [0x1100, 0x115f, 0xa960, 0xa97c];
+
+/** HANGUL_V (a vowel: joins a vowel or a trailing consonant after it) */
+export const HANGUL_V: readonly number[] = [0x1160, 0x11a7, 0xd7b0, 0xd7c6, 0x16d63, 0x16d63, 0x16d67, 0x16d6a];
+
+/** HANGUL_T (a trailing consonant: joins only a trailing consonant after it) */
+export const HANGUL_T: readonly number[] = [0x11a8, 0x11ff, 0xd7cb, 0xd7fb];

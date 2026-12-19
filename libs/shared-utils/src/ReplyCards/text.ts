@@ -1,4 +1,15 @@
-import { CONTROL, EXTEND, INDIC_CONSONANT, INDIC_LINKER, PICTOGRAPH, PREPEND, SPACING_MARK } from "./graphemeData";
+import {
+    CONTROL,
+    EXTEND,
+    HANGUL_L,
+    HANGUL_T,
+    HANGUL_V,
+    INDIC_CONSONANT,
+    INDIC_LINKER,
+    PICTOGRAPH,
+    PREPEND,
+    SPACING_MARK,
+} from "./graphemeData";
 import { MAX_BYTES_PER_CHAR, MAX_REF_CHARS, MAX_URL_CHARS } from "./limits";
 
 /**
@@ -167,10 +178,11 @@ function breakClassOf(code: number): Break {
 }
 
 function hangulOf(code: number): Hangul | null {
-    if ((code >= 0x1100 && code <= 0x115f) || (code >= 0xa960 && code <= 0xa97c)) return "L";
-    if ((code >= 0x1160 && code <= 0x11a7) || (code >= 0xd7b0 && code <= 0xd7c6)) return "V";
-    if ((code >= 0x11a8 && code <= 0x11ff) || (code >= 0xd7cb && code <= 0xd7fb)) return "T";
     if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 === 0 ? "LV" : "LVT";
+    // The syllable parts come from the generated data: the Hangul jamo and the other scripts that follow the same rules (the Kirat Rai vowels)
+    if (inRanges(code, HANGUL_L)) return "L";
+    if (inRanges(code, HANGUL_V)) return "V";
+    if (inRanges(code, HANGUL_T)) return "T";
     return null;
 }
 
