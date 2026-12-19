@@ -1,0 +1,127 @@
+import { z } from "zod";
+
+// Match Orbit's title, summary and identifier bounds. No page size is sent by the client.
+export const SEARCH_MAX = 500;
+export const REPORT_MAX = 300;
+const id = z.string().min(1).max(255);
+const kind = z.enum(["artifact", "brick_template"]);
+const label = z.object({ en: z.string(), ar: z.string() });
+const shelf = z.object({ id, slug: z.string(), label, artifactsOnly: z.boolean() });
+export type Shelf = z.infer<typeof shelf>;
+
+const format = z.enum(["app", "page", "markdown", "svg", "brick_template"]);
+export type Format = z.infer<typeof format>;
+const card = z.object({
+    listingId: z.string(), // empty only for an openable, unlisted item in Starred
+    kind,
+    subjectId: id,
+    version: z.number().int().positive(),
+    listedAt: z.string(),
+    shelfId: id.nullable(),
+    title: z.string(),
+    artifactKind: z.enum(["app", "page", "markdown", "svg"]).nullable(),
+    makerName: z.string().nullable(),
+    makerHandle: z.string().nullable(),
+    brickName: z.string().nullable(),
+    starred: z.boolean(),
+});
+export type DiscoverCard = z.infer<typeof card>;
+
+// Starred prefixes its cursor tie-breaker with the subject kind, as in Orbit pageFields.
+const cursor = z
+    .object({
+        listedAt: z.string(),
+        listingId: z
+            .string()
+            .min(1)
+            .max(255 + "brick_template:".length),
+    })
+    .strict();
+const page = z.object({ items: z.array(card), next: cursor.nullable() });
+const detail = z.object({ item: card, collections: z.array(z.object({ id, title: z.string() })) });
+export type DiscoverPage = z.infer<typeof page>;
+export type Cursor = z.infer<typeof cursor>;
+export type Detail = z.infer<typeof detail>;
+export const reportReasons = ["scam", "harassment", "sexual_violent", "copyright", "other"] as const;
+export type Reason = (typeof reportReasons)[number];
+
+const empty = z.object({}).strict();
+const after = cursor.nullish();
+const subject = z.object({ kind, subjectId: id });
+export const browseRoutes = {
+    shelves: { guest: true, body: empty, answer: z.object({ shelves: z.array(shelf) }) },
+    page: {
+        guest: true,
+        body: z
+            .object({
+                shelf: id.optional(),
+                search: z.string().max(SEARCH_MAX).optional(),
+                after,
+                format: format.optional(),
+            })
+            .strict(),
+        answer: page,
+    },
+    detail: {
+        guest: true,
+        body: z.union([z.object({ listingId: id }).strict(), subject.strict()]),
+        answer: detail,
+    },
+    star: {
+        guest: false,
+        body: subject.extend({ starred: z.boolean() }).strict(),
+        answer: z.object({ starred: z.boolean() }),
+    },
+    starred: { guest: false, body: z.object({ after }).strict(), answer: page },
+    report: {
+        guest: false,
+        body: z
+            .object({ listingId: id, reason: z.enum(reportReasons), text: z.string().max(REPORT_MAX).optional() })
+            .strict(),
+        answer: z.object({ reported: z.literal(true) }),
+    },
+    review: {
+        guest: false,
+        body: z.object({ itemId: id }).strict(),
+        answer: z.object({ requested: z.literal(true) }),
+    },
+    measure: {
+        guest: true,
+        body: z.object({ listingId: id, action: z.enum(["impression", "open"]) }).strict(),
+        answer: z.object({ ok: z.literal(true) }),
+    },
+};
+
+const status = z.object({
+    itemId: id.nullable(),
+    on: z.boolean(),
+    state: z.enum(["off", "not_listed", "checking", "on_discover", "needs_changes", "cant_verify"]),
+    held: z.literal(true).optional(),
+    version: z.number().int().positive().nullable(),
+    reason: label.extend({ code: z.string() }).nullable(),
+    shelf: z.object({
+        chosen: id.nullable(),
+        source: z.enum(["lock", "maker", "auto"]).nullable(),
+        maker: z.object({ state: z.enum(["unanswered", "shelf", "none"]), shelfId: id.nullable() }),
+        auto: id.nullable(),
+        lock: z
+            .object({
+                state: z.enum(["shelf", "none"]),
+                shelfId: id.nullable(),
+                by: z.literal("universe"),
+                at: z.string().nullable(),
+            })
+            .nullable(),
+    }),
+});
+export type DiscoverStatus = z.infer<typeof status>;
+const answer = z.object({ discover: status, dayEarned: z.boolean().optional(), localDate: z.string().optional() });
+export type DiscoverResult = z.infer<typeof answer>;
+const change = z
+    .object({
+        on: z.boolean().optional(),
+        shelf: z.union([z.literal("auto"), z.literal("none"), z.string().uuid()]).optional(),
+    })
+    .strict()
+    .refine((input) => input.on !== undefined || input.shelf !== undefined);
+export const ownerRoutes = { discover: { body: change, answer }, "discover/status": { body: empty, answer } };

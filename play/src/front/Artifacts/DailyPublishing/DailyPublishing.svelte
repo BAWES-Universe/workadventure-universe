@@ -15,7 +15,7 @@
     export let openTeamCopy: ((teamId: string, copyId: string, version: number) => void) | undefined = undefined;
     const list = yourArtifactsList();
     const tabs = ["discover", "library", "yours"] as const;
-    let tab: (typeof tabs)[number] = "yours";
+    export let tab: (typeof tabs)[number] = "yours";
     let me: Personal | undefined;
     let error = false;
     let starting = false;
