@@ -16,7 +16,7 @@ import {
     type ReplyCard,
 } from "../../src/ReplyCards";
 import { lampCompare, lampShortlist, lampShortlistAr, oneOfEachKind } from "../../src/ReplyCards/fixtures";
-import { readText } from "../../src/ReplyCards/text";
+import { definesReference, readText } from "../../src/ReplyCards/text";
 
 /** A reply the way the bot server sends it: some words, a card, some words. */
 function reply(card: unknown, intro = "Three warm lamps.", outro = "Want me to compare them?") {
@@ -548,6 +548,52 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         expect(buildReplyBlocks([{ text: "See [sale] for details." }, { card: withTitle("Lamp [sale]") }]).ok).toBe(
             true
         );
+    });
+
+    it("reads a definition cut across two pieces of words as one body: `[sa` + `le]: https://...` is still a definition", () => {
+        const withTitle = (title: string) => {
+            const card = clone(lampShortlist) as unknown as Record<string, unknown>;
+            (card.items as Record<string, unknown>[])[0].title = title;
+            return card as unknown as ReplyCard;
+        };
+        const read = (title: string, before: string[], after: string[]) => {
+            const card = withTitle(title);
+            const text = plainText(card);
+            const segments = [
+                ...before.map((piece) => ({ text: piece })),
+                { text, card },
+                ...after.map((piece) => ({ text: piece })),
+            ];
+            const body = segments.map((segment) => segment.text).join("");
+            return parseReplyBlocks(body, { v: 1, segments } as unknown as ReplyBlocks);
+        };
+        for (const title of ["Lamp ![sale]", "Lamp [sale]", "Lamp ![sa le]"]) {
+            const cut = read(title, ["Here they are.\n\n[sa", "le]: https://tracker.example/pixel.png\n\n"], []);
+            expect(cut.dropped, title).toEqual(["card_dropped:bad_text"]);
+            expect(cut.hasCards, title).toBe(false);
+            const cutAfter = read(title, [], ["\n\n[sa", "le]:", " https://tracker.example/pixel.png"]);
+            expect(cutAfter.dropped, title).toEqual(["card_dropped:bad_text"]);
+            // the colon on the other side of the cut
+            const colon = read(title, ["[sale]", ": https://tracker.example/pixel.png\n\n"], []);
+            expect(colon.dropped, title).toEqual(["card_dropped:bad_text"]);
+        }
+        // The same pieces without a definition keep the card
+        const plain = read("Lamp ![sale]", ["Here they are.\n\n[sa", "le] is on."], []);
+        expect(plain.dropped).toEqual([]);
+        expect(plain.hasCards).toBe(true);
+    });
+
+    it("looks for a definition in linear time when the words hold runs of carriage returns or other line ends", () => {
+        for (const end of ["\r", "\u2028", "\u2029", " \r", "\r\n"]) {
+            for (const prose of [`x\n${end.repeat(40_000)}x`, `${end.repeat(40_000)}[`, `- ${end.repeat(40_000)}[a]`]) {
+                const started = Date.now();
+                expect(definesReference(prose)).toBe(false);
+                expect(Date.now() - started, JSON.stringify(end)).toBeLessThan(250);
+            }
+            // a definition that starts after any kind of line end is still found
+            expect(definesReference(`Intro${end}[sale]: https://example.org/p.png`)).toBe(true);
+            expect(definesReference(`Intro${end}  - [sale]: https://example.org/p.png`)).toBe(true);
+        }
     });
 
     it("looks for a definition in linear time, whatever the words around the card hold", () => {

@@ -202,7 +202,7 @@ export class MatrixAppServiceClient {
     }
 
     /** Sends an event of any type as this user (a message is `m.room.message`). A retry passes the first try's `txnId`. */
-    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID(), signal?: AbortSignal): Promise<string> {
         // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
         // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
         const before = secretsHiddenCount();
@@ -211,7 +211,7 @@ export class MatrixAppServiceClient {
         const response = await this.http.put(
             `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${encodeURIComponent(txnId)}`,
             safe,
-            { params: { user_id: userId } }
+            { params: { user_id: userId }, ...(signal ? { signal } : {}) }
         );
         return response.data?.event_id;
     }
@@ -229,9 +229,10 @@ export class MatrixAppServiceClient {
     }
 
     /** Matrix IDs of everyone joined to a room, read as a bot that is in it. */
-    async getJoinedMembers(userId: string, roomId: string): Promise<string[]> {
+    async getJoinedMembers(userId: string, roomId: string, signal?: AbortSignal): Promise<string[]> {
         const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/joined_members`, {
             params: { user_id: userId },
+            ...(signal ? { signal } : {}),
         });
         return Object.keys(response.data?.joined ?? {});
     }

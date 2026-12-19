@@ -98,9 +98,11 @@ const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,60
 /**
  * A line that starts like a reference definition (`[label]:`, also in a list item or a quote), whatever follows the colon. The label may run over line
  * breaks (markdown reads `[sa\nle]` as the label "sa le"), so the match is made over the whole text, with `^` at every line start; the label is at most
- * 600 characters, so a start costs a bounded amount of work.
+ * 600 characters, so a start costs a bounded amount of work. Spaces before it never include a line end of any kind (`^` with `/m` also
+ * restarts after `\r`, `\u2028` and `\u2029`): a run of those would otherwise be walked again from every start.
  */
-const REFERENCE_LABEL_START = /^[^\S\n]*(?:(?:[-*+]|\d{1,9}[.)])[^\S\n]+|>[^\S\n]*)*\[[^\]]{1,600}\]:/m;
+const REFERENCE_LABEL_START =
+    /^[^\S\r\n\u2028\u2029]*(?:(?:[-*+]|\d{1,9}[.)])[^\S\r\n\u2028\u2029]+|>[^\S\r\n\u2028\u2029]*)*\[[^\]]{1,600}\]:/m;
 
 /**
  * True when `text` has, or may have, a markdown reference definition. The destination may sit on the next line, a label is matched without regard to

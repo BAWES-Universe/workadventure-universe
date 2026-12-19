@@ -28,6 +28,8 @@ const args = { pieces: [{ text: 'Two lamps to look at.' }, { card: lamps }] };
 function serviceWithMemory() {
     const memory: { pendingCards?: PendingCards; dmRoomId: string } = { dmRoomId: '!room:chat' };
     const service = new AIService({ getMemory: () => memory } as never, null!, '');
+    // b1 is a live Brick (cards are for a Brick's chat only)
+    service.noteBrick('b1', { isDefault: false });
     return { service, memory };
 }
 
@@ -39,6 +41,15 @@ describe('is universe_show_cards offered', () => {
     it('yes, in a direct message, with nothing to switch on', async () => {
         const { service } = serviceWithMemory();
         expect(await offered(service)).toContain('universe_show_cards');
+    });
+
+    it('no, for a bot that is not a Brick (a room bot or one Orbit let chat), and no, for a Brick that was deleted', async () => {
+        const { service } = serviceWithMemory();
+        expect(await offered(service)).toContain('universe_show_cards');
+        service.noteBrick('b1', { isDefault: false, deleted: true });
+        expect(await offered(service)).not.toContain('universe_show_cards');
+        service.noteBrick('b1', undefined);
+        expect(await offered(service)).not.toContain('universe_show_cards');
     });
 
     it('no, in a bubble in a room', async () => {
@@ -103,6 +114,14 @@ describe('a call to universe_show_cards', () => {
         expect(memory.pendingCards?.blocks.segments.map((segment) => segment.text).join('')).toBe(memory.pendingCards?.body);
     });
 
+    it('is turned down for a bot that is not a Brick, even if the model calls it anyway', async () => {
+        const { service, memory } = serviceWithMemory();
+        service.noteBrick('b1', undefined);
+        const results = await call(service);
+        expect(memory.pendingCards).toBeUndefined();
+        expect(sharedLineOf(results)).toBe('');
+    });
+
     it('is turned down outside a direct message, even if the model calls it anyway', async () => {
         const { service, memory } = serviceWithMemory();
         const results = await call(service, args, [], 'world');
@@ -145,6 +164,7 @@ describe('a call to universe_show_cards', () => {
 
     it('is told so when there is no memory for this person to keep the cards in', async () => {
         const service = new AIService(null as never, null!, '');
+        service.noteBrick('b1', { isDefault: false });
         const results = await call(service);
         expect(results[0].result.success).toBe(false);
     });
@@ -342,6 +362,7 @@ describe('when a tool server has a tool of the name show_cards', () => {
     const build = (channel: 'world' | 'dm') => {
         const memory = { dmRoomId: '!room:chat' };
         const service = openToolGate(new AIService({ getMemory: () => memory } as never, null!, ''));
+        service.noteBrick('b1', { isDefault: false });
         return service['buildTools']('b1', undefined, { isConfigured: () => true } as never, channel);
     };
     const callNamed = (name: string, toolServerMap: Map<string, unknown>, memory: { pendingCards?: PendingCards }, service: AIService) =>

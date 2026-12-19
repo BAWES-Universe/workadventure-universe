@@ -378,6 +378,129 @@ describe('a Brick card reply on Matrix', () => {
         expect(pictureEvents()).toHaveLength(0);
     });
 
+    it('puts no card in the words when the bridge learned of a third member while the reply was made: the words go as they were, with no card and no pictures', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        client.sendText.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        // the bridge is told of a member (an event came) while the model answers
+        deps.reply.mockImplementation(async () => {
+            (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER, BOB]));
+            return { text: built.reply.body, media: [], cards: { blocks: built.reply.blocks, wanted } };
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] card_dropped:chat_not_theirs')).toBe(true);
+        } finally {
+            log.mockRestore();
+        }
+        expect(cardSends()).toHaveLength(0);
+        const said = [...client.sendText.mock.calls.map((call: any[]) => call[2]), ...client.sendMessage.mock.calls.map((call: any[]) => call[2]?.body)];
+        expect(said).toContain(built.reply.body);
+        expect(found.runs).toBe(0);
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
+    it('cancels the read of who is in the chat when the picture budget ends, and does not apply its late answer', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 300;
+        let seen: AbortSignal | undefined;
+        // only the reads of the picture work carry a signal; theirs is slow, and when it does answer it names a third member
+        client.getJoinedMembers.mockImplementation(async (_user: string, _room: string, signal?: AbortSignal) => {
+            if (!signal) return [ALICE, BOT_USER];
+            seen = signal;
+            await new Promise((resolve) => setTimeout(resolve, 1_000));
+            return [ALICE, BOT_USER, BOB];
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true));
+            // the request was told to stop with the budget
+            expect(seen?.aborted).toBe(true);
+            // and the answer that comes after it is not applied to what the bridge knows of the room
+            await new Promise((resolve) => setTimeout(resolve, 1_200));
+        } finally {
+            log.mockRestore();
+        }
+        expect([...((bridge as any).roomMembers.get(ROOM) ?? [])].sort()).toEqual([ALICE, BOT_USER].sort());
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
+    it('gives every read of who is in the chat, in the picture work, a signal, not yet stopped, while the work is in time', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        // whether each read was already stopped when it was made
+        const reads: boolean[] = [];
+        client.getJoinedMembers.mockImplementation(async (_user: string, _room: string, signal?: AbortSignal) => {
+            if (signal) reads.push(signal.aborted);
+            return [ALICE, BOT_USER];
+        });
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(pictureEvents()).toHaveLength(1));
+        // the first look, one before each of the two uploads, and the last one
+        expect(reads).toHaveLength(4);
+        expect(reads.some((stopped) => stopped)).toBe(false);
+    });
+
+    it('stops the picture event when the budget ends while it is on its way, and the words are untouched', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 1_500;
+        let given: AbortSignal | undefined;
+        // sendEvent(user, room, type, content, txn, signal): this request never answers, it only ends when it is told to
+        client.sendEvent.mockImplementation(
+            (_user: string, _room: string, _type: string, _content: unknown, _txn: unknown, signal?: AbortSignal) =>
+                new Promise((_resolve, reject) => {
+                    given = signal;
+                    signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                })
+        );
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(given).toBeInstanceOf(AbortSignal));
+            expect(given?.aborted).toBe(false);
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:update_failed')).toBe(true), { timeout: 2_500 });
+            expect(given?.aborted).toBe(true);
+        } finally {
+            log.mockRestore();
+        }
+        expect(cardSends()).toHaveLength(1);
+    });
+
+    it('asks once more whether the chat is theirs as the picture request starts: a join recorded after the last look and before the request stops it', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
+        const say = (bridge as any).say.bind(bridge);
+        let calls = 0;
+        let lastLookDone = false;
+        (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
+            const answer = await real(...args);
+            if (++calls === 4) lastLookDone = true;
+            return answer;
+        };
+        // the send of the picture event is the first send after the last look: the bridge is told of a third member just before it begins
+        (bridge as any).say = (botId: string, send: () => Promise<unknown>) => {
+            if (lastLookDone) (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER, BOB]));
+            return say(botId, send);
+        };
+        await bridge.onEvent(message('lamps?'));
+        await vi.waitFor(() => expect(lastLookDone).toBe(true));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(client.uploadMedia).toHaveBeenCalledTimes(2);
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
     it('sends no event once the clearing of the chat has begun, even if that clearing failed and released its gate (the chat still looks theirs alone)', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
