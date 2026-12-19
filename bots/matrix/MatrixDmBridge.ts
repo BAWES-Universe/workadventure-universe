@@ -4335,7 +4335,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
                         // the checks that can change while that is asked are made again after it
                         // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
-                        if (!(await aloneNow(signal)) || !stillOurs() || signal.aborted) return null;
+                        if (!(await aloneNow(signal)) || !inTime() || !stillOurs() || signal.aborted) return null;
                         return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
                     },
                     // What is left of the one budget, less the share kept for the last look at the chat
