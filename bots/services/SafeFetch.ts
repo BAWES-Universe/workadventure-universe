@@ -196,10 +196,13 @@ export class SafeFetcher {
                 const end = (result: { body: Buffer; contentType: string }) => {
                     finish(() => resolve(result));
                     stop.abort();
+                    // No more chunks are read for an answer that is already given (a body that unpacks huge keeps coming otherwise)
+                    wire.destroy();
                 };
                 const fail = (reason: FetchRefusal) => {
                     finish(() => reject(new SafeFetchError(reason)));
                     stop.abort();
+                    wire.destroy();
                 };
                 // The time running out, or the connection breaking while the body is coming (a decoder would wait for the rest of it)
                 wire.on('error', (error: unknown) => fail(timedOut ? 'timeout' : (error as { code?: string })?.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED' ? 'too_big' : 'network'));
@@ -207,6 +210,8 @@ export class SafeFetcher {
                 // The shared fetch has already unpacked gzip and deflate and counts the unpacked bytes
                 const source: NodeJS.ReadableStream = wire;
                 source.on('data', (chunk: Buffer) => {
+                    // Settled (the cap was reached in truncate mode, or the body failed): chunks already on their way are not kept or joined
+                    if (settled) return;
                     total += chunk.length;
                     if (total > options.maxBytes) {
                         if (options.truncate) {
