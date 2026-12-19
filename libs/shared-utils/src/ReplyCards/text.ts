@@ -1,3 +1,4 @@
+import { CONTROL, EXTEND, INDIC_CONSONANT, INDIC_LINKER, PICTOGRAPH, PREPEND, SPACING_MARK } from "./graphemeData";
 import { MAX_BYTES_PER_CHAR, MAX_REF_CHARS, MAX_URL_CHARS } from "./limits";
 
 /**
@@ -130,63 +131,38 @@ export function looksLikeMarkup(text: string): boolean {
     return text.split("\n").some((line) => REFERENCE_DEFINITION.test(line));
 }
 
-const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
-    typeof Intl !== "undefined" && "Segmenter" in Intl
-        ? new (
-              Intl as unknown as {
-                  Segmenter: new (l?: string, o?: { granularity: string }) => { segment(i: string): Iterable<unknown> };
-              }
-          ).Segmenter(undefined, { granularity: "grapheme" })
-        : undefined;
-
 /**
- * Without `Intl.Segmenter`: the grapheme cluster rules of Unicode (UAX #29) for the cases a caption can reach, so a limit counts the same
- * as it does where the Segmenter exists. Break classes come from the Unicode properties a regular expression can ask for, with the few
- * lists the language has no property for written out (Prepend, the spacing marks that are not SpacingMark, the Indic consonants).
+ * The number of user-perceived characters: the grapheme cluster rules of Unicode (UAX #29), with the character classes written into
+ * graphemeData.ts, so a limit counts the same on every browser and server, whatever its `Intl.Segmenter` or Unicode version (the
+ * limits here decide whether a card is shown, so they cannot depend on the runtime). The classes are generated from the Unicode version
+ * named in that file (scripts/generateGraphemeData.mjs). A character newer than that version counts as one character, as an unassigned one.
  */
-const PICTOGRAPH = /\p{Extended_Pictographic}/u;
-const GRAPHEME_EXTEND = /\p{Grapheme_Extend}/u;
-const SPACING_MARK = /\p{Mc}/u;
-const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]/u;
-
 type Hangul = "L" | "V" | "T" | "LV" | "LVT";
 type Break = "CR" | "LF" | "Control" | "Prepend" | "Extend" | "ZWJ" | "Spacing" | "RI" | "Other";
 
+/** Binary search in a list of pairs (first, last) in order */
 function inRanges(code: number, ranges: readonly number[]): boolean {
-    for (let i = 0; i < ranges.length; i += 2) if (code >= ranges[i] && code <= ranges[i + 1]) return true;
+    let low = 0;
+    let high = ranges.length / 2 - 1;
+    while (low <= high) {
+        const middle = (low + high) >> 1;
+        if (code < ranges[middle * 2]) high = middle - 1;
+        else if (code > ranges[middle * 2 + 1]) low = middle + 1;
+        else return true;
+    }
     return false;
 }
 
-// Characters that attach to what comes AFTER them (Grapheme_Cluster_Break=Prepend)
-const PREPEND = [
-    0x600, 0x605, 0x6dd, 0x6dd, 0x70f, 0x70f, 0x890, 0x891, 0x8e2, 0x8e2, 0xd4e, 0xd4e, 0x110bd, 0x110bd, 0x110cd,
-    0x110cd, 0x111c2, 0x111c3, 0x1193f, 0x1193f, 0x11941, 0x11941, 0x11a3a, 0x11a3a, 0x11a84, 0x11a89, 0x11d46, 0x11d46,
-    0x11f02, 0x11f02,
-];
-// Spacing combining marks (Mc) that are NOT SpacingMark (they start a new character), and two letters that are
-const NOT_SPACING = [
-    0x102b, 0x102c, 0x1038, 0x1038, 0x1062, 0x1064, 0x1067, 0x106d, 0x1083, 0x1083, 0x1087, 0x108c, 0x108f, 0x108f,
-    0x109a, 0x109c, 0x1a61, 0x1a61, 0x1a63, 0x1a64, 0xaa7b, 0xaa7b, 0xaa7d, 0xaa7d, 0x11720, 0x11721,
-];
-// Indic conjuncts (GB9c): a consonant, a virama, then a consonant is one character (Devanagari, Bengali, Gujarati, Oriya, Telugu, Malayalam)
-const VIRAMA = [0x94d, 0x94d, 0x9cd, 0x9cd, 0xacd, 0xacd, 0xb4d, 0xb4d, 0xc4d, 0xc4d, 0xd4d, 0xd4d];
-const INDIC_CONSONANT = [
-    0x915, 0x939, 0x958, 0x95f, 0x978, 0x97f, 0x995, 0x9a8, 0x9aa, 0x9b0, 0x9b2, 0x9b2, 0x9b6, 0x9b9, 0x9dc, 0x9dd,
-    0x9df, 0x9df, 0x9f0, 0x9f1, 0xa95, 0xaa8, 0xaaa, 0xab0, 0xab2, 0xab3, 0xab5, 0xab9, 0xaf9, 0xaf9, 0xb15, 0xb28,
-    0xb2a, 0xb30, 0xb32, 0xb33, 0xb35, 0xb39, 0xb5c, 0xb5d, 0xb5f, 0xb5f, 0xb71, 0xb71, 0xc15, 0xc28, 0xc2a, 0xc39,
-    0xc58, 0xc5a, 0xd15, 0xd3a,
-];
-
-function breakClassOf(char: string, code: number): Break {
-    if (char === "\r") return "CR";
-    if (char === "\n") return "LF";
-    if (char === "\u200D") return "ZWJ";
+function breakClassOf(code: number): Break {
+    if (code === 0x0d) return "CR";
+    if (code === 0x0a) return "LF";
+    if (code === 0x200d) return "ZWJ";
     if (code >= 0x1f1e6 && code <= 0x1f1ff) return "RI";
+    if (code >= 0xd800 && code <= 0xdfff) return "Control"; // a lone surrogate
+    if (inRanges(code, EXTEND)) return "Extend";
+    if (inRanges(code, SPACING_MARK)) return "Spacing";
     if (inRanges(code, PREPEND)) return "Prepend";
-    if (GRAPHEME_EXTEND.test(char) || (code >= 0x1f3fb && code <= 0x1f3ff)) return "Extend";
-    if (code === 0xe33 || code === 0xeb3) return "Spacing";
-    if (SPACING_MARK.test(char)) return inRanges(code, NOT_SPACING) ? "Other" : "Spacing";
-    if (CONTROL.test(char)) return "Control";
+    if (inRanges(code, CONTROL)) return "Control";
     return "Other";
 }
 
@@ -204,7 +180,7 @@ function hangulJoins(before: Hangul, next: Hangul): boolean {
     return next === "T"; // LVT or T
 }
 
-function approximateGraphemes(text: string): number {
+export function graphemeLength(text: string): number {
     let count = 0;
     let before: Break | null = null; // the break class of the character right before (null: at the start)
     let pictures: 0 | 1 | 2 = 0; // 1: a pictograph and its extenders just came; 2: and then a joiner
@@ -213,7 +189,9 @@ function approximateGraphemes(text: string): number {
     let indic: 0 | 1 | 2 = 0; // 1: a consonant and its extenders just came; 2: and then a virama
     for (const char of text) {
         const code = char.codePointAt(0) ?? 0;
-        const kind = breakClassOf(char, code);
+        const kind = breakClassOf(code);
+        const jamo = kind === "Other" ? hangulOf(code) : null;
+        const consonant = kind === "Other" && inRanges(code, INDIC_CONSONANT);
         let joins: boolean;
         if (before === null || before === "CR" || before === "LF" || before === "Control") {
             joins = before === "CR" && kind === "LF"; // only CR LF is one character; any other control stands alone
@@ -221,37 +199,30 @@ function approximateGraphemes(text: string): number {
             joins = false;
         } else if (kind === "Extend" || kind === "ZWJ" || kind === "Spacing" || before === "Prepend") {
             joins = true;
-        } else if (hangul && hangulOf(code) && hangulJoins(hangul, hangulOf(code) as Hangul)) {
+        } else if (hangul && jamo && hangulJoins(hangul, jamo)) {
             joins = true;
         } else if (kind === "RI") {
             joins = flagHalf;
-        } else if (pictures === 2 && PICTOGRAPH.test(char)) {
+        } else if (pictures === 2 && inRanges(code, PICTOGRAPH)) {
             joins = true;
         } else {
-            joins = indic === 2 && inRanges(code, INDIC_CONSONANT);
+            joins = indic === 2 && consonant;
         }
         if (!joins) count++;
 
         // What the next character may join to
-        const extender = kind === "Extend";
-        if (PICTOGRAPH.test(char)) pictures = 1;
-        else if (extender && pictures === 1) pictures = 1;
+        if (inRanges(code, PICTOGRAPH)) pictures = 1;
+        else if (kind === "Extend" && pictures === 1) pictures = 1;
         else if (kind === "ZWJ" && pictures === 1) pictures = 2;
         else pictures = 0;
         flagHalf = kind === "RI" && !(joins && flagHalf);
-        hangul = kind === "Other" ? hangulOf(code) : null;
-        if (inRanges(code, INDIC_CONSONANT)) indic = 1;
-        else if (extender && inRanges(code, VIRAMA)) indic = indic >= 1 ? 2 : 0;
-        else if (!(((extender && code !== 0x200c) || kind === "ZWJ") && indic >= 1)) indic = 0; // extenders and the joiner keep a conjunct going, a non-joiner ends it
+        hangul = jamo;
+        if (consonant) indic = 1;
+        else if (kind === "Extend" && indic >= 1 && inRanges(code, INDIC_LINKER)) indic = 2;
+        else if (!(((kind === "Extend" && code !== 0x200c) || kind === "ZWJ") && indic >= 1)) indic = 0; // extenders and the joiner keep a conjunct going, a non-joiner ends it
         before = kind;
     }
     return count;
-}
-
-/** The number of user-perceived characters (an emoji with its modifiers, an Arabic letter with its marks, count as one). */
-export function graphemeLength(text: string): number {
-    if (segmenter) return Array.from(segmenter.segment(text)).length;
-    return approximateGraphemes(text);
 }
 
 const encoder = new TextEncoder();
@@ -265,8 +236,7 @@ export function byteLength(text: string): number {
  * compatibility characters count as what they look like): a scheme separator, "www.", a punycode label ("xn--"), a host name followed
  * by a path or a port ("tracker.com/p.png", "tracker.co.uk:443"). A bare shop name ("amazon.com") is words and stays.
  */
-const WEB_ADDRESS =
-    /:\/\/|\bwww[.\u3002]|\bxn--|(?:[\p{L}\p{N}-]+[.\u3002])+\p{L}{2,}(?::\d{1,5}(?![\p{L}\p{N}])|\/)/iu;
+const WEB_ADDRESS = /:\/\/|www[.\u3002]|xn--|(?:[\p{L}\p{N}-]+[.\u3002])+\p{L}{2,}(?::\d{1,5}(?![\p{L}\p{N}])|\/)/iu;
 
 /** One line of plain words: not empty, no spaces at either end, only allowed characters, within the limits. */
 export function readText(value: unknown, maxChars: number): string {
