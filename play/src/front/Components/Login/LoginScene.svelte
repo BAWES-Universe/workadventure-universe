@@ -51,6 +51,7 @@
                     await loginScene?.login(finalName);
                 }
             } catch (err) {
+                // eslint-disable-next-line require-atomic-updates -- `saving` guards submit(), so nothing else sets it meanwhile
                 saving = false;
                 if (err instanceof NameTooLongError) {
                     errorName = $LL.login.input.name.tooLongError();

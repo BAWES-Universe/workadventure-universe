@@ -44,12 +44,12 @@
     import { refreshPromptStore } from "../Stores/RefreshPromptStore";
     import ChatDoneToast from "../Chat/Components/ChatDoneToast.svelte";
     import SendToHost from "../Artifacts/SendToHost.svelte";
+    import { beforeMap } from "../Chat/FirstConversation/link";
     import BrowserNotSupported from "./BrowserNotSupported/BrowserNotSupported.svelte";
     import OpenHereWindow from "./EmbedScreens/OpenHereWindow.svelte";
     import OpenHereChatButton from "./EmbedScreens/OpenHereChatButton.svelte";
     import ClosedItemsToast from "./EmbedScreens/ClosedItemsToast.svelte";
     import LinkCopiedToast from "./EmbedScreens/LinkCopiedToast.svelte";
-    import { beforeMap } from "../Chat/FirstConversation/link";
     import GameOverlay from "./GameOverlay.svelte";
 
     let WebGLRenderer = Phaser.Renderer.WebGL.WebGLRenderer;

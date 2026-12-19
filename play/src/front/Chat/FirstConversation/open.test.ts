@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get, writable } from "svelte/store";
+import { userIsConnected } from "../../Stores/MenuStore";
 import { continueChat, resolveContact } from "./open";
 const mock = vi.hoisted(() => ({
     init: vi.fn(),
@@ -31,7 +32,6 @@ vi.mock("../Bricks/Brick", () => ({ brickChatId: () => "@bot_a:chat" }));
 vi.mock("../Bricks/MyBricksStore", () => ({ loadMyBricks: vi.fn() }));
 vi.mock("../Bricks/GuestBrickStore", () => ({ guestBrickRoom: () => ({ id: "guest-brick", refresh: mock.refresh }) }));
 vi.mock("../Utils", () => ({ showRoom: mock.show }));
-import { userIsConnected } from "../../Stores/MenuStore";
 const room = { id: "!a:chat", type: "direct", myMembership: writable("join"), sendMessage: vi.fn() };
 beforeEach(() => {
     vi.clearAllMocks();

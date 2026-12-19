@@ -56,6 +56,7 @@
             }
             if (!left) {
                 selectedRoomStore.set(room);
+                // eslint-disable-next-line require-atomic-updates -- only this view sets it, and `busy` blocks a second send
                 result = { room };
             } else if (carryToMap) void continueChat(room);
             // The existing chat owns the local echo, failure and retry. Never replay on map entry.
@@ -63,6 +64,7 @@
         } catch {
             failed = true;
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- `busy` guards this function, so nothing else sets it meanwhile
             busy = false;
         }
     }

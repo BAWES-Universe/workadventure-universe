@@ -88,7 +88,10 @@ export async function resolveContact(link: Contact): Promise<Destination> {
                 },
                 openChatWith: async (id) => (id === address ? startDirect(id) : undefined),
                 sayStillLoading: () => undefined,
-                sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                sleep: (ms) =>
+                    new Promise((resolve) => {
+                        setTimeout(resolve, ms);
+                    }),
                 now: Date.now,
             }),
     };
