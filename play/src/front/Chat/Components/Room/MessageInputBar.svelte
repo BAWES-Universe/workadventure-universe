@@ -603,7 +603,7 @@
     let checkedTextOnly: boolean | undefined;
     async function checkUploads(textOnlyNow: boolean): Promise<void> {
         const ask = ++uploadCheck;
-        const roomUploads = gameManager.getCurrentGameScene().room.isChatUploadEnabled;
+        const roomUploads = gameManager.currentMapRoom.isChatUploadEnabled;
         let uploaderConfigured = true;
         // Check CDN config for proximity chat before enabling the button
         // The nearby chat and the Brick for guests send files through the uploader: only when its bucket is set up

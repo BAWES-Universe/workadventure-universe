@@ -59,13 +59,39 @@ async function tap(windows: FakeWindow[], data: unknown, opened: FakeWindow | nu
 const openChat = (chatRoomId: string) => ({ type: "openChat", data: { chatRoomId } });
 
 describe("service worker: tapping a chat notification", () => {
-    it("opens Universe on the notification's room when no window is open, and asks it to open the chat", async () => {
+    it("gives a new window the chat before boot, without a second open after the map loads", async () => {
         const opened = fakeWindow(ROOM);
         const { close, openWindow } = await tap([], { chatRoomId: "!dm:chat", tabUrl: ROOM }, opened);
 
         expect(close).toHaveBeenCalled();
+        expect(openWindow).toHaveBeenCalledWith(`${ROOM}#chatRoomId=!dm%3Achat`);
+        expect(opened.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("opens at the site start for a push without a room URL", async () => {
+        const { openWindow } = await tap([], { chatRoomId: "!dm:chat" });
+        expect(openWindow).toHaveBeenCalledWith(`${ORIGIN}/#chatRoomId=!dm%3Achat`);
+    });
+
+    it("replaces only a prior chat and encodes the ID as a single value", async () => {
+        const chatRoomId = "!a+b&moveTo=other:chat";
+        const { openWindow } = await tap([], { chatRoomId, tabUrl: ROOM + "?lang=ar#chatRoomId=!old:chat" });
+        expect(openWindow).toHaveBeenCalledWith(`${ROOM}?lang=ar#chatRoomId=${encodeURIComponent(chatRoomId)}`);
+    });
+
+    it.each([ROOM + "#moveToUser=123", ROOM + "#start", ROOM + "?invite=abc", ORIGIN + "/register/abc"])(
+        "keeps an explicit map or invite destination %s",
+        async (tabUrl) => {
+            const opened = fakeWindow(tabUrl);
+            const { openWindow } = await tap([], { chatRoomId: "!dm:chat", tabUrl }, opened);
+            expect(openWindow).toHaveBeenCalledWith(tabUrl);
+            expect(opened.postMessage).toHaveBeenCalledWith(openChat("!dm:chat"));
+        }
+    );
+
+    it.each(["", "!", "!bad id", "not-a-chat"])("never makes a contact link from %s", async (chatRoomId) => {
+        const { openWindow } = await tap([], { chatRoomId, tabUrl: ROOM });
         expect(openWindow).toHaveBeenCalledWith(ROOM);
-        expect(opened.postMessage).toHaveBeenCalledWith(openChat("!dm:chat"));
     });
 
     it("opens the chat only in the window it brings forward when two are open", async () => {
