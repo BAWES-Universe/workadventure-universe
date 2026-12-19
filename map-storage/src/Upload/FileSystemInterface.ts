@@ -11,6 +11,15 @@ export interface FileSystemInterface {
 
     exist(virtualPath: string): Promise<boolean>;
 
+    /** Whether exactly this file exists (not a longer name that starts with it, and not a directory). */
+    fileExists(virtualPath: string): Promise<boolean>;
+
+    /**
+     * Writes the file only if it does not exist yet, as one step in the store (a new file on disk; an S3 conditional
+     * put). Returns false, and writes nothing, when the file was already there.
+     */
+    writeStringAsFileIfAbsent(virtualPath: string, content: string): Promise<boolean>;
+
     move(virtualPath: string, newVirtualPath: string): Promise<void>;
 
     copy(virtualPath: string, newVirtualPath: string): Promise<void>;
