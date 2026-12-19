@@ -2,6 +2,34 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    lookAround: {
+        title: "استكشف الخريطة",
+        sheetTitle: "استكشاف",
+        hidePlaces: "إخفاء الأماكن",
+        showPlaces: "عرض الأماكن",
+        justYou: "أنت وحدك هنا",
+        peopleHere: "هنا {count}",
+        backToMe: "العودة إليّ",
+        closeAndBack: "إغلاق والعودة إلى موقعي",
+        dragHandle: "اسحب لأعلى أو لأسفل",
+        hintDrag: "اسحب لاستكشاف الخريطة",
+        hintPinch: "باعد بين إصبعين للتكبير وقرّبهما للتصغير",
+        hintScroll: "مرّر لتغيير التكبير · اضغط Esc للعودة",
+        you: "أنت",
+        searchPlaces: "الأماكن والعناصر",
+        filter: "تصفية",
+        showOnlyWith: "اعرض فقط الأماكن التي تحتوي على",
+        areas: "المناطق",
+        objects: "العناصر",
+        area: "منطقة",
+        people: "عدد الأشخاص {count}",
+        onePerson: "شخص واحد",
+        nothingFound: "لا توجد نتائج مطابقة",
+        walkThere: "المشي إلى هناك",
+        editRoom: "تعديل الغرفة",
+        close: "إغلاق",
+        youAreHere: "أنت هنا",
+    },
     map: {
         refreshPrompt: "تم اكتشاف إصدار جديد من الخريطة. يتطلب التحديث", // Neue Version der Karte erkannt. Aktualisierung erforderlich
     },
@@ -415,6 +443,22 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         showMyLocation: "إظهار موقعي", // Show my location
     },
     edit: {
+        properties: {
+            livekitRoomProperty: { title: "غرفة اجتماعات" },
+            silent: { title: "منطقة هادئة" },
+            speakerMegaphone: { title: "منصّة العرض" },
+            listenerMegaphone: { title: "الجمهور" },
+            restrictedRightsPropertyData: { title: "من يمكنه الدخول" },
+            personalAreaPropertyData: { title: "مكتب شخصي" },
+            openWebsite: { title: "فتح موقع" },
+            openFile: { title: "فتح ملف" },
+            playAudio: { title: "تشغيل صوت" },
+            exit: { title: "انتقال إلى غرفة" },
+            start: { title: "نقطة البداية" },
+            focusable: { title: "تركيز الكاميرا" },
+            highlight: { title: "إبراز المنطقة" },
+            matrixRoomPropertyData: { title: "غرفة محادثة" },
+        },
         bots: {
             page: {
                 voice: {
