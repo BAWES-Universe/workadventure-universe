@@ -4469,8 +4469,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
-        // Tool: answer with words and a card (reply cards). A Brick's direct messages only.
-        if (channel === 'dm' && !botClient) tools.push(showCardsDefinition());
+        // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
+        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
 
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
@@ -5244,6 +5244,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     }
 
     /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
+    /** Reply cards are for a Brick's chat only (agreed rule): a bot that is not a live Brick never gets the tool, whatever else lets it chat in a direct message. */
+    private cardsAllowedFor(botId?: string): boolean {
+        return !!botId && this.ownBricks.has(botId);
+    }
+
     private brickToolsOn(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService): boolean {
         const admin = adminApiService ?? this.adminApiService;
         return !botClient && !!botId && this.helperBricks.has(botId) && !!admin?.isConfigured?.();
@@ -6100,7 +6105,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();

@@ -145,6 +145,19 @@ export function connectedAppOf(value: unknown): { app: string; name: string } | 
 }
 
 /** The Brick a tapped suggestion described, when the message carries one that is whole. */
+/** An abort signal that fires when any of these does (`AbortSignal.any` is not there on every runtime this runs on). */
+function anySignal(...signals: AbortSignal[]): AbortSignal {
+    const joined = new AbortController();
+    for (const signal of signals) {
+        if (signal.aborted) {
+            joined.abort();
+            break;
+        }
+        signal.addEventListener('abort', () => joined.abort(), { once: true });
+    }
+    return joined.signal;
+}
+
 function offeredBrickOf(value: unknown): OfferedBrick | null {
     if (!value || typeof value !== 'object') return null;
     const { topic, name, line, instructions } = value as Record<string, unknown>;
@@ -1057,13 +1070,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Who is in the room now: what the homeserver says, with every join and leave that came while it was being asked. Throws when it can't be read. */
-    private async readMembers(botUserId: string, roomId: string): Promise<Set<string>> {
+    private async readMembers(botUserId: string, roomId: string, signal?: AbortSignal): Promise<Set<string>> {
         const meanwhile = new Map<string, boolean>();
         let looks = this.memberLooks.get(roomId);
         if (!looks) this.memberLooks.set(roomId, (looks = new Set()));
         looks.add(meanwhile);
         try {
-            const members = new Set(await this.client.getJoinedMembers(botUserId, roomId));
+            const members = new Set(await this.client.getJoinedMembers(botUserId, roomId, signal));
             for (const [member, joined] of meanwhile) {
                 if (joined) members.add(member);
                 else members.delete(member);
@@ -1093,11 +1106,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Whether this room has exactly the bot and the person in it (asked afresh): null when that could not be looked at just now. */
-    private async isOnlyTheTwoOf(botId: string, matrixUserId: string, roomId: string): Promise<boolean | null> {
+    private async isOnlyTheTwoOf(botId: string, matrixUserId: string, roomId: string, signal?: AbortSignal): Promise<boolean | null> {
         const botUserId = this.botUserId(botId);
         // readMembers counts a join (or leave) seen while Matrix answers, so one that lands during the read still counts
-        const joined = await this.readMembers(botUserId, roomId).catch(() => null);
-        if (!joined) return null;
+        const joined = await this.readMembers(botUserId, roomId, signal).catch(() => null);
+        // A read that was cancelled (the picture work ran out of time, or its store step was stopped) is not applied, even if its answer came just then
+        if (!joined || signal?.aborted) return null;
         this.roomMembers.set(roomId, joined);
         return joined.size === 2 && joined.has(botUserId) && joined.has(matrixUserId);
     }
@@ -2443,7 +2457,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const out = {
             sendMessage: (user: string, room: string, content: Record<string, unknown>, txnId?: string) => this.say(botId, () => (txnId ? this.client.sendMessage(user, room, content, txnId) : this.client.sendMessage(user, room, content))),
             sendText: (user: string, room: string, text: string) => this.say(botId, () => this.client.sendText(user, room, text)),
-            sendEvent: (user: string, room: string, type: string, content: Record<string, unknown>) => this.say(botId, () => this.client.sendEvent(user, room, type, content)),
+            // `still` is asked as the request starts (nothing between it and the send), `signal` ends the request when its time is up
+            sendEvent: (user: string, room: string, type: string, content: Record<string, unknown>, guard?: { signal: AbortSignal; still: () => boolean }) =>
+                this.say(botId, () => (guard && !guard.still() ? Promise.resolve(undefined) : this.client.sendEvent(user, room, type, content, undefined, guard?.signal))),
         };
 
         const language = detectLanguage(String(content.body ?? ''));
@@ -2914,7 +2930,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ) ?? [];
             // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
             // pictures are looked for after the words went out and sent as one event of their own, with no words (addCardPictures)
-            const cardsField = reply.text && reply.cards ? this.cardsField(reply.text, reply.cards) : {};
+            // The cards ride only into a chat that is still the person's and the Brick's alone (a member the bridge was told of while the reply was made gets the words, as before)
+            const cardsAlone = !!reply.text && !!reply.cards && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            if (reply.text && reply.cards && !cardsAlone) console.log('[ReplyCards] card_dropped:chat_not_theirs');
+            const cardsField = reply.text && reply.cards && cardsAlone ? this.cardsField(reply.text, reply.cards) : {};
             // Which clearing of this room the words belong to: a clearing that begins after this point (even one that fails) ends the pictures for them
             const clearEpoch = this.clearEpochs.get(event.room_id) ?? 0;
             // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
@@ -2951,7 +2970,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one
             if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
-                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendEvent(botUserId, event.room_id, CARD_PICTURES_EVENT, content));
+                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => out.sendEvent(botUserId, event.room_id, CARD_PICTURES_EVENT, content, guard));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
@@ -4248,7 +4267,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         body: string,
         blocks: ReplyBlocks,
         cards: ReplyCardsToSend,
-        send: (content: Record<string, unknown>) => Promise<unknown>
+        send: (content: Record<string, unknown>, guard: { signal: AbortSignal; still: () => boolean }) => Promise<unknown>
     ): Promise<void> {
         let stored = 0;
         let outcomeReason = 'update_failed';
@@ -4256,11 +4275,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // no longer the person's and the Brick's alone (asked of the homeserver again right before each step, as for every send to that person): the pictures would be for
         // nothing there, and they show what the reply was about to anyone else in the room
         const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
-        const aloneNow = async () => stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && stillOurs();
         // One budget for all the picture work, counted from the moment the words were sent (this method starts right after): the reads of who is in the chat are
         // part of it, so a slow homeserver cannot give the lookup a second budget or hold the event back past the first. The words are never affected.
         const startedAt = Date.now();
         const timeLeft = () => this.cardPicturesBudgetMs - (Date.now() - startedAt);
+        // Ends when the budget does: a read of who is in the chat, or the picture event itself, that is still running then is cancelled (the request is stopped here; a send
+        // Matrix had already taken stays taken), and an answer that comes after is not applied
+        const job = new AbortController();
+        const deadline = setTimeout(() => job.abort(), Math.max(0, timeLeft()));
+        deadline.unref?.();
+        // `signal` is the step's own (the upload's): a read in that step ends with it too
+        const aloneNow = async (signal?: AbortSignal) =>
+            stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, signal ? anySignal(job.signal, signal) : job.signal)) === true && stillOurs();
         const aloneWithin = async (ms: number): Promise<boolean> => {
             if (ms <= 0) return false;
             let timer: NodeJS.Timeout | undefined;
@@ -4290,7 +4316,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
                         // the checks that can change while that is asked are made again after it
                         // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
-                        if (!(await aloneNow()) || !stillOurs() || signal.aborted) return null;
+                        if (!(await aloneNow(signal)) || !stillOurs() || signal.aborted) return null;
                         return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
                     },
                     // What is left of the one budget, less the share kept for the last look at the chat
@@ -4309,13 +4335,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
-            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>);
+            // Asked once more with nothing awaited between it and the send, and the send is bounded by what is left of the budget: the look above and the
+            // request are not two separate things (a join recorded since, a clearing begun since, or no time left, and nothing goes)
+            if (timeLeft() <= 0 || !stillOurs()) {
+                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
+                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
+                return;
+            }
+            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>, { signal: job.signal, still: stillOurs });
             if (sent === undefined) outcomeReason = 'event_suppressed';
             else stored = 0;
         } catch {
             // A lost picture event costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
             console.log('[ReplyCards] picture_refused:update_failed');
         } finally {
+            clearTimeout(deadline);
             // Pictures that reached the chat's media but not an event are counted, so a deployment where they pile up is seen (a Matrix client cannot delete a file)
             if (stored > 0) console.log(`[ReplyCards] picture_unused:${outcomeReason}=${stored}`);
         }
