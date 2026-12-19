@@ -530,6 +530,10 @@ export type ToolCallOutcome = 'not_sent' | 'failed' | 'uncertain';
  */
 const signInRefusals = new WeakMap<object, 401 | 403>();
 
+// A matching tool failure can follow a side effect. Keep this separate from
+// both the accounting outcome and any fields supplied by the App.
+const possiblyExecutedFailures = new WeakSet<object>();
+
 /** The status a tool server refused the sign-in with, when this result is the connector's own answer to that refusal */
 export function signInRefusalOf(result: unknown): 401 | 403 | undefined {
     return typeof result === 'object' && result !== null ? signInRefusals.get(result) : undefined;
@@ -958,6 +962,11 @@ async function sendJsonRpc(
 // ---------------------------------------------------------------------------
 
 export class MCPConnector {
+    /** A failed receipt that cannot be treated as proof that the action never ran. */
+    static mayHaveExecuted(result: unknown): boolean {
+        return isRpcObject(result) && possiblyExecutedFailures.has(result);
+    }
+
     static batchActionOutcomesOf(answer: unknown, slugs: readonly string[]): PartOutcome[] | undefined {
         const batch = isRpcObject(answer) ? partialBatches.get(answer) : undefined;
         if (!batch || batch.slugs.length !== slugs.length || slugs.some((slug, index) => slug !== batch.slugs[index])) return undefined;
@@ -1573,7 +1582,9 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            const failure = { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            if (requireReceipt) possiblyExecutedFailures.add(failure);
+            return failure;
         }
 
         if (response.result && Array.isArray(response.result.content)) {

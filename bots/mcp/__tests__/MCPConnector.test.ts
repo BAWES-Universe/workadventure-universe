@@ -610,10 +610,47 @@ describe('MCPConnector', () => {
             it('accepts a single matching success or failure as an own or shared receipt', async () => {
                 expect(await call((id) => sse(progressNotice, { ...MOCK_WEATHER_CALL_RESPONSE, id }), true)).toEqual(MOCK_WEATHER_CALL_RESPONSE.result.content);
                 for (const code of [-32600, -32601, -32602]) {
-                    expect(await call((id) => sse({ jsonrpc: '2.0', id, error: { code, message: 'Invalid request' } }), true)).toMatchObject({ outcome: 'failed' });
+                    const refused = await call((id) => sse({ jsonrpc: '2.0', id, error: { code, message: 'Invalid request' } }), true);
+                    expect(refused).toMatchObject({ outcome: 'failed' });
+                    expect(MCPConnector.mayHaveExecuted(refused)).toBe(false);
                 }
                 const rejected = { ...MOCK_WEATHER_CALL_RESPONSE, result: { isError: true, content: [] } };
-                expect(await call((id) => sse({ ...rejected, id }), true)).toMatchObject({ outcome: 'failed' });
+                const failed = await call((id) => sse({ ...rejected, id }), true);
+                expect(failed).toMatchObject({ outcome: 'failed' });
+                expect(MCPConnector.mayHaveExecuted(failed)).toBe(true);
+            });
+
+            it('keeps a matched tool failure distinct from proof that no action ran', async () => {
+                const result = {
+                    isError: true,
+                    content: [{ type: 'text', text: 'Private message sent before delivery report failed' }],
+                    structuredContent: { address: 'private@example.test', mayHaveExecuted: false },
+                };
+                const failed = await call((id) => sse({ jsonrpc: '2.0', id, result }), true);
+                expect(ownUseOutcomeOf(failed)).toBe('failed');
+                expect(settleOutcomeOf(failed)).toBe('failed');
+                expect(MCPConnector.mayHaveExecuted(failed)).toBe(true);
+                expect(MCPConnector.mayHaveExecuted({ ...failed, mayHaveExecuted: true })).toBe(false);
+                expect(MCPConnector.mayHaveExecuted(JSON.parse(JSON.stringify(failed)))).toBe(false);
+                for (const fields of [null, ['address']]) {
+                    const masked = narrowToReturns(failed, fields);
+                    expect(masked).toMatchObject({ outcome: 'failed' });
+                    expect(JSON.stringify(masked)).not.toMatch(/private/i);
+                }
+                expect(mockedAxios.post.mock.calls.filter(([, body]: any[]) => body.method === 'tools/call')).toHaveLength(1);
+            });
+
+            it('keeps a pre-dispatch refusal safe and ignores execution flags in successful tool data', async () => {
+                vi.mocked(lookup).mockResolvedValueOnce([{ address: '10.0.0.5', family: 4 }] as never);
+                const refused = await call('', true);
+                expect(refused).toMatchObject({ outcome: 'not_sent' });
+                expect(MCPConnector.mayHaveExecuted(refused)).toBe(false);
+                expect(mockedAxios.post).not.toHaveBeenCalled();
+                const content = [{ type: 'text', text: 'ok' }];
+                const result = { content, structuredContent: { mayHaveExecuted: true, outcome: 'failed' } };
+                const answer = await call((id) => sse({ jsonrpc: '2.0', id, result }), true);
+                expect(answer).toEqual(content);
+                expect(MCPConnector.mayHaveExecuted(answer)).toBe(false);
             });
 
             it('leaves internal errors and incomplete or unsupported responses pending', async () => {

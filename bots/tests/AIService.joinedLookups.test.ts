@@ -219,6 +219,8 @@ describe('the schemas of actions on a Brick with Gmail and Calendar', () => {
 describe('an owner’s write behind a tool name shared with a hosted App', () => {
     function ownWrites(name: string, setting: ToolSetting = 'rightAway') {
         const { service, execute, askedOf, propose } = twoApps(gmailPolicy(), calendarPolicy());
+        const settle = vi.fn(async () => true);
+        service.useAppSettle(settle);
         const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
         const policy: ServerPolicy = {
             serverId: own.serverId, kind: 'tools', state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
@@ -243,7 +245,7 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         execute.mockImplementation(async (serverId) => serverId === own.serverId
             ? { error: 'No response', outcome: 'uncertain' } as never
             : text({ successful: true, data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', successful: true }] } }) as never);
-        return { execute, askedOf, run, count, direct, raw, read, propose };
+        return { execute, askedOf, run, count, direct, raw, read, propose, settle };
     }
 
     const create = (args: unknown) => ({ tool_slug: 'CUSTOM_CREATE_ITEM', arguments: args });
@@ -311,6 +313,48 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         expect(count).toHaveBeenCalledTimes(2);
         expect(execute).toHaveBeenCalledTimes(2);
         expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('records a matched tool failure but holds the write and its make count when it might have run', async () => {
+        const { direct, run, count, execute, settle } = ownWrites(BATCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        // These answers have identical words. Only the second is a tool result with isError.
+        const toolError = { error: 'Tool error: Invalid params', outcome: 'failed' };
+        vi.spyOn(MCPConnector, 'mayHaveExecuted').mockImplementation((answer) => answer === toolError);
+        execute.mockResolvedValueOnce({ ...toolError } as never).mockResolvedValueOnce(toolError as never);
+        const call = (id: string) => direct(id, a.tool_slug, a.arguments);
+        const [refusal] = await call('refused');
+        expect(refusal.result.outcome).toBe('failed');
+        expect(release).toHaveBeenCalledTimes(1);
+        const [first] = await call('may-have-run');
+        expect(first.result.outcome).toBe('uncertain');
+        const [again] = await call('new-id');
+        expect(again.result.outcome).toBe('uncertain');
+        const [group] = await run(['new-batch', { tools: [a, b] }]);
+        expect(group.result.outcome).toBe('uncertain');
+        expect(settle).toHaveBeenCalledWith('b1', 'own1', 'may-have-run', { ownUse: true, outcome: 'failed' });
+        expect(settle).toHaveBeenCalledTimes(2);
+        expect(count).toHaveBeenCalledTimes(2);
+        expect(execute).toHaveBeenCalledTimes(2);
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains a joined own write after isError while the hosted lookup still runs', async () => {
+        const { run, count, execute, settle, askedOf } = ownWrites(SEARCH);
+        const release = vi.fn();
+        count.mockResolvedValue({ kind: 'run', release } as never);
+        const toolError = { error: 'Tool error: Save failed', outcome: 'failed' };
+        vi.spyOn(MCPConnector, 'mayHaveExecuted').mockImplementation((answer) => answer === toolError);
+        execute.mockImplementation(async (serverId) => serverId === 'own1' ? toolError as never : text({ successful: true, data: { results: [] } }) as never);
+        const args = { queries: [{ use_case: 'items' }] };
+        await run(['first', args]);
+        await run(['second', args]);
+        expect(askedOf().filter((id) => id === 'own1')).toHaveLength(1);
+        expect(askedOf().filter((id) => id === 'g1')).toHaveLength(2);
+        expect(settle).toHaveBeenCalledWith('b1', 'own1', 'first:own1', { ownUse: true, outcome: 'failed' });
+        expect(count).toHaveBeenCalledTimes(1);
+        expect(release).not.toHaveBeenCalled();
     });
 
     it.each(['direct', 'split'])('guards each uncertain action from a %s batch across regrouping and standalone calls', async (path) => {

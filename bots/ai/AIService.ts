@@ -212,6 +212,16 @@ export const SETTLE_RETRY_MS: readonly number[] = [2_000, 15_000, 60_000];
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 const PERSON_BACK_WAIT_MS = 1500;
 
+/** Never repair an App batch into an action the model did not finish specifying. */
+function parseAppBatch(input: unknown): Record<string, unknown> | null {
+    try {
+        const args = typeof input === 'string' ? JSON.parse(input) : input;
+        return batchParts(args) ? args as Record<string, unknown> : null;
+    } catch {
+        return null;
+    }
+}
+
 /** A reply owns its guard across tool rounds. Rewriting the same reply keeps it, a new message starts fresh. */
 function appAttempts(memory?: BotPlayerMemory, fresh = false) {
     const uncertain = (!fresh && memory?.sharedUncertain) || new Set<string>();
@@ -883,6 +893,13 @@ export class AIService {
                 // Process MCP resource blobs (base64 binary data) by uploading to CDN
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
+                // A tool can report failure after changing something. The receipt
+                // says failed, but the write guard and count must prevent replay.
+                // Mask the original failure for a visitor before changing the outcome.
+                if (needsReport && MCPConnector.mayHaveExecuted?.(rawResult)) {
+                    return { ...(narrowed as Record<string, unknown>), outcome: 'uncertain',
+                        hint: 'The App reported an error after the call. It may have made a change. Do not repeat the action.' };
+                }
                 if (Array.isArray(narrowed)) {
                     const processed = await this.processMcpResourceContent(narrowed);
                     return processed.content;
@@ -5451,10 +5468,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             let finished = false;
             for (const call of pending) {
                 if (!(await opts.permit())) return { ended: 'not_permitted' };
-                const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    // Routing and approval happen in runTool. A scheduled batch
+                    // can reach a direct App, so validate the original JSON here.
+                    const args = isBatchTool(call.name) ? parseAppBatch(call.arguments) : this.safeParseToolArgs(call.arguments || '{}');
+                    text = args ? await opts.runTool(call.name, args)
+                        : JSON.stringify({ error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' });
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -6663,15 +6683,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         if (shareable && isBatchTool(toolCall.name) && appsOf(shareable).some((entry) => !entry.readyMade && !entry.keyApp)) {
                             // An own batch must identify every action before a card, count or dispatch. Repairing truncated
                             // JSON could silently change a write or let an unreadable group through as one opaque call.
-                            try {
-                                parsedArgs = typeof toolCall.arguments === 'string' ? JSON.parse(toolCall.arguments) : toolCall.arguments;
-                            } catch {
-                                parsedArgs = {};
-                            }
-                            if (!batchParts(parsedArgs)) {
+                            const batch = parseAppBatch(toolCall.arguments);
+                            if (!batch) {
                                 result = { error: 'The App actions or their arguments could not be read. Nothing was sent.', outcome: 'not_sent' };
                                 break;
                             }
+                            parsedArgs = batch;
                         } else {
                             parsedArgs = typeof toolCall.arguments === 'string'
                                 ? this.safeParseToolArgs(toolCall.arguments)
