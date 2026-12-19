@@ -8,5 +8,13 @@ export { buildReplyBlocks } from "./buildReplyBlocks";
 export type { BuildResult, BuiltReply, ReplyPiece } from "./buildReplyBlocks";
 export { validateCard, picturesOf } from "./validateCard";
 export { onlyAddsPictures } from "./pictureUpdate";
+export {
+    CARD_PICTURES_EVENT,
+    CARD_PICTURES_VERSION,
+    applyCardPictures,
+    buildCardPictures,
+    picturesBetween,
+} from "./cardPictures";
+export type { CardPictureEntry, CardPicturesContent } from "./cardPictures";
 export { CardRejected, graphemeLength } from "./text";
 export type { CardRejection } from "./text";
