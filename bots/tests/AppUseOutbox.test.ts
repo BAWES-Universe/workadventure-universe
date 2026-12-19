@@ -209,19 +209,48 @@ describe('own App outcome delivery', () => {
         expect(await permission).toBe(false);
         expect(send).not.toHaveBeenCalled();
         if (mode === 'dispatch') {
-            // No permission to execute. The caller withdraws that attempt and
-            // a terminal conflict can separately retire the unknown receipt.
+            // No permission to execute. The caller withdraws that attempt, and the withdrawal takes the leftover
+            // `unknown` of the dispatch that committed late with it: no App ran, so that must never reach Orbit first.
             expect(await queue.settle(...ids, withdrawal)).toBe(false);
-            expect(store.rows.get(field)).toBe('unknown');
+            expect(store.rows.get(field)).toBeUndefined();
+            expect(store.rows.get(intent)).toBe('failed');
         }
         store.now += 60_000;
         send.mockResolvedValue(true);
         await new AppUseOutbox(() => store, send).resume();
         expect(send).toHaveBeenCalledWith(...ids, withdrawal);
+        // Only the withdrawal ever reaches Orbit (once from the caller, once from the scan): never the `unknown` of a dispatch that did not run
+        expect(send).not.toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
         if (mode === 'prepare') expect(send).toHaveBeenCalledTimes(1);
-        else expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
         expect(store.rows.size).toBe(0);
         expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('keeps a confirmed or in-flight result of the call when a withdrawal of another attempt is saved', async () => {
+        const store = new Store();
+        const queue = new AppUseOutbox(() => store, async () => false);
+        const other = '00000000-0000-4000-8000-000000000002';
+        expect(await queue.settle.prepare!(...attempt)).toBe(true);
+        expect(await queue.settle.dispatch!(...attempt)).toBe(true);
+        await queue.settle(...ids, confirmed);
+        expect(store.rows.get(field)).toBe('ok');
+        // A withdrawal only removes a leftover that still says `unknown`: a confirmed result stays
+        await queue.settle(...ids, { ownUse: true, outcome: 'failed', attemptId: other });
+        expect(store.rows.get(field)).toBe('ok');
+    });
+
+    it('refuses to prepare an attempt whose withdrawal is still kept in memory, even when the store is back', async () => {
+        const store = new Store();
+        let up = false;
+        const queue = new AppUseOutbox(() => (up ? store : null), async () => false);
+        // The store is down: the withdrawal of this attempt is held in memory
+        expect(await queue.settle(...ids, withdrawal)).toBe(false);
+        up = true;
+        expect(await queue.settle.prepare!(...attempt)).toBe(false);
+        expect(store.rows.size).toBe(0);
+        // After the withdrawal reached the store and Orbit, the field is free again for no one: the attempt id was spent
+        await queue.resume();
+        expect(await queue.settle.prepare!(...ids, '00000000-0000-4000-8000-000000000003')).toBe(true);
     });
 
     it('reports after a stalled save and retains the receipt in memory when Orbit is down too', async () => {

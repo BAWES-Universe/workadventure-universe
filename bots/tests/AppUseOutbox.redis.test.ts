@@ -118,3 +118,36 @@ redisTest('recovers only the expired authorization and keeps withdrawals across 
         await close();
     }
 });
+
+redisTest('refuses a new authorization while a receipt for the same call is still pending, and takes a leftover unknown of a withdrawn attempt', async () => {
+    const { store, client, key, close } = await isolatedStore();
+    try {
+        const ids = ['bot', 'server', randomUUID()] as const;
+        const first = [...ids, randomUUID()] as const;
+        const second = [...ids, randomUUID()] as const;
+        const send = vi.fn().mockResolvedValue(false);
+        const outbox = new AppUseOutbox(() => store, send);
+        // A receipt for the call is waiting: the Lua guard (not a fake) refuses another attempt for the same call
+        expect(await outbox.settle.prepare!(...first)).toBe(true);
+        expect(await outbox.settle.dispatch!(...first)).toBe(true);
+        expect(await client.hGet(key, JSON.stringify(ids))).toBe('unknown');
+        expect(await outbox.settle.prepare!(...second)).toBe(false);
+        expect(await client.hExists(key, JSON.stringify(second))).toBe(false);
+        // The dispatch of this attempt answered late, so the caller withdrew it: the leftover `unknown` goes with the withdrawal
+        await outbox.settle(...ids, { ownUse: true, outcome: 'failed', attemptId: first[3] });
+        expect(await client.hGet(key, JSON.stringify(ids))).toBeNull();
+        expect(await client.hGet(key, JSON.stringify(first))).toBe('failed');
+        send.mockResolvedValue(true);
+        await new AppUseOutbox(() => store, send).resume();
+        expect(send).not.toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'unknown' });
+        expect(send).toHaveBeenCalledWith(...ids, { ownUse: true, outcome: 'failed', attemptId: first[3] });
+        // A confirmed result of the call is never taken away by a withdrawal
+        const done = ['bot', 'server', randomUUID()] as const;
+        expect(await outbox.settle.prepare!(...done, randomUUID())).toBe(true);
+        await client.hSet(key, JSON.stringify(done), 'ok');
+        await outbox.settle(...done, { ownUse: true, outcome: 'failed', attemptId: randomUUID() });
+        expect(await client.hGet(key, JSON.stringify(done))).toBe('ok');
+    } finally {
+        await close();
+    }
+});

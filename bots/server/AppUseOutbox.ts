@@ -148,11 +148,27 @@ export class AppUseOutbox {
                 if (saved !== outcome && saved !== 'ok' && saved !== 'failed') throw new Error('Invalid receipt acknowledgement');
                 if (this.unsaved.get(field) === outcome) this.unsaved.delete(field);
                 if (saved !== outcome) return false;
+                if (ids.length === 4) await this.dropLeftover(store, ids);
             }
         } catch {
             console.warn('[Apps] Could not save a receipt. Retaining it for delivery.');
         }
         return this.deliver(ids, field, outcome);
+    }
+
+    /**
+     * A withdrawal says no App call happened for this attempt. Saving it already stops any later dispatch (the intent is no longer
+     * "prepared"). A dispatch whose answer was late may have committed before that: its `unknown` receipt is left over, and sent
+     * before the withdrawal it would keep Orbit's hold pending for an action that never ran. Take it away, only while it still says
+     * `unknown`, so a confirmed result is never touched.
+     */
+    private async dropLeftover(store: AppReceiptRedis, ids: Ids): Promise<void> {
+        try {
+            await this.within(store.eval(DELETE_IF_UNCHANGED, { keys: [PENDING], arguments: [JSON.stringify(ids.slice(0, 3)), 'unknown'] }));
+        } catch {
+            // The withdrawal itself is saved; only the order of two reports to Orbit is at stake, never a charge
+            console.warn('[Apps] Could not clear a leftover receipt of a withdrawn attempt.');
+        }
     }
 
     private async deliver(ids: Ids, field: string, outcome: OwnUseOutcome): Promise<boolean> {

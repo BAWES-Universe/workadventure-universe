@@ -6,7 +6,7 @@
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, SETTLE_RETRY_MS } from '../ai/AIService';
-import { appNotUsedLine, askOrbitAboutAppUse, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
+import { appNotUsedLine, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
 import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { MCPConnector } from '../mcp/MCPConnector';
 
@@ -29,6 +29,17 @@ describe('what Orbit is sent', () => {
         expect(useBody({ callId: 'c1', heading: 'makesNew', requesterKey: 'u-1' })).toEqual({ callId: 'c1', heading: 'make', requesterKey: 'u-1' });
         expect(useBody({ callId: 'c1' })).toEqual({ callId: 'c1' });
         expect(useBody({ callId: 'c1', forOwner: true })).toEqual({ callId: 'c1', forOwner: true });
+    });
+});
+
+describe('the address the service token is sent to', () => {
+    it('is https only, with no user info, query or fragment, and no trailing slash', () => {
+        expect(orbitBase('https://orbit.example')).toBe('https://orbit.example');
+        expect(orbitBase('HTTPS://orbit.example///')).toBe('https://orbit.example');
+        expect(orbitBase('https://orbit.example:8443/base/')).toBe('https://orbit.example:8443/base');
+        for (const address of ['http://orbit.example', 'HTTP://orbit.example', 'http://127.0.0.1:3000', 'ftp://orbit.example', '//orbit.example', 'orbit.example', '', 'https://user:pass@orbit.example', 'https://token@orbit.example', 'https://orbit.example?x=1', 'https://orbit.example/#top', 'https://orbit.example?']) {
+            expect(orbitBase(address), address).toBeUndefined();
+        }
     });
 });
 

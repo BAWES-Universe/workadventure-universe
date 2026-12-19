@@ -7199,12 +7199,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             if (answer.kind === 'run') running = [...running, ...group].sort(byIndex);
             else asked.push({ parts: group, result: answer.result as Record<string, unknown> });
         }
+        // Each group that goes on is claimed BEFORE its makes are counted (the AppWrites contract): an exact copy of it, in this reply, gets the first
+        // one's answer and never reaches the count, so it cannot show a second card. The group is what will be sent, one per App and heading.
+        const groupKey = (part: AppPart) => `${part.entry.serverId}|${part.heading}`;
+        const early = new Map<string, ReturnType<AIService['claimAppWrite']>>();
+        const earlySize = new Map<string, number>();
+        for (const part of running) {
+            if (claims.has(part.entry.serverId)) continue;
+            const key = groupKey(part);
+            earlySize.set(key, (earlySize.get(key) ?? 0) + 1);
+            if (early.has(key)) continue;
+            const group = running.filter((other) => groupKey(other) === key);
+            early.set(key, this.claimAppWrite(input.writes, part.entry, botId, input.toolName, batchFor(group), part.heading, requester));
+        }
         // Each action that makes new things counts toward the bot's "Asks before making more than" on its own
         const releases = new Map<AppPart, () => void>();
         const heldBack: Record<string, unknown>[] = [];
         const countedApps = new Set<string>();
         for (const part of [...running]) {
-            if (part.heading !== 'makesNew' || part.decision.kind !== 'run' || claims.get(part.entry.serverId)?.previous) continue;
+            if (part.heading !== 'makesNew' || part.decision.kind !== 'run' || claims.get(part.entry.serverId)?.previous || early.get(groupKey(part))?.previous) continue;
             // An App judged as one batch is counted as that one call, once
             if (part.whole && countedApps.has(part.entry.serverId)) continue;
             const together = part.whole ? running.filter((other) => other.whole && other.entry.serverId === part.entry.serverId) : [part];
@@ -7233,6 +7246,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const key = `${part.entry.serverId}|${part.heading}`;
             groups.set(key, [...(groups.get(key) ?? []), part]);
         }
+        // A group the count held back, wholly or in part, is not what was claimed: let it go (a copy waiting on it is told it was not sent) and
+        // claim what is really sent when it is sent
+        for (const [key, claim] of early) {
+            if (groups.get(key)?.length === earlySize.get(key)) continue;
+            claim.finish({ error: 'The App call did not start.', outcome: 'not_sent' }, false);
+            early.delete(key);
+        }
         const oneApp = new Set(running.map((part) => part.entry.serverId)).size <= 1;
         const sent: Array<string | null> = [];
         // One after another, in the order they were asked: a later action may need what an earlier one made or changed
@@ -7240,7 +7260,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const group of groups.values()) {
             const { entry, heading } = group[0];
             const batch = batchFor(group);
-            const claim = claims.get(entry.serverId) ?? this.claimAppWrite(input.writes, entry, botId, input.toolName, batch, heading, requester);
+            const claim = claims.get(entry.serverId) ?? early.get(`${entry.serverId}|${heading}`) ?? this.claimAppWrite(input.writes, entry, botId, input.toolName, batch, heading, requester);
             let answer: unknown;
             if (claim.previous) {
                 for (const part of group) releases.get(part)?.();

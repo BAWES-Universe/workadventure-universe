@@ -217,13 +217,13 @@ describe('the schemas of actions on a Brick with Gmail and Calendar', () => {
 });
 
 describe('an owner’s write behind a tool name shared with a hosted App', () => {
-    function ownWrites(name: string, setting: ToolSetting = 'rightAway') {
+    function ownWrites(name: string, setting: ToolSetting = 'rightAway', kind: ServerPolicy['kind'] = 'tools') {
         const { service, execute, askedOf, propose } = twoApps(gmailPolicy(), calendarPolicy());
         const settle = vi.fn(async () => true);
         service.useAppSettle(settle);
         const own: ToolServerEntry = { botId: 'b1', serverId: 'own1', serverUrl: 'https://own.example/mcp', authType: 'none', serverName: 'My link', fingerprint: 'fp-own' };
         const policy: ServerPolicy = {
-            serverId: own.serverId, kind: 'tools', state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
+            serverId: own.serverId, kind, state: 'confirmed', policyRevision: 2, settings: DEFAULTS,
             tools: new Map<string, PolicyTool>([name, 'CUSTOM_CREATE_ITEM', 'send-mail', 'send_mail', 'SEND_MAIL'].map((tool) =>
                 [tool, { name: tool, heading: 'makesNew', fingerprint: 'fp-own', suggestedHeading: 'makesNew', confirmed: true, setting }])),
         };
@@ -441,6 +441,29 @@ describe('an owner’s write behind a tool name shared with a hosted App', () =>
         expect(again.result).toMatchObject({ outcome: 'uncertain' });
         expect(execute).toHaveBeenCalledTimes(1);
         expect(count).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims a group judged action by action before its makes are counted, so a copy in the same reply never reaches the count', async () => {
+        const { run, count, execute } = ownWrites(BATCH, 'rightAway', 'appActions');
+        const replies = await run(['a', same], ['b', same]);
+        expect(count).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(replies[0].result).toEqual(replies[1].result);
+    });
+
+    it('guards the actions that were really sent when the count held one back, never the one that was not', async () => {
+        const { run, count, execute } = ownWrites(BATCH, 'rightAway', 'appActions');
+        count.mockResolvedValueOnce({ kind: 'result', result: { status: 'waiting_for_ok', message: 'Over the limit: a card.' } } as never);
+        // A waits on a card; only B goes, and its answer is not sure
+        await run(['first', { tools: [a, b] }]);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect((execute.mock.calls[0][3] as { tools: unknown[] }).tools).toEqual([b]);
+        // B is guarded, A is not (it was never sent)
+        const [again] = await run(['second', { tools: [b] }]);
+        expect(again.result).toMatchObject({ outcome: 'uncertain' });
+        expect(execute).toHaveBeenCalledTimes(1);
+        await run(['third', { tools: [a] }]);
+        expect(execute).toHaveBeenCalledTimes(2);
     });
 
     it('still asks the hosted search when an owner’s tool of the same name may have made something', async () => {
