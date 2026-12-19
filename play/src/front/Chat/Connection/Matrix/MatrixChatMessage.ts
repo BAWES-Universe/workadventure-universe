@@ -12,6 +12,7 @@ import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn"
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
+import { readUsageRecovery, type UsageRecovery } from "../../Bricks/UsageRecovery";
 import {
     readAppOffer,
     readBrickIdeas,
@@ -215,6 +216,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickOffer: BrickOffer | undefined;
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
+    usageRecovery: UsageRecovery | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
@@ -262,6 +264,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickReports = cards.brickReports;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
+        this.usageRecovery = cards.usageRecovery;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
@@ -503,6 +506,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickReports: readBrickReports(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
+            usageRecovery: readUsageRecovery(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
             guestChat: readGuestChat(sender, content),
         };
@@ -549,6 +553,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickReports: this.brickReports,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
+            usageRecovery: this.usageRecovery,
             newJobOffer: this.newJobOffer,
             guestChat: this.guestChat,
         };
@@ -630,6 +635,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.toolSignIn ||
             this.brickOffer ||
             this.appOffer ||
+            this.usageRecovery ||
             this.newJobOffer ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
