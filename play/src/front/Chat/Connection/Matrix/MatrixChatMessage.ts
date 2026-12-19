@@ -183,6 +183,21 @@ function galleryItemType(type: ChatMessageType): "image" | "video" | "audio" | "
     return type === "image" || type === "video" || type === "audio" ? type : "file";
 }
 
+/**
+ * The pictures event that was drawn for each Brick reply (by the reply's event id), by chat. Once one was drawn only it counts: this is kept apart from the message
+ * so a message that is built again from the timeline (a reset) does not choose another pictures event that is still there after the first was removed.
+ * It lives as long as the chat's object does (not across a page reload: then only what the timeline still holds is read).
+ */
+const acceptedPicturesByRoom = new WeakMap<Room, Map<string, string>>();
+function acceptedPicturesOf(room: Room): Map<string, string> {
+    let found = acceptedPicturesByRoom.get(room);
+    if (!found) {
+        found = new Map();
+        acceptedPicturesByRoom.set(room, found);
+    }
+    return found;
+}
+
 export class MatrixChatMessage implements ChatMessage {
     id: string;
     content: Writable<ChatMessageContent>;
@@ -253,8 +268,6 @@ export class MatrixChatMessage implements ChatMessage {
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
-    /** The pictures event whose pictures were drawn: once one was, only it counts (another one is never promoted when it is removed). */
-    private acceptedPictures: string | undefined;
 
     /** In a direct chat (isDirect), only the person who sent a message can delete it. */
     constructor(private event: MatrixEvent, private room: Room, isQuotedMessage?: boolean, private isDirect = false) {
@@ -502,6 +515,11 @@ export class MatrixChatMessage implements ChatMessage {
      * that one does: if it is removed the tiles come back, and no other event is promoted in its place. None that passes leaves the tiles. An edited or
      * removed message draws no card at all.
      */
+    /** Which pictures event was drawn for this reply: kept by the chat, so a message built again from the timeline (a reset) still knows it. */
+    private get acceptedPictures(): string | undefined {
+        return acceptedPicturesOf(this.room).get(this.id);
+    }
+
     private readReplyCards(sender: string | undefined, content: Record<string, unknown>) {
         // Most messages carry no cards: nothing to read, and nothing to look up
         if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
@@ -527,7 +545,8 @@ export class MatrixChatMessage implements ChatMessage {
                 state
             );
             if (withPictures) {
-                this.acceptedPictures = update.getId() ?? undefined;
+                const accepted = update.getId();
+                if (accepted) acceptedPicturesOf(this.room).set(this.id, accepted);
                 return withPictures;
             }
         }

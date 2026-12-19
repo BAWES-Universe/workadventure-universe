@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { CARD_PICTURES_EVENT, buildCardPictures, buildReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
@@ -75,24 +75,30 @@ function fakeEvent(
 }
 
 let timelinePictures: MatrixEvent[] = [];
-const room = {
-    client: {
-        getUserId: () => "@me:matrix.test",
-        getSafeUserId: () => "@me:matrix.test",
-        getUser: () => null,
-        getDomain: () => "matrix.test",
-    },
-    getMember: (userId: string) => ({ userId, powerLevelNorm: 0 }),
-    getLiveTimeline: () => ({ getState: () => ({ hasSufficientPowerLevelFor: () => false }) }),
-    getUnfilteredTimelineSet: () => ({
-        relations: {
-            getChildEventsForEvent: (_id: string, relType: string, type: string) =>
-                relType === "m.reference" && type === CARD_PICTURES_EVENT && timelinePictures.length > 0
-                    ? { getRelations: () => timelinePictures }
-                    : undefined,
+/** A chat object for each test: what a message keeps about its chat (the pictures event it drew) must not carry over between tests. */
+const makeRoom = () =>
+    ({
+        client: {
+            getUserId: () => "@me:matrix.test",
+            getSafeUserId: () => "@me:matrix.test",
+            getUser: () => null,
+            getDomain: () => "matrix.test",
         },
-    }),
-} as unknown as Room;
+        getMember: (userId: string) => ({ userId, powerLevelNorm: 0 }),
+        getLiveTimeline: () => ({ getState: () => ({ hasSufficientPowerLevelFor: () => false }) }),
+        getUnfilteredTimelineSet: () => ({
+            relations: {
+                getChildEventsForEvent: (_id: string, relType: string, type: string) =>
+                    relType === "m.reference" && type === CARD_PICTURES_EVENT && timelinePictures.length > 0
+                        ? { getRelations: () => timelinePictures }
+                        : undefined,
+            },
+        }),
+    } as unknown as Room);
+let room: Room = makeRoom();
+beforeEach(() => {
+    room = makeRoom();
+});
 
 const setEnv = () => {
     (window as unknown as { env?: unknown }).env = { MATRIX_DOMAIN: "matrix.test" };
@@ -220,6 +226,26 @@ describe("MatrixChatMessage replyCards", () => {
         // and it stays on the tiles when the room tells it again
         expect(message.refreshPictures()).toBe(false);
         expect(firstPicture(message)).toEqual([undefined, undefined, undefined]);
+    });
+
+    it("keeps the first drawn pictures event across a timeline reset: a message built again does not pick another event that is still there after the first was removed", () => {
+        setEnv();
+        const first = pictureEvent({ id: "$p1", ts: 5 });
+        const second = pictureEvent({ id: "$p2", ts: 9, media: "mxc://matrix.test/other" });
+        timelinePictures = [first, second];
+        const before = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
+        expect(firstPicture(before)).toEqual(["mxc://matrix.test/abc123", undefined, undefined]);
+        // the first is removed (the timeline no longer lists it), the second is still listed; the message is built again, as a reset does
+        timelinePictures = [second];
+        const after = new MatrixChatMessage(fakeEvent(BRICK), room, false, true);
+        expect(firstPicture(after)).toEqual([undefined, undefined, undefined]);
+        // a reply nobody drew pictures for yet takes the first event that passes, as before
+        const other = { ...room } as unknown as Room;
+        expect(firstPicture(new MatrixChatMessage(fakeEvent(BRICK), other, false, true))).toEqual([
+            "mxc://matrix.test/other",
+            undefined,
+            undefined,
+        ]);
     });
 
     it("draws nothing, pictures or not, once the words are edited (a real edit: the words win)", () => {
