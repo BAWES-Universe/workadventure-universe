@@ -137,13 +137,9 @@ describe("readCardPictures", () => {
     });
 
     it("refuses anything that is more than adding pictures: a word, a link, a replaced picture, a place that does not exist, a picture from outside", () => {
-        // Words in the event itself are never read: the reply keeps its own words
+        // Words in the event itself make it another event (nothing may ride along with the pictures)
         const withWords = { ...update(entry(0)), body: "other words" };
-        expect(
-            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, withWords, state)
-                ?.segments.map((segment) => segment.text)
-                .join("")
-        ).toBe(firstReply.body);
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, withWords, state)).toBeUndefined();
         // Words or links cannot be carried inside an entry: an extra key refuses the event
         const link = { v: 1, pictures: [{ ...entry(0), link: "https://evil.example/x" }] };
         expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, link, state)).toBeUndefined();
