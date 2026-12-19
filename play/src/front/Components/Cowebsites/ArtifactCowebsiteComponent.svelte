@@ -2142,7 +2142,12 @@
             {:else}
                 {#if opened}
                     {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
-                        <svelte:component this={actions.default} {id} version={opened.version.number} chat={actualCowebsite.chat} />
+                        <svelte:component
+                            this={actions.default}
+                            {id}
+                            version={opened.version.number}
+                            chat={actualCowebsite.chat}
+                        />
                     {:catch}
                         <!-- History stays available when the gallery chunk cannot load. -->
                     {/await}
