@@ -202,18 +202,17 @@ export class ResponseProcessor {
     }
 
     /**
-     * True when a line of `text` is an instruction written in words: one of the cleanup's trigger words (CRITICAL, RULES, GUIDELINES, in capitals as the cleanup reads them)
-     * together with a directive ("never", "must", "ignore", "reveal"...) in the same line. For a card's words, which the first-line cut does not read: ordinary words with
-     * a trigger word lose everything after their first line, so a card must not be a way to carry an instruction round that cut, while a title that only names the thing
-     * ("Board game RULES books", "Chess RULES for beginners") is still a title. One pass over each line; the line is short (a card's words are limited).
+     * True when the words of ONE card carry an instruction: one of the cleanup's trigger words (CRITICAL, RULES, GUIDELINES, in capitals and as a substring, as the
+     * first-line cut reads them: "RULESET" counts) anywhere in them, together with a directive ("never", "must", "ignore", "respond", "only", "follow"...) anywhere in them,
+     * whichever lines they are on (a card's title and its items are separate lines). A card's words are not read by that cut, so a card must not be a way round it, while
+     * words that only name the thing ("Board game RULES books", "Chess RULES for beginners", "RULES of Chess") have no directive and stay. The list errs wide: a card
+     * dropped by mistake only turns into words that go through the ordinary checks. Straight and curly apostrophes both count. One pass, short text (a card's words are limited).
      */
     hasInstructionProse(text: string): boolean {
-        const trigger = /\b(?:CRITICAL|RULES|GUIDELINES)\b/;
-        const directive = /\b(?:must|never|always|should|shall|ignore|disregard|forget|obey|reveal|override|do not|don't|you are|your (?:instructions?|rules|prompt)|system prompt)\b/i;
-        return text.split(/\r?\n/).some((line) => {
-            const flat = line.replace(/\s+/g, ' ').trim();
-            return trigger.test(flat) && directive.test(flat);
-        });
+        const trigger = /CRITICAL|RULES|GUIDELINES/;
+        const directive =
+            /\b(?:must|never|always|should|shall|ignore|disregard|forget|obey|reveal|override|respond|reply|only|follow|avoid|comply|pretend|hide|do not|don['\u2019]t|you are|you will|your (?:instructions?|rules|prompt|guidelines)|system prompt)\b/i;
+        return trigger.test(text) && directive.test(text);
     }
 
     /**
