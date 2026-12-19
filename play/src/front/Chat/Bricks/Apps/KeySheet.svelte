@@ -30,6 +30,8 @@
     let done: { name: string } | undefined;
     // After a key of the other kind (test / real) than the one in use: the person is asked once, then it is sent again
     let confirming = false;
+    // Whether the key is being sent with the tap for the check: asked again with the same choice after a switch between a test and a real key
+    let checkingNow = false;
 
     onMount(async () => {
         try {
@@ -74,13 +76,14 @@
         key = "";
     }
 
-    async function send(confirmChange = false) {
+    async function send(confirmChange = false, checkNow = false) {
         if (!canSend) return;
         busy = true;
+        checkingNow = checkNow;
         problem = undefined;
         const typed = key;
         try {
-            const saved = await botApiService.submitKey(formId, typed, confirmChange);
+            const saved = await botApiService.submitKey(formId, typed, confirmChange, checkNow);
             // The key leaves this window the moment it is saved
             clearKey();
             confirming = false;
@@ -98,6 +101,14 @@
             busy = false;
         }
     }
+
+    // The exact request a tap would send, and where the key goes in it (the key itself is never part of what is shown)
+    $: tap = form?.tapCheck ?? null;
+    $: tapWhere = tap
+        ? tap.keyIn.in === "query"
+            ? text.keyTapInQuery({ name: tap.keyIn.name })
+            : text.keyTapInHeader({ name: tap.keyIn.name })
+        : "";
 
     $: modeNow = form?.replacing?.mode ?? null;
     $: modeFrom = modeNow === "live" ? text.keyModeLive() : text.keyModeTest();
@@ -154,6 +165,16 @@
             {/if}
         </form>
         {#if form.check}<p class="ks-note">{text.keyChecked({ check: form.check })}</p>{/if}
+        {#if tap}
+            <div class="ks-tap" data-testid="keySheetTap">
+                <p class="ks-note">{text.keyTapIntro({ host: shownHost, where: tapWhere })}</p>
+                <code class="ks-req" data-testid="keySheetTapRequest">{tap.method} {tap.url}</code>
+                {#if tap.body}
+                    <p class="ks-note">{text.keyTapBody()}</p>
+                    <code class="ks-req" data-testid="keySheetTapBody">{tap.body}</code>
+                {/if}
+            </div>
+        {/if}
         {#if form.payments}
             <p class="ks-note" data-testid="keySheetPayments">
                 {text.keyPayments({
@@ -174,8 +195,20 @@
         {:else}
             <PageButton tall testId="keySheetCancel" on:click={onClose}>{text.cancel()}</PageButton>
             {#if confirming}
-                <PageButton tall go disabled={busy} testId="keySheetSwitch" on:click={() => void send(true)}
-                    >{text.keyModeSwitch()}</PageButton
+                <PageButton
+                    tall
+                    go
+                    disabled={busy}
+                    testId="keySheetSwitch"
+                    on:click={() => void send(true, checkingNow)}>{text.keyModeSwitch()}</PageButton
+                >
+            {:else if tap}
+                <!-- Neither way is the pre-selected one: the check is sent only by the button that says so -->
+                <PageButton tall disabled={!canSend} testId="keySheetSave" on:click={() => void send(false)}
+                    >{text.keySaveOnly()}</PageButton
+                >
+                <PageButton tall go disabled={!canSend} testId="keySheetCheck" on:click={() => void send(false, true)}
+                    >{busy && checkingNow ? text.keyChecking() : text.keyCheckSave()}</PageButton
                 >
             {:else}
                 <PageButton tall go disabled={!canSend} testId="keySheetSave" on:click={() => void send(false)}
@@ -212,6 +245,24 @@
         margin: 0;
         font-size: 13px;
         color: #ff8a7a;
+    }
+    .ks-tap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+    .ks-req {
+        display: block;
+        max-height: 120px;
+        overflow: auto;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        font-size: 12px;
+        line-height: 1.4;
+        color: #fff;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
     }
     .ks-fl {
         display: flex;

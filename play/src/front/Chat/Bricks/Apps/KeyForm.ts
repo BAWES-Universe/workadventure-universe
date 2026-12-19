@@ -9,6 +9,13 @@ import { openKeyFormSheet } from "./KeyFormLink";
  * not into the chat, not into the Brick, not into memory, and it is never read back.
  */
 
+export interface KeyTapCheck {
+    method: string;
+    url: string;
+    keyIn: { in: "header" | "query"; name: string };
+    body: string | null;
+}
+
 /** What the form shows, as Orbit reads it out for the person it was opened for. */
 export interface KeyFormView {
     id: string;
@@ -24,6 +31,11 @@ export interface KeyFormView {
     source: string | null;
     differentSite: boolean;
     check: string | null;
+    /**
+     * A setup a Brick wrote with a check of its own: the exact request Orbit would send to prove the key, shown so the person can choose to send it. Sent
+     * only when they tap "Check and save"; saving alone sends nothing. The key is never in it (it is said where the key goes).
+     */
+    tapCheck: KeyTapCheck | null;
     /** Set when pages of this person can take payments through the service: where buyers pay, and the answers that count as paid */
     payments: { checkoutHosts: string[]; paidWhen: string[]; testAndLive: boolean } | null;
     replacing: { keyLast4: string | null; mode: "test" | "live" | null } | null;
@@ -40,6 +52,18 @@ const textList = (value: unknown): string[] =>
     Array.isArray(value)
         ? value.filter((item): item is string => typeof item === "string" && item !== "").slice(0, 10)
         : [];
+
+/** The request a tap would send, or nothing unless every part of it is plain: a method, a secure address, and where the key goes. */
+function tapCheckOf(value: unknown): KeyTapCheck | null {
+    if (!isRecord(value) || !isRecord(value.keyIn)) return null;
+    const method = text(value.method);
+    const url = text(value.url);
+    const where = value.keyIn.in === "header" || value.keyIn.in === "query" ? value.keyIn.in : null;
+    const name = text(value.keyIn.name);
+    if (!method || !/^[A-Z]{3,7}$/.test(method) || !url || !/^https:\/\/[^\s]+$/i.test(url) || !where || !name)
+        return null;
+    return { method, url, keyIn: { in: where, name }, body: text(value.body) };
+}
 
 /** The form out of Orbit's answer, or nothing when it is not one. A link to a help page must be a plain https address. */
 export function parseKeyForm(value: unknown): KeyFormView | undefined {
@@ -64,6 +88,7 @@ export function parseKeyForm(value: unknown): KeyFormView | undefined {
         source: text(form.source),
         differentSite: form.differentSite === true,
         check: text(form.check),
+        tapCheck: tapCheckOf(form.tapCheck),
         payments:
             isRecord(form.payments) && textList(form.payments.checkoutHosts).length > 0
                 ? {

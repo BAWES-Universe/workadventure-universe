@@ -21,6 +21,7 @@ const form = {
     source: null,
     differentSite: false,
     check: "Look up a charge",
+    tapCheck: null,
     payments: null,
     replacing: { keyLast4: "ab12", mode: "test" },
     triesLeft: 5,
@@ -47,6 +48,39 @@ describe("reading the safe form", () => {
             paidWhen: [],
             testAndLive: false,
         });
+    });
+
+    it("reads the request a tap would send, with where the key goes, and nothing unless every part is plain", () => {
+        const tapCheck = {
+            method: "GET",
+            url: "https://api.shiplink.com/v1/parcels/check",
+            keyIn: { in: "header", name: "X-Api-Key" },
+            body: null,
+        };
+        expect(parseKeyForm({ ...form, tapCheck })?.tapCheck).toEqual(tapCheck);
+        expect(
+            parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "query", name: "api_key" } } })?.tapCheck
+                ?.keyIn
+        ).toEqual({
+            in: "query",
+            name: "api_key",
+        });
+        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, body: '{"id":"check"}' } })?.tapCheck?.body).toBe(
+            '{"id":"check"}'
+        );
+        // No tap when Orbit sent none, or when any part is not what the form can show as the exact request
+        expect(parseKeyForm(form)?.tapCheck).toBeNull();
+        expect(parseKeyForm({ ...form, tapCheck: undefined })?.tapCheck).toBeNull();
+        expect(
+            parseKeyForm({ ...form, tapCheck: { ...tapCheck, url: "http://api.shiplink.com/x" } })?.tapCheck
+        ).toBeNull();
+        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, url: "https://a.example/x y" } })?.tapCheck).toBeNull();
+        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, method: "get it" } })?.tapCheck).toBeNull();
+        expect(
+            parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "body", name: "k" } } })?.tapCheck
+        ).toBeNull();
+        expect(parseKeyForm({ ...form, tapCheck: { ...tapCheck, keyIn: { in: "header" } } })?.tapCheck).toBeNull();
+        expect(parseKeyForm({ ...form, tapCheck: "GET https://x.example" })?.tapCheck).toBeNull();
     });
 
     it("drops a help link that is not a plain https address", () => {
