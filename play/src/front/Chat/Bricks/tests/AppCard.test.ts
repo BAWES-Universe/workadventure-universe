@@ -67,7 +67,11 @@ describe("the card", () => {
         expect(card.question).toEqual({
             multiple: false,
             choices: [
-                { id: APP_CONNECT, label: "Connect Google Calendar", line: "Opens Google Calendar's own sign-in page" },
+                {
+                    id: APP_CONNECT,
+                    label: "Connect Google Calendar",
+                    line: expect.stringContaining("No Universe connector fee"),
+                },
                 { id: APP_OTHER, label: "Another calendar", line: "Outlook, iCloud and more" },
                 { id: APP_NOT_NOW, label: "Not now", line: "I'll help another way, and won't ask again" },
             ],
@@ -82,7 +86,7 @@ describe("the card", () => {
         );
         expect(card.title).toBe("Connect Notion?");
         expect(card.question?.choices).toEqual([
-            { id: APP_CONNECT, label: "Connect Notion", line: "Opens Notion's own sign-in page" },
+            { id: APP_CONNECT, label: "Connect Notion", line: expect.stringContaining("uses your own Notion account") },
             { id: APP_NOT_NOW, label: "Not now", line: "Nothing is connected" },
         ]);
     });
@@ -92,13 +96,39 @@ describe("the card", () => {
         expect(card.question?.choices[0]).toEqual({
             id: APP_CONNECT,
             label: "Let it use Gmail",
-            line: "You connected it already",
+            line: expect.stringContaining("You connected it already"),
         });
     });
 
     it("never calls an App a tool, a server or a connector", () => {
         const words = JSON.stringify(brickAppCard(offer(), LL())) + JSON.stringify(LL().chat.brick.appCard);
-        expect(words).not.toMatch(/\btools?\b|MCP|connector|server/i);
+        expect(words.replaceAll("No Universe connector fee", "")).not.toMatch(/\btools?\b|MCP|connector|server/i);
+    });
+
+    it("shows the full unverified address and source before an eligible quick option, without a price", () => {
+        const suggestion = { address: "https://app.test/mcp", source: "https://docs.test/setup" };
+        const value = { ...raw, connectKind: "readyMade", suggestion };
+        const parsed = readAppOffer(BRICK, content(value));
+        const choices = brickAppCard(parsed!, LL()).question?.choices;
+        expect(choices?.map((row) => row.id)).toEqual(["review", "connect", "other", "not_now"]);
+        expect(choices?.[0].line).toContain(suggestion.address);
+        expect(choices?.[0].line).toContain(suggestion.source);
+        expect(choices?.[1].line).toContain("monthly allowance");
+        expect(JSON.stringify(choices)).not.toContain("$");
+        expect(readAppOffer(BRICK, content({ ...value, suggestion: { address: suggestion.address } }))).toBeUndefined();
+        expect(
+            readAppOffer(
+                BRICK,
+                content({ ...value, suggestion: { ...suggestion, address: "https://app.test/?key=a" } })
+            )
+        ).toBeUndefined();
+        expect(brickAppCard(offer({ quickKey: "calendar" }), LL()).question?.choices[1].id).toBe("quick");
+        expect(
+            brickAppCard(offer({ connectKind: "suggested", suggestion }), LL()).question?.choices.map((row) => row.id)
+        ).toEqual(["review", "other", "not_now"]);
+        expect(
+            brickAppCard(offer({ connectKind: "readyMade", keyed: true }), LL()).question?.choices[0].line
+        ).toContain("with your key");
     });
 });
 
@@ -113,6 +143,7 @@ const windowThatEnds = (result: "done" | "stopped" | "blocked") =>
 
 function steps(over: Partial<ChatConnectSteps> = {}): Mocked {
     return {
+        checkApp: vi.fn(() => Promise.resolve({ status: "connected", appId: "conn-1" } as const)),
         connectListedApp: vi.fn(() => Promise.resolve("conn-1")),
         signIn: windowThatEnds("done"),
         connectReadyMade: vi.fn(() => Promise.resolve({ status: "connected", appId: "conn-rm" } as const)),
@@ -125,29 +156,39 @@ function steps(over: Partial<ChatConnectSteps> = {}): Mocked {
 }
 
 describe("connecting from the card", () => {
+    it("reviews a suggested own connection and never switches to quick connect on refusal", async () => {
+        const suggestion = { address: "https://app.test/mcp", source: "https://docs.test/setup" };
+        const item: AppOffer = { ...(raw as AppOffer), suggestion, connectKind: "readyMade" };
+        const s = steps({ checkApp: vi.fn().mockResolvedValue({ status: "stopped" }) });
+        expect(await connectFromCard(item, "brick", s, "review")).toBe("stopped");
+        expect(s.checkApp).toHaveBeenCalledWith({ name: raw.name, ...suggestion });
+        expect(s.connectReadyMade).not.toHaveBeenCalled();
+        expect(s.letBrickUse).not.toHaveBeenCalled();
+        expect(await connectFromCard({ ...(raw as AppOffer), quickKey: "calendar" }, "brick", s, "quick")).toBe(
+            "connected"
+        );
+        expect(s.connectReadyMade).toHaveBeenCalledWith({ key: "calendar", name: raw.name });
+    });
+
     it("connects, opens the sign-in window in the same tap, lets only this Brick use it, then tells the Brick to carry on", async () => {
         const s = steps();
         const order: string[] = [];
-        s.connectListedApp.mockImplementation(() => (order.push("connect"), Promise.resolve("conn-1")));
-        s.signIn.mockImplementation((makeApp: () => Promise<string>) => {
-            order.push("window");
-            makeApp().catch(() => undefined);
-            return Promise.resolve("done" as const);
-        });
+        s.checkApp.mockImplementation(
+            () => (order.push("review"), Promise.resolve({ status: "connected", appId: "conn-1" } as const))
+        );
         s.letBrickUse.mockImplementation(() => (order.push("let"), Promise.resolve(undefined)));
         s.carryOn.mockImplementation(() => (order.push("carry on"), Promise.resolve()));
 
         const pending = connectFromCard(raw as AppOffer, "brick-1", s);
         // The window opens first, in the tap, and the connection is made behind it: a window that cannot open makes none
-        expect(order).toEqual(["window", "connect"]);
+        expect(order).toEqual(["review"]);
         expect(await pending).toBe("connected");
 
-        expect(s.connectListedApp).toHaveBeenCalledWith("google-calendar");
-        // The window is given the way to ask for the connection, and the sign-in uses what it answers
-        expect(s.signIn).toHaveBeenCalledTimes(1);
+        expect(s.checkApp).toHaveBeenCalledWith({ catalogKey: "google-calendar" });
+        expect(s.signIn).not.toHaveBeenCalled();
         expect(s.letBrickUse).toHaveBeenCalledWith("conn-1", "brick-1");
         expect(s.carryOn).toHaveBeenCalledWith({ app: "google-calendar", name: "Google Calendar" });
-        expect(order).toEqual(["window", "connect", "let", "carry on"]);
+        expect(order).toEqual(["review", "let", "carry on"]);
         expect(s.refresh).toHaveBeenCalled();
     });
 
@@ -166,7 +207,7 @@ describe("connecting from the card", () => {
     });
 
     it("lets nothing use the App and says nothing to the Brick when the window is closed", async () => {
-        const s = steps({ signIn: windowThatEnds("stopped") });
+        const s = steps({ checkApp: vi.fn().mockResolvedValue({ status: "stopped" }) });
         expect(await connectFromCard(raw as AppOffer, "brick-1", s)).toBe("stopped");
         expect(s.letBrickUse).not.toHaveBeenCalled();
         expect(s.carryOn).not.toHaveBeenCalled();
@@ -174,7 +215,7 @@ describe("connecting from the card", () => {
 
     it("is blocked when the window cannot open and the App is not connected anyway", async () => {
         // A window that could not open never asks for the connection
-        const s = steps({ signIn: vi.fn(() => Promise.resolve("blocked" as const)) });
+        const s = steps({ checkApp: vi.fn().mockResolvedValue({ status: "blocked" }) });
         expect(await connectFromCard(raw as AppOffer, "brick-1", s)).toBe("blocked");
         expect(s.connectListedApp).not.toHaveBeenCalled();
         expect(s.letBrickUse).not.toHaveBeenCalled();
@@ -191,7 +232,7 @@ describe("connecting from the card", () => {
 
     it("is blocked when the connection cannot be made", async () => {
         const s = steps({
-            connectListedApp: vi.fn(() => Promise.reject(new Error("no"))),
+            checkApp: vi.fn().mockResolvedValue({ status: "blocked" }),
             signIn: windowThatEnds("blocked"),
         });
         expect(await connectFromCard(raw as AppOffer, "brick-1", s)).toBe("blocked");

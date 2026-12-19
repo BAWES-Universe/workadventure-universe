@@ -117,6 +117,7 @@ vi.mock("../../../../Stores/MapEditorStore", async () => {
     const store = await import("svelte/store");
     return { mapEditorVisibilityStore: store.writable(false) };
 });
+vi.mock("../CheckApp", () => ({ checkApp: vi.fn(async () => ({ status: "connected", appId: "zapier" })) }));
 vi.mock("../Reconnect", () => ({
     reconnectApp: vi.fn(() => Promise.resolve("done")),
     signInInPopup: vi.fn(() => Promise.resolve("done")),
@@ -356,7 +357,10 @@ describe("the Apps pages (#2001)", () => {
             await settle();
             expect(words(byId("appsInstant"))).toBe("Ready to use");
             const rows = allById("appsInstantRow");
-            expect(rows.map(words)).toEqual(["Instant video Make short videos", "Instant flights"]);
+            expect(rows.map(words)).toEqual([
+                "Instant video Make short videos · Uses your Instant Apps credit",
+                "Instant flights Uses your Instant Apps credit",
+            ]);
             expect(rows[0].querySelector('[data-testid="appsConnect"]')).toBeNull();
             expect(rows[0].tagName).toBe("DIV");
         });
@@ -371,9 +375,11 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             await searchFor("flights");
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant flights Find flights · Uses your Instant Apps credit",
+            ]);
             expect(words(byId("appsFound"))).toBe("1 App");
-            expect(document.body.textContent).not.toMatch(/\$|composio|per use|credit/i);
+            expect(document.body.textContent).not.toMatch(/\$|composio|per use/i);
         });
 
         it("shows the rest of the page when the Instant Apps could not be read", async () => {
@@ -402,7 +408,9 @@ describe("the Apps pages (#2001)", () => {
             await click("appsInstantTryAgain");
             warn.mockRestore();
             expect(byId("appsInstantFailed")).toBeNull();
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant video Make short videos · Uses your Instant Apps credit",
+            ]);
         });
 
         it("says the ready-to-use apps could not be read when a search needs them, and reads them again", async () => {
@@ -424,7 +432,9 @@ describe("the Apps pages (#2001)", () => {
             await click("appsInstantTryAgain");
             warn.mockRestore();
             expect(byId("appsInstantFailed")).toBeNull();
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant flights Find flights · Uses your Instant Apps credit",
+            ]);
             expect(words(byId("appsFound"))).toBe("1 App");
         });
 
@@ -453,9 +463,8 @@ describe("the Apps pages (#2001)", () => {
             link.value = "https://mcp.zapier.com/api/mcp/mcp";
             link.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
             await settle();
-            await click("addAppSignIn");
-            expect(byId("addAppConnected")).not.toBeNull();
-            await click("addAppDone");
+            expect(game.discoverMcpOAuthEndpoints).not.toHaveBeenCalled();
+            await click("addAppReview");
             expect(byId("addAppSheet")).toBeNull();
             expect(game.getMyApp).toHaveBeenCalledWith("zapier");
             expect(byId("appPage")).not.toBeNull();

@@ -149,6 +149,29 @@ describe('The offer_app tool', () => {
         expect(notes).toHaveLength(1);
     });
 
+    it('suggests an address and where it was found as inert data and preserves an eligible quick route', async () => {
+        const pair = { address: 'https://calendar.example/mcp', source: 'https://docs.example/connections' };
+        const quick = { ...GMAIL, connected: false, connectionId: null };
+        expect((await run({ ...pair, app: 'gmail', asked: true }, admin([quick]))).notes[0]).toMatchObject({
+            connectKind: 'readyMade', app: 'gmail', suggestion: pair,
+        });
+        const own = { app: 'calendar', name: 'Calendar', ...pair, asked: false };
+        expect((await run(own, admin([]))).notes[0]).toMatchObject({
+            connectKind: 'suggested', app: 'suggested:calendar', name: 'Calendar', suggestion: pair,
+        });
+        expect((await run(own, admin([], ['app calendar']))).notes).toEqual([]);
+        expect((await run({ ...own, app: 'gmail' })).notes[0]).not.toHaveProperty('suggestion');
+        expect(JSON.stringify(appToolDefinitions())).toContain('never run commands');
+    });
+
+    it('rejects partial pairs, credentials and commands without falling through to another route', async () => {
+        const address = 'https://example.org/mcp';
+        for (const url of [undefined, 'http://example.org', 'https://a@b.com', 'https://example.org?key=value', 'https://127.0.0.1', 'https://example.org/#secret', 'run this']) {
+            expect((await run({ app: 'notion', asked: true, address, source: url })).notes).toEqual([]);
+            expect((await run({ app: 'notion', asked: true, address: url, source: address })).notes).toEqual([]);
+        }
+    });
+
     it('offers one App only when two offers of a reply run at the same time', async () => {
         const notes: BrickNote[] = [];
         const both = await Promise.all([

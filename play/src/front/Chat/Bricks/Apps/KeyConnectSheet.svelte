@@ -5,6 +5,7 @@
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { fieldsBody, keyProblemOf, missingFields, type KeyField, type KeyProblem } from "./Directory";
     import AppSheet from "./AppSheet.svelte";
+    import { appPayer } from "./AppPayer";
 
     /**
      * Connect an App that takes the person's own key. The fields are the ones Orbit says the App asks for, in Orbit's words; a
@@ -87,6 +88,7 @@
     testId="keyConnectSheet"
     stickyButtons
 >
+    <p class="kc-help" data-testid="appPayer">{appPayer($LL, appName, "ready_made", true)}</p>
     {#if fields === null || fields.length === 0}
         <p class="kc-bad" data-testid="keyConnectUnknown">{text.keyFieldsUnknown({ app: appName })}</p>
     {:else}

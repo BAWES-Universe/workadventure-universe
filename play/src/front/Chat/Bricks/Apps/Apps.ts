@@ -28,6 +28,7 @@ export interface MyApp {
     authType: string;
     /** "link" for an app the person pasted a link for ("Added by you") */
     source: string;
+    keyed?: boolean;
     connected: boolean;
     reconnectRequired: boolean;
     signInLostAt: string | null;
@@ -192,6 +193,7 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         name,
         authType: text(value.authType) ?? "none",
         source: text(value.source) ?? "link",
+        ...(typeof value.keyed === "boolean" ? { keyed: value.keyed } : {}),
         connected: value.connected !== false,
         reconnectRequired: value.reconnectRequired === true,
         signInLostAt: when(value.signInLostAt),

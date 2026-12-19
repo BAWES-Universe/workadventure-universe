@@ -4,8 +4,8 @@ import { connectFromCard, type ChatConnectSteps } from "../ChatConnect";
 
 const offer = (over: Partial<AppOffer> = {}): AppOffer => ({
     topic: "app notion",
-    app: "notion",
-    name: "Notion",
+    app: "github",
+    name: "GitHub",
     connectKind: "listed",
     state: "new",
     connectionId: null,
@@ -26,6 +26,7 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
             return "done";
         });
         steps = {
+            checkApp: vi.fn().mockResolvedValue({ status: "connected", appId: "reviewed" }),
             connectListedApp: vi.fn().mockResolvedValue("c1"),
             signIn: signIn as unknown as ChatConnectSteps["signIn"],
             connectReadyMade: vi.fn().mockResolvedValue({ status: "connected", appId: "rm1" }),
@@ -39,7 +40,7 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
     it("connects, lets the Brick use it and tells it to carry on", async () => {
         expect(await connectFromCard(offer(), "b1", steps)).toBe("connected");
         expect(steps.letBrickUse).toHaveBeenCalledWith("c1", "b1");
-        expect(steps.carryOn).toHaveBeenCalledWith({ app: "notion", name: "Notion" });
+        expect(steps.carryOn).toHaveBeenCalledWith({ app: "github", name: "GitHub" });
     });
 
     it("says so, and only that, when the Brick was let use it but could not be told to carry on", async () => {
@@ -63,7 +64,7 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
 
     it("connects a ready-made App through its own sign-in, and never through the listed one", async () => {
         expect(await connectFromCard(offer({ connectKind: "readyMade" }), "b1", steps)).toBe("connected");
-        expect(steps.connectReadyMade).toHaveBeenCalledWith({ key: "notion", name: "Notion" });
+        expect(steps.connectReadyMade).toHaveBeenCalledWith({ key: "github", name: "GitHub" });
         expect(steps.connectListedApp).not.toHaveBeenCalled();
         expect(signIn).not.toHaveBeenCalled();
         expect(steps.letBrickUse).toHaveBeenCalledWith("rm1", "b1");

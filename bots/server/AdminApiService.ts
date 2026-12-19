@@ -549,6 +549,8 @@ export interface OfferableApp {
      * "readyMade" is a ready-made App. An older Orbit sends none, and every App it lists is "listed".
      */
     kind: 'listed' | 'readyMade';
+    quickKey?: string;
+    keyed?: boolean;
     /** The person's own connection to it, when they have one. */
     connectionId: string | null;
     /** That connection is signed in and works. */
@@ -1654,7 +1656,8 @@ export class AdminApiService {
      */
     async appsOfferableFor(viaBotId: string, userId: string): Promise<OfferableApp[]> {
         const response = await this.brickCall<{ apps?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/apps/offerable`, undefined, { userId });
-        const apps = Array.isArray(response.data?.apps) ? response.data.apps : [];
+        if (!Array.isArray(response.data?.apps)) throw new Error('Missing App offer list');
+        const apps = response.data.apps;
         const out: OfferableApp[] = [];
         for (const one of apps) {
             const app = one as Record<string, unknown> | null;
@@ -1664,6 +1667,8 @@ export class AdminApiService {
                 name: app.name,
                 blurb: typeof app.blurb === 'string' ? app.blurb : '',
                 kind: app.kind === 'readyMade' ? 'readyMade' : 'listed',
+                ...(app.kind === 'listed' && typeof app.quickKey === 'string' && app.quickKey ? { quickKey: app.quickKey } : {}),
+                ...(typeof app.keyed === 'boolean' ? { keyed: app.keyed } : {}),
                 connectionId: typeof app.connectionId === 'string' && app.connectionId ? app.connectionId : null,
                 connected: app.connected === true,
                 usable: app.usable === true,

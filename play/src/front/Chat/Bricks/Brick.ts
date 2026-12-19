@@ -468,7 +468,10 @@ export interface AppOffer {
     app: string;
     name: string;
     /** Which call connects it: "listed" (an App of Orbit's list, and GitHub) or "readyMade". Older messages carry none: "listed". */
-    connectKind: "listed" | "readyMade";
+    connectKind: "listed" | "readyMade" | "suggested";
+    suggestion?: { address: string; source: string };
+    quickKey?: string;
+    keyed?: boolean;
     /** "new": nothing is connected. "connected": they connected it already, and this Brick may not use it yet. */
     state: "new" | "connected";
     /** Their connection to it, when they have one. */
@@ -492,12 +495,14 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other } = offer as Record<string, unknown>;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, suggestion, quickKey, keyed } =
+        offer as Record<string, unknown>;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
         name: text(name, APP_NAME_MAX),
-        connectKind: connectKind === "readyMade" ? "readyMade" : "listed",
+        connectKind: connectKind === "readyMade" || connectKind === "suggested" ? connectKind : "listed",
+        ...(typeof keyed === "boolean" ? { keyed } : {}),
         state: state === "connected" ? "connected" : "new",
         connectionId: typeof connectionId === "string" && connectionId ? connectionId : null,
         ask: text(ask, APP_ASK_MAX),
@@ -515,7 +520,42 @@ export function readAppOffer(
     }
     // A card that "lets it use" an App it does not name a connection for cannot do that: it signs in instead
     if (read.state === "connected" && !read.connectionId) read.state = "new";
+    if (suggestion !== undefined || read.connectKind === "suggested") {
+        if (!suggestion || typeof suggestion !== "object" || read.state !== "new" || read.connectKind === "listed")
+            return;
+        const data = suggestion as Record<string, unknown>;
+        const address = publicAppAddress(data.address);
+        const source = publicAppAddress(data.source);
+        if (!address || !source) return;
+        read.suggestion = { address, source };
+    }
+    if (
+        read.connectKind === "listed" &&
+        read.state === "new" &&
+        typeof quickKey === "string" &&
+        /^[a-z0-9_-]{1,80}$/i.test(quickKey)
+    ) {
+        read.quickKey = quickKey;
+    }
     return read.topic && read.app && read.name ? read : undefined;
+}
+
+/** For display and handoff only. Orbit performs the actual checks after consent. */
+export function publicAppAddress(value: unknown): string | undefined {
+    if (
+        typeof value !== "string" ||
+        value.length > 1024 ||
+        !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~/-]*)?$/i.test(value)
+    )
+        return;
+    try {
+        const url = new URL(value);
+        if (!url.hostname.includes(".") || /(?:^|\.)localhost$|(?:^|\.)local$|\.\d+$/i.test(url.hostname)) return;
+        if (/\/(?:token|secret|key|bearer|api-key)(?:\/|$)|[a-z0-9_-]{36,}/i.test(url.pathname)) return;
+        return url.href;
+    } catch {
+        return;
+    }
 }
 
 const BOT_WORDS = new Set(["bot", "bots", "brick", "bricks"]);
