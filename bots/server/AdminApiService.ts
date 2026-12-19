@@ -316,6 +316,32 @@ export interface ItemRefused {
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 
+/** References returned only to this check's owner. Names stay in the delivered chat event. */
+export interface DeliveredCheckRecord {
+    lastActionId: string | null;
+    id: string;
+    version: number;
+    index: number;
+    toldRunId: string;
+    toldEventId: string;
+    settlement: 'open' | 'got_it' | 'done' | 'remind';
+    remindAt: string | null;
+    canUndo: boolean;
+}
+
+export interface DeliveredCheck {
+    raisedCount: number;
+    runId: string;
+    itemId: string;
+    words: string;
+    deliveredEventId: string;
+    deliveredAt: string;
+    current: boolean;
+    pendingApproval: boolean;
+    result: string | null;
+    records: DeliveredCheckRecord[];
+}
+
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
     id: string;
@@ -1711,7 +1737,7 @@ export class AdminApiService {
      * One call to Orbit's goals and tasks routes for the owner of a Brick (game #2002). Orbit's own refusals (not the owner, too many,
      * a time that passed, no time zone kept) come back as an answer the Brick can say plainly; anything else (Orbit down, an error) throws.
      */
-    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
+    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
         try {
             const response = await this.brickCall<T>(method, path, body, params);
             return { ok: true, ...(response.data as T) };
@@ -1750,6 +1776,19 @@ export class AdminApiService {
 
     changeBrickItem(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView; run?: { runId: string; state: string; replay: boolean } }>> {
         return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}`, body);
+    }
+
+    /** Without a selector Orbit returns recent delivery metadata, without message bodies. */
+    deliveredChecks(brickId: string, userId: string, which?: { eventId: string } | { runId: string }): Promise<ItemAnswer<{ messages: DeliveredCheck[] }>> {
+        return this.itemCall('get', `api/bots/${encodeURIComponent(brickId)}/brick-items/delivered`, undefined, { userId, ...which });
+    }
+
+    changeCheckRecord(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ record: DeliveredCheckRecord }>> {
+        return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
+    }
+
+    forgetCheckRecords(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ forgotten: boolean }>> {
+        return this.itemCall('delete', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
     }
 
     /**

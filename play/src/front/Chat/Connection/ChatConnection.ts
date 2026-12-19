@@ -10,6 +10,7 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
+import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -253,6 +254,8 @@ export interface ChatMessage {
     voiceReply?: { responseId: string; botSpaceUserId: string };
     /** Set when a bot's direct message carries an artifact it made: drawn as a card the person taps to open. */
     artifact?: ArtifactCard;
+    /** A delivered check in a direct chat. Only its own event can supply its item names. */
+    check?: BotCheck;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */

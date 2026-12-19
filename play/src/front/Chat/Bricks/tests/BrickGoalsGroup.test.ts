@@ -12,7 +12,12 @@ const game = vi.hoisted(() => ({
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { getBrickItems: game.getBrickItems, tapBrickItem: game.tapBrickItem },
+    botApiService: {
+        getBrickItems: game.getBrickItems,
+        tapBrickItem: game.tapBrickItem,
+        onIdentityChange: () => () => {},
+        getAllBrickItems: () => Promise.resolve({ items: [] }),
+    },
 }));
 vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
@@ -157,6 +162,19 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
             expect.stringMatching(/^Morning briefingSun to Thu, 7:30.AM · by you Run now Pause$/),
         ]);
         expect(text(byId("goalDoneRow"))).toBe("Pick up the carDone 10 Nov · visa saved Reopen");
+    });
+
+    it("offers the list on a goal, watch, briefing and finished check, never on a reminder", async () => {
+        await show([
+            goal(),
+            row({ id: "watch", kind: "watch", cadence: daily }),
+            row({ id: "brief", kind: "schedule", cadence: daily }),
+            row({ id: "finished", kind: "watch", state: "done" }),
+            row(),
+            row({ id: "old", state: "done" }),
+        ]);
+        expect(all("checkPanel")).toHaveLength(4);
+        expect(text(byId("goalCard"))).toContain("What this check keeps");
     });
 
     it("names the Brick on what the Brick set for itself", async () => {

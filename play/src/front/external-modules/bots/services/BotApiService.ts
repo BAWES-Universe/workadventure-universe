@@ -2083,6 +2083,28 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});
     }
 
+    /** Only Orbit can associate a delivered check message with one of this person's current records. */
+    async getCheckRecords(brickId: string, itemId: string): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { cache: "no-store" });
+    }
+
+    async tapCheckRecord(
+        brickId: string,
+        itemId: string,
+        change: {
+            recordId: string;
+            lastActionId: string | null;
+            version: number;
+            runId: string;
+            action: "got_it" | "done" | "remind" | "undo";
+            remindAt?: string;
+        }
+    ): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { method: "PATCH", body: JSON.stringify(change) });
+    }
+
     /** Everything the person gave any of their Bricks (game #2002): `{ items }`, each with its `brickId` and `brickName`. */
     async getAllBrickItems(): Promise<unknown> {
         return await this.brickWrite("/api/bricks/items", {});
