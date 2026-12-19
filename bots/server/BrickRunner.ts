@@ -32,6 +32,8 @@ export interface DueRun {
     matrixUserId: string | null;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
     words: string;
+    /** The title the person gave it, when Orbit has one (it has no title field yet): what messages call it, never `words`. */
+    title?: string;
     /** A watch: what it speaks for. A goal: the outcome the person named, its steps so far and its last status line. */
     condition: string | null;
     outcome: string | null;
@@ -104,6 +106,8 @@ export interface HeldNotice {
     matrixUserId: string | null;
     kind: DueRun['kind'];
     words: string;
+    /** The title the person gave it, when Orbit has one (it has no title field yet): what messages call it, never `words`. */
+    title?: string;
     resumesAt: string;
     timeZone: string | null;
     waitId: string;
@@ -118,6 +122,8 @@ export interface FailedNotice {
     matrixUserId: string | null;
     kind: DueRun['kind'];
     words: string;
+    /** The title the person gave it, when Orbit has one (it has no title field yet): what messages call it, never `words`. */
+    title?: string;
     timeZone: string | null;
     error: string;
 }
@@ -187,6 +193,7 @@ export function dueRunOf(raw: unknown): DueRun | null {
         matrixUserId: typeof run.matrixUserId === 'string' && run.matrixUserId ? run.matrixUserId : null,
         kind: run.kind as DueRun['kind'],
         words: run.words,
+        ...(text(run.title) ? { title: run.title } : {}),
         condition: typeof run.condition === 'string' && run.condition ? run.condition : null,
         outcome: typeof run.outcome === 'string' && run.outcome ? run.outcome : null,
         steps,
@@ -228,6 +235,7 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         matrixUserId: typeof one.matrixUserId === 'string' && one.matrixUserId ? one.matrixUserId : null,
         kind: one.kind,
         words: one.words,
+        ...(text(one.title) ? { title: one.title } : {}),
         resumesAt: one.resumesAt,
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         waitId: one.waitId,
@@ -249,6 +257,7 @@ export function failedNoticeOf(raw: unknown): FailedNotice | null {
         matrixUserId: typeof one.matrixUserId === 'string' && one.matrixUserId ? one.matrixUserId : null,
         kind: one.kind,
         words: one.words,
+        ...(text(one.title) ? { title: one.title } : {}),
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         error: typeof one.error === 'string' && one.error.trim() ? one.error.slice(0, ERROR_MAX) : 'it did not work',
     };
@@ -301,17 +310,32 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
     not_allowed: 'The person may not message this Brick now',
 };
 
+const TITLE_MAX = 60;
+const GENERIC_TITLE = 'Scheduled check';
+const WHERE_THE_TASK_IS = 'The full task is under Goals and tasks on my page.';
+
+/**
+ * What a check is called in a message that is not about its work: the title the person gave it, otherwise "Scheduled check" (a reminder is
+ * "Reminder"). Never the task's own words: a long task pasted into every "has to wait" and "I couldn't do" message is a wall of text. The full
+ * words stay on the Brick's Goals and tasks list. Orbit has no title field yet, so today this is always the generic name.
+ */
+export function taskTitle(item: { title?: string | null; kind?: DueRun['kind'] }): string {
+    const own = typeof item.title === 'string' ? item.title.replace(/\s+/g, ' ').trim() : '';
+    if (own) return own.length <= TITLE_MAX ? own : `${own.slice(0, TITLE_MAX).replace(/\s+\S*$/, '') || own.slice(0, TITLE_MAX)}…`;
+    return item.kind === 'reminder' ? 'Reminder' : GENERIC_TITLE;
+}
+
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
-export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
-    return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
+export function heldText(notice: Pick<HeldNotice, 'resumesAt' | 'timeZone'> & { title?: string | null; kind?: DueRun['kind'] }): string {
+    return `"${taskTitle(notice)}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual. ${WHERE_THE_TASK_IS}`;
 }
 
 /**
  * A run that did not work, said once to the person (Orbit says when): what it was, and why. A reminder happens once and Orbit has
  * given up on it by now, so it is not promised another try; a schedule or a watch has a next time.
  */
-export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] }, error: string): string {
-    const why = `I couldn't do "${run.words.trim()}": ${error.trim().replace(/[.!?]+$/, '')}.`;
+export function failedText(run: { title?: string | null; kind?: DueRun['kind'] }, error: string): string {
+    const why = `I couldn't do "${taskTitle(run)}": ${error.trim().replace(/[.!?]+$/, '')}. ${WHERE_THE_TASK_IS}`;
     return run.kind === 'reminder' ? `${why} I won't try it again on my own. Ask me and I'll try again.` : `${why} I'll try again at the next time, or ask me any time.`;
 }
 

@@ -18,6 +18,7 @@ import {
     failedText,
     heldNoticeOf,
     heldText,
+    taskTitle,
     type BrickRunnerApi,
     type BrickSpeaker,
     type BrickTaskModel,
@@ -528,6 +529,28 @@ describe('what waits for usage is said once', () => {
         expect(text).toContain('You can still chat with me as usual');
     });
 
+    it('never pastes the task into the message: a generic name, or the title the person gave it, and where the full task is', () => {
+        const long = 'Check my inbox every 4 hours and tell me what needs me, but only from people on my team, and skip anything from newsletters or receipts, and never open links.';
+        const held = heldText({ ...heldNotice({ words: long }), kind: 'schedule' });
+        expect(held).toContain('"Scheduled check" has to wait');
+        expect(held).not.toContain('inbox');
+        expect(held).toContain('Goals and tasks on my page');
+        expect(heldText({ ...heldNotice({ words: long }), title: 'Email check' })).toContain('"Email check" has to wait');
+        const failed = failedText({ kind: 'watch' }, 'x');
+        expect(failed).toContain('I couldn\'t do "Scheduled check"');
+        expect(failed).toContain('Goals and tasks on my page');
+        const cut = taskTitle({ title: `${'word '.repeat(30)}` });
+        expect(cut.length).toBeLessThanOrEqual(61);
+        expect(cut.endsWith('…')).toBe(true);
+        expect(taskTitle({ title: '   ' })).toBe('Scheduled check');
+        expect(taskTitle({ kind: 'reminder' })).toBe('Reminder');
+    });
+
+    it('keeps a title Orbit sends on a held or failed notice, and none otherwise', () => {
+        expect(heldNoticeOf({ ...heldNotice(), title: 'Email check' })).toMatchObject({ title: 'Email check' });
+        expect(heldNoticeOf(heldNotice())).not.toHaveProperty('title');
+    });
+
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
         const blip = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()], say: async () => ({ ok: false, reason: 'unsure' }) });
         await blip.runner.tick();
@@ -876,16 +899,16 @@ describe('a run Orbit gave up on with no report is told once', () => {
     it('says it in the failure words under the run\'s own told id, and tells Orbit only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { failed: [failedNotice()] });
         await runner.tick();
-        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there'), 'brick-told:run-77');
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', failedText({ kind: 'reminder' }, 'the chat was not there'), 'brick-told:run-77');
         expect(api.keepTold).toHaveBeenCalledWith('run-77');
     });
 
     it('does not promise another try for a reminder Orbit gave up on, but does for something that comes round again', () => {
-        const reminder = failedText({ words: 'Call the bank', kind: 'reminder' }, 'the chat was not there');
-        expect(reminder).toContain('Call the bank');
+        const reminder = failedText({ kind: 'reminder' }, 'the chat was not there');
+        expect(reminder).toContain('Reminder');
         expect(reminder).not.toMatch(/try again at the next time/);
         expect(reminder).toMatch(/won't try it again on my own/);
-        expect(failedText({ words: 'Send the report', kind: 'schedule' }, 'x')).toMatch(/try again at the next time/);
+        expect(failedText({ kind: 'schedule' }, 'x')).toMatch(/try again at the next time/);
     });
 
     it('is handed out again when it could not be said just now, and kept as told when it can never be said', async () => {
