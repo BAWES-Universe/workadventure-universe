@@ -9,7 +9,15 @@ import {
     MAX_SEGMENTS,
 } from "./limits";
 import { plainText } from "./plainText";
-import { byteLength, CardRejected, graphemeLength, looksLikeMarkup, own } from "./text";
+import {
+    byteLength,
+    CardRejected,
+    definesReference,
+    graphemeLength,
+    hasBracketPair,
+    looksLikeMarkup,
+    own,
+} from "./text";
 import { keepPictures, picturesOf, validateCard } from "./validateCard";
 import { REPLY_BLOCKS_VERSION, type ReplyCard } from "./types";
 
@@ -137,6 +145,10 @@ export function parseReplyBlocks(body: unknown, blocks: unknown): ParsedReply {
     // The pieces make the body to the letter, or nothing is drawn
     if (raw.map((segment) => segment.text).join("") !== body) return textOnly(body, ["segment_mismatch"]);
 
+    // A definition anywhere in the body (the Brick's own words, or a card that will not be drawn) names links and pictures that a
+    // `![label]` or `[label]` in a drawn card's words would then become, once the card is shown as text
+    const bodyDefinesReference = raw.some((segment) => definesReference(segment.text));
+
     const dropped: ParseReason[] = [];
     const segments: ParsedSegment[] = [];
     let cards = 0;
@@ -157,6 +169,8 @@ export function parseReplyBlocks(body: unknown, blocks: unknown): ParsedReply {
             if (plainText(valid) !== text) throw new CardRejected("text_mismatch");
             // Each field was checked alone; markup can be split across two of them (a title ending in "[" and a shop name that closes it)
             if (looksLikeMarkup(text)) throw new CardRejected("bad_text");
+            // ...and so can a reference that another part of the body defines (`![sale]` here, `[sale]: https://...` in the words around)
+            if (bodyDefinesReference && hasBracketPair(text)) throw new CardRejected("bad_text");
             if (graphemeLength(text) > MAX_CARD_TEXT_CHARS) throw new CardRejected("too_big");
             // A picture cap only removes pictures: the card's words are the same
             const found = picturesOf(valid).length;
