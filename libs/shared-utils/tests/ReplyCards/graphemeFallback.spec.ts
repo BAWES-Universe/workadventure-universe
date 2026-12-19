@@ -93,6 +93,36 @@ describe("graphemeLength in a browser without Intl.Segmenter", () => {
         expect(() => readText("👩\u093E\u200D".repeat(73) + "👩", 72)).toThrow("too_long");
     });
 
+    it("counts Thai and Lao am, Burmese signs, Arabic prepended marks, Indic conjuncts and control characters like the Segmenter does", async () => {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+        const real = Intl as unknown as Record<string, unknown>;
+        const without: Record<string, unknown> = {};
+        for (const key of Object.getOwnPropertyNames(Intl)) if (key !== "Segmenter") without[key] = real[key];
+        vi.stubGlobal("Intl", without);
+        vi.resetModules();
+        const { graphemeLength, readText } = await import("../../src/ReplyCards/text");
+        const count = (text: string) => Array.from(segmenter.segment(text)).length;
+        // Fixed expectations, which hold wherever the Segmenter knows the rule they test
+        expect(graphemeLength("\u0E01\u0E33")).toBe(1); // Thai sara am attaches
+        expect(graphemeLength("\u0E01\u0E33".repeat(72))).toBe(72);
+        expect(graphemeLength("\u1000\u102B")).toBe(2); // a Burmese sign that starts a new character
+        expect(graphemeLength("\u1000\u102B".repeat(37))).toBe(74);
+        expect(() => readText("\u1000\u102B".repeat(37), 72)).toThrow("too_long");
+        expect(graphemeLength("\u0600a")).toBe(1); // an Arabic number sign takes the letter after it
+        expect(graphemeLength("\u0600a".repeat(72))).toBe(72);
+        expect(() => readText("\u0600a".repeat(72), 72)).not.toThrow();
+        expect(graphemeLength("\r\n")).toBe(1);
+        expect(graphemeLength("\n\u0301")).toBe(2); // a mark after a line break is a character of its own
+        expect(graphemeLength("a\n\u0301b")).toBe(4);
+        // The Indic conjunct rule (क्ष is one character) is newer than some Segmenters: compare where this one has it
+        if (count("\u0915\u094D\u0937") === 1) {
+            expect(graphemeLength("\u0915\u094D\u0937")).toBe(1);
+            expect(graphemeLength("\u0915\u094D\u0937".repeat(72))).toBe(72);
+            expect(() => readText("\u0915\u094D\u0937".repeat(72), 72)).not.toThrow();
+            expect(graphemeLength("\u0915\u094D\u200D\u0937")).toBe(count("\u0915\u094D\u200D\u0937"));
+        }
+    });
+
     it("counts the same as the Segmenter on thousands of strings made of letters, pictographs, joiners and marks", async () => {
         const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
         const real = Intl as unknown as Record<string, unknown>;
@@ -120,9 +150,31 @@ describe("graphemeLength in a browser without Intl.Segmenter", () => {
             "각", // syllable LVT
             "🇦",
             "🇧",
+            "\n",
+            "\r",
+            "\u0600", // a prepended mark
+            "\u0E33", // Thai sara am
+            "\u102B", // a Burmese sign that is not a SpacingMark (no Burmese letter here: newer Unicode versions count it in conjuncts)
+            "\u0915", // क
+            "\u0937", // ष
+            "\u094D", // a virama
+            "\u0995", // Bengali ka
+            "\u09CD", // Bengali virama
+            "\u{E0067}", // a tag character
         ];
+        // The Indic conjunct rule is newer than some Segmenters: leave those characters out where this one lacks it
+        if (Array.from(segmenter.segment("\u0915\u094D\u0937")).length !== 1) {
+            for (const dropped of ["\u0915", "\u0937", "\u094D", "\u0995", "\u09CD"])
+                alphabet.splice(alphabet.indexOf(dropped), 1);
+        }
         let seed = 12345;
-        const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        // mulberry32: a small generator that does not fall into short cycles
+        const next = () => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
         const different: string[] = [];
         for (let round = 0; round < 20000; round++) {
             let text = "";

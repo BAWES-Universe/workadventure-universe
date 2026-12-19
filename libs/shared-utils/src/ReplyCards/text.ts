@@ -140,17 +140,57 @@ const segmenter: { segment(input: string): Iterable<unknown> } | undefined =
         : undefined;
 
 /**
- * Without `Intl.Segmenter`: code points, following the grapheme rules where they matter for a count. A mark that attaches to the character
- * before it counts for nothing (a combining mark, a variation selector, a skin tone, a joiner, a tag character), and the second letter of
- * a flag joins the first. A zero width joiner joins the NEXT character only between two pictographs (an emoji sequence: a family, a
- * profession); between letters it joins nothing, so `a` + joiner + `a` repeated is as many characters as it looks, never one.
+ * Without `Intl.Segmenter`: the grapheme cluster rules of Unicode (UAX #29) for the cases a caption can reach, so a limit counts the same
+ * as it does where the Segmenter exists. Break classes come from the Unicode properties a regular expression can ask for, with the few
+ * lists the language has no property for written out (Prepend, the spacing marks that are not SpacingMark, the Indic consonants).
  */
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
+const GRAPHEME_EXTEND = /\p{Grapheme_Extend}/u;
+const SPACING_MARK = /\p{Mc}/u;
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]/u;
 
-/** The Hangul jamo and syllable types that join into one syllable block (L + V + T): L before L/V/LV/LVT, LV or V before V/T, LVT or T before T. */
-type HangulType = "L" | "V" | "T" | "LV" | "LVT";
+type Hangul = "L" | "V" | "T" | "LV" | "LVT";
+type Break = "CR" | "LF" | "Control" | "Prepend" | "Extend" | "ZWJ" | "Spacing" | "RI" | "Other";
 
-function hangulTypeOf(code: number): HangulType | null {
+function inRanges(code: number, ranges: readonly number[]): boolean {
+    for (let i = 0; i < ranges.length; i += 2) if (code >= ranges[i] && code <= ranges[i + 1]) return true;
+    return false;
+}
+
+// Characters that attach to what comes AFTER them (Grapheme_Cluster_Break=Prepend)
+const PREPEND = [
+    0x600, 0x605, 0x6dd, 0x6dd, 0x70f, 0x70f, 0x890, 0x891, 0x8e2, 0x8e2, 0xd4e, 0xd4e, 0x110bd, 0x110bd, 0x110cd,
+    0x110cd, 0x111c2, 0x111c3, 0x1193f, 0x1193f, 0x11941, 0x11941, 0x11a3a, 0x11a3a, 0x11a84, 0x11a89, 0x11d46, 0x11d46,
+    0x11f02, 0x11f02,
+];
+// Spacing combining marks (Mc) that are NOT SpacingMark (they start a new character), and two letters that are
+const NOT_SPACING = [
+    0x102b, 0x102c, 0x1038, 0x1038, 0x1062, 0x1064, 0x1067, 0x106d, 0x1083, 0x1083, 0x1087, 0x108c, 0x108f, 0x108f,
+    0x109a, 0x109c, 0x1a61, 0x1a61, 0x1a63, 0x1a64, 0xaa7b, 0xaa7b, 0xaa7d, 0xaa7d, 0x11720, 0x11721,
+];
+// Indic conjuncts (GB9c): a consonant, a virama, then a consonant is one character (Devanagari, Bengali, Gujarati, Oriya, Telugu, Malayalam)
+const VIRAMA = [0x94d, 0x94d, 0x9cd, 0x9cd, 0xacd, 0xacd, 0xb4d, 0xb4d, 0xc4d, 0xc4d, 0xd4d, 0xd4d];
+const INDIC_CONSONANT = [
+    0x915, 0x939, 0x958, 0x95f, 0x978, 0x97f, 0x995, 0x9a8, 0x9aa, 0x9b0, 0x9b2, 0x9b2, 0x9b6, 0x9b9, 0x9dc, 0x9dd,
+    0x9df, 0x9df, 0x9f0, 0x9f1, 0xa95, 0xaa8, 0xaaa, 0xab0, 0xab2, 0xab3, 0xab5, 0xab9, 0xaf9, 0xaf9, 0xb15, 0xb28,
+    0xb2a, 0xb30, 0xb32, 0xb33, 0xb35, 0xb39, 0xb5c, 0xb5d, 0xb5f, 0xb5f, 0xb71, 0xb71, 0xc15, 0xc28, 0xc2a, 0xc39,
+    0xc58, 0xc5a, 0xd15, 0xd3a,
+];
+
+function breakClassOf(char: string, code: number): Break {
+    if (char === "\r") return "CR";
+    if (char === "\n") return "LF";
+    if (char === "\u200D") return "ZWJ";
+    if (code >= 0x1f1e6 && code <= 0x1f1ff) return "RI";
+    if (inRanges(code, PREPEND)) return "Prepend";
+    if (GRAPHEME_EXTEND.test(char) || (code >= 0x1f3fb && code <= 0x1f3ff)) return "Extend";
+    if (code === 0xe33 || code === 0xeb3) return "Spacing";
+    if (SPACING_MARK.test(char)) return inRanges(code, NOT_SPACING) ? "Other" : "Spacing";
+    if (CONTROL.test(char)) return "Control";
+    return "Other";
+}
+
+function hangulOf(code: number): Hangul | null {
     if ((code >= 0x1100 && code <= 0x115f) || (code >= 0xa960 && code <= 0xa97c)) return "L";
     if ((code >= 0x1160 && code <= 0x11a7) || (code >= 0xd7b0 && code <= 0xd7c6)) return "V";
     if ((code >= 0x11a8 && code <= 0x11ff) || (code >= 0xd7cb && code <= 0xd7fb)) return "T";
@@ -158,83 +198,52 @@ function hangulTypeOf(code: number): HangulType | null {
     return null;
 }
 
-function hangulJoins(before: HangulType, next: HangulType): boolean {
-    if (before === "L") return next === "L" || next === "V" || next === "LV" || next === "LVT";
+function hangulJoins(before: Hangul, next: Hangul): boolean {
+    if (before === "L") return next !== "T";
     if (before === "LV" || before === "V") return next === "V" || next === "T";
     return next === "T"; // LVT or T
 }
 
-const GRAPHEME_EXTEND = /\p{Grapheme_Extend}/u;
-const MARK = /\p{M}/u;
-
 function approximateGraphemes(text: string): number {
     let count = 0;
-    let afterPictograph = false; // the last character that counted was a pictograph (extending marks after it do not change that)
-    let joinNext = false; // a joiner came right after a pictograph: the next pictograph belongs to it
+    let before: Break | null = null; // the break class of the character right before (null: at the start)
+    let pictures: 0 | 1 | 2 = 0; // 1: a pictograph and its extenders just came; 2: and then a joiner
     let flagHalf = false; // the character right before is the first half of a flag
-    let hangul: HangulType | null = null; // the character right before is a Hangul jamo or syllable of this type
-    let started = false; // a mark with nothing before it (at the very start) is a character of its own
+    let hangul: Hangul | null = null; // the character right before is a Hangul jamo or syllable of this type
+    let indic: 0 | 1 | 2 = 0; // 1: a consonant and its extenders just came; 2: and then a virama
     for (const char of text) {
         const code = char.codePointAt(0) ?? 0;
-        if (char === "\u200D") {
-            // Anything between two regional indicators, or two jamo, ends the pairing
-            flagHalf = false;
-            hangul = null;
-            if (!started) {
-                started = true;
-                count++;
-                continue;
-            }
-            // A joiner joins only right after a pictograph (extending marks between them are fine), and only the very next character
-            joinNext = afterPictograph;
-            afterPictograph = false;
-            continue;
+        const kind = breakClassOf(char, code);
+        let joins: boolean;
+        if (before === null || before === "CR" || before === "LF" || before === "Control") {
+            joins = before === "CR" && kind === "LF"; // only CR LF is one character; any other control stands alone
+        } else if (kind === "CR" || kind === "LF" || kind === "Control") {
+            joins = false;
+        } else if (kind === "Extend" || kind === "ZWJ" || kind === "Spacing" || before === "Prepend") {
+            joins = true;
+        } else if (hangul && hangulOf(code) && hangulJoins(hangul, hangulOf(code) as Hangul)) {
+            joins = true;
+        } else if (kind === "RI") {
+            joins = flagHalf;
+        } else if (pictures === 2 && PICTOGRAPH.test(char)) {
+            joins = true;
+        } else {
+            joins = indic === 2 && inRanges(code, INDIC_CONSONANT);
         }
-        const extends_ =
-            char === "\u200C" ||
-            GRAPHEME_EXTEND.test(char) ||
-            (code >= 0xfe00 && code <= 0xfe0f) ||
-            (code >= 0x1f3fb && code <= 0x1f3ff) ||
-            (code >= 0xe0020 && code <= 0xe007f);
-        if (extends_ || MARK.test(char)) {
-            // A mark between the joiner and the next character ends the join (the rule wants the joiner right before the pictograph)
-            joinNext = false;
-            flagHalf = false;
-            hangul = null;
-            // A spacing mark (Devanagari ा, for one) attaches to the character before it but is not an extender: a joiner after it joins nothing
-            if (!extends_) afterPictograph = false;
-            if (!started) {
-                started = true;
-                count++;
-            }
-            continue;
-        }
-        started = true;
-        const before = hangul;
-        const type = hangulTypeOf(code);
-        hangul = type;
-        const pictograph = PICTOGRAPH.test(char);
-        if (joinNext && pictograph) {
-            joinNext = false;
-            flagHalf = false;
-            hangul = null;
-            afterPictograph = true; // the sequence goes on: a joiner after this pictograph can join the next one
-            continue;
-        }
-        joinNext = false;
-        if (before && type && hangulJoins(before, type)) {
-            flagHalf = false;
-            afterPictograph = false;
-            continue;
-        }
-        const flag = code >= 0x1f1e6 && code <= 0x1f1ff;
-        if (flag && flagHalf) {
-            flagHalf = false;
-            continue;
-        }
-        flagHalf = flag;
-        afterPictograph = pictograph;
-        count++;
+        if (!joins) count++;
+
+        // What the next character may join to
+        const extender = kind === "Extend";
+        if (PICTOGRAPH.test(char)) pictures = 1;
+        else if (extender && pictures === 1) pictures = 1;
+        else if (kind === "ZWJ" && pictures === 1) pictures = 2;
+        else pictures = 0;
+        flagHalf = kind === "RI" && !(joins && flagHalf);
+        hangul = kind === "Other" ? hangulOf(code) : null;
+        if (inRanges(code, INDIC_CONSONANT)) indic = 1;
+        else if (extender && inRanges(code, VIRAMA)) indic = indic >= 1 ? 2 : 0;
+        else if (!(((extender && code !== 0x200c) || kind === "ZWJ") && indic >= 1)) indic = 0; // extenders and the joiner keep a conjunct going, a non-joiner ends it
+        before = kind;
     }
     return count;
 }
