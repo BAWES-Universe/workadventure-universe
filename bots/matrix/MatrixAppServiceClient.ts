@@ -198,13 +198,18 @@ export class MatrixAppServiceClient {
 
     /** Sends a message as this user. A retry passes the first try's `txnId`, so Matrix keeps one message, not two. */
     async sendMessage(userId: string, roomId: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+        return this.sendEvent(userId, roomId, 'm.room.message', content, txnId);
+    }
+
+    /** Sends an event of any type as this user (a message is `m.room.message`). A retry passes the first try's `txnId`. */
+    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
         // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
         // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
         const before = secretsHiddenCount();
         const safe = hideSecretsInContent(content);
         if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,
+            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${encodeURIComponent(txnId)}`,
             safe,
             { params: { user_id: userId } }
         );
@@ -229,40 +234,6 @@ export class MatrixAppServiceClient {
             params: { user_id: userId },
         });
         return Object.keys(response.data?.joined ?? {});
-    }
-
-    /**
-     * Who may read a room's earlier events (`m.room.history_visibility`: shared, joined, invited or world_readable), read as a bot that is in it; null when it
-     * cannot be read. A room that says `shared` or `world_readable` shows everything said before to whoever joins later.
-     */
-    async getHistoryVisibility(userId: string, roomId: string): Promise<string | null> {
-        try {
-            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/m.room.history_visibility`, {
-                params: { user_id: userId },
-            });
-            const value = response.data?.history_visibility;
-            return typeof value === 'string' ? value : null;
-        } catch {
-            return null;
-        }
-    }
-
-    /**
-     * The same setting as it stood when one event was sent (the room's state at that event, from the event's context with no events around it): a history setting
-     * changed later does not change who could read what was said before. Null when it cannot be read.
-     */
-    async getHistoryVisibilityAt(userId: string, roomId: string, eventId: string): Promise<string | null> {
-        try {
-            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/context/${encodeURIComponent(eventId)}`, {
-                params: { user_id: userId, limit: 0 },
-            });
-            const state = Array.isArray(response.data?.state) ? (response.data.state as Array<{ type?: string; state_key?: string; content?: { history_visibility?: unknown } }>) : [];
-            const entry = state.find((item) => item.type === 'm.room.history_visibility' && (item.state_key ?? '') === '');
-            const value = entry?.content?.history_visibility;
-            return typeof value === 'string' ? value : null;
-        } catch {
-            return null;
-        }
     }
 
     /** One event of a room, read as a bot that is in it; null when it is not there or the bot may not read it. */

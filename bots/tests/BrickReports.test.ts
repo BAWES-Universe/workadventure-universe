@@ -683,8 +683,7 @@ function makeClient(): any {
         sendMessage: vi.fn(async () => '$evt'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]),
-        getHistoryVisibility: vi.fn(async (): Promise<string | null> => 'shared'),
-        getHistoryVisibilityAt: vi.fn(async (): Promise<string | null> => 'shared'),
+        sendEvent: vi.fn(async () => '$pictures'),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
@@ -788,7 +787,7 @@ describe('A note in a Brick\'s direct message', () => {
         expect(reportsDelivered).not.toHaveBeenCalled();
     });
 
-    it('a third person who joined while the pictures of its cards were stored gets no picture update at all (no note key, no draft words, no repeated words)', async () => {
+    it('a third person who joined while the pictures of its cards were stored gets no pictures event at all (a chat that is no longer only theirs)', async () => {
         const { bridge, client, deps } = makeBridge();
         const BOB = '@bob:matrix.test';
         const built = buildReplyBlocks([
@@ -799,7 +798,7 @@ describe('A note in a Brick\'s direct message', () => {
         if (!built.ok) throw new Error('fixture does not build');
         const text = built.reply.body;
         const blocks = built.reply.blocks;
-        // The words go first; Bob joins while the first picture is being stored, and the one edit that follows must carry no note fields
+        // The words go first; Bob joins while the first picture is being stored, and the one pictures event that follows must carry nothing of the notes
         client.uploadMedia = vi.fn(async () => {
             await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
             return 'mxc://matrix.test/pic';
@@ -814,10 +813,10 @@ describe('A note in a Brick\'s direct message', () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(message('Show me lamps and tell the team'));
         await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
-        // Bob is in the room now: the edit repeats the words in a new event for everyone there, so none goes (the person has the words and the tiles already)
+        // Bob is in the room now: the chat is no longer theirs alone, so no event goes (the person has the words and the tiles already)
         await new Promise((resolve) => setTimeout(resolve, 150));
-        const edits = () => [...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'));
-        expect(edits()).toHaveLength(0);
+        expect(client.sendEvent).not.toHaveBeenCalled();
+        expect([...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'))).toHaveLength(0);
     });
 
     it('an answer with no note sends plain words, as before', async () => {
