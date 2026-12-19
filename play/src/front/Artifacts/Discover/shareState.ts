@@ -56,8 +56,16 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         try {
             const { discover } = await (await api()).getDiscoverStatus(id);
             if (call !== generation) return;
-            if (!forPublication(discover, publication)) throw new Error("Publication changed");
-            patch({ status: discover, delayed: false, problem: undefined });
+            if (!forPublication(discover, publication)) {
+                patch({ status: undefined, delayed: false, problem: discoverWords(locale).failed });
+                return;
+            }
+            patch({
+                status: discover,
+                requested: discover.held && discover.itemId === current.status?.itemId && current.requested,
+                delayed: false,
+                problem: undefined,
+            });
         } catch {
             if (call === generation)
                 patch({

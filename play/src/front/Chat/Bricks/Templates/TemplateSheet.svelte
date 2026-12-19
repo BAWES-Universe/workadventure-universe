@@ -9,6 +9,7 @@
     import { keepFocusInside } from "../keepFocusInside";
     import { makeMyBrickFromTemplate } from "../MyBricksStore";
     import { newBricksLimitLine, newBricksLimitOf } from "../NewBrick";
+    import DiscoverTemplate from "./DiscoverTemplate.svelte";
     import { openBrickPage } from "./OpenBrick";
     import { missingNeeds, type TemplatePreview } from "./Template";
     import { readTemplatePreview, setTemplateStar } from "./Templates";
@@ -25,6 +26,7 @@
      */
     export let isOpen: boolean;
     export let templateId: string;
+    export let discoverVersion: number | undefined = undefined;
 
     type Phase = "loading" | "ready" | "failed" | "gone";
 
@@ -52,10 +54,40 @@
             phase = read.why;
             return;
         }
+        // A maker can replace a template between the listing check and this preview.
+        if (discoverVersion !== undefined && (read.value.id !== templateId || read.value.version !== discoverVersion)) {
+            phase = "gone";
+            return;
+        }
         preview = read.value;
         name = read.value.name;
         starred = read.value.starred;
         phase = "ready";
+    }
+
+    function fitGallery(node: HTMLElement) {
+        if (discoverVersion === undefined) return;
+        const gallery = document.querySelector<HTMLElement>(".your-artifacts:not(.hidden)");
+        if (!gallery) return;
+        function fit() {
+            const rect = gallery?.getBoundingClientRect();
+            if (!rect || !rect.width || !rect.height) return;
+            // Keep the full modal click shield even though only the gallery is dimmed.
+            const edges = [rect.top, window.innerWidth - rect.right, window.innerHeight - rect.bottom, rect.left];
+            const inset = (gap: number) => edges.map((n) => Math.max(0, n) + gap + "px").join(" ");
+            node.style.setProperty("--gallery-inset", inset(0));
+            node.style.padding = inset(10);
+        }
+        fit();
+        const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+        observer?.observe(gallery);
+        window.addEventListener("resize", fit);
+        return {
+            destroy: () => {
+                observer?.disconnect();
+                window.removeEventListener("resize", fit);
+            },
+        };
     }
 
     onMount(() => {
@@ -114,7 +146,7 @@
 
 {#if isOpen}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="tp-scrim" on:click|self={closeModal}>
+    <div class="tp-scrim" class:discover={discoverVersion !== undefined} use:fitGallery on:click|self={closeModal}>
         <form
             class="tp-sheet u-surface"
             role="dialog"
@@ -125,16 +157,20 @@
             transition:fly={{ y: 16, duration: 200 }}
             on:submit|preventDefault={create}
         >
-            <button
-                type="button"
-                class="u-close absolute top-2 end-2"
-                aria-label={$LL.chat.brick.closeCard()}
-                data-testid="templateSheetClose"
-                on:click={closeModal}
-            >
-                <IconX font-size="20" />
-            </button>
-            {#if phase === "ready" && preview}
+            {#if discoverVersion === undefined || phase !== "ready"}
+                <button
+                    type="button"
+                    class="u-close absolute top-2 end-2"
+                    aria-label={$LL.chat.brick.closeCard()}
+                    data-testid="templateSheetClose"
+                    on:click={closeModal}
+                >
+                    <IconX font-size="20" />
+                </button>
+            {/if}
+            {#if phase === "ready" && preview && discoverVersion !== undefined}
+                <DiscoverTemplate {preview} {missing} {ready} back={closeModal} />
+            {:else if phase === "ready" && preview}
                 <h2 id="template-sheet-title" class="u-display tp-title">{t.previewTitle({ name: preview.name })}</h2>
                 <p class="tp-sub">
                     {maker ? t.previewSub({ maker }) : t.previewSubNoMaker()}
@@ -274,6 +310,28 @@
 {/if}
 
 <style>
+    .tp-scrim.discover {
+        align-items: flex-end;
+        box-sizing: border-box;
+        padding: 10px;
+        background: transparent;
+    }
+    .tp-scrim.discover::before {
+        content: "";
+        position: absolute;
+        inset: var(--gallery-inset, 0);
+        background: #0008;
+        pointer-events: none;
+        border-radius: 18px;
+    }
+    .discover .tp-sheet {
+        max-width: 456px;
+        padding: 16px;
+        background: #1b1927;
+        border: 1px solid #ffffff29;
+        border-radius: 18px;
+        gap: 10px;
+    }
     .tp-go {
         height: 44px;
         margin: 0;

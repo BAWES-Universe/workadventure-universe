@@ -3,53 +3,72 @@
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discoverShare";
     import type { PublishState } from "../publishState";
-    import { canTurnOn, shelfChoice, statusTitle } from "./share";
+    import { canTurnOn, shelfChoice } from "./share";
     import type { ShareState } from "./shareState";
+    import DiscoverStatus from "./DiscoverStatus.svelte";
+
     export let controller: ShareState;
     export let publication: PublishState;
     export let changing: boolean;
     export let publishedAt: string;
     export let publicTitle: string | undefined;
-    let toggle: HTMLButtonElement;
+    let choice: HTMLButtonElement;
     let cancelButton: HTMLButtonElement;
-    let consent = false;
+    let confirm: "list" | "remove" | undefined;
+
     $: words = discoverWords($locale);
-    $: ar = $locale.toLowerCase().startsWith("ar");
-    $: language = ar ? ("ar" as const) : ("en" as const);
+    $: language = $locale.startsWith("ar") ? ("ar" as const) : ("en" as const);
     $: status = $controller.status;
     $: busy = changing || !!$controller.pending;
     $: eligible = canTurnOn(publication, true, busy);
-    $: if (!eligible || status?.on || !status) consent = false;
-    async function ask() {
-        if (busy || !status) return;
-        if (status.on) return controller.save({ on: false });
-        if (!eligible) return;
-        consent = true;
+    $: selected = !!status?.on && publication.kind === "published";
+    $: suggestion = $controller.shelves.find((row) => row.id === status?.shelf.auto);
+    $: if (confirm && (!status || busy || (confirm === "list" ? status.on || !eligible : !status.on))) {
+        confirm = undefined;
+    }
+
+    // Choosing the link row for a listed page removes only its listing, never its link.
+    export function askToRemove() {
+        if (!busy && status?.on) void ask("remove");
+    }
+    async function ask(action: "list" | "remove") {
+        confirm = action;
         await tick();
         cancelButton?.focus();
     }
     async function cancel() {
-        consent = false;
+        confirm = undefined;
         await tick();
-        toggle?.focus();
+        choice?.focus();
     }
     function keys(event: KeyboardEvent) {
         event.stopPropagation();
-        if (event.key === "Escape" && consent) {
+        if (event.key === "Escape" && confirm) {
             event.preventDefault();
             void cancel();
         }
     }
 </script>
 
-<section class="discover-setting" dir={ar ? "rtl" : "ltr"} aria-label={words.switchLabel} data-testid="discoverShare">
-    {#if status && consent && eligible}
-        <div class="explain" role="group" aria-label={words.question}>
-            <strong><bdi>{publicTitle || words.publishedPage}</bdi></strong>
-            <small>{publishedAt}</small>
-            <h3>{words.question}</h3>
-            <p>{words.disclosure}</p>
-            <aside>{words.privateEdits}<br />{words.nextPublish}</aside>
+<section dir={language === "ar" ? "rtl" : "ltr"} aria-label={words.listed} data-testid="discoverShare">
+    {#if status && confirm}
+        <div class="explain" role="group" aria-label={confirm === "remove" ? words.removeQuestion : words.question}>
+            {#if confirm === "remove"}
+                <h3>{words.removeQuestion}</h3>
+                <p>
+                    <bdi>{publicTitle || words.publishedPage}</bdi>
+                    {words.leaves}
+                    {selected && !status.held && status.state !== "not_listed"
+                        ? words.linkRemains
+                        : words.accessUnchanged}
+                </p>
+            {:else}
+                <strong><bdi>{publicTitle || words.publishedPage}</bdi></strong>
+                <small>{publishedAt}</small>
+                <h3>{words.question}</h3>
+                <p>{words.consent}</p>
+                <aside>{words.privateEdits}<br />{words.nextPublish}</aside>
+            {/if}
             <div class="actions">
                 <button on:keydown={keys} type="button" bind:this={cancelButton} on:click={cancel}
                     >{words.cancel}</button
@@ -59,7 +78,9 @@
                     type="button"
                     class="primary"
                     data-testid="discoverConfirm"
-                    on:click={() => controller.save({ on: true })}>{words.turnOn}</button
+                    disabled={busy}
+                    on:click={() => confirm && controller.save({ on: confirm === "list" })}
+                    >{confirm === "remove" ? words.remove : words.turnOn}</button
                 >
             </div>
         </div>
@@ -67,76 +88,61 @@
         <button
             on:keydown={keys}
             type="button"
-            bind:this={toggle}
-            role="switch"
-            aria-checked={status.on}
-            aria-label={words.switchLabel}
-            data-testid="discoverSwitch"
-            class="toggle"
-            disabled={busy || (!status.on && !eligible)}
-            on:click={ask}
+            bind:this={choice}
+            role="radio"
+            aria-checked={selected}
+            data-testid="discoverChoice"
+            class="choice"
+            class:picked={selected}
+            disabled={busy || !eligible}
+            on:click={() => !status?.on && ask("list")}
         >
-            <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"><circle cx="12" cy="12" r="10" /><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z" /></svg
-            >
-            <strong>{words.switchLabel}</strong>
-            <span>{status.on ? words.on : words.off}</span><i class:active={status.on} />
-        </button>
-        <div class="explain" aria-live="polite">
-            {#if $controller.pending === "on" || $controller.pending === "off"}
-                <b>{$controller.pending === "on" ? words.savingOn : words.savingOff}</b>
-            {:else if !status.on}
-                <p>
+            <span>
+                <b>{words.listed}</b>
+                <small>
                     {publication.kind === "none"
                         ? words.shareFirst
                         : publication.kind !== "published"
                         ? words.publishFirst
                         : words.disclosure}
-                </p>
-            {:else}
-                <b>{$controller.delayed ? words.longer : statusTitle(status, $controller.shelves, language, words)}</b>
-                {#if status.held}
-                    <button
-                        on:keydown={keys}
-                        type="button"
-                        class="review"
-                        disabled={busy || $controller.requested}
-                        on:click={() => controller.save({ review: true })}
-                    >
-                        {$controller.requested ? words.requested : words.review}
-                    </button>
-                {:else if status.reason && status.state !== "on_discover"}
-                    <p>{status.reason[language]}</p>
+                </small>
+            </span>
+            <i aria-hidden="true" />
+        </button>
+        {#if $controller.pending === "on" || $controller.pending === "off"}
+            <p role="status">{$controller.pending === "on" ? words.savingOn : words.savingOff}</p>
+        {:else if status.on}
+            {#if selected}
+                {#if $controller.shelves.length}
+                    <label>
+                        <small>{words.shelf}</small>
+                        <select
+                            on:keydown={keys}
+                            disabled={busy || !!status.shelf.lock}
+                            value={shelfChoice(status)}
+                            on:change={(event) => controller.save({ shelf: event.currentTarget.value })}
+                        >
+                            <option value="auto">
+                                {suggestion ? suggestion.label[language] + " · " + words.suggested : words.automatic}
+                            </option>
+                            {#each $controller.shelves.filter((s) => s.id !== "new") as row (row.id)}
+                                <option value={row.id}>{row.label[language]}</option>
+                            {/each}
+                            <option value="none">{words.newOnly}</option>
+                        </select>
+                    </label>
+                    {#if status.shelf.lock}<small>{words.locked}</small>{/if}
+                {:else if $controller.shelvesFailed}
+                    <button on:keydown={keys} type="button" on:click={controller.shelves}>{words.retryShelves}</button>
                 {/if}
-                {#if status.state === "not_listed"}<p>{words.kept}</p>{/if}
+                <!-- Only the plain cover exists in the current listing contract. -->
+                <div class="cover"><small>{words.picture}</small>{words.cover}</div>
+                <small class="help">{words.check} {words.privateEdits}</small>
+            {:else}
+                <button on:keydown={keys} type="button" disabled={busy} on:click={askToRemove}>{words.remove}</button>
             {/if}
-            {#if $controller.shelves.length}
-                <label
-                    >{words.shelf}
-                    <select
-                        on:keydown={keys}
-                        disabled={busy || !!status.shelf.lock}
-                        value={shelfChoice(status)}
-                        on:change={(event) => controller.save({ shelf: event.currentTarget.value })}
-                    >
-                        <option value="auto">{words.automatic}</option>
-                        {#each $controller.shelves.filter((s) => s.id !== "new") as row (row.id)}
-                            <option value={row.id}>{row.label[language]}</option>
-                        {/each}
-                        <option value="none">{words.newOnly}</option>
-                    </select>
-                </label>
-                {#if status.shelf.lock}<small>{words.locked}</small>{/if}
-            {:else if $controller.shelvesFailed}
-                <button on:keydown={keys} type="button" on:click={controller.shelves}>{words.retryShelves}</button>
-            {/if}
-        </div>
+            <DiscoverStatus {controller} {changing} />
+        {/if}
     {:else if !$controller.problem}
         <div class="explain" role="status">{words.loading}</div>
     {/if}
@@ -149,16 +155,14 @@
 </section>
 
 <style>
-    .discover-setting {
-        margin: 8px 2px 2px;
+    section {
+        display: grid;
+        gap: 6px;
+        grid-template-columns: minmax(0, 1fr);
         flex: none;
-        color: #f8f6ff;
-        background: #211d33;
-        border: 1px solid #675085;
-        border-radius: 15px;
-        overflow: hidden;
         text-align: start;
-        font: 14px/1.45 Inter, system-ui, sans-serif;
+        color: #fff;
+        font: 14px/1.3 Inter, system-ui, sans-serif;
         overflow-wrap: anywhere;
     }
     button,
@@ -166,11 +170,11 @@
         font: inherit;
         color: inherit;
         cursor: pointer;
-        border: 1px solid #635778;
-        background: #312b45;
-        border-radius: 18px;
+        border: 1px solid #ffffff26;
+        background: #ffffff12;
+        border-radius: 22px;
         padding: 7px 12px;
-        min-height: 38px;
+        min-height: 42px;
         font-weight: 600;
     }
     button:disabled,
@@ -181,104 +185,93 @@
     button:focus-visible,
     select:focus-visible {
         outline: 2px solid #d3c5ff;
-        outline-offset: -3px;
+        outline-offset: 1px;
     }
     button:hover:enabled {
         background-color: #483566;
     }
-    .toggle,
-    label,
+    .choice,
     .actions {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
     }
-    .toggle {
-        width: 100%;
+    .choice,
+    label,
+    .cover {
         text-align: start;
-        background: linear-gradient(115deg, #493070, #29223e);
-        border: 0;
-        border-radius: 0;
-        padding: 11px 12px;
+        color: #fff;
+        font-weight: normal;
+        background: #ffffff08;
+        border: 1px solid #ffffff15;
+        border-radius: 12px;
+        padding: 5px 12px;
     }
-    strong {
+    .choice span {
         flex: 1;
-        font-size: 15px;
     }
-    .toggle span {
-        font-size: 13px;
+    .choice.picked {
+        background: #8629fc2e;
+        border-color: #a78bfab3;
     }
     i {
-        display: flex;
-        flex: none;
-        align-items: center;
-        width: 40px;
-        height: 24px;
-        border-radius: 16px;
-        background: #635e75;
-        border: 1px solid #948ba8;
-        padding: 2px;
         box-sizing: border-box;
-    }
-    i.active {
-        background: #7141e5;
-        justify-content: flex-end;
-    }
-    i:before {
-        content: "";
-        height: 18px;
-        width: 18px;
+        width: 20px;
+        height: 20px;
         border-radius: 50%;
-        background: white;
-        box-shadow: 0 1px 4px #0005;
+        border: 2px solid #ffffff59;
     }
-    .explain {
-        padding: 11px 13px;
-    }
-    label {
-        justify-content: space-between;
-        margin-top: 10px;
+    .picked i {
+        border: 0;
+        background: radial-gradient(circle, #fff 0 4px, transparent 4.5px), linear-gradient(135deg, #8629fc, #4156f6);
     }
     select {
-        min-width: 0;
-        max-width: 78%;
-        font-size: 13px;
-        border-radius: 10px;
+        padding: 1px 0;
+        min-height: 22px;
+        font-weight: normal;
+        background: transparent;
+        color-scheme: dark;
+        width: 100%;
+        border: 0;
+        border-radius: 4px;
     }
-    h3 {
-        font-size: 18px;
-        font-weight: 700;
-        margin: 12px 0 6px;
-    }
-    aside {
-        background: #312a48;
-        border: 1px solid #544574;
-        padding: 10px;
-        border-radius: 12px;
-        margin: 12px 0;
-    }
-    b {
-        color: #e2d8ff;
+    .cover small,
+    label small {
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-size: 11px;
+        font-weight: 600;
     }
     small {
         display: block;
+        color: #c5bfd2;
+        font-size: 12px;
+    }
+    .help,
+    .explain {
+        padding: 4px 6px;
+    }
+    h3 {
+        font: 700 17px/1.3 Inter, system-ui, sans-serif;
+        text-transform: none;
+        margin: 4px 0 8px;
+    }
+    aside {
+        font-size: 13px;
         color: #cec4e6;
+        margin: 10px 0;
     }
     p {
-        margin: 0;
-        color: #eeeaf9;
+        margin: 0 0 10px;
     }
     .actions {
         flex-wrap: wrap;
     }
+    .actions button {
+        flex: 1 1 auto;
+    }
     .primary {
-        flex: auto;
         background: linear-gradient(110deg, #8432e7, #4944e8);
         border: 0;
-    }
-    .review,
-    [role="alert"] button {
-        display: block;
-        margin-top: 8px;
     }
 </style>

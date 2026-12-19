@@ -7,6 +7,7 @@
     import Card from "../Card.svelte";
 
     export let all: boolean;
+    export let yours = false;
     export let showAll: () => void;
     export let onOpen: (card: DiscoverCard) => void;
     export let depth = 1;
@@ -52,11 +53,12 @@
         <small>{w.privateStars}</small>
     {:else if page.items.length}
         <div class="between">
-            <h3>{w.starred}</h3>
+            <h3>
+                {w.starred}
+                {#if yours && !page.next}<small>{page.items.length.toLocaleString($locale)}</small>{/if}
+            </h3>
             <button type="button" class="text-action" data-testid="savedStarred" on:click={showAll}>{w.seeAll}</button>
         </div>
-    {:else}
-        <button type="button" class="text-action" data-testid="savedStarred" on:click={showAll}>{w.starred}</button>
     {/if}
     {#if error}
         <p role="alert">{w.failed}</p>

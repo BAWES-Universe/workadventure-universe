@@ -25,7 +25,11 @@ vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: showWindow }));
 vi.mock("../../Chat/Bricks/Templates/OpenTemplates", () => ({ openTemplateSheet: showTemplate }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goToSignIn: signIn } }));
 vi.mock("../../Connection/LocalUserStore", () => ({
-    localUserStore: { isLogged: () => session.token === "member", getAuthToken: () => session.token },
+    localUserStore: {
+        isLogged: () => session.token === "member",
+        getLocalUser: () => ({ uuid: session.token }),
+        getAuthToken: () => session.token,
+    },
 }));
 vi.mock("../../../i18n/i18n-svelte", () => {
     const locale = writable("en-US");
@@ -103,6 +107,7 @@ function mount() {
 }
 
 beforeEach(async () => {
+    sessionStorage.clear();
     session.token = "member";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
         const action = url.split("/artifacts/")[1];
@@ -157,6 +162,10 @@ describe("Discover in the artifact window", () => {
         session.token = "guest";
         view = new GalleryWindow({ target: list, props: { visible: true } });
         expect(cards()).toHaveLength(0);
+        expect(Array.from(list.querySelectorAll("nav button"), (button) => button.textContent)).toEqual([
+            "Discover",
+            "Yours",
+        ]);
         openDiscover("quiz");
         await arrived(quiz.title);
         expect(showWindow).toHaveBeenCalledOnce();
@@ -172,7 +181,29 @@ describe("Discover in the artifact window", () => {
         expect(cards()).toHaveLength(0);
     });
 
-    it("starts with real Picks, New first in the shelf row, then searches by kind using the server", async () => {
+    it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
+        const yesterday = Date.now() - 86400000;
+        sessionStorage.setItem("discover:lastVisit:member", String(yesterday));
+        page.mockImplementation(({ shelf }) => ({
+            items:
+                shelf === "picks"
+                    ? []
+                    : [
+                          { ...quiz, listedAt: new Date(yesterday + 5000).toISOString() },
+                          { ...template, listedAt: new Date(yesterday).toISOString() },
+                      ],
+            next: null,
+        }));
+        mount();
+        await arrived(quiz.title);
+        expect(text()).toContain("New since");
+        expect(text()).not.toContain(template.title);
+        await click("AllNew");
+        await arrived(template.title);
+        expect(text()).not.toContain("New since");
+    });
+
+    it("starts with real Picks, All first in the shelf row, then searches by kind using the server", async () => {
         page.mockImplementation(({ shelf, format }) => ({
             items: [{ ...(shelf === "picks" || format === "brick_template" ? template : quiz) }],
             next: null,
@@ -183,7 +214,7 @@ describe("Discover in the artifact window", () => {
         expect(text()).toContain(words.pickedBy);
         expect(find('[data-testid="discoverCard"]').textContent).toContain(template.title);
         expect(page).toHaveBeenCalledWith(expect.objectContaining({ shelf: "picks" }));
-        expect(find('[data-testid="discoverShelf"]').textContent).toBe("New");
+        expect(find('[data-testid="discoverShelf"]').textContent).toBe(words.all);
         expect(text()).toContain("Sara");
         expect(text()).toContain("Scout");
         await click("Shelf", 1);
@@ -199,7 +230,7 @@ describe("Discover in the artifact window", () => {
         );
         expect(text()).toContain(words.make);
         await click("Open");
-        await vi.waitFor(() => expect(showTemplate).toHaveBeenCalledWith("template"));
+        await vi.waitFor(() => expect(showTemplate).toHaveBeenCalledWith("template", template.version));
         expect(open).not.toHaveBeenCalled();
     });
 
@@ -212,6 +243,8 @@ describe("Discover in the artifact window", () => {
                 : { items: [quiz], next: cursor }
         );
         const gallery = mount();
+        await arrived(quiz.title);
+        await click("AllNew");
         await arrived(quiz.title);
         await byLabel(words.more);
         await arrived(template.title);
@@ -377,6 +410,50 @@ describe("Discover in the artifact window", () => {
         await arrived(words.sent);
         expect(report).toHaveBeenLastCalledWith({ listingId: quiz.listingId, reason: "scam", text: "Fake sign-in" });
         expect(list.querySelector("dialog")).toBeNull();
+    });
+
+    it("opens the new private copy once, with the approved version and no source chat", async () => {
+        const result = { ...quiz, id: "copy", version: 1, kind: "app", makerName: "Scout" };
+        const create = vi.fn().mockResolvedValue({ artifact: result });
+        post.mockImplementation((path, body) => (path === "quiz/copy" ? create(body) : detail(body)));
+        view = new OpenActions({ target: list, props: { id: "quiz", version: 3, canCopy: true } });
+        await arrived(words.myCopy);
+        const copy = find('[data-testid="discoverCopy"]');
+        copy.click();
+        copy.click();
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(create).toHaveBeenCalledOnce();
+        expect(create).toHaveBeenCalledWith({ version: 3 });
+        expect(open).toHaveBeenCalledWith(
+            { id: "copy", version: 1, kind: "app", title: quiz.title, maker: "Scout" },
+            undefined
+        );
+    });
+
+    it("never offers a disallowed copy or opens a replacement when the copy fails", async () => {
+        const actions = new OpenActions({ target: list, props: { id: "quiz", version: 3 } });
+        view = actions;
+        await arrived(words.report);
+        expect(text()).not.toContain(words.myCopy);
+        actions.$set({ canCopy: true });
+        await arrived(words.myCopy);
+        post.mockRejectedValueOnce(new Error("refused"));
+        await click("Copy");
+        await arrived(words.copyFailed);
+        expect(open).not.toHaveBeenCalled();
+        expect(text()).toContain(words.report);
+    });
+
+    it("keeps Library and private rows out of a visitor’s Discover window", async () => {
+        session.token = "guest";
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        await byLabel("Discover");
+        await arrived(quiz.title);
+        expect(Array.from(list.querySelectorAll("nav button"), (button) => button.textContent?.trim())).toEqual([
+            "Discover",
+            "Yours",
+        ]);
+        expect(post.mock.calls.some(([path]) => path === "discover/starred")).toBe(false);
     });
 
     it("drops the previous account's late Starred result", async () => {

@@ -108,6 +108,49 @@ describe("Discover proxy", () => {
         expect(post).not.toHaveBeenCalled();
     });
 
+    it("copies the selected version through Orbit with the signed-in viewer and returns no file or chat data", async () => {
+        const path = target.subjectId + "/copy";
+        const artifact = {
+            id: "00000000-0000-4000-8000-000000000002",
+            title: "Quiz",
+            version: 1,
+            kind: "app",
+            makerName: "Scout",
+            openScope: "chat",
+            chatKind: null,
+        };
+        const body = { version: 2 };
+        for (const invalid of [
+            {},
+            { version: 0 },
+            { version: 1.5 },
+            { ...body, viewer: who },
+            { ...body, chat: { kind: "dm", ref: "room" } },
+        ]) {
+            // eslint-disable-next-line no-await-in-loop -- Check each refusal before the successful write.
+            expect((await request(path, invalid)).status).toBe(400);
+        }
+        expect((await request(path, body, "guest")).status).toBe(401);
+        expect(post).not.toHaveBeenCalled();
+        post.mockResolvedValue({
+            data: {
+                artifact: { ...artifact, owner: { name: "Sara" } },
+                you: { owner: true },
+                version: { url: "private" },
+            },
+        });
+        const response = await request(path, body);
+        expect(response.headers.get("cache-control")).toContain("no-store");
+        expect(await response.json()).toEqual({ artifact, you: { owner: true } });
+        expect(post).toHaveBeenCalledWith(
+            "https://orbit.example/api/artifacts/" + path,
+            { ...body, viewer: who },
+            config
+        );
+        post.mockResolvedValue({ data: { artifact: { ...artifact, openScope: "link" }, you: { owner: true } } });
+        expect((await request(path, body)).status).toBe(502);
+    });
+
     it("only accepts fixed reasons, bounded notes, and no arbitrary facts", async () => {
         expect((await request("discover/report", { ...report, reason: "freeform" })).status).toBe(400);
         expect((await request("discover/report", { ...report, text: "q".repeat(REPORT_MAX + 1) })).status).toBe(400);

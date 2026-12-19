@@ -4,7 +4,7 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { ArtifactChat } from "../../ArtifactApi";
     import { signIn } from "../target";
-    import { has, listCollections, toggleEntry, type Collection, type Versioned } from "./api";
+    import { has, itemCount, listCollections, toggleEntry, type Collection, type Versioned } from "./api";
     import CollectionForm from "./CollectionForm.svelte";
     import "./saved.css";
 
@@ -74,7 +74,7 @@
         }}
     >
         <div class="stack">
-            <h3>{w.add}</h3>
+            <h3>{w.addTitle}</h3>
             {#if !signedIn}
                 <button type="button" on:click={signIn}>{w.signIn}</button>
             {:else if mine}
@@ -87,18 +87,23 @@
                         on:click={() => toggle(collection)}
                     >
                         <span class="check" aria-hidden="true">{has(collection, item) ? "✓" : ""}</span>
-                        <span
-                            ><bdi>{collection.title}</bdi><small
-                                >{collection.state === "public" ? w.publicNote : w[collection.state]}</small
-                            ></span
-                        >
+                        <span>
+                            <bdi>{collection.title}</bdi>
+                            <small>
+                                {#if collection.state === "public"}
+                                    {w.publicNote}
+                                {:else}
+                                    {w[collection.state]} · {itemCount(collection, $locale)}
+                                {/if}
+                            </small>
+                        </span>
                     </button>
                 {/each}
                 {#if editing}
                     <CollectionForm saved={created} close={() => (editing = false)} />
                 {:else}
                     <button type="button" class="row" disabled={busy} on:click={() => (editing = true)}
-                        ><span aria-hidden="true">＋</span>{w.newCollection}</button
+                        ><span class="check new" aria-hidden="true">＋</span>{w.newCollection}</button
                     >
                 {/if}
                 <small>{w.privateNote}</small>
@@ -151,6 +156,17 @@
     }
     dialog::backdrop {
         background: #0705109c;
+    }
+    dialog h3 {
+        text-transform: uppercase;
+        color: var(--mute);
+        font-size: 12px;
+    }
+    dialog .primary {
+        border-radius: 24px;
+    }
+    .check.new {
+        border-style: dashed;
     }
     .choice[aria-pressed="true"] {
         background: #773de92a;

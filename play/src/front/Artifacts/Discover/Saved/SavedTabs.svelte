@@ -21,6 +21,7 @@
         | { kind: "mine" | "stars" | "settings" };
     export let visible: boolean;
     export let home: boolean;
+    export let yours = false;
     export let onOpen: (card: DiscoverCard) => void;
     export let expanded = false;
     export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
@@ -65,6 +66,9 @@
     function showPublic({ id }: Collection) {
         push({ kind: "collection", id, owner: false });
     }
+    function showMine({ id }: Collection) {
+        push({ kind: "collection", id, owner: true });
+    }
 </script>
 
 <div class="saved-gallery ph-no-capture" bind:this={panel}>
@@ -89,34 +93,49 @@
                 {:else if tab.kind === "stars"}
                     <Starred all showAll={() => push({ kind: "stars" })} {onOpen} bind:depth />
                 {:else if tab.kind === "mine"}
-                    <MyCollections
-                        show={(collection) => push({ kind: "collection", id: collection.id, owner: true })}
-                    />
+                    <MyCollections show={showMine} />
                 {:else if tab.kind === "settings"}
                     <MakerSettings preview={() => push({ kind: "maker" })} />
                 {/if}
             {/key}
-        {:else if home}
-            {#if signedIn}
-                <Starred all={false} showAll={() => push({ kind: "stars" })} {onOpen} />
-                <div class="buttons">
-                    <button
-                        type="button"
-                        class="pill"
-                        data-testid="myCollections"
-                        on:click={() => push({ kind: "mine" })}>{w.yourCollections}</button
-                    >
-                    <button
-                        type="button"
-                        class="pill"
-                        data-testid="myMakerPage"
-                        on:click={() => push({ kind: "settings" })}>{w.yourPage}</button
-                    >
-                </div>
+        {:else if home && signedIn}
+            <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
+            {#if yours}
+                <MyCollections compact show={showMine}>
+                    <div class="between">
+                        <h3>
+                            <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
+                                >{w.yourCollections}</button
+                            >
+                        </h3>
+                        <button
+                            type="button"
+                            class="text-action"
+                            data-testid="myMakerPage"
+                            on:click={() => push({ kind: "settings" })}>{w.yourPage}</button
+                        >
+                    </div>
+                </MyCollections>
             {/if}
-            <Curated show={showPublic} let:entry>
-                <ListedCard {entry} {onOpen} />
-            </Curated>
         {/if}
     {/if}
 </div>
+<div class="results" hidden={expanded}>
+    <slot />
+</div>
+{#if visible && home && !yours && !tab}
+    <div class="saved-gallery ph-no-capture">
+        <Curated show={showPublic} />
+    </div>
+{/if}
+
+<style>
+    h3 button {
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+    .results:not([hidden]) {
+        display: contents;
+    }
+</style>

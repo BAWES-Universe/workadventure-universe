@@ -96,6 +96,25 @@ describe("Sara’s week", () => {
         expect(text()).toContain("Original project");
     });
 
+    it("shows Library only for confirmed membership and falls back to Yours if it ends", async () => {
+        vi.mocked(loadPersonal)
+            .mockResolvedValueOnce(sara)
+            .mockResolvedValue({ ...sara, teams: [] });
+        vi.mocked(loadTeam).mockResolvedValue({ teamId: "falcon", today: tue, members: [] });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
+        expect(tabs()).toEqual([words.discover, words.yours]);
+        await vi.waitFor(() => expect(tabs()).toContain(words.library));
+        click(words.library);
+        await tick();
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await vi.waitFor(() => expect(text()).toContain(words.recap));
+        expect(tabs()).toEqual([words.discover, words.yours]);
+        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
+    });
+
     it("drops a team’s old work after membership is revoked on return", async () => {
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         vi.mocked(loadTeam)

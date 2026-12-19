@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import Debug from "debug";
 import { galleryRequest } from "../../common/SavedGallery";
-import { browseRoutes, ownerRoutes } from "../../common/Discover";
+import { browseRoutes, memberRoutes } from "../../common/Discover";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
 import { PerUserRateLimiter } from "../services/LinkPreviewService";
@@ -152,7 +152,7 @@ export class ArtifactController extends BaseHttpController {
                 );
             });
         }
-        for (const [action, route] of Object.entries(ownerRoutes)) {
+        for (const [action, route] of Object.entries(memberRoutes)) {
             const path = `/artifacts/:id/${action}`;
             this.app.options(path, (_req, res) => res.status(200).send(""));
             this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
