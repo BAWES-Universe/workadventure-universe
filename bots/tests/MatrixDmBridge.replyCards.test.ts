@@ -533,6 +533,43 @@ describe('a Brick card reply on Matrix', () => {
         expect(pictureEvents()).toHaveLength(0);
     });
 
+    it('starts no upload when the budget ends after the look at the chat was judged, in the turn of the event loop that carries its answer to the upload (check again before the request)', async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 1_500;
+        let calls = 0;
+        let first = 0;
+        let uploadRead = false;
+        let spent = false;
+        client.getJoinedMembers.mockImplementation(async () => {
+            calls++;
+            if (calls === 1) first = Date.now();
+            // the third read is the one before the first upload
+            if (calls === 3) uploadRead = true;
+            return [ALICE, BOT_USER];
+        });
+        // the look judges time first and the chat last: this is the last thing it does, so the budget ends after the time was judged and before the upload callback goes on
+        const real = (bridge as any).stillTheirs.bind(bridge);
+        vi.spyOn(bridge as any, 'stillTheirs').mockImplementation((...args: unknown[]) => {
+            if (uploadRead && !spent) {
+                spent = true;
+                while (Date.now() - first < 1_600);
+            }
+            return real(...args);
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(spent).toBe(true), { timeout: 4_000 });
+            await new Promise((resolve) => setTimeout(resolve, 300));
+        } finally {
+            log.mockRestore();
+        }
+        expect(client.uploadMedia).not.toHaveBeenCalled();
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
     it('stops the picture event when the budget ends while it is on its way, and the words are untouched', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
