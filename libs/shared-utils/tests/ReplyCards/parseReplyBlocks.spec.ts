@@ -520,8 +520,13 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
             "> [SALE]: https://tracker.example/pixel.png",
             "[sale]:",
             "[  sale ]: https://tracker.example/pixel.png",
+            // a label may run over a line break: markdown reads `[sa\nle]` as the label "sa le"
+            "[sa\nle]: https://tracker.example/pixel.png",
+            "- [sa\n  le]: https://tracker.example/pixel.png",
+            "> [sa\n> le]: https://tracker.example/pixel.png",
+            "[sale\n]:\nhttps://tracker.example/pixel.png",
         ];
-        for (const title of ["Lamp ![sale]", "Lamp [sale]", "Lamp [white] (2 pack)"]) {
+        for (const title of ["Lamp ![sale]", "Lamp [sale]", "Lamp [white] (2 pack)", "Lamp ![sa le]"]) {
             for (const definition of definitions) {
                 for (const where of ["before", "after"] as const) {
                     const pieces =
@@ -543,6 +548,18 @@ describe("parseReplyBlocks: a card that is not valid becomes its text", () => {
         expect(buildReplyBlocks([{ text: "See [sale] for details." }, { card: withTitle("Lamp [sale]") }]).ok).toBe(
             true
         );
+    });
+
+    it("looks for a definition in linear time, whatever the words around the card hold", () => {
+        for (const prose of [
+            "[\n".repeat(7_000),
+            "> ".repeat(7_000) + "[",
+            "- ".repeat(7_000) + "x",
+            "[a ".repeat(4_500),
+        ]) {
+            const built = buildReplyBlocks([{ text: prose }, { card: lampShortlist }]);
+            expect(built.ok).toBe(true);
+        }
     });
 
     it("takes a normal card with brackets and angle signs in its words, and the fixtures", () => {

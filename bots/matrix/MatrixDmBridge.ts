@@ -28,7 +28,7 @@ import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
-import { addPictures, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
@@ -4227,6 +4227,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
+    /** How long the picture work of one reply may take, counted from the words (tests shorten it). PROVISIONAL, see CARD_PICTURES_BUDGET_MS. */
+    private cardPicturesBudgetMs = CARD_PICTURES_BUDGET_MS;
+
     /**
      * The pictures of a reply whose words are already in the chat (agreed rules D5). It looks for each item's own picture, stores what it found in this chat (an
      * `mxc://` reference: on Matrix anyone signed in who knows the address can open it, so only pictures that are public anyway, shop photos, are stored this way)
@@ -4254,31 +4257,56 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // nothing there, and they show what the reply was about to anyone else in the room
         const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
         const aloneNow = async () => stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true && stillOurs();
+        // One budget for all the picture work, counted from the moment the words were sent (this method starts right after): the reads of who is in the chat are
+        // part of it, so a slow homeserver cannot give the lookup a second budget or hold the event back past the first. The words are never affected.
+        const startedAt = Date.now();
+        const timeLeft = () => this.cardPicturesBudgetMs - (Date.now() - startedAt);
+        const aloneWithin = async (ms: number): Promise<boolean> => {
+            if (ms <= 0) return false;
+            let timer: NodeJS.Timeout | undefined;
+            try {
+                return await Promise.race([
+                    aloneNow(),
+                    new Promise<boolean>((resolve) => {
+                        timer = setTimeout(() => resolve(false), ms);
+                    }),
+                ]);
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        };
         try {
-            if (!(await aloneNow())) {
-                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+            if (!(await aloneWithin(timeLeft()))) {
+                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
+                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
-            const outcome = await addPictures({ body, blocks }, cards.wanted, {
-                store: async (picture, signal) => {
-                    // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the event that would use it is refused by then, and the file would stay.
-                    // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
-                    // the checks that can change while that is asked are made again after it
-                    // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
-                    if (!(await aloneNow()) || !stillOurs()) return null;
-                    return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
-                },
-            });
+            const outcome = await addPictures(
+                { body, blocks },
+                cards.wanted,
+                {
+                    store: async (picture, signal) => {
+                        // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the event that would use it is refused by then, and the file would stay.
+                        // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
+                        // the checks that can change while that is asked are made again after it
+                        // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
+                        if (!(await aloneNow()) || !stillOurs() || signal.aborted) return null;
+                        return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
+                    },
+                    // What is left of the one budget, less the share kept for the last look at the chat
+                    budgetMs: Math.max(0, timeLeft() - FINAL_CHECK_RESERVE_MS),
+                }
+            );
             stored = outcome.report.stored;
             console.log(pictureReportLine(outcome.report));
             if (!outcome.pictures) {
                 outcomeReason = 'not_used';
                 return;
             }
-            // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing
-            if (!(await aloneNow())) {
-                outcomeReason = 'chat_not_theirs';
-                console.log('[ReplyCards] picture_refused:chat_not_theirs');
+            // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing. Out of time counts as refused.
+            if (!(await aloneWithin(timeLeft()))) {
+                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
+                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
             const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>);
