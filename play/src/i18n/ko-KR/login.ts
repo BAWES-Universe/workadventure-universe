@@ -16,6 +16,7 @@ const login: DeepPartial<Translation["login"]> = {
     privacyPolicy: "개인정보 보호정책",
     cookiePolicy: "쿠키 정책",
     continue: "계속하기",
+    hint: "방에 있는 모든 사람에게 이 이름이 아바타 위에 표시됩니다.",
 };
 
 export default login;
