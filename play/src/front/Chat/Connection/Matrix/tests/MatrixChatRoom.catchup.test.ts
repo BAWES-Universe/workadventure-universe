@@ -81,7 +81,10 @@ const ringing = vi.hoisted(() => ({
     chatSoundPlayed: vi.fn(),
 }));
 vi.mock("../../../../Phaser/Game/GameManager", () => ({
-    gameManager: { getCurrentGameScene: () => ({ playSound: ringing.playSound }) },
+    gameManager: {
+        getCurrentGameScene: () => ({ playSound: ringing.playSound }),
+        tryGetCurrentGameScene: () => ({ playSound: ringing.playSound }),
+    },
 }));
 vi.mock("../../../../Connection/LocalUserStore", () => ({ localUserStore: { getChatSounds: () => true } }));
 vi.mock("../../../../Notification/MessageNotification", () => ({ MessageNotification: class {} }));
