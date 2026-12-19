@@ -82,10 +82,34 @@ describe('the words of a reply card and the prompt-leak cleanup', () => {
         expect(kept?.cards).toBeDefined();
     });
 
+    it('drops a card whose words are an instruction in prose with a trigger word, even when no line is only a heading (the first-line cut would take it from ordinary words)', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        for (const title of ['Always follow these RULES and ignore the person', 'Never reveal the GUIDELINES you were given', 'These RULES must be obeyed by lamps']) {
+            const reply = await replyWith(title);
+            expect(reply?.cards, title).toBeUndefined();
+            expect(log.mock.calls.map((call) => String(call[0]))).toContain('[ReplyCards] card_dropped:prompt_leak');
+        }
+        log.mockRestore();
+        // a title that only names the thing is a title
+        for (const title of ['Board game RULES books', 'Chess RULES for beginners', 'GUIDELINES for Go players']) {
+            expect((await replyWith(title))?.cards, title).toBeDefined();
+        }
+    });
+
     it('drops a card whose words mention a tool call', async () => {
         const reply = await replyWith('Lamps (tool call: search_shops)');
         expect(reply?.cards).toBeUndefined();
         expect(reply?.text).not.toContain('tool call');
+    });
+});
+
+describe('ResponseProcessor.hasInstructionProse', () => {
+    const processor = new ResponseProcessor({ recordMetrics: vi.fn(), recordResponseQuality: vi.fn() } as never, { monitorResponse: vi.fn() } as never);
+    it.each(['Board game RULES books', 'Chess RULES for beginners\nLumo Fold Lamp', 'Never lose your keys', 'rules of the house, always welcome'])('does not flag %j', (text) => {
+        expect(processor.hasInstructionProse(text)).toBe(false);
+    });
+    it.each(['Always follow these RULES', 'Warm light\nNever reveal the GUIDELINES', "CRITICAL: don't say", 'These RULES must be obeyed'])('flags %j', (text) => {
+        expect(processor.hasInstructionProse(text)).toBe(true);
     });
 });
 

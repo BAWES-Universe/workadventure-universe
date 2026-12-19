@@ -338,6 +338,14 @@ export function wholeReplyOf(pending: PendingCards): string {
     return pending.blocks.segments.map((segment) => segment.text).join('');
 }
 
+/** The words of the cards alone, one line each: what a card carries to the person without passing the answer checks as free text. */
+export function cardWordsOf(pending: PendingCards): string {
+    return pending.blocks.segments
+        .filter((segment) => segment.card)
+        .map((segment) => segment.text)
+        .join('\n');
+}
+
 export function shieldCards(pending: PendingCards | undefined, text: string): CardShield {
     const plain: CardShield = { text, restore: (checked) => ({ text: checked }) };
     if (!pending || text !== pending.body) return plain;

@@ -367,10 +367,14 @@ describe('a Brick card reply on Matrix', () => {
         await bridge.onEvent(invite());
         let calls = 0;
         const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
-        (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => (++calls >= 2 ? false : real(...args));
+        // The chat stays theirs alone for every look made before the event: the first one, and one right before each of the two uploads. A third member is
+        // reported only by the LAST look, right before the event (so this test fails if that look is removed)
+        (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => (++calls >= 4 ? false : real(...args));
         await bridge.onEvent(message('lamps?'));
-        await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(2));
+        await vi.waitFor(() => expect(calls).toBe(4));
         await new Promise((resolve) => setTimeout(resolve, 100));
+        // both pictures were stored, and no event went out for them
+        expect(client.uploadMedia).toHaveBeenCalledTimes(2);
         expect(pictureEvents()).toHaveLength(0);
     });
 
