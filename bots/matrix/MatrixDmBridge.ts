@@ -1076,7 +1076,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!looks) this.memberLooks.set(roomId, (looks = new Set()));
         looks.add(meanwhile);
         try {
-            const members = new Set(await this.client.getJoinedMembers(botUserId, roomId, signal));
+            const members = new Set(await (signal ? this.client.getJoinedMembers(botUserId, roomId, signal) : this.client.getJoinedMembers(botUserId, roomId)));
             for (const [member, joined] of meanwhile) {
                 if (joined) members.add(member);
                 else members.delete(member);
