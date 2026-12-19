@@ -16,7 +16,8 @@ export type PauseAccess =
     | { status: 'not_held' | 'not_owner' | 'unreadable' };
 export type PauseApi = Pick<AdminApiService, 'listBrickItems' | 'changeBrickItem' | 'goalPauseAccess'>;
 export type GoalAnswer = { text: string; pause?: GoalPause };
-export type GoalReply = { id: string; botId: string; matrixUserId: string; body: string };
+/** `ownerId` and `lease` bind the claim to its owner and chat link; every check and confirmation sends them back unchanged. */
+export type GoalReply = { id: string; botId: string; ownerId: string; matrixUserId: string; body: string; lease: string };
 
 function reference(itemId: string, waitId: string) {
     return createHash('sha256')

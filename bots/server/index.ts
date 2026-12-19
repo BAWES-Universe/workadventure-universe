@@ -396,7 +396,8 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             pauseAccess: (notice) => adminApiService.goalPauseAccess(notice.brickId, notice.userId, notice.itemId, notice.waitId, 'read'),
             goalReplies: () => adminApiService.goalReplies(),
-            keepGoalReply: (told) => adminApiService.keepGoalReply(told),
+            goalReplyCheck: (reply) => adminApiService.goalReplyCheck(reply),
+            keepGoalReply: (reply) => adminApiService.keepGoalReply(reply),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
         {

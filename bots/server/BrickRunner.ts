@@ -139,7 +139,8 @@ export interface BrickRunnerApi {
     /** The person was told their goal or task waits for usage. Only after it went out. */
     pauseAccess?(notice: HeldNotice): Promise<PauseAccess>;
     goalReplies?(): Promise<GoalReply[]>;
-    keepGoalReply?(told: string): Promise<void>;
+    goalReplyCheck?(reply: GoalReply): Promise<boolean>;
+    keepGoalReply?(reply: GoalReply): Promise<boolean>;
     keepHeldTold(itemId: string, waitId: string): Promise<boolean>;
 }
 
@@ -427,13 +428,18 @@ export class BrickRunner {
                 }
             }
             // Replies use the same delivery loop and direct-chat permission checks as the pause.
-            if (!this.stopped && this.api.goalReplies && this.api.keepGoalReply) {
+            if (!this.stopped && this.api.goalReplies && this.api.goalReplyCheck && this.api.keepGoalReply) {
                 const replies = await this.api.goalReplies().catch(() => []);
                 for (const reply of replies) {
                     if (this.stopped) break;
                     try {
+                        // Right before sending: the claim must still belong to this owner, this chat link and this lease.
+                        if (!(await this.api.goalReplyCheck(reply))) continue;
                         const spoke = await this.speaker.say(reply.botId, reply.matrixUserId, reply.body, `goal-answer:${reply.id}`);
-                        if ('eventId' in spoke) await this.api.keepGoalReply(reply.id);
+                        // A refused confirmation is not "told": Orbit claims the reply again after the lease.
+                        if ('eventId' in spoke && !(await this.api.keepGoalReply(reply))) {
+                            this.log.warn('[BrickRunner] A goal request answer was sent but not recorded yet');
+                        }
                     } catch {
                         this.log.warn('[BrickRunner] Could not deliver a goal request answer yet');
                     }

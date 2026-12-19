@@ -1754,8 +1754,16 @@ export class AdminApiService {
         return (await this.brickCall<{ replies: GoalReply[] }>('post', 'api/bricks/items/goal-replies', {})).data.replies;
     }
 
-    async keepGoalReply(told: string): Promise<void> {
-        await this.brickCall('post', 'api/bricks/items/goal-replies', { told });
+    /** Asked right before sending: false means the claim is no longer this owner's, this link's or this lease's, so nothing is sent. */
+    async goalReplyCheck(reply: GoalReply): Promise<boolean> {
+        const { id, ownerId, matrixUserId, lease } = reply;
+        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { check: id, ownerId, matrixUserId, lease })).data.ok === true;
+    }
+
+    /** False means Orbit refused the confirmation: the reply is NOT told and is claimed again after the lease. */
+    async keepGoalReply(reply: GoalReply): Promise<boolean> {
+        const { id, ownerId, matrixUserId, lease } = reply;
+        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { told: id, ownerId, matrixUserId, lease })).data.ok === true;
     }
 
     listBrickItems(brickId: string, userId: string): Promise<ItemAnswer<{ items: BrickItemView[] }>> {

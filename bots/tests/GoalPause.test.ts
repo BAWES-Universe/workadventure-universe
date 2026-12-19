@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { answerPause, pauseChoice, pauseField, type PauseApi } from '../server/GoalPause';
+import { AdminApiService } from '../server/AdminApiService';
 import { BrickRunner, type BrickRunnerApi, type HeldNotice } from '../server/BrickRunner';
 
 const wait: HeldNotice = {
@@ -96,14 +97,40 @@ describe('the paused check in its own conversation', () => {
         expect((await reply('ask'))?.pause?.stage).toBe('owner');
         expect(api.changeBrickItem).not.toHaveBeenCalled();
     });
+    function replyRunner(opts: { check?: boolean; keep?: boolean } = {}) {
+        const claimed = {
+            id: 'question',
+            body: 'Team reply',
+            botId: 'brick',
+            ownerId: 'owner',
+            matrixUserId: wait.matrixUserId,
+            lease: '2026-12-19T10:00:00.000Z',
+        };
+        const order: string[] = [];
+        const goalReplyCheck = vi.fn(async () => (order.push('check'), opts.check ?? true));
+        const keepGoalReply = vi.fn(async () => (order.push('keep'), opts.keep ?? true));
+        const api = {
+            claimDue: async () => ({ runs: [], held: [] }),
+            keepHeldTold: vi.fn(),
+            pauseAccess: async () => held,
+            goalReplies: async () => [claimed],
+            goalReplyCheck,
+            keepGoalReply,
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockImplementation(async () => (order.push('say'), { eventId: 'sent' }));
+        const warn = vi.fn();
+        return { runner: new BrickRunner(api, { say }, { warn }), claimed, order, say, goalReplyCheck, keepGoalReply, warn };
+    }
     it('reuses the held transaction and acknowledges an answer only after sending it', async () => {
-        const keepGoalReply = vi.fn(),
+        const keepGoalReply = vi.fn().mockResolvedValue(true),
             keepHeldTold = vi.fn();
+        const claimed = { id: 'question', body: 'Team reply', botId: 'brick', ownerId: 'owner', matrixUserId: wait.matrixUserId, lease: '2026-12-19T10:00:00.000Z' };
         const api = {
             claimDue: async () => ({ runs: [], held: [wait] }),
             keepHeldTold,
             pauseAccess: async () => held,
-            goalReplies: async () => [{ id: 'question', body: 'Team reply', botId: 'brick', matrixUserId: wait.matrixUserId }],
+            goalReplies: async () => [claimed],
+            goalReplyCheck: async () => true,
             keepGoalReply,
         } as unknown as BrickRunnerApi;
         const say = vi
@@ -120,6 +147,59 @@ describe('the paused check in its own conversation', () => {
         expect(keepGoalReply).not.toHaveBeenCalled();
         await runner.tick();
         expect(say).toHaveBeenLastCalledWith('brick', wait.matrixUserId, 'Team reply', 'goal-answer:question');
-        expect(keepGoalReply).toHaveBeenCalledWith('question');
+        expect(keepGoalReply).toHaveBeenCalledWith(claimed);
+    });
+    it('checks the claim right before sending, sends to the claimed link only, then confirms with the whole claim', async () => {
+        const { runner, claimed, order, say, goalReplyCheck, keepGoalReply } = replyRunner();
+        await runner.tick();
+        expect(order).toEqual(['check', 'say', 'keep']);
+        expect(goalReplyCheck).toHaveBeenCalledWith(claimed);
+        expect(say).toHaveBeenCalledWith('brick', claimed.matrixUserId, 'Team reply', 'goal-answer:question');
+        expect(keepGoalReply).toHaveBeenCalledWith(claimed);
+    });
+    it('sends nothing and confirms nothing when Orbit says the claim is no longer the owner’s', async () => {
+        const { runner, say, keepGoalReply, goalReplyCheck } = replyRunner({ check: false });
+        await runner.tick();
+        expect(goalReplyCheck).toHaveBeenCalledTimes(1);
+        expect(say).not.toHaveBeenCalled();
+        expect(keepGoalReply).not.toHaveBeenCalled();
+    });
+    it('does not treat a refused confirmation as told and never logs the words', async () => {
+        const { runner, keepGoalReply, warn } = replyRunner({ keep: false });
+        await runner.tick();
+        expect(keepGoalReply).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('Team reply');
+    });
+    it('does not deliver replies at all when this Orbit client cannot check the claim', async () => {
+        const { runner, say } = replyRunner();
+        (runner as unknown as { api: Record<string, unknown> }).api.goalReplyCheck = undefined;
+        await runner.tick();
+        expect(say).not.toHaveBeenCalled();
+    });
+    it('sends the owner, link and lease with the check and the confirmation, and reads only the answer back', async () => {
+        const claimed = { id: '11111111-1111-4111-8111-111111111111', body: 'Team reply', botId: 'brick', ownerId: 'owner', matrixUserId: '@person:chat', lease: '2026-12-19T10:00:00.000Z' };
+        const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+        const call = vi.fn().mockResolvedValue({ data: { ok: true } });
+        (orbit as unknown as { brickCall: typeof call }).brickCall = call;
+        expect(await orbit.goalReplyCheck(claimed)).toBe(true);
+        expect(call).toHaveBeenLastCalledWith('post', 'api/bricks/items/goal-replies', {
+            check: claimed.id,
+            ownerId: 'owner',
+            matrixUserId: '@person:chat',
+            lease: claimed.lease,
+        });
+        expect(await orbit.keepGoalReply(claimed)).toBe(true);
+        expect(call).toHaveBeenLastCalledWith('post', 'api/bricks/items/goal-replies', {
+            told: claimed.id,
+            ownerId: 'owner',
+            matrixUserId: '@person:chat',
+            lease: claimed.lease,
+        });
+        call.mockResolvedValue({ data: { ok: false } });
+        expect(await orbit.goalReplyCheck(claimed)).toBe(false);
+        expect(await orbit.keepGoalReply(claimed)).toBe(false);
+        call.mockResolvedValue({ data: {} });
+        expect(await orbit.goalReplyCheck(claimed)).toBe(false);
     });
 });
