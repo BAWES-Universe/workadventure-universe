@@ -13,6 +13,8 @@ const game = vi.hoisted(() => ({
 }));
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
+        adminOrigin: "https://orbit.test",
+        getMyApp: async (id: string) => ({ app: { id, connected: true } }),
         connectListedApp: game.connectListedApp,
         connectReadyMadeApp: game.connectReadyMadeApp,
         getMyApps: game.getMyApps,
@@ -33,8 +35,8 @@ import type { Connectable } from "../Connectable";
 
 const listed: Connectable = {
     kind: "listed",
-    key: "notion",
-    name: "Notion",
+    key: "github",
+    name: "GitHub",
     blurb: "Notes and docs",
     connectionId: null,
 };
@@ -83,7 +85,23 @@ describe("Connect on an app (#2001)", () => {
             })
         );
 
-    it("opens the sign-in window from a listed app and answers its connection once it signed in", async () => {
+    it("opens only Orbit's review page for a listed App and ignores any other sender", async () => {
+        const result = connectApp({ ...listed, key: "notion" });
+        const target = new URL(open.mock.calls[0][0]);
+        expect(target.origin + target.pathname).toBe("https://orbit.test/apps/check");
+        expect(new URLSearchParams(target.hash.slice(1)).get("catalogKey")).toBe("notion");
+        const confirm = (origin: string, source: Window, connectionId: string) =>
+            window.dispatchEvent(
+                new MessageEvent("message", { origin, source, data: { type: "app-connected", connectionId } })
+            );
+        confirm("https://other.test", popup as unknown as Window, "bad");
+        confirm("https://orbit.test", window, "bad");
+        confirm("https://orbit.test", popup as unknown as Window, "c9");
+        expect(await result).toEqual({ status: "connected", appId: "c9" });
+        expect(game.connectListedApp).not.toHaveBeenCalled();
+    });
+
+    it("opens the native GitHub sign-in window and answers its connection once it signed in", async () => {
         game.connectListedApp.mockResolvedValue("c1");
         // The window opens, then asks for the connection to be made
         game.signInInPopup.mockImplementation(async (toMake) => {
@@ -91,7 +109,7 @@ describe("Connect on an app (#2001)", () => {
             return "done";
         });
         expect(await connectApp(listed)).toEqual({ status: "connected", appId: "c1" });
-        expect(game.connectListedApp).toHaveBeenCalledWith("notion");
+        expect(game.connectListedApp).toHaveBeenCalledWith("github");
         // The connection is handed over as a promise, so the window can open before it is made
         // Not made before the window is open: the connection is handed over to be made once it is
         const toMake = game.signInInPopup.mock.calls[0][0];

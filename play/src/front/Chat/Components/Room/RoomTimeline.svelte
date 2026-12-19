@@ -87,6 +87,8 @@
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
         APP_CONNECT,
+        APP_REVIEW,
+        APP_QUICK,
         APP_OTHER,
         BRICK_APP_CARD,
         BRICK_NEW_JOB_CARD,
@@ -106,6 +108,7 @@
         brickStartersCard,
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
+    import { checkApp } from "../../Bricks/Apps/CheckApp";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
@@ -840,7 +843,7 @@
             closeBrickCard(tappedKey);
             return true;
         }
-        if (choice !== APP_CONNECT) {
+        if (choice !== APP_CONNECT && choice !== APP_REVIEW && choice !== APP_QUICK) {
             // "Not now": kept with their account when the Brick offered it, so it is not offered again anywhere. One they
             // asked for by name was never offered, so there is nothing to keep.
             closeBrickCard(tappedKey);
@@ -854,19 +857,27 @@
         if (connectingApp) return true;
         connectingApp = true;
         const text = $LL.chat.brick.appCard;
-        return connectFromCard(offer, brickId, {
-            connectListedApp: (key) => botApiService.connectListedApp(key),
-            signIn: (makeApp, alreadyConnected) => signInInPopup(makeApp, { alreadyConnected }),
-            connectReadyMade: ({ key, name }) =>
-                connectApp({ kind: "readyMade", key, name, blurb: "", connectionId: null }),
-            isConnected: async (appId) => {
-                const answer = (await botApiService.getMyApp(appId)) as { app?: { connected?: unknown } } | undefined;
-                return answer?.app?.connected === true;
+        return connectFromCard(
+            offer,
+            brickId,
+            {
+                checkApp,
+                connectListedApp: (key) => botApiService.connectListedApp(key),
+                signIn: (makeApp, alreadyConnected) => signInInPopup(makeApp, { alreadyConnected }),
+                connectReadyMade: ({ key, name }) =>
+                    connectApp({ kind: "readyMade", key, name, blurb: "", connectionId: null }),
+                isConnected: async (appId) => {
+                    const answer = (await botApiService.getMyApp(appId)) as
+                        | { app?: { connected?: unknown } }
+                        | undefined;
+                    return answer?.app?.connected === true;
+                },
+                letBrickUse: (appId, id) => botApiService.letBrickUseApp(appId, id),
+                carryOn: (app) => room.sendAppConnected(app),
+                refresh: () => loadMyApps(true),
             },
-            letBrickUse: (appId, id) => botApiService.letBrickUseApp(appId, id),
-            carryOn: (app) => room.sendAppConnected(app),
-            refresh: () => loadMyApps(true),
-        })
+            choice
+        )
             .then((result) => {
                 if (result === "connected") closeBrickCard(tappedKey);
                 // Connected and let use it, but the Brick could not be told to carry on: said, and only that is left to ask

@@ -55,7 +55,10 @@ export interface AppOfferNote {
     app: string;
     name: string;
     /** Which call connects it: "listed" (Orbit's list, and GitHub) or "readyMade". (`kind` above says this is an App offer.) */
-    connectKind: 'listed' | 'readyMade';
+    connectKind: 'listed' | 'readyMade' | 'suggested';
+    suggestion?: { address: string; source: string };
+    quickKey?: string;
+    keyed?: boolean;
     /** "new": nothing is connected yet. "connected": they already connected it, and this Brick may not use it yet. */
     state: 'new' | 'connected';
     /** Their connection when they have one, so the card lets this Brick use it instead of signing in again. */

@@ -96,6 +96,8 @@ export type ActivityPayer = "you" | "universe" | "sponsor";
 /** One line of a receipt: what was used and what it took ("Nothing" is a note). */
 export interface ReceiptLine {
     label: string;
+    paidBy?: string;
+    status?: string;
     amountMicros: number | null;
     note: string | null;
     /** What a line that says "Returned" got back (a computer given back), when Orbit says; null otherwise */
@@ -168,6 +170,16 @@ export interface ComputerUsage {
 }
 
 export interface MyUsage {
+    /** Absent on older Orbit releases. An unavailable allowance is distinct from an empty one. */
+    quickConnect?:
+        | {
+              availableMicros: number | null;
+              totalMicros: number | null;
+              renewsAt: string | null;
+              stops: string;
+              warnings: string[];
+          }
+        | { unavailable: true };
     /** Orbit's stamp: a bigger one is newer, and an older answer never replaces a newer one. null when it sent none. */
     version: number | null;
     chat: ChatUsage;
@@ -302,6 +314,18 @@ function parseBots(value: unknown): BotSpend[] {
     return out;
 }
 
+function quickConnect(value: unknown): MyUsage["quickConnect"] {
+    if (!isRaw(value) || value.unavailable === true) return { unavailable: true };
+    const warnings = Array.isArray(value.warnings) ? value.warnings : [];
+    return {
+        availableMicros: micros(value.availableMicros) ?? null,
+        totalMicros: micros(value.totalMicros) ?? null,
+        renewsAt: when(value.renewsAt),
+        stops: short(value.stops) ?? "",
+        warnings: warnings.map(short).filter((word): word is string => !!word),
+    };
+}
+
 function parseLines(value: unknown): ReceiptLine[] {
     if (!Array.isArray(value)) return [];
     const out: ReceiptLine[] = [];
@@ -311,6 +335,8 @@ function parseLines(value: unknown): ReceiptLine[] {
         if (!label) continue;
         out.push({
             label,
+            ...(short(item.paidBy) ? { paidBy: short(item.paidBy) } : {}),
+            ...(short(item.status) ? { status: short(item.status) } : {}),
             amountMicros: micros(item.amountMicros) ?? null,
             note: short(item.note) ?? null,
             returnedMicros: micros(item.returnedMicros) ?? null,
@@ -472,6 +498,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
             unavailable: chatUnavailable,
         },
         apps: parseMoney(value.apps),
+        ...(value.quickConnect !== undefined ? { quickConnect: quickConnect(value.quickConnect) } : {}),
         computer: computerUsage,
         credit: parseCredit(value.credit),
         bots: parseBots(value.bots),
