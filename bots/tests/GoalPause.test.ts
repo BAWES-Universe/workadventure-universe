@@ -117,7 +117,7 @@ describe('the paused check in its own conversation', () => {
             goalReplyCheck,
             keepGoalReply,
         } as unknown as BrickRunnerApi;
-        const say = vi.fn().mockImplementation(async () => (order.push('say'), { eventId: 'sent' }));
+        const say = vi.fn().mockImplementation(async () => (order.push('say'), { eventId: '$sent' }));
         const warn = vi.fn();
         return { runner: new BrickRunner(api, { say }, { warn }), claimed, order, say, goalReplyCheck, keepGoalReply, warn };
     }
@@ -135,7 +135,7 @@ describe('the paused check in its own conversation', () => {
         } as unknown as BrickRunnerApi;
         const say = vi
             .fn()
-            .mockResolvedValue({ eventId: 'sent' })
+            .mockResolvedValue({ eventId: '$sent' })
             .mockResolvedValueOnce({ eventId: 'held' })
             .mockResolvedValueOnce({ ok: false, reason: 'unsure' });
         const runner = new BrickRunner(api, { say });
@@ -147,7 +147,7 @@ describe('the paused check in its own conversation', () => {
         expect(keepGoalReply).not.toHaveBeenCalled();
         await runner.tick();
         expect(say).toHaveBeenLastCalledWith('brick', wait.matrixUserId, 'Team reply', 'goal-answer:question');
-        expect(keepGoalReply).toHaveBeenCalledWith(claimed);
+        expect(keepGoalReply).toHaveBeenCalledWith(claimed, '$sent');
     });
     it('checks the claim right before sending, sends to the claimed link only, then confirms with the whole claim', async () => {
         const { runner, claimed, order, say, goalReplyCheck, keepGoalReply } = replyRunner();
@@ -155,7 +155,7 @@ describe('the paused check in its own conversation', () => {
         expect(order).toEqual(['check', 'say', 'keep']);
         expect(goalReplyCheck).toHaveBeenCalledWith(claimed);
         expect(say).toHaveBeenCalledWith('brick', claimed.matrixUserId, 'Team reply', 'goal-answer:question');
-        expect(keepGoalReply).toHaveBeenCalledWith(claimed);
+        expect(keepGoalReply).toHaveBeenCalledWith(claimed, '$sent');
     });
     it('sends nothing and confirms nothing when Orbit says the claim is no longer the owner’s', async () => {
         const { runner, say, keepGoalReply, goalReplyCheck } = replyRunner({ check: false });
@@ -189,16 +189,17 @@ describe('the paused check in its own conversation', () => {
             matrixUserId: '@person:chat',
             lease: claimed.lease,
         });
-        expect(await orbit.keepGoalReply(claimed)).toBe(true);
+        expect(await orbit.keepGoalReply(claimed, '$event')).toBe(true);
         expect(call).toHaveBeenLastCalledWith('post', 'api/bricks/items/goal-replies', {
             told: claimed.id,
             ownerId: 'owner',
             matrixUserId: '@person:chat',
             lease: claimed.lease,
+            eventId: '$event',
         });
         call.mockResolvedValue({ data: { ok: false } });
         expect(await orbit.goalReplyCheck(claimed)).toBe(false);
-        expect(await orbit.keepGoalReply(claimed)).toBe(false);
+        expect(await orbit.keepGoalReply(claimed, '$event')).toBe(false);
         call.mockResolvedValue({ data: {} });
         expect(await orbit.goalReplyCheck(claimed)).toBe(false);
     });

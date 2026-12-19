@@ -1760,10 +1760,10 @@ export class AdminApiService {
         return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { check: id, ownerId, matrixUserId, lease })).data.ok === true;
     }
 
-    /** False means Orbit refused the confirmation: the reply is NOT told and is claimed again after the lease. */
-    async keepGoalReply(reply: GoalReply): Promise<boolean> {
+    /** `eventId` is the Matrix event the send returned. False means Orbit refused the confirmation: the reply is NOT told and is claimed again after the lease. */
+    async keepGoalReply(reply: GoalReply, eventId: string): Promise<boolean> {
         const { id, ownerId, matrixUserId, lease } = reply;
-        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { told: id, ownerId, matrixUserId, lease })).data.ok === true;
+        return (await this.brickCall<{ ok: boolean }>('post', 'api/bricks/items/goal-replies', { told: id, ownerId, matrixUserId, lease, eventId })).data.ok === true;
     }
 
     listBrickItems(brickId: string, userId: string): Promise<ItemAnswer<{ items: BrickItemView[] }>> {

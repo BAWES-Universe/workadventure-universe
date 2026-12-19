@@ -140,7 +140,7 @@ export interface BrickRunnerApi {
     pauseAccess?(notice: HeldNotice): Promise<PauseAccess>;
     goalReplies?(): Promise<GoalReply[]>;
     goalReplyCheck?(reply: GoalReply): Promise<boolean>;
-    keepGoalReply?(reply: GoalReply): Promise<boolean>;
+    keepGoalReply?(reply: GoalReply, eventId: string): Promise<boolean>;
     keepHeldTold(itemId: string, waitId: string): Promise<boolean>;
 }
 
@@ -437,7 +437,7 @@ export class BrickRunner {
                         if (!(await this.api.goalReplyCheck(reply))) continue;
                         const spoke = await this.speaker.say(reply.botId, reply.matrixUserId, reply.body, `goal-answer:${reply.id}`);
                         // A refused confirmation is not "told": Orbit claims the reply again after the lease.
-                        if ('eventId' in spoke && !(await this.api.keepGoalReply(reply))) {
+                        if ('eventId' in spoke && !(await this.api.keepGoalReply(reply, spoke.eventId))) {
                             this.log.warn('[BrickRunner] A goal request answer was sent but not recorded yet');
                         }
                     } catch {
