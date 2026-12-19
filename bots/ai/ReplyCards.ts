@@ -50,6 +50,34 @@ export interface CardPicture {
     thumbnail: Thumbnail;
 }
 
+/**
+ * The key an address is compared by: the page itself (address, path and query), the host in lower case, no fragment. Undefined when it is not a web address.
+ * Used to say whether a card's link is one the Brick was shown this turn (`linksIn`).
+ */
+export function linkKey(address: string): string | undefined {
+    try {
+        const url = new URL(address);
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+        return `${url.origin}${url.pathname}${url.search}`;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Most addresses kept per turn, and most text read of one answer (a search answer is far smaller): the work is bounded whatever a page holds. */
+export const SEEN_LINKS_MAX = 500;
+const SEEN_TEXT_MAX = 400_000;
+
+/** Adds the web addresses in `text` (what a tool answered) to `into`, by `linkKey`. One pass, no backtracking. */
+export function linksIn(text: string, into: Set<string>): void {
+    const sample = text.length > SEEN_TEXT_MAX ? text.slice(0, SEEN_TEXT_MAX) : text;
+    for (const match of sample.matchAll(/https?:\/\/[^\s"'<>\\)\]}]+/g)) {
+        if (into.size >= SEEN_LINKS_MAX) return;
+        const key = linkKey(match[0].replace(/[.,;:!?]+$/, ''));
+        if (key) into.add(key);
+    }
+}
+
 /** An item whose own page is looked at for its picture, after the words are sent. */
 export interface WantedPicture {
     segment: number;
@@ -225,7 +253,7 @@ export interface ShowCardsOutcome {
  * Checks and builds the reply. Never throws, and never waits for a picture: it only says which items to look up later. A reply that
  * cannot be built is not sent as cards: the model is told, in one plain sentence, and answers in words.
  */
-export async function runShowCards(args: Record<string, unknown>): Promise<ShowCardsOutcome> {
+export async function runShowCards(args: Record<string, unknown>, seen?: ReadonlySet<string>): Promise<ShowCardsOutcome> {
     const started = Date.now();
     const empty = { cards: 0, items: 0, pictures: 0, misses: {} as Record<string, number>, ms: 0 };
     const pieces = readPieces(args);
@@ -255,6 +283,8 @@ export async function runShowCards(args: Record<string, unknown>): Promise<ShowC
     // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
     const wanted: WantedPicture[] = [];
     let withoutLink = 0;
+    // Items whose link the Brick was not shown this turn by its own web lookup: they stay links to open, and nothing is opened for them
+    let notSeen = 0;
     // Every item of the reply, whether or not a picture is looked for it (the lookup list stops at the most pictures a reply may carry)
     let itemCount = 0;
     blocks.segments.forEach((segment, index) => {
@@ -262,7 +292,13 @@ export async function runShowCards(args: Record<string, unknown>): Promise<ShowC
             segment.card.items.forEach((entry, item) => {
                 itemCount++;
                 if (!entry.link) withoutLink++;
-                else if (wanted.length < MAX_PICTURES_PER_REPLY) wanted.push({ segment: index, item, title: entry.title, link: entry.link });
+                else if (wanted.length < MAX_PICTURES_PER_REPLY) {
+                    // A picture is looked for only at an address the Brick's own search or page reading brought this turn: a model-chosen address (made up, or from a
+                    // person's mail or message) could be one made for somebody, and opening it would be an action by the Brick, not the person
+                    const key = linkKey(entry.link);
+                    if (key && seen?.has(key)) wanted.push({ segment: index, item, title: entry.title, link: entry.link });
+                    else notSeen++;
+                }
             });
         }
     });
@@ -273,7 +309,7 @@ export async function runShowCards(args: Record<string, unknown>): Promise<ShowC
             cards: blocks.segments.filter((segment) => segment.card).length,
             items: itemCount,
             pictures: 0,
-            misses: {},
+            misses: notSeen > 0 ? { link_not_seen: notSeen } : {},
             ms: Date.now() - started,
         },
     };

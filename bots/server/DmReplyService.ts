@@ -667,6 +667,8 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
+            // What the web lookups of an earlier turn showed is not this turn's
+            delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
