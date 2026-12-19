@@ -104,8 +104,6 @@ const FRESH_EVENT_MAX_AGE_MS = 2000;
 
 /** After the list is built again, earlier messages are paged back in until it is as long as it was, up to this many. */
 const MAX_RESTORED_MESSAGES = 100;
-/** How many card taps that did not come back with an answer are remembered (to be tried again as the same transaction). */
-const MAX_REMEMBERED_TAP_TRANSACTIONS = 32;
 
 /** How long a pinned list this person sent may take to show in the room's state before the state is trusted again. */
 const PINS_ECHO_WAIT_MS = 10000;
@@ -196,8 +194,6 @@ export class MatrixChatRoom
     private pinsEchoTimeout: ReturnType<typeof setTimeout> | undefined;
     readonly canPinMessages: Writable<boolean>;
     private notSentEvents: MapStore<string, MatrixEvent> = new MapStore<string, MatrixEvent>();
-    /** The transaction of each card tap that was sent but not answered, by the tap: a second try of the same tap uses it (the server then makes no second event). */
-    private cardTapTransactions = new Map<string, string>();
     shouldRetrySendingEvents = derived(this.notSentEvents, (notSentEvents) => notSentEvents.size > 0);
 
     /** The first load of the room's messages, which later loads of earlier messages wait for. */
@@ -1139,22 +1135,7 @@ export class MatrixChatRoom
     async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
-        // A tap that did not come back with an answer is tried again with the SAME transaction: when the chat server had taken the words and only the
-        // answer was lost, it gives back the event it already made instead of making a second one, so a choice is never sent twice
-        const tapKey = pick
-            ? JSON.stringify([pick.event, pick.card, pick.item ?? null, pick.compare ?? null])
-            : undefined;
-        const txnId =
-            (tapKey !== undefined ? this.cardTapTransactions.get(tapKey) : undefined) ??
-            this.matrixRoom.client.makeTxnId();
-        if (tapKey !== undefined) {
-            this.cardTapTransactions.set(tapKey, txnId);
-            // Bounded: only the newest few taps are remembered
-            if (this.cardTapTransactions.size > MAX_REMEMBERED_TAP_TRANSACTIONS) {
-                const oldest = this.cardTapTransactions.keys().next().value;
-                if (oldest !== undefined) this.cardTapTransactions.delete(oldest);
-            }
-        }
+        const txnId = this.matrixRoom.client.makeTxnId();
         // The local copy of these words, seen while the request is out: the server can take them (its copy comes back by sync) before the
         // request itself fails, and then they were sent, not lost
         let local: MatrixEvent | undefined;
@@ -1174,18 +1155,17 @@ export class MatrixChatRoom
                 },
                 txnId
             );
-            if (tapKey !== undefined) this.cardTapTransactions.delete(tapKey);
         } catch (error) {
             // The event the chat kept for a try again is dropped: only the person's own next try may send these words
             const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
             for (const eventId of dropped) {
                 this.notSentEvents.delete(eventId);
             }
+            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new tap is a new transaction and the Brick can read the same
+            // choice twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
+            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message beside the card. The words are the same plain sentence.
             // Nothing was left to drop and the server's copy replaced the local one (or says sent): the words went, so this is not a failure
-            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) {
-                if (tapKey !== undefined) this.cardTapTransactions.delete(tapKey);
-                return;
-            }
+            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
             throw error;
         } finally {
             this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
