@@ -324,6 +324,7 @@ async function setupMatrix(): Promise<void> {
         },
     };
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
+        goals: adminApiService,
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
@@ -393,12 +394,15 @@ async function setupMatrix(): Promise<void> {
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
+            pauseAccess: (notice) => adminApiService.goalPauseAccess(notice.brickId, notice.userId, notice.itemId, notice.waitId, 'read'),
+            goalReplies: () => adminApiService.goalReplies(),
+            keepGoalReply: (told) => adminApiService.keepGoalReply(told),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId);
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra?.pause ? { pause: extra.pause } : undefined);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },

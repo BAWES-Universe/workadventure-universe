@@ -16,6 +16,7 @@
  * call asks only for the kinds run here (RUNNABLE_KINDS), so Orbit never hands out, and never burns tries of, a run nothing here will try.
  */
 
+import { pauseField, type GoalPause, type GoalReply, type PauseAccess } from './GoalPause';
 import type { GoalAsk, TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
@@ -136,6 +137,9 @@ export interface BrickRunnerApi {
     /** The person was asked the goal's question (the report said `askPerson`). Only after it went out. */
     keepAsked?(runId: string): Promise<boolean>;
     /** The person was told their goal or task waits for usage. Only after it went out. */
+    pauseAccess?(notice: HeldNotice): Promise<PauseAccess>;
+    goalReplies?(): Promise<GoalReply[]>;
+    keepGoalReply?(told: string): Promise<void>;
     keepHeldTold(itemId: string, waitId: string): Promise<boolean>;
 }
 
@@ -155,7 +159,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { pause?: GoalPause; check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -303,7 +307,7 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
 
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
 export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
-    return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
+    return `I’ve paused this check for now. My checks used their share of Universe AI. I’ll start again at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')} on my own. Chatting with me still works.`;
 }
 
 /**
@@ -420,6 +424,19 @@ export class BrickRunner {
                     await this.sayFailed(notice);
                 } catch (error) {
                     this.log.warn(`[BrickRunner] Could not say that run ${notice.runId} failed:`, error instanceof Error ? error.message : error);
+                }
+            }
+            // Replies use the same delivery loop and direct-chat permission checks as the pause.
+            if (!this.stopped && this.api.goalReplies && this.api.keepGoalReply) {
+                const replies = await this.api.goalReplies().catch(() => []);
+                for (const reply of replies) {
+                    if (this.stopped) break;
+                    try {
+                        const spoke = await this.speaker.say(reply.botId, reply.matrixUserId, reply.body, `goal-answer:${reply.id}`);
+                        if ('eventId' in spoke) await this.api.keepGoalReply(reply.id);
+                    } catch {
+                        this.log.warn('[BrickRunner] Could not deliver a goal request answer yet');
+                    }
                 }
             }
             return handled;
@@ -736,7 +753,11 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
-        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId));
+        const access = await this.api.pauseAccess?.(notice);
+        if (access && access.status !== 'held') return;
+        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId), {
+            pause: pauseField(notice, access?.canRaiseGoalsShare === true),
+        });
         if ('eventId' in spoke) {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
         } else if (spoke.reason !== 'unsure') {
