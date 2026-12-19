@@ -5,10 +5,12 @@ export interface Query {
     search: string;
     format?: Format;
     artifactId?: string;
+    allNew?: boolean;
 }
 export const emptyPage = (): DiscoverPage => ({ items: [], next: null });
 export const fresh = (): Query => ({ shelf: "new", search: "" });
-export const home = (query: Query) => query.shelf === "new" && !query.search && !query.format && !query.artifactId;
+export const home = (query: Query) =>
+    query.shelf === "new" && !query.allNew && !query.search && !query.format && !query.artifactId;
 
 export async function readPage(query: Query, after?: Cursor | null): Promise<DiscoverPage> {
     if (query.artifactId) return { items: [(await getListedArtifact(query.artifactId)).item], next: null };

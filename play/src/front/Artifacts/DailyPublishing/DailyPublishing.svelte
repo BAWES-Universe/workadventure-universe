@@ -16,6 +16,7 @@
     const list = yourArtifactsList();
     const tabs = ["discover", "library", "yours"] as const;
     export let tab: (typeof tabs)[number] = "yours";
+    export let savedExpanded = false;
     let me: Personal | undefined;
     let error = false;
     let starting = false;
@@ -30,6 +31,8 @@
     let signedIn = localUserStore.isLogged();
 
     $: words = wordsFor($locale);
+    $: hasTeam = signedIn && !!me?.teams.length;
+    $: if (visible && tab === "library" && (!signedIn || error || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
@@ -52,11 +55,11 @@
         clearTimeout(timer);
         const turn = ++request;
         signedIn = localUserStore.isLogged();
+        error = false;
         if (!signedIn) {
             clear();
             return;
         }
-        error = false;
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
@@ -145,11 +148,12 @@
 
 <div
     class="daily"
-    class:exclusive={tab !== "yours" || !!selected || profile}
+    class:saved={savedExpanded}
+    class:exclusive={tab !== "yours" || !!selected || profile || savedExpanded}
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs as name (name)}
+        {#each tabs.filter((name) => name !== "library" || hasTeam) as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -176,10 +180,10 @@
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        <slot name="library" />
-        {#if me}
+        {#if me && hasTeam}
+            <slot name="library" />
             {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
-        {:else if !signedIn}<p>{words.signedOut}</p>{/if}
+        {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
         <h3>{label(selected.date, $locale, { dateStyle: "full" })}</h3>
@@ -196,6 +200,7 @@
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>
         <ProfilePinsPage {words} userId={me.userId} onOpen={openProject} />
     {:else}
+        <slot name="saved" />
         <section class="quest">
             <div class="intro">
                 <strong class:earned={done} role="status">{done ? "✓ " + words.done : words.today}</strong>
@@ -287,6 +292,9 @@
         font-size: 14px;
         overflow-wrap: anywhere;
     }
+    .daily.saved > .quest,
+    .daily.saved > .calendar,
+    .daily.saved > .profile,
     .daily.exclusive ~ :global(*) {
         display: none;
     }
@@ -313,20 +321,24 @@
         outline-offset: 1px;
     }
     nav {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        padding: 4px;
-        background: #19152a;
-        border-radius: 16px;
+        display: flex;
+        justify-self: start;
+        max-width: 100%;
+        padding: 3px;
+        background: #06050d;
+        border: 1px solid #ffffff26;
+        border-radius: 24px;
     }
     nav button {
-        padding: 6px;
+        min-height: 32px;
+        padding: 6px clamp(10px, 3vw, 18px);
+        border-radius: 20px;
         background: none;
         font-weight: 600;
         color: #bbb7cb;
     }
     nav button.picked {
-        background: #342653;
+        background: linear-gradient(110deg, #8428ff, #4654fa);
         color: #fff;
         box-shadow: inset 0 0 0 1px #ac8aff80;
     }

@@ -135,6 +135,7 @@
     {/if}
     {#if !compact || menu}
         <div class="tools" use:watch>
+            <slot name="before" />
             <button
                 type="button"
                 class="star"
@@ -261,6 +262,22 @@
         align-items: center;
         gap: 4px;
         flex-wrap: wrap;
+    }
+    .actions:not(.compact) .tools {
+        width: 100%;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .actions:not(.compact) .tools > :global(button) {
+        border: 0;
+        background: transparent;
+        min-height: 44px;
+        border-radius: 10px;
+        text-align: start;
+        justify-content: flex-start;
+    }
+    .actions:not(.compact) .tools > :global(button:hover) {
+        background-color: #ffffff12;
     }
     .compact .tools {
         position: absolute;

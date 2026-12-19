@@ -5,7 +5,7 @@
     import Actions from "./Actions.svelte";
     import { requestedMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
-    import { IconApps, IconWorld, IconRobot, IconFileText, IconPhoto } from "@wa-icons";
+    import Cover from "./Cover.svelte";
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
@@ -13,8 +13,6 @@
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: credit = card.kind === "brick_template" && card.brickName === card.title ? null : card.brickName;
-    const icons = { app: IconApps, page: IconWorld, brick_template: IconRobot, markdown: IconFileText, svg: IconPhoto };
-
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
         const observer = new IntersectionObserver((entries) => {
@@ -30,10 +28,7 @@
 
 <article data-testid="discoverCard" class="discover-card ph-no-capture" use:seen>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
-        <span class="tile {format}" aria-hidden="true">
-            <span class="kind">{words[format]}</span>
-            <svelte:component this={icons[format]} font-size="34" />
-        </span>
+        <Cover title={card.title} {format} />
         <strong dir="auto">{card.title}</strong>
         <span class="sr">{words[format]}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
@@ -84,53 +79,6 @@
         outline: 2px solid #c5b2ff;
         outline-offset: 2px;
     }
-    .tile {
-        display: grid;
-        place-items: center;
-        position: relative;
-        width: 100%;
-        border: 1px solid #ffffff20;
-        border-radius: 12px;
-        aspect-ratio: 1.55;
-        min-height: 92px;
-        background: radial-gradient(circle, #ffffff14 1px, transparent 1px) 0 0 / 9px 9px,
-            linear-gradient(125deg, #241950, #403491);
-        padding-block-start: 12px;
-        color: #d7d1ff;
-    }
-    .open:hover .tile {
-        border-color: #c4abff;
-    }
-    .brick_template {
-        background: linear-gradient(135deg, #471558, #72268c);
-        color: #ffd7fa;
-    }
-    .markdown {
-        background: #fff1c5;
-        color: #6c4208;
-    }
-    .page {
-        background: linear-gradient(135deg, #08243e, #17445d);
-        color: #b2efff;
-    }
-    .svg {
-        background: linear-gradient(135deg, #642045, #8e164c);
-        color: #ffd0e7;
-    }
-    .kind {
-        position: absolute;
-        inset-block-start: 7px;
-        inset-inline-start: 7px;
-        border-radius: 6px;
-        padding: 2px 7px;
-        font-size: 10px;
-        font-weight: 700;
-        line-height: 1.4;
-        text-transform: uppercase;
-        max-width: calc(100% - 48px);
-        color: #fff;
-        background: #0a0814ba;
-    }
     .sr {
         position: absolute;
         width: 1px;
@@ -139,6 +87,9 @@
         clip-path: inset(50%);
     }
     strong {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         display: block;
         font-size: 14px;
         margin-block-start: 6px;

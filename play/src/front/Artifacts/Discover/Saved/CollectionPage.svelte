@@ -1,11 +1,13 @@
 <script lang="ts">
     import { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
+    import Cover from "../Cover.svelte";
     import { openCard } from "../target";
     import {
         asCard,
         collectionRequest,
         deleteCollection,
+        itemCount,
         listCollections,
         move,
         type Collection,
@@ -100,9 +102,14 @@
     {/if}
     {#if collection}
         {@const current = collection}
-        <div class="between">
-            <h2 dir="auto">{current.title}</h2>
-            <small role="status">{current.curated ? w.byTeam : w[current.state]}</small>
+        <div class="item">
+            <span class="collection-cover" aria-hidden="true" />
+            <div>
+                <h2 dir="auto">{current.title}</h2>
+                <small role="status">
+                    {current.curated ? w.byTeam : w[current.state]} · {itemCount(current, $locale)}
+                </small>
+            </div>
         </div>
         {#if current.intro}<p class="bio" dir="auto">{current.intro}</p>{/if}
         {#if mode === "edit" && owner}
@@ -134,12 +141,22 @@
                     {/if}
                 {/if}
             </div>
+            {#if owner && current.state === "public"}<small class="box">{w.curator}</small>{/if}
             {#if owner && current.state === "private"}<small>{w.publicRule}</small>{/if}
             {#each current.entries as entry, i (entry.kind + entry.subjectId)}
                 {@const ref = { id, kind: entry.kind, subjectId: entry.subjectId }}
                 <article class="box stack" class:review={entry.reviewReplacement}>
                     <div class="item">
                         <span aria-hidden="true" class="number">{(i + 1).toLocaleString($locale)}</span>
+                        {#if !entry.unavailable}
+                            <span class="thumbnail" aria-hidden="true">
+                                <Cover
+                                    compact
+                                    title={entry.title}
+                                    format={entry.kind === "brick_template" ? entry.kind : entry.artifactKind ?? "page"}
+                                />
+                            </span>
+                        {/if}
                         <div>
                             {#if entry.unavailable}<span>{w.unavailable}</span>
                             {:else}
@@ -155,6 +172,11 @@
                                     >
                                 {:else if entry.makerName}<small><bdi>{entry.makerName}</bdi></small>{/if}
                                 {#if entry.brickName}<small> · <bdi>{entry.brickName}</bdi></small>{/if}
+                                {#if owner && entry.reviewReplacement}
+                                    <small class="changed">
+                                        {w.newVersion}{#if current.state === "checking"} · {w.checking}{/if}
+                                    </small>
+                                {/if}
                             {/if}
                         </div>
                     </div>
@@ -219,9 +241,21 @@
 
 <style>
     .item {
+        position: relative;
         display: flex;
         gap: 12px;
         align-items: center;
+    }
+    .item .thumbnail {
+        flex: 0 0 min(30%, 96px);
+        min-width: 0;
+    }
+    .review .thumbnail {
+        opacity: 0.55;
+    }
+    .item .changed {
+        color: #ffda72;
+        display: block;
     }
     .item .opener {
         display: block;
@@ -232,6 +266,14 @@
         border: 0;
         font-weight: 650;
         font-size: 16px;
+    }
+    .item .opener::before {
+        position: absolute;
+        inset: 0;
+        content: "";
+    }
+    .item .text-action {
+        position: relative;
     }
     .number {
         display: grid;

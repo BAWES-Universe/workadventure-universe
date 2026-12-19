@@ -14,7 +14,7 @@ export async function openCard(card: DiscoverCard) {
     if (item.kind === "brick_template") {
         if (!localUserStore.isLogged()) return signIn();
         const { openTemplateSheet } = await import("../../Chat/Bricks/Templates/OpenTemplates");
-        openTemplateSheet(item.subjectId);
+        openTemplateSheet(item.subjectId, item.version);
     } else {
         const { openArtifactFromCard } = await import("../openArtifact");
         openArtifactFromCard(

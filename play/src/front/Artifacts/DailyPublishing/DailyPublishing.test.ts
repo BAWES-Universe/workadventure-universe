@@ -14,6 +14,8 @@ vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
 }));
 vi.mock("./api", () => ({ loadPersonal: vi.fn(), loadTeam: vi.fn() }));
+// The Discover maker page in this window reads Orbit's address from the game's settings (window.env in the browser)
+vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 
 const quiz = { artifactId: "quiz", version: 1, title: "Monday quiz", kind: "app", makerName: "Sam" };
 const mon = "2026-12-14";
@@ -94,6 +96,25 @@ describe("Sara’s week", () => {
         await tick();
         expect(host.querySelector(".daily.exclusive")).toBeNull();
         expect(text()).toContain("Original project");
+    });
+
+    it("shows Library only for confirmed membership and falls back to Yours if it ends", async () => {
+        vi.mocked(loadPersonal)
+            .mockResolvedValueOnce(sara)
+            .mockResolvedValue({ ...sara, teams: [] });
+        vi.mocked(loadTeam).mockResolvedValue({ teamId: "falcon", today: tue, members: [] });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);
+        expect(tabs()).toEqual([words.discover, words.yours]);
+        await vi.waitFor(() => expect(tabs()).toContain(words.library));
+        click(words.library);
+        await tick();
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        await vi.waitFor(() => expect(text()).toContain(words.recap));
+        expect(tabs()).toEqual([words.discover, words.yours]);
+        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
     });
 
     it("drops a team’s old work after membership is revoked on return", async () => {
