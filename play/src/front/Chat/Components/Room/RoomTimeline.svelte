@@ -37,6 +37,8 @@
     import { startCallWith } from "../../Bricks/Call/startCallWith";
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
+    import { ownGoalPause } from "../../Bots/GoalPause";
+    import GoalPauseCard from "../Bots/GoalPauseCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
@@ -691,6 +693,17 @@
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
     $: newestLive = newestMessage && !$newestDeletedStore ? newestMessage : undefined;
+    // Wait for both the decrypted message and our own Brick list. A reply or deletion retires the choices.
+    $: goalPause =
+        matrixRoom &&
+        partner &&
+        ownBrick?.enabled &&
+        $partnerMembership === "join" &&
+        !showLoading &&
+        brickAnswers &&
+        $members.every((member) => member.id === myChatID || member.id === partner?.id)
+            ? ownGoalPause(newestLive?.goalPause, partner.id, ownBrick?.id)
+            : undefined;
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
@@ -1939,6 +1952,17 @@
                                 closeGitHubAccess(gitHubMessageId);
                                 gitHubClosedCount += 1;
                             }}
+                        />
+                    {/key}
+                {/if}
+                {#if matrixRoom && goalPause && ownBrick && newestLive && !brickCard && !shownAsk && !dockedSignIn && !dockedGitHub}
+                    {@const pauseRoom = matrixRoom}
+                    {@const pauseId = newestLive.id}
+                    {#key pauseId}
+                        <GoalPauseCard
+                            pause={goalPause}
+                            name={ownBrick.name}
+                            onSay={(words) => pauseRoom.sendMessageTracked(words, undefined, pauseId)}
                         />
                     {/key}
                 {/if}
