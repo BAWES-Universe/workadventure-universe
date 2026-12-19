@@ -1,9 +1,9 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { IconCheck } from "@wa-icons";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
     import { goalPauseChoices, goalPausePage, goalPauseRemaining, type GoalPause } from "../../Bots/GoalPause";
+    import { IconCheck } from "@wa-icons";
 
     export let pause: GoalPause;
     export let name: string;
@@ -39,9 +39,12 @@
         try {
             await onSay(words);
         } catch {
-            sending = false;
-            failed = true;
+            sayFailed();
         }
+    }
+    function sayFailed() {
+        sending = false;
+        failed = true;
     }
     function openSettings() {
         if (!page || !goalPauseRemaining(pause)) return;
@@ -89,7 +92,7 @@
                 <span role="status">{ar ? "تعذّر فتح Orbit. حاول مجددًا." : "Couldn’t open Orbit. Try again."}</span>
             {/if}
         {:else}
-            {#each choices as choice, index}
+            {#each choices as choice, index (choice)}
                 <button class:primary={!less && index === 0} disabled={sending} on:click={() => say(choice)}>
                     {choice}
                 </button>
