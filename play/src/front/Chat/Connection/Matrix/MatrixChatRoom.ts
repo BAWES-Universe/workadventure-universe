@@ -216,7 +216,7 @@ export class MatrixChatRoom
         private matrixRoom: Room,
         private notifyNewMessage = (message: MatrixChatMessage) => {
             if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
-            if (gameManager.getCurrentGameScene().playSound("new-message")) chatSoundPlayed(this.id);
+            if (gameManager.tryGetCurrentGameScene()?.playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
                     message.sender?.username ?? "unknown",

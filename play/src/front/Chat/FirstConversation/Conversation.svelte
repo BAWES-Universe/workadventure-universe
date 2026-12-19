@@ -1,0 +1,244 @@
+<script lang="ts">
+    import { onDestroy } from "svelte";
+    import { locale } from "../../../i18n/i18n-svelte";
+    import { connectionManager } from "../../Connection/ConnectionManager";
+    import { gameManager } from "../../Phaser/Game/GameManager";
+    import type { Game } from "../../Phaser/Game/Game";
+    import LoginScene from "../../Components/Login/LoginScene.svelte";
+    import RoomTimeline from "../Components/Room/RoomTimeline.svelte";
+    import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
+    import { selectedRoomStore } from "../Stores/SelectRoomStore";
+    import { rememberContact, type Contact } from "./link";
+    import { continueChat, resolveContact, type Destination } from "./open";
+    import { IconX } from "@wa-icons";
+
+    export let game: Game;
+    export let contact: Contact;
+    export let go: () => void;
+
+    let named = !!gameManager.getPlayerName();
+    let result: Destination | undefined;
+    let busy = false;
+    let failed = false;
+    let words = "";
+    let left = false;
+    let carryToMap = false;
+    $: ar = $locale.startsWith("ar");
+    onDestroy(() => (left = true));
+
+    async function open() {
+        named = true;
+        result = undefined;
+        try {
+            const found = await resolveContact(contact);
+            if (left) {
+                if (carryToMap && typeof found === "object" && "room" in found) void continueChat(found.room);
+                return;
+            }
+            result = found;
+            if (typeof found === "object" && "room" in found) selectedRoomStore.set(found.room);
+        } catch {
+            if (!left) result = "unavailable";
+        }
+    }
+    if (named) void open();
+
+    async function firstSend() {
+        if (busy || !words.trim() || !result || typeof result !== "object" || !("start" in result)) return;
+        busy = true;
+        failed = false;
+        const message = wordsAsComposerHtml(words.trim());
+        try {
+            const room = await result.start();
+            if (!room?.sendMessageTracked) {
+                failed = true;
+                return;
+            }
+            if (!left) {
+                selectedRoomStore.set(room);
+                result = { room };
+            } else if (carryToMap) void continueChat(room);
+            // The existing chat owns the local echo, failure and retry. Never replay on map entry.
+            await room.sendMessageTracked(message);
+        } catch {
+            failed = true;
+        } finally {
+            busy = false;
+        }
+    }
+    function enterMap(keep: boolean) {
+        if (left) return;
+        left = true;
+        carryToMap = keep;
+        if (keep && result && typeof result === "object" && "room" in result) {
+            void continueChat(result.room);
+        } else selectedRoomStore.set(undefined);
+        go();
+    }
+</script>
+
+<div class="first-chat ph-no-capture" dir={ar ? "rtl" : "ltr"}>
+    {#if !named}
+        <LoginScene {game} onNamed={open} />
+    {:else}
+        <header>
+            <b><i aria-hidden="true" />UNIVERSE</b>
+            <button type="button" data-testid="conversationMap" on:click={() => enterMap(true)}
+                >{ar ? "اذهب إلى الخريطة" : "Go to the map"}</button
+            >
+        </header>
+        <section>
+            {#if !result}
+                <div class="center" role="status">{ar ? "جارٍ فتح المحادثة…" : "Opening conversation…"}</div>
+            {:else if result === "signin"}
+                <div class="center">
+                    <button
+                        type="button"
+                        on:click={() => {
+                            rememberContact(contact);
+                            connectionManager.goToSignIn();
+                        }}>{ar ? "سجّل الدخول لفتح المحادثة" : "Sign in to open this conversation"}</button
+                    >
+                </div>
+            {:else if result === "unavailable"}
+                <div class="center" role="alert">
+                    {ar ? "تعذّر فتح هذه المحادثة." : "Couldn’t open this conversation."}<button
+                        type="button"
+                        on:click={open}>{ar ? "حاول مجددًا" : "Try again"}</button
+                    >
+                </div>
+            {:else if "room" in result}
+                <RoomTimeline room={result.room} onLeave={() => enterMap(false)} />
+            {:else}
+                <bdi class="target">{result.address}</bdi>
+                <form on:submit|preventDefault={firstSend}>
+                    <input
+                        bind:value={words}
+                        disabled={busy}
+                        dir="auto"
+                        aria-label={ar ? "رسالة" : "Message"}
+                        placeholder={ar ? "اكتب رسالتك…" : "Enter your message…"}
+                    />
+                    <button type="submit" disabled={busy || !words.trim()}>{ar ? "إرسال" : "Send"}</button>
+                </form>
+            {/if}
+            {#if failed}<p role="alert">{ar ? "تعذّر تأكيد الإرسال." : "Couldn’t confirm delivery."}</p>{/if}
+            <button type="button" class="close" on:click={() => enterMap(false)} aria-label={ar ? "إغلاق" : "Close"}
+                ><IconX font-size="22" /></button
+            >
+        </section>
+    {/if}
+</div>
+
+<style>
+    .first-chat {
+        position: fixed;
+        inset: 0;
+        z-index: 30;
+        background: #181829;
+        color: white;
+        pointer-events: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        overflow: auto;
+        font-family: Inter, system-ui, sans-serif;
+    }
+    header,
+    section {
+        width: min(100%, 720px);
+    }
+    header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: calc(env(safe-area-inset-top) + 10px) 14px 10px;
+    }
+    header b {
+        font-size: 14px;
+        letter-spacing: 0.16em;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    i {
+        display: inline-block;
+        width: 17px;
+        height: 16px;
+        transform: skew(-14deg);
+        background: linear-gradient(110deg, #ed272a, #ff8d13);
+    }
+    section {
+        display: flex;
+        position: relative;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        padding: 9px 8px max(8px, env(safe-area-inset-bottom));
+        border-radius: 24px 24px 0 0;
+        background: linear-gradient(170deg, #2a2838, #191920);
+    }
+    section::before {
+        content: "";
+        display: block;
+        width: 48px;
+        height: 5px;
+        border-radius: 5px;
+        background: #ffffff40;
+        margin: 0 auto 3px;
+        flex: none;
+    }
+    button {
+        font: inherit;
+        font-weight: 600;
+        padding: 8px 14px;
+        border-radius: 22px;
+        border: 1px solid #ffffff42;
+        background: #ffffff0c;
+        cursor: pointer;
+        color: white;
+    }
+    button:disabled {
+        opacity: 0.6;
+    }
+    .close {
+        position: absolute;
+        inset-inline-end: 12px;
+        top: 27px;
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border: 0;
+        background: none;
+        padding: 0;
+    }
+    .center {
+        margin: auto;
+        display: grid;
+        gap: 15px;
+        text-align: center;
+    }
+    .target {
+        padding: 24px 50px;
+        overflow-wrap: anywhere;
+    }
+    form {
+        margin-top: auto;
+        display: flex;
+        gap: 8px;
+    }
+    input {
+        flex: auto;
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid #ffffff42;
+        border-radius: 28px;
+        background: #ffffff08;
+        color: white;
+    }
+    form button,
+    .center button {
+        background: linear-gradient(115deg, #9227ed, #5054ed);
+    }
+</style>

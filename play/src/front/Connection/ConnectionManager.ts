@@ -280,7 +280,7 @@ class ConnectionManager {
      *
      * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed.
      */
-    public async initGameConnexion(): Promise<
+    public async initGameConnexion(chatFirst = false): Promise<
         | {
               room: Room;
               nextScene: "selectCharacterScene" | "selectCompanionScene" | "gameScene";
@@ -410,6 +410,7 @@ class ConnectionManager {
             }
 
             const roomPathUrl = new URL(roomPath);
+            if (chatFirst) roomPathUrl.hash = "";
 
             //get detail map for anonymous login and set texture in local storage
             //before set token of user we must load room and all information. For example the mandatory authentication could be require on current room
@@ -476,7 +477,7 @@ class ConnectionManager {
 
                         const chatRoomId = urlManager.getHashParameter("chatRoomId");
 
-                        if (chatRoomId) {
+                        if (!chatFirst && chatRoomId) {
                             openChatRoom(chatRoomId).catch((err) => {
                                 console.error("Unable to open chat room or establish chat connection", err);
                                 Sentry.captureException(err);

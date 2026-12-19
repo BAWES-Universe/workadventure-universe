@@ -49,6 +49,7 @@
     import OpenHereChatButton from "./EmbedScreens/OpenHereChatButton.svelte";
     import ClosedItemsToast from "./EmbedScreens/ClosedItemsToast.svelte";
     import LinkCopiedToast from "./EmbedScreens/LinkCopiedToast.svelte";
+    import { beforeMap } from "../Chat/FirstConversation/link";
     import GameOverlay from "./GameOverlay.svelte";
 
     let WebGLRenderer = Phaser.Renderer.WebGL.WebGLRenderer;
@@ -72,8 +73,10 @@
             errorStore,
             wokaRefusedStore,
             refreshPromptStore,
+            beforeMap,
         ],
-        ([login, selectCharacter, selectCompanion, enableCamera, errorScreen, errors, wokaRefused, refresh]) =>
+        ([login, selectCharacter, selectCompanion, enableCamera, errorScreen, errors, wokaRefused, refresh, contact]) =>
+            !!contact ||
             login ||
             selectCharacter ||
             selectCompanion ||
@@ -316,6 +319,18 @@
 {#if browserNotSupported}
     <BrowserNotSupported />
 {:else}
+    {#if $beforeMap}
+        {#await import("../Chat/FirstConversation/Conversation.svelte") then view}
+            <svelte:component this={view.default} {game} contact={$beforeMap.contact} go={$beforeMap.go} />
+        {:catch}
+            <button
+                type="button"
+                class="fixed inset-0 z-50 pointer-events-auto bg-black text-white"
+                on:click={$beforeMap.go}
+                >{document.documentElement.dir === "rtl" ? "اذهب إلى الخريطة" : "Go to the map"}</button
+            >
+        {/await}
+    {/if}
     <ClosedItemsToast />
     <LinkCopiedToast />
     <ChatDoneToast />

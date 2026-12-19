@@ -1,0 +1,86 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { get, writable } from "svelte/store";
+import { continueChat, resolveContact } from "./open";
+const mock = vi.hoisted(() => ({
+    init: vi.fn(),
+    connect: vi.fn(),
+    lookup: vi.fn(),
+    create: vi.fn(),
+    direct: vi.fn(),
+    show: vi.fn(),
+    refresh: vi.fn(),
+    world: { key: "https://game.test", isChatEnabled: true, isMatrixChatEnabled: true },
+}));
+vi.mock("../../Phaser/Game/GameManager", () => ({
+    gameManager: { currentStartedRoom: mock.world, getChatConnection: mock.connect },
+}));
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: { getChatId: () => "@me:chat", getAuthToken: () => "account" },
+}));
+vi.mock("../../external-modules/bots/services/BotApiService", () => ({ botApiService: { initialize: mock.init } }));
+vi.mock("../../external-modules/bots/services/BotServerUrl", () => ({ getBotServerUrl: () => undefined }));
+vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.test" }));
+vi.mock("../../Stores/MenuStore", async () => ({ userIsConnected: (await import("svelte/store")).writable(true) }));
+vi.mock("../../Stores/GameSceneStore", async () => ({
+    gameSceneIsLoadedStore: (await import("svelte/store")).writable(true),
+}));
+vi.mock("../../Stores/Utils/waitForStoreValue", () => ({ waitForStoreValue: vi.fn() }));
+vi.mock("../../Notification/findChatRoom", () => ({ findChatRoom: mock.lookup }));
+vi.mock("../Bricks/GuestBrick", () => ({ GUEST_BRICK_ID: "guest-brick" }));
+vi.mock("../Bricks/Brick", () => ({ brickChatId: () => "@bot_a:chat" }));
+vi.mock("../Bricks/MyBricksStore", () => ({ loadMyBricks: vi.fn() }));
+vi.mock("../Bricks/GuestBrickStore", () => ({ guestBrickRoom: () => ({ id: "guest-brick", refresh: mock.refresh }) }));
+vi.mock("../Utils", () => ({ showRoom: mock.show }));
+import { userIsConnected } from "../../Stores/MenuStore";
+const room = { id: "!a:chat", type: "direct", myMembership: writable("join"), sendMessage: vi.fn() };
+beforeEach(() => {
+    vi.clearAllMocks();
+    userIsConnected.set(true);
+    mock.world.isChatEnabled = true;
+    mock.world.isMatrixChatEnabled = true;
+    mock.connect.mockResolvedValue({
+        connectionStatus: writable("ONLINE"),
+        getDirectRoomFor: mock.direct,
+        createDirectRoom: mock.create,
+    });
+    room.myMembership.set("join");
+    mock.lookup.mockResolvedValue(room);
+    mock.direct.mockReturnValue(undefined);
+    mock.create.mockResolvedValue(room);
+});
+describe("contact access and handoff", () => {
+    it("respects the room's chat rules before connecting", async () => {
+        mock.world.isChatEnabled = false;
+        expect(await resolveContact({ kind: "room", id: room.id })).toBe("unavailable");
+        expect(mock.connect).not.toHaveBeenCalled();
+    });
+    it("never substitutes the guest Brick for another contact", async () => {
+        userIsConnected.set(false);
+        expect(await resolveContact({ kind: "brick", id: "a" })).toBe("signin");
+        expect(mock.connect).not.toHaveBeenCalled();
+        await resolveContact({ kind: "brick", id: "guest-brick" });
+        expect(mock.refresh).toHaveBeenCalledOnce();
+    });
+    it("requires current membership for notification links", async () => {
+        room.myMembership.set("invite");
+        expect(await resolveContact({ kind: "room", id: room.id })).toBe("unavailable");
+    });
+    it("opens an existing Brick conversation and hands it over without sending again", async () => {
+        mock.direct.mockReturnValue(room);
+        const result = await resolveContact({ kind: "brick", id: "a" });
+        expect(mock.direct).toHaveBeenCalledWith("@bot_a:chat");
+        expect(mock.connect).toHaveBeenCalledWith(true);
+        if (typeof result === "string" || !("room" in result)) throw Error();
+        await continueChat(result.room);
+        expect(mock.show).toHaveBeenCalledWith(room);
+        expect(room.sendMessage).not.toHaveBeenCalled();
+    });
+    it("does not create a new direct chat until the person sends", async () => {
+        const result = await resolveContact({ kind: "person", id: "@a:chat" });
+        expect(mock.create).not.toHaveBeenCalled();
+        if (typeof result === "string" || !("start" in result)) throw Error();
+        await result.start();
+        expect(mock.create).toHaveBeenCalledWith("@a:chat");
+        expect(get(userIsConnected)).toBe(true);
+    });
+});
