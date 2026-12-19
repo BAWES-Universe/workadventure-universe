@@ -10,6 +10,8 @@
  */
 
 import "./instrument";
+import { HeldStore, QuietHolds } from './QuietHolds';
+import { answerHeldQuestion } from './HeldQuestion';
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 
 import { randomUUID } from 'crypto';
@@ -323,9 +325,15 @@ async function setupMatrix(): Promise<void> {
             void (await (matrixBridge ? matrixBridge.sendAsBrick(botId, sendIt) : sendIt()));
         },
     };
+    const quietHolds = new QuietHolds(new HeldStore(() => botRegistry.evidenceClient()), async (brick, owner) => {
+        const settings = await adminApiService.brickItemSettings(brick, owner);
+        return settings.ok ? settings.timeZone : null;
+    });
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
+        quietHolds,
+        heldQuestion: (brick, owner, text) => answerHeldQuestion(adminApiService, brick, owner, text),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
@@ -387,6 +395,7 @@ async function setupMatrix(): Promise<void> {
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
+            quietHolds,
             claimDue: (kinds) => adminApiService.claimDueItems(kinds),
             checkRun: (runId, attempt) => adminApiService.checkItemRun(runId, attempt),
             keepDelivered: (runId, eventId, report) => adminApiService.keepItemDelivered(runId, eventId, report),

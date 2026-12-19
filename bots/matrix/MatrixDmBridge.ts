@@ -200,6 +200,8 @@ export interface MatrixDmBridgeDeps {
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
+    quietHolds?: Pick<import('../server/QuietHolds').QuietHolds, 'take'>;
+    heldQuestion?(brick: string, owner: string, words: string): Promise<string | undefined>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
      * Without it, or when Orbit cannot say, the continuation is not carried on.
@@ -2755,6 +2757,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 throw error;
             }
+            if (config.brick && !user.isGuest && !catchUp && !attachments.length && this.deps.heldQuestion && this.stillTheirs(event.room_id, botUserId, event.sender)) {
+                const reason = await this.deps.heldQuestion(botId, user.uuid, text);
+                if (reason) {
+                    if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
+                    const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
+                    answered = !!sent;
+                    return;
+                }
+            }
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
@@ -2868,6 +2879,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 return;
             }
+            // Take a single overnight line only for a real answer in this same direct chat.
+            const fold = config.brick && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender)
+                ? await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender })
+                : undefined;
+            const includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
+            if (includeFold) reply.text = fold.line + reply.text;
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
             if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
@@ -2916,6 +2933,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            await fold?.finish(!!includeFold && !!wordsEvent);
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
