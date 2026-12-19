@@ -191,4 +191,48 @@ describe("a Brick's own face in its tile", () => {
         await vi.advanceTimersByTimeAsync(300);
         expect(draws()).toBeGreaterThan(hiddenAt);
     });
+
+    it("stops everything when it is taken off the page in the middle of work", async () => {
+        mount();
+        await settleLoad();
+        tile!.$set({ feeling: { moodSeq: 0, work: "write" } });
+        await tick();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+        tile!.$destroy();
+        tile = undefined;
+        const stopped = draws();
+        // Neither the clock nor a timer is left to draw, and a page that comes back finds nothing listening
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(20000);
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(draws()).toBe(stopped);
+    });
+
+    it("stops its rare blink too when it is taken off the page at rest", async () => {
+        mount();
+        await settleLoad();
+        expect(vi.getTimerCount()).toBe(1);
+        tile!.$destroy();
+        tile = undefined;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("does not draw a Brick that finished loading after the tile was gone", async () => {
+        let finish: (value: unknown) => void = () => undefined;
+        sprite.load.mockReturnValue(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        mount();
+        await tick();
+        tile!.$destroy();
+        tile = undefined;
+        const fake = document.createElement("canvas");
+        finish({ body: fake, shadow: fake, canvas: fake, ink: "rgb(0,0,0)", poseKey: null });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(draws()).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

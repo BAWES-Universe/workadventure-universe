@@ -11,7 +11,7 @@
      * A Brick's own face in its video tile (Living Bricks), drawn from the same pixels as its picture. It sits over the
      * picture and takes its place only after its first good drawing; any failure gives the picture back. It draws only
      * when something changes, and nothing while hidden, off the screen, or when the device asks for less motion. Put it
-     * in a box that is as wide as the Brick's picture, with the picture's bottom edge as its own.
+     * in a box that is as wide as the Brick's picture, with the picture's top edge as its own.
      */
     export let look: BrickLook;
     export let feeling: BotFeeling | undefined = undefined;
@@ -160,11 +160,16 @@
 />
 
 <style>
-    /* The body fills the box exactly as the picture does: the canvas is twice as wide so the prop, hop and confetti have room. */
+    /*
+     * The body fills the box exactly as the picture does. The canvas is twice as wide so the prop, the hop and the confetti
+     * have room, and a third of its height (the 16 rows above the 32-row body) lies above the picture's top edge. It is hung
+     * from the box's top, not its bottom, because the picture is an inline image: the box can be a few pixels taller than it.
+     */
     .brick-tile {
         position: absolute;
         left: -50%;
-        bottom: 0;
+        top: 0;
+        transform: translateY(-33.3333%);
         width: 200%;
         height: auto;
         aspect-ratio: 64 / 48;

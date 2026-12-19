@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BRICK_LOOKS } from "../../../../Chat/Bricks/Brick";
-import { nativeBrickLook } from "../brickLook";
+import { isSmallBrickTile, nativeBrickLook } from "../brickLook";
 
 describe("which tiles get a Brick's own face", () => {
     it("gives it to a bot wearing exactly one of the twelve Brick looks", () => {
@@ -19,5 +19,19 @@ describe("which tiles get a Brick's own face", () => {
         expect(nativeBrickLook("bot-1", [{ id: "brick-orange" }, { id: "eyes_23" }])).toBeUndefined();
         expect(nativeBrickLook("bot-1", [])).toBeUndefined();
         expect(nativeBrickLook("bot-1", undefined)).toBeUndefined();
+    });
+});
+
+describe("which tiles are small", () => {
+    it("treats the 32 px picture of the narrow layout as small, and the next size as big", () => {
+        expect(isSmallBrickTile(32, false)).toBe(true);
+        expect(isSmallBrickTile(47, false)).toBe(true);
+        expect(isSmallBrickTile(64, false)).toBe(false);
+        expect(isSmallBrickTile(128, false)).toBe(false);
+    });
+
+    it("believes the layout when it says small, and does not guess before the picture is measured", () => {
+        expect(isSmallBrickTile(128, true)).toBe(true);
+        expect(isSmallBrickTile(0, false)).toBe(false);
     });
 });

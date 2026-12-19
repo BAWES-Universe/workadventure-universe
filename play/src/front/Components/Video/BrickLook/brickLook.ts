@@ -13,3 +13,14 @@ export function nativeBrickLook(
     const id = textures[0].id;
     return isBrickLook(id) ? id : undefined;
 }
+
+/** The camera-off picture of the narrow layout is 32 px wide, the next size 64 px. */
+const SMALL_BELOW_PX = 48;
+
+/**
+ * Whether a Brick's tile is small: a lower hop and no confetti. The layout can say so, and so can the picture's own
+ * width (0 until it is measured, which is not small).
+ */
+export function isSmallBrickTile(widthPx: number, layoutSaysSmall: boolean): boolean {
+    return layoutSaysSmall || (widthPx > 0 && widthPx < SMALL_BELOW_PX);
+}
