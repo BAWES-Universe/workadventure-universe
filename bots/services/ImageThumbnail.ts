@@ -203,6 +203,11 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, si
             if (grace) clearTimeout(grace);
             release();
         };
+        // Stopped before it began (the run ended while this waited for a place): nothing is started, and the place goes back at once
+        if (signal?.aborted) {
+            giveBack();
+            return reject(new PictureRefused('decode_failed'));
+        }
         let child: ChildProcessByStdio<Writable, Readable, null>;
         try {
             // Looking the decoder package up can fail too (the package missing): the place is given back and the picture is `decode_failed`, as for a spawn that fails
