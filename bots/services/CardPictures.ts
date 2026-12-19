@@ -415,7 +415,8 @@ export class CardPictureFinder {
         const hand = (index: number, result: PictureResult) => {
             if (answered.has(index)) return;
             answered.add(index);
-            handing.push(Promise.resolve(onResult(index, result)).catch(() => undefined));
+            // An answer handed over that throws at once (not only one that rejects later) loses only its own item: the async wrapper turns both into a rejection that is caught here
+            handing.push((async () => onResult(index, result))().catch(() => undefined));
         };
         let next = 0;
         const worker = async () => {

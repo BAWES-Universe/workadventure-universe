@@ -2954,7 +2954,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background, added by one quiet edit.
             // The edit repeats the words in a new room-wide event, so a reply made from someone's files (its words are for who they were meant for) gets none: a join
             // that Matrix took but this server has not yet seen cannot be caught by any check made here, and the tiles are enough
-            if (wordsEvent && reply.text && reply.cards && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+            // (and none at all when no item wants one: the words and the tiles are the whole reply, so no second event repeats them)
+            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
                 void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content) => out.sendMessage(botUserId, event.room_id, content));
             }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
@@ -4319,6 +4320,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const sent = await send(content);
             if (sent === undefined) outcomeReason = 'edit_suppressed';
             else stored = 0;
+            // Matrix cannot send "only if the room still reads the way it did": the setting can change between the last look and the edit. So it is read once more AT the edit's
+            // own event (the setting in force there is what decides who may read it) and the room's members asked again; an edit that turns out to have been sent into a room
+            // that no longer reads the way the words did, or no longer holds only the two, is taken back at once. A look that cannot be made takes it back too
+            if (typeof sent === 'string' && sent) {
+                let keep = false;
+                try {
+                    keep = (await this.client.getHistoryVisibilityAt(botUserId, roomId, sent)) === visibleAtWords && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId)) === true;
+                } catch {
+                    keep = false;
+                }
+                if (!keep) {
+                    console.log('[ReplyCards] picture_edit_redacted:visibility_changed');
+                    await this.client.redactEvent(botUserId, roomId, sent, `picture-edit-${sent}`, 'The chat changed while the pictures were added').catch((error) => {
+                        console.warn(`[MatrixDmBridge] Could not take back the picture update in ${roomId}:`, error?.message ?? error);
+                    });
+                }
+            }
         } catch {
             // A lost picture update costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
             console.log('[ReplyCards] picture_refused:update_failed');
