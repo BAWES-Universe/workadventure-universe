@@ -169,6 +169,60 @@ describe("the pictures event (no words, only picture references for a reply that
         expect(applyCardPictures(built.reply.body, built.reply.blocks, update(...some(4)))).toBeUndefined();
     });
 
+    it("refuses an event that carries anything besides the version, the pictures and the pointer (no word can ride along)", () => {
+        const { body, blocks } = reply();
+        for (const extra of [
+            { body: "other words" },
+            { msgtype: "m.text" },
+            { "universe.blocks": blocks },
+            { "m.new_content": { body: "x" } },
+            { text: "x" },
+        ]) {
+            expect(applyCardPictures(body, blocks, { ...update(entry(0)), ...extra })).toBeUndefined();
+        }
+        // The same event without the extra key is accepted
+        expect(picturesOfReply(applyCardPictures(body, blocks, update(entry(0))))).toEqual([
+            "mxc://matrix.test/pic0",
+            undefined,
+            undefined,
+        ]);
+    });
+
+    it("turns away an event with more entries than a reply may hold before it reads any of them (the work is bounded)", () => {
+        // Two cards of five bare items: ten items, so nine distinct entries are possible to write
+        const five = (prefix: string): ReplyCard => {
+            if (bare.kind !== "shortlist") throw new Error("shortlist expected");
+            const items = Array.from({ length: 5 }, (_, index) => ({
+                ...bare.items[index % bare.items.length],
+                title: `${prefix} ${index}`,
+            }));
+            return { ...bare, items };
+        };
+        const built = buildReplyBlocks([{ card: five("A") }, { text: "and" }, { card: five("B") }]);
+        if (!built.ok) throw new Error("does not build");
+        const { body, blocks } = built.reply;
+        const entries = [
+            ...[0, 1, 2, 3, 4].map((item) => entry(item, `mxc://matrix.test/a${item}`, 0)),
+            ...[0, 1, 2].map((item) => entry(item, `mxc://matrix.test/b${item}`, 2)),
+        ];
+        // eight entries are fine
+        expect(applyCardPictures(body, blocks, update(...entries))).toBeDefined();
+        // a ninth is refused, and it is never read: reading it would show here
+        let read = false;
+        const ninth = {
+            segment: 2,
+            get item() {
+                read = true;
+                return 3;
+            },
+            picture: { source: "page", media: "mxc://matrix.test/b3" },
+        };
+        expect(
+            applyCardPictures(body, blocks, { ...update(...entries), pictures: [...entries, ninth] })
+        ).toBeUndefined();
+        expect(read).toBe(false);
+    });
+
     it("refuses an entry for an item that already has a picture, with the same picture or another, and two entries for one item", () => {
         const half = clone(bare);
         if (half.kind !== "shortlist") throw new Error("shortlist expected");

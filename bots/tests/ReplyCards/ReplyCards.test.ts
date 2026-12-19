@@ -604,6 +604,18 @@ describe('the pictures event (addPictures)', () => {
         expect(picturesOf(sent.blocks)).toEqual([undefined, undefined, undefined]);
     });
 
+    it('sends nothing when a stored reference would not pass the rule the game applies (checked before sending, not left to the game)', async () => {
+        const { cards, sent } = await sentReply();
+        for (const bad of ['http://evil.example/p.png', 'data:image/png;base64,AAAA', 'mxc://matrix.test/../x']) {
+            const outcome = await addPictures(sent, cards.wanted, {
+                finder: finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]),
+                store: async () => bad,
+            });
+            expect(outcome.pictures).toBeUndefined();
+            expect(outcome.report.misses).toMatchObject({ reference: 1 });
+        }
+    });
+
     it('sends nothing when no picture was found or none could be stored: the tiles stay', async () => {
         const { cards, sent } = await sentReply();
         const none = await addPictures(sent, cards.wanted, {
