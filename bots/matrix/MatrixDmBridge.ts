@@ -144,20 +144,30 @@ export function connectedAppOf(value: unknown): { app: string; name: string } | 
     return { app: app.trim().slice(0, 80), name: name.replace(/\s+/g, ' ').trim().slice(0, 60) };
 }
 
-/** The Brick a tapped suggestion described, when the message carries one that is whole. */
-/** An abort signal that fires when any of these does (`AbortSignal.any` is not there on every runtime this runs on). */
-function anySignal(...signals: AbortSignal[]): AbortSignal {
+/**
+ * An abort signal that fires when any of these does (`AbortSignal.any` is not there on every runtime this runs on). `release` takes the listeners off the
+ * signals again: call it when the work that used the joined signal is over, so a long-lived one (the budget's) does not collect a listener for each use.
+ */
+function anySignal(...signals: AbortSignal[]): { signal: AbortSignal; release: () => void } {
     const joined = new AbortController();
+    const listeners: Array<[AbortSignal, () => void]> = [];
+    const release = () => {
+        for (const [signal, listener] of listeners) signal.removeEventListener('abort', listener);
+        listeners.length = 0;
+    };
     for (const signal of signals) {
         if (signal.aborted) {
             joined.abort();
             break;
         }
-        signal.addEventListener('abort', () => joined.abort(), { once: true });
+        const listener = () => joined.abort();
+        signal.addEventListener('abort', listener, { once: true });
+        listeners.push([signal, listener]);
     }
-    return joined.signal;
+    return { signal: joined.signal, release };
 }
 
+/** The Brick a tapped suggestion described, when the message carries one that is whole. */
 function offeredBrickOf(value: unknown): OfferedBrick | null {
     if (!value || typeof value !== 'object') return null;
     const { topic, name, line, instructions } = value as Record<string, unknown>;
@@ -4285,8 +4295,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const deadline = setTimeout(() => job.abort(), Math.max(0, timeLeft()));
         deadline.unref?.();
         // `signal` is the step's own (the upload's): a read in that step ends with it too
-        const aloneNow = async (signal?: AbortSignal) =>
-            stillOurs() && (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, signal ? anySignal(job.signal, signal) : job.signal)) === true && stillOurs();
+        const aloneNow = async (signal?: AbortSignal) => {
+            if (!stillOurs()) return false;
+            const joined = signal ? anySignal(job.signal, signal) : undefined;
+            try {
+                return (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, joined?.signal ?? job.signal)) === true && stillOurs();
+            } finally {
+                joined?.release();
+            }
+        };
         const aloneWithin = async (ms: number): Promise<boolean> => {
             if (ms <= 0) return false;
             let timer: NodeJS.Timeout | undefined;
@@ -4335,13 +4352,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
                 return;
             }
-            // Asked once more with nothing awaited between it and the send, and the send is bounded by what is left of the budget: the look above and the
-            // request are not two separate things (a join recorded since, a clearing begun since, or no time left, and nothing goes)
-            if (timeLeft() <= 0 || !stillOurs()) {
-                outcomeReason = timeLeft() <= 0 ? 'budget' : 'chat_not_theirs';
-                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
-                return;
-            }
+            // The last look is the send's own: `still` is asked as the request starts (nothing awaited between it and the request), and the request is bounded by
+            // the budget's signal, so a join recorded since, a clearing begun since, or no time left, and nothing goes
             const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>, { signal: job.signal, still: stillOurs });
             if (sent === undefined) outcomeReason = 'event_suppressed';
             else stored = 0;

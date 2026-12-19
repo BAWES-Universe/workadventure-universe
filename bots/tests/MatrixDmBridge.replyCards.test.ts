@@ -449,6 +449,38 @@ describe('a Brick card reply on Matrix', () => {
         expect(reads.some((stopped) => stopped)).toBe(false);
     });
 
+    it("ends the read of who is in the chat that an upload waits for when the upload itself is stopped, which is before the whole budget ends", async () => {
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        (bridge as any).cardPicturesBudgetMs = 1_600;
+        const startedAt = { at: 0 };
+        let calls = 0;
+        let stoppedAfter = -1;
+        // the reads before the cards were sent and the first look are answered at once; the read before the first upload never is, until it is told to stop
+        client.getJoinedMembers.mockImplementation(async (_user: string, _room: string, signal?: AbortSignal) => {
+            calls++;
+            if (calls < 3) {
+                if (calls === 2) startedAt.at = Date.now();
+                return [ALICE, BOT_USER];
+            }
+            if (stoppedAfter < 0) {
+                await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
+                stoppedAfter = Date.now() - startedAt.at;
+            }
+            return [ALICE, BOT_USER];
+        });
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            await bridge.onEvent(message('lamps?'));
+            await vi.waitFor(() => expect(stoppedAfter).toBeGreaterThanOrEqual(0), { timeout: 3_000 });
+        } finally {
+            log.mockRestore();
+        }
+        // stopped with the upload (the budget less what is kept for the last look), not left to run until the budget ends at 1,600 ms
+        expect(stoppedAfter).toBeLessThan(1_450);
+    });
+
     it('stops the picture event when the budget ends while it is on its way, and the words are untouched', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');

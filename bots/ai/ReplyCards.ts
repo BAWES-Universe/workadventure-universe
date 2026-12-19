@@ -27,7 +27,7 @@ import {
     type ReplyCard,
     type ReplyPiece,
 } from '../../libs/shared-utils/src/ReplyCards';
-import { CardPictureFinder, type PictureMiss, type PictureResult } from '../services/CardPictures';
+import { CardPictureFinder, linkKey, type PictureMiss, type PictureResult } from '../services/CardPictures';
 import type { Thumbnail } from '../services/ImageThumbnail';
 
 /**
@@ -50,19 +50,7 @@ export interface CardPicture {
     thumbnail: Thumbnail;
 }
 
-/**
- * The key an address is compared by: the page itself (address, path and query), the host in lower case, no fragment. Undefined when it is not a web address.
- * Used to say whether a card's link is one the Brick was shown this turn (`linksIn`).
- */
-export function linkKey(address: string): string | undefined {
-    try {
-        const url = new URL(address);
-        if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
-        return `${url.origin}${url.pathname}${url.search}`;
-    } catch {
-        return undefined;
-    }
-}
+export { linkKey };
 
 /** Most addresses kept per turn, and most text read of one answer (a search answer is far smaller): the work is bounded whatever a page holds. */
 export const SEEN_LINKS_MAX = 500;
@@ -84,6 +72,8 @@ export interface WantedPicture {
     item: number;
     title: string;
     link: string;
+    /** The addresses the Brick was shown this turn (by `linkKey`): the page's redirects may only go within its own site or to one of these. */
+    seen?: ReadonlySet<string>;
 }
 
 /**
@@ -282,6 +272,7 @@ export async function runShowCards(args: Record<string, unknown>, seen?: Readonl
     // Every item with a page, in order, up to the most pictures a reply may carry. The lookup happens AFTER the words are sent (`addPictures`),
     // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
     const wanted: WantedPicture[] = [];
+    const shown: ReadonlySet<string> | undefined = seen instanceof Set ? new Set(seen) : seen;
     let withoutLink = 0;
     // Items whose link the Brick was not shown this turn by its own web lookup: they stay links to open, and nothing is opened for them
     let notSeen = 0;
@@ -296,7 +287,7 @@ export async function runShowCards(args: Record<string, unknown>, seen?: Readonl
                     // A picture is looked for only at an address the Brick's own search or page reading brought this turn: a model-chosen address (made up, or from a
                     // person's mail or message) could be one made for somebody, and opening it would be an action by the Brick, not the person
                     const key = linkKey(entry.link);
-                    if (key && seen?.has(key)) wanted.push({ segment: index, item, title: entry.title, link: entry.link });
+                    if (key && seen?.has(key)) wanted.push({ segment: index, item, title: entry.title, link: entry.link, seen: shown });
                     else notSeen++;
                 }
             });

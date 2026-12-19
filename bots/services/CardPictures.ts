@@ -146,6 +146,20 @@ function withoutFragment(address: URL): string {
 }
 
 /**
+ * The key an address is compared by: the page itself (address, path and query), the host in lower case, no fragment. Undefined when it is not a web address.
+ * Used to say whether a card's link is one the Brick was shown this turn (`linksIn`), and whether a redirect goes to one of those.
+ */
+export function linkKey(address: string): string | undefined {
+    try {
+        const url = new URL(address);
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+        return `${url.origin}${url.pathname}${url.search}`;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
  * The part of a host that is one site's, by the Public Suffix List (its private part too): `shop.lumo-store.example` and
  * `www.lumo-store.example` are the same site, while `alice.github.io` and `bob.github.io` are two. A host the list does not
  * place (an address written as numbers, a bare name) is its own site.
@@ -255,16 +269,31 @@ export function readPageFacts(html: string): PageFacts {
     return { isProduct, titles, pageTitles, ogImage: meta('og:image:secure_url') ?? meta('og:image'), productImages, products };
 }
 
+/**
+ * Whether a page request (the first address, or a redirect's destination) stays where the Brick's own lookups pointed: the address itself, another
+ * address of its site, or another address the Brick was shown this turn. With no list of what was shown (a lookup made without one) nothing is judged here.
+ */
+function redirectStaysSeen(link: string, address: string, seen?: ReadonlySet<string>): boolean {
+    if (!seen) return true;
+    try {
+        if (siteOf(new URL(address).hostname) === siteOf(new URL(link).hostname)) return true;
+    } catch {
+        return false;
+    }
+    const key = linkKey(address);
+    return key !== undefined && seen.has(key);
+}
+
 export class CardPictureFinder {
     constructor(private readonly fetcher: SafeFetcher = new SafeFetcher()) {}
 
     /** One item's picture from its own page, or why there is none. Never throws. */
-    async find(item: { title: string; link?: string }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
+    async find(item: { title: string; link?: string; seen?: ReadonlySet<string> }, deadline: number, run: FetchRun = this.directRun()): Promise<PictureResult> {
         if (!item.link) return { miss: 'no_link' };
         if (looksPrivate(item.link)) return { miss: 'private_link' };
         try {
             // No tracing span or breadcrumb for these requests: their addresses are what a person was shown
-            return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline, run));
+            return await Sentry.suppressTracing(() => this.lookUp(item.title, item.link as string, deadline, run, item.seen));
         } catch (error) {
             if (error instanceof SafeFetchError) return { miss: `fetch_${error.reason}` };
             if (error instanceof PictureRefused) return { miss: `picture_${error.reason}` };
@@ -272,7 +301,7 @@ export class CardPictureFinder {
         }
     }
 
-    private async lookUp(title: string, link: string, deadline: number, run: FetchRun): Promise<PictureResult> {
+    private async lookUp(title: string, link: string, deadline: number, run: FetchRun, seen?: ReadonlySet<string>): Promise<PictureResult> {
         // No stage starts once the time is spent (and a stage never gets more than what is left)
         const remaining = () => deadline - Date.now();
         const left = () => Math.min(FETCH_TIMEOUT_MS, remaining());
@@ -286,7 +315,8 @@ export class CardPictureFinder {
                 truncate: true,
                 // Every address is judged before it is requested, a redirect's destination too: a product link that sends
                 // on to someone's confirm or sign-in page is never opened (R5)
-                allowUrl: (address) => !looksPrivate(address),
+                // The address was shown to the Brick, so only where it leads on from there is judged: within its own site, or to another address the Brick was shown
+                allowUrl: (address) => !looksPrivate(address) && redirectStaysSeen(link, address, seen),
             });
         } catch (error) {
             if (error instanceof SafeFetchError) return { miss: `page_${error.reason}` };
@@ -391,7 +421,7 @@ export class CardPictureFinder {
      * every item not answered by then is a `budget` miss, handed over like any other. Resolves when every answer was handed over (not when the handlers are done with them: a handler that never ends does not hold the lookup, and its own failure is only its item's). Never throws.
      */
     async findEach(
-        items: { title: string; link?: string }[],
+        items: { title: string; link?: string; seen?: ReadonlySet<string> }[],
         budgetMs: number,
         onResult: (index: number, result: PictureResult) => Promise<void> | void,
         signal?: AbortSignal
