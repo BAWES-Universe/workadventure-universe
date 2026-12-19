@@ -107,6 +107,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     readonly isLoadingMessages: Readable<boolean> = writable(false);
 
     private chat: GuestChat | undefined;
+    private firstWords: { guestId: string; text: string; at: number } | undefined;
     private readonly shown = writable<ChatMessage[]>([]);
     private readonly typing = writable<
         Array<{ id: string; name: string | null; pictureStore: ReturnType<typeof brickPicture> }>
@@ -159,6 +160,12 @@ export class GuestBrickChatRoom implements ChatRoom {
         return this.chat;
     }
 
+    /** Capture the greeting the guest saw. Opening alone starts no turn and creates nothing to carry. */
+    rememberHello(text: string, at: Date): void {
+        const guestId = this.deps.guestId();
+        if (!this.chat && guestId && text.trim()) this.firstWords = { guestId, text, at: at.getTime() };
+    }
+
     /**
      * Reads what the device kept, once it is asked to open: a chat last touched longer ago than the device keeps one is
      * gone, and a chat that is not this guest's is gone too.
@@ -185,6 +192,7 @@ export class GuestBrickChatRoom implements ChatRoom {
     private reread(): void {
         const now = this.deps.now();
         const guestId = this.deps.guestId();
+        if (this.firstWords?.guestId !== guestId) this.firstWords = undefined;
         const held = this.chat;
         if (held && (now - held.savedAt > this.deps.keepMs || held.guestId !== (guestId ?? ""))) {
             this.chat = undefined;
@@ -195,7 +203,10 @@ export class GuestBrickChatRoom implements ChatRoom {
         if (!this.chat && guestId !== null) {
             const raw = this.deps.readSaved();
             this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs);
-            if (this.chat) this.savedStartedAt = this.chat.startedAt;
+            if (this.chat) {
+                this.savedStartedAt = this.chat.startedAt;
+                this.firstWords = undefined;
+            }
             // Kept for someone else, or too old: it does not stay on the device
             if (!this.chat && raw !== null) this.deps.drop();
         }
@@ -230,6 +241,11 @@ export class GuestBrickChatRoom implements ChatRoom {
         this.reread();
         if (!this.chat) {
             this.chat = newGuestChat(this.deps.guestId() ?? "", now);
+            const hello = this.firstWords;
+            this.firstWords = undefined;
+            if (hello && hello.guestId === this.chat.guestId && now - hello.at <= this.deps.keepMs) {
+                this.chat.hello = { text: hello.text, at: Math.min(hello.at, now) };
+            }
             this.resetTurns();
         }
         return this.chat;
@@ -274,6 +290,18 @@ export class GuestBrickChatRoom implements ChatRoom {
         for (const id of this.made.keys()) if (!alive.has(id)) this.made.delete(id);
         this.started.set(this.chat?.startedAt ?? 0);
         this.lastLine.set(lines[lines.length - 1]);
+        const hello = this.chat?.hello;
+        if (hello) {
+            messages.unshift(
+                localMessage({
+                    id: `guest-hello:${hello.at}`,
+                    sender: guestBrickSender(brick),
+                    mine: false,
+                    text: hello.text,
+                    at: new Date(hello.at),
+                })
+            );
+        }
         this.shown.set([...messages, ...this.notes]);
     }
 
@@ -523,7 +551,7 @@ export class GuestBrickChatRoom implements ChatRoom {
                         turnId: line.turnId ?? this.deps.newTurnId(),
                         roomUrl,
                         message: requestMessage(text),
-                        history: historyExcept(chat.lines, skip),
+                        history: historyExcept(chat.lines, skip, chat.hello),
                         saidNeedsAccount: chat.saidNeedsAccount,
                         ...requestMedia(line.media ?? []),
                     },

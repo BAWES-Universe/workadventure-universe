@@ -117,6 +117,8 @@ export interface GuestChat {
     startedAt: number;
     /** When the last line was said (ms). */
     savedAt: number;
+    /** First words shown on this device. Keep them outside the numbered lines handed over at sign-in. */
+    hello?: { text: string; at: number };
     /** The Brick already said, once in this chat, that something needs an account. */
     saidNeedsAccount: boolean;
     /** Set once Orbit has handed this chat to the account that signed in: it is only brought along from then on, never asked for again. */
@@ -222,6 +224,7 @@ export function parseGuestChat(
         if (keepMs !== undefined && now - savedAt > keepMs) return undefined;
         const lines = readLines(saved.lines);
         if (lines.length === 0) return undefined;
+        const hello = saved.hello as Partial<GuestChat["hello"]> | undefined;
         const reached = typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? carriedTo : 0;
         // A chat saved mid-carry by the build before parts kept only where the part on its way ended (`carryingTo`): it is the same
         // part, asked again as it was, so what the bot server has already said is not said twice
@@ -243,6 +246,14 @@ export function parseGuestChat(
             guestId: owner,
             startedAt,
             savedAt,
+            ...(typeof hello?.text === "string" &&
+            hello.text.trim() &&
+            hello.text.length <= REQUEST_LINE_CHARS &&
+            typeof hello.at === "number" &&
+            hello.at > 0 &&
+            hello.at <= startedAt
+                ? { hello: { text: hello.text, at: hello.at } }
+                : {}),
             saidNeedsAccount: saidNeedsAccount === true,
             ...(carryTaken === true ? { carryTaken: true as const } : {}),
             ...(typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? { carriedTo } : {}),
@@ -294,7 +305,8 @@ export function requestMessage(text: string): string {
  */
 export function historyExcept(
     lines: readonly GuestLine[],
-    skip: ReadonlySet<number>
+    skip: ReadonlySet<number>,
+    hello?: GuestChat["hello"]
 ): { from: "guest" | "brick"; text: string }[] {
     const out: { from: "guest" | "brick"; text: string }[] = [];
     const encoder = new TextEncoder();
@@ -309,6 +321,10 @@ export function historyExcept(
         bytes += encoder.encode(JSON.stringify(line)).length + 1;
         if (bytes > REQUEST_HISTORY_BYTES_MAX) break;
         out.push(line);
+    }
+    if (hello && out.length < REQUEST_LINES_MAX) {
+        const first = { from: "brick" as const, text: hello.text.slice(0, REQUEST_LINE_CHARS) };
+        if (bytes + encoder.encode(JSON.stringify(first)).length + 1 <= REQUEST_HISTORY_BYTES_MAX) out.push(first);
     }
     return out.reverse();
 }

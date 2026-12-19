@@ -129,6 +129,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** The saved first words of this direct chat, read as the Brick from Matrix only if it needs them. */
+    savedHello?: () => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -520,6 +522,15 @@ export class DmReplyService extends BaseBehavior {
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
+        // Opening the chat never calls this service. On the first real turn, restore the exact saved greeting as
+        // the Brick's own prior message. This also works if another bot server handled the open, or after a restart.
+        if (config.brick && !person.isGuest && hooks.savedHello && !memory.getMemory(botId, playerId)?.conversationHistory?.some((line) => line.spaceName === DM_SPACE_NAME)) {
+            const words = await hooks.savedHello();
+            if (words) {
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, false);
+                if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) withUuid.setUserUuid?.(botId, playerId, person.uuid, true);
+            }
+        }
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.
         if (config.brick && hooks.starter === STARTER_IDEAS && attachments.length === 0) {
