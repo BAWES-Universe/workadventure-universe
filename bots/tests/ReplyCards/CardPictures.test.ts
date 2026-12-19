@@ -1,6 +1,6 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it, vi } from 'vitest';
-import { CARD_FETCH_QUEUE_WAIT_MS, CardPictureFinder, MAX_CONCURRENT_CARD_FETCHES, cardFetches, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
+import { CARD_FETCH_QUEUE_WAIT_MS, CardPictureFinder, linkKey, MAX_CONCURRENT_CARD_FETCHES, cardFetches, looksPrivate, readPageFacts, siteOf, titleIsAbout, wordsOf } from '../../services/CardPictures';
 import { SafeFetchError, type SafeFetcher, type SafeFetchOptions, type SafeFetchResult } from '../../services/SafeFetch';
 
 function png(width = 300, height = 300): Buffer {
@@ -389,6 +389,32 @@ describe('CardPictureFinder: redirects', () => {
         );
         expect('thumbnail' in (await new CardPictureFinder(fetcher).find(item, soon()))).toBe(true);
         expect(asked[0]).toBe(PAGE);
+    });
+
+    it('a page the Brick was shown may send on within its own site, or to another address the Brick was shown, and nowhere else (A2)', async () => {
+        const html = { body: product(og('https://lumo-store.example/lamp-fold.png')), contentType: 'text/html' };
+        const png1 = { body: png(), contentType: 'image/png' };
+        const seen = new Set([linkKey(PAGE)!, linkKey('https://other-shop.example/lamp')!]);
+        const run = async (target: string, shown: ReadonlySet<string> | null = seen) => {
+            const { fetcher, asked } = redirectingFetcher(
+                { [target]: html, 'https://lumo-store.example/lamp-fold.png': png1 },
+                { [PAGE]: target }
+            );
+            const answer = await new CardPictureFinder(fetcher).find({ ...item, seen: shown ?? undefined }, soon());
+            return { answer, asked };
+        };
+        // its own site (another host of it too), and a page the Brick was also shown
+        expect('thumbnail' in (await run('https://lumo-store.example/products/fold-lamp')).answer).toBe(true);
+        expect('thumbnail' in (await run('https://www.lumo-store.example/products/fold-lamp')).answer).toBe(true);
+        expect((await run('https://other-shop.example/lamp')).asked[1]).toBe('https://other-shop.example/lamp');
+        // a public address nobody showed the Brick is never requested, and neither is another page of a site that was not shown
+        for (const target of ['https://stranger.example/lamp', 'https://other-shop.example/other-page', 'https://lumo-store.example.evil.example/lamp']) {
+            const { answer, asked } = await run(target);
+            expect(answer, target).toEqual({ miss: 'page_refused_url' });
+            expect(asked, target).toEqual([PAGE]);
+        }
+        // a lookup made with no list of what was shown (a direct use of the finder) is not judged by it
+        expect((await run('https://stranger.example/lamp', null)).asked[1]).toBe('https://stranger.example/lamp');
     });
 
     it('judges a picture again at each address it is sent on to: a redirect to another site, or to a logo, is never requested', async () => {

@@ -202,7 +202,7 @@ describe('runShowCards', () => {
 
     it('never waits for a picture: it looks nothing up, it only names the items to look up once the words are sent', async () => {
         const outcome = await runShowCards(pieces());
-        expect(outcome.cards?.wanted).toEqual([
+        expect(outcome.cards?.wanted.map(({ seen, ...rest }) => rest)).toEqual([
             {
                 segment: 1,
                 item: 0,
@@ -216,6 +216,8 @@ describe('runShowCards', () => {
                 link: 'https://atelier-home.example/mush',
             },
         ]);
+        // each carries the addresses the Brick was shown, so a redirect of its page can be kept to them
+        expect(outcome.cards?.wanted.every((entry) => entry.seen !== undefined)).toBe(true);
         expect(outcome.cards?.withoutLink).toBe(1);
         // The cards as sent carry no picture at all: a letter tile for every item
         const card = outcome.cards?.blocks.segments[1].card;
