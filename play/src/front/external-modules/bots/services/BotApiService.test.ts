@@ -229,6 +229,31 @@ describe("BotApiService bot chat telemetry", () => {
         vi.restoreAllMocks();
     });
 
+    it("sends a usage request on the owner's session and requires an explicit acknowledgement", async () => {
+        const fetchMock = vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(new Response(JSON.stringify({ sent: true })))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ sent: "yes" })));
+        const service = serviceWithSession();
+        await expect(service.askForAppUsage("instant", "brick")).resolves.toBe(true);
+        expect(fetchMock.mock.calls[0][0]).toBe("https://orbit.example.com/api/me/apps/more");
+        expect(fetchMock.mock.calls[0][1]).toMatchObject({
+            method: "POST",
+            body: JSON.stringify({ product: "instant", botId: "brick" }),
+        });
+        await expect(service.askForAppUsage("goals", "brick")).resolves.toBe(false);
+    });
+
+    it("preserves the reset from a manual Run refusal for the usage actions", async () => {
+        const until = "2027-01-19T05:23:00Z";
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(
+            JSON.stringify({ error: "Paused", code: "no_room", until }), { status: 409 }
+        ));
+        await expect(serviceWithSession().tapBrickItem("brick", "item", "run", "example")).rejects.toMatchObject({
+            code: "no_room",
+            retryAt: until,
+        });
+    });
+
     it("reads telemetry as on when Orbit does not hide the bot's chats", async () => {
         const fetchMock = vi
             .spyOn(globalThis, "fetch")

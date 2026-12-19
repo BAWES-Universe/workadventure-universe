@@ -96,8 +96,14 @@ export interface ReportAnswer {
     askPerson?: GoalAsk | null;
 }
 
-/** A goal or task that waits because its owner's usage for goals and tasks is used up: said once per wait. */
+export type UsageProduct = 'goals' | 'apps' | 'instant';
+export type UsageRecovery = { product: UsageProduct; resumesAt: string };
+
+/** One person-level wait, recovery or gift. A legacy wait may still contain private instructions in words. */
 export interface HeldNotice {
+    type?: 'held' | 'back' | 'gift';
+    product?: UsageProduct;
+    skipped?: number;
     itemId: string;
     brickId: string;
     userId: string;
@@ -155,7 +161,7 @@ export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: '
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { check?: CheckMessage; steps?: { field: StepsField; text: string }; usage?: UsageRecovery }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -219,7 +225,14 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const one = raw as Record<string, unknown>;
     const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
-    if (!text(one.itemId) || !text(one.brickId) || !text(one.userId) || !text(one.words) || !text(one.resumesAt) || !text(one.waitId)) return null;
+    if (!text(one.itemId) || !text(one.brickId) || !text(one.userId) || !text(one.words) || !text(one.resumesAt) || !text(one.waitId) || !Number.isFinite(Date.parse(one.resumesAt))) return null;
+    const fields: Pick<HeldNotice, 'type' | 'product'> = {};
+    if (one.type === 'held' || one.type === 'back' || one.type === 'gift') fields.type = one.type;
+    else if (one.type !== undefined) return null;
+    if (one.product === 'apps' || one.product === 'instant' || one.product === 'goals') fields.product = one.product;
+    else if (one.product !== undefined) return null;
+    if ((one.product === undefined) !== (one.type === undefined)) return null;
+    if (one.skipped !== undefined && (typeof one.skipped !== 'number' || !Number.isSafeInteger(one.skipped) || one.skipped < 0)) return null;
     if (one.kind !== 'reminder' && one.kind !== 'schedule' && one.kind !== 'watch' && one.kind !== 'goal') return null;
     return {
         itemId: one.itemId,
@@ -231,6 +244,8 @@ export function heldNoticeOf(raw: unknown): HeldNotice | null {
         resumesAt: one.resumesAt,
         timeZone: typeof one.timeZone === 'string' && one.timeZone ? one.timeZone : null,
         waitId: one.waitId,
+        ...fields,
+        ...(typeof one.skipped === 'number' ? { skipped: one.skipped } : {}),
     };
 }
 
@@ -301,9 +316,49 @@ const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
     not_allowed: 'The person may not message this Brick now',
 };
 
-/** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
-export function heldText(notice: Pick<HeldNotice, 'words' | 'resumesAt' | 'timeZone'>): string {
-    return `"${notice.words.trim()}" has to wait: goals and tasks have used their part of your usage for now. Nothing is lost, and it carries on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. You can still chat with me as usual.`;
+/** Never interpolate the old routine text. The only new labels are built from a fixed vocabulary in Orbit. */
+function routineName(notice: HeldNotice): string {
+    if (notice.type && /^(?:Your (?:hourly |daily |weekly )?(?:routine|goal|watch|task)|Your routines|Your hourly study routine)$/.test(notice.words)) return notice.words;
+    return notice.kind === 'goal' ? 'Your goal' : notice.kind === 'watch' ? 'Your watch' : notice.kind === 'schedule' ? 'Your routine' : 'Your task';
+}
+
+function monthlyReset(notice: HeldNotice) {
+    const at = new Date(notice.resumesAt);
+    function local(timeZone: string) {
+        // The exhausted month is the one leading up to the reset, even when midnight UTC falls on the previous local day.
+        const month = new Intl.DateTimeFormat('en', { month: 'long', timeZone }).format(at.getTime() - 86_400_000);
+        const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone }).format(at);
+        return { month, date };
+    }
+    try {
+        return local(notice.timeZone || 'UTC');
+    } catch {
+        return local('UTC');
+    }
+}
+
+export function heldText(notice: HeldNotice): string {
+    const product = notice.product ?? 'goals';
+    if (notice.type === 'gift') {
+        if (product === 'instant') return 'You have more web searches now. Thanks for waiting.';
+        if (product === 'apps') return 'You have more App allowance now. Thanks for waiting.';
+        return 'You have more usage for goals and tasks now. Thanks for waiting.';
+    }
+    const label = routineName(notice);
+    if (notice.type === 'back') {
+        if (product === 'instant') return 'Back to normal. You can search the web again.';
+        if (product === 'apps') return 'Back to normal. Your App allowance is back.';
+        if (!notice.skipped) return 'Back to normal. Your goals and tasks can run again.';
+        return `Back to normal. I paused ${label.toLowerCase()} ${notice.skipped} ${notice.skipped === 1 ? 'time' : 'times'} while usage was out.`;
+    }
+    if (product === 'goals') {
+        const plural = label === 'Your routines';
+        return `${label} ${plural ? 'are' : 'is'} paused for now: goals and tasks have used their share of your usage. ${plural ? 'They carry' : 'It carries'} on at ${clockTime(notice.resumesAt, notice.timeZone ?? 'UTC')}. Nothing is lost. Still working: chat with me as usual.`;
+    }
+    const { month, date } = monthlyReset(notice);
+    return product === 'apps'
+        ? `Your App allowance for ${month} is used up. It comes back on ${date}. Still working: Apps you connected yourself, and chat with me.`
+        : `Your free web searches for ${month} are used up. They come back on ${date}. Still working: chat with me, and any search App you connected yourself.`;
 }
 
 /**
@@ -736,7 +791,10 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
-        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId));
+        const extra = notice.type === 'gift' || notice.type === 'back' ? undefined : {
+            usage: { product: notice.product ?? 'goals', resumesAt: notice.resumesAt },
+        };
+        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId), extra);
         if ('eventId' in spoke) {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
         } else if (spoke.reason !== 'unsure') {

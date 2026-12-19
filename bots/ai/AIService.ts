@@ -20,7 +20,8 @@ import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
-import { sortToolsByName } from './toolOrder';
+import { ConversationAppTools, sortToolsByName } from './toolOrder';
+import { readGrant, restricted } from '../mcp/LookOnly';
 import type { MapDataService } from '../server/MapDataService';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
@@ -547,6 +548,7 @@ export class AIService {
     private mapDataService?: MapDataService;
     /** The one check right before a tool server's tool runs, and before the model is offered it (#1656). */
     private toolGate: ToolGate;
+    private readonly conversationAppTools = new ConversationAppTools();
     /** The card a tool that asks first shows in a direct message (#1657). Without it such a call is not run. */
     private approvals?: ToolApprovals;
     private nearbyAsks?: BotAsksPort;
@@ -703,7 +705,7 @@ export class AIService {
         playerUuid: string,
         toolTimeoutSeconds?: number | null,
         /** The saved action's heading and this attempt's id, for the check on an App on a connection (#2001). */
-        use?: Pick<AppUseRequest, 'heading' | 'callId'>
+        use?: Pick<AppUseRequest, 'heading' | 'callId' | 'taskKey'>
     ): Promise<unknown> {
         // One action of a ready-made App runs as its App's batch of one, as the link expects
         const call = entry.appAction && toolName === entry.appAction.slug ? { name: entry.appAction.batchTool, args: { tools: [{ tool_slug: toolName, arguments: args }] } } : { name: toolName, args };
@@ -771,6 +773,14 @@ export class AIService {
             // Ask about every execution, including an approved card or a goal. Only Orbit decides which receipt it needs.
             if (!use || ![use.botId, entry.serverId, use.callId].every(validAppUseId) || !toolName.trim() || !this.appUse || (entry.botId && entry.botId !== use.botId)) {
                 return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            }
+            if (entry.orbitLink && (!entry.orbitUrl || !entry.authRevision || !entry.lookOnly || entry.readyMade)) {
+                return { error: appNotUsedLine('unavailable'), outcome: 'not_sent' };
+            }
+            // The actual dispatch may follow a delayed approval or scheduled job. Never trust an earlier tool list.
+            if ((entry.orbitLink || restricted(entry)) &&
+                ((restricted(entry) && use.heading !== 'looksUp') || !await this.toolGate.permitsDispatch(use.botId, entry, toolName))) {
+                return { error: 'This App could not confirm access. Nothing was sent.', outcome: 'not_sent' };
             }
             let answer: AppUseAnswer;
             // Visitors use Orbit's shared quota protocol, independent of the own-receipt store.
@@ -863,14 +873,17 @@ export class AIService {
                     toolName,
                     args,
                     entry.authType,
-                    entry.authConfig,
-                    entry.headers,
+                    undefined,
+                    undefined,
                     playerUuid,
                     abortSignal,
                     toolTimeoutMs(toolTimeoutSeconds),
-                    // A ready-made App is reached only through Orbit, which holds the key its link needs
-                    entry.readyMade && entry.orbitUrl
-                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId, ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
+                    // Session and call authorization stay in Orbit, with the same stable call ID as the reservation.
+                    (entry.readyMade || entry.orbitLink) && entry.orbitUrl
+                        ? { orbitUrl: entry.orbitUrl, botId: use.botId, serverId: entry.serverId, callId: use.callId,
+                            ...(entry.orbitLink ? { orbitLink: true, authRevision: entry.authRevision } : {}),
+                            ...(use.taskKey ? { taskKey: use.taskKey } : {}),
+                            ...(use.requesterKey ? { requesterKey: use.requesterKey } : {}), ...(use.forOwner ? { forOwner: true } : {}) }
                         : undefined,
                     needsReport
                 );
@@ -999,6 +1012,7 @@ export class AIService {
     private readonly sessionOwners = new SessionOwners();
 
     private async runJoinedLookup(input: {
+        taskKey?: string;
         writes: AppWrites;
         botId: string;
         callId: string;
@@ -1067,6 +1081,7 @@ export class AIService {
                 const answer = await this.callWithSessionFallback(app, toolName, args, input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                     botId,
                     callId: requests.length === 1 ? input.callId : `${input.callId}:${app.serverId}`,
+                    ...(input.taskKey ? { taskKey: input.taskKey } : {}),
                     ...(verdict.heading ? { heading: verdict.heading } : {}),
                     ...(requester ? { requesterKey: requester } : {}),
                 });
@@ -1111,6 +1126,7 @@ export class AIService {
             toolName,
             ...(entry.title ? { toolTitle: entry.title } : {}),
             serverId: entry.serverId,
+            ...readGrant(entry, entry.orbitLink),
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             person,
             // A voice bot speaking in a bubble: servers that were never checked are not used by voice
@@ -2069,6 +2085,7 @@ export class AIService {
         // This turn's media (#1510): what the person sent with this message; its tools add theirs as they run. The turn
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const receiptTasks = turnMemory?.instantTurn?.tasks;
         const attempts = appAttempts(turnMemory, !isRetry);
         const computerTurn = computerRequest(turnMemory, message);
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
@@ -2441,6 +2458,14 @@ export class AIService {
                     if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
+            }
+            // Only the App definitions are kept. Keep the newly authorized routing map for every execution.
+            if (turnMemory && !options?.onlyForThem) {
+                const builtins = tools.filter(tool => !toolServerMap.has(tool.function.name));
+                const apps = tools.filter(tool => toolServerMap.has(tool.function.name));
+                const audience = JSON.stringify([botId, channel, turnUser, forOthers, providerId]);
+                const stable = this.conversationAppTools.stable(turnMemory, audience, apps, toolServerMap);
+                tools.splice(0, tools.length, ...builtins, ...stable);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
             const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
@@ -3019,7 +3044,7 @@ export class AIService {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
                                 offered: new Set((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter(Boolean)),
-                            }, computerTurn, attempts);
+                            }, computerTurn, attempts, receiptTasks);
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
@@ -6153,10 +6178,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
         computerTurn?: ComputerRequest,
-        attempts = appAttempts(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined)
+        attempts = appAttempts(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined),
+        receiptTasks?: readonly InstantTask[]
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
+        // Snapshot at this round's start so that a later turn cannot lend us its receipt.
+        const tasks = channel === 'dm' && !forOthers ? receiptTasks : undefined;
+        const active = tasks?.[tasks.length - 1];
+        const taskKey = active && !active.closed ? active.key : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
         const validToolCalls = toolCalls.filter(tc => tc && tc.name && tc.name.trim() !== '');
         
@@ -6697,7 +6727,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
                         // (each App's link only knows its own actions: Calendar's are never found by asking Gmail's link)
                         if (shareable && botId && !forOthers && shareable.otherApps?.length && isJoinedLookup(toolCall.name)) {
-                            result = await this.runJoinedLookup({ writes, botId, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
+                            result = await this.runJoinedLookup({ writes, botId, taskKey, callId: toolCall.id, toolName: toolCall.name, entry: shareable, args: parsedArgs, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds });
                             break;
                         }
                         // A link tool of several ready-made Apps goes through the App that allows it, as it was offered
@@ -6723,7 +6753,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         ranOn.set(toolCall.id, ran.size === 1 ? [...ran][0] : ran.size === 0 ? null : [...ran].map((id) => id ?? '').sort());
                                     };
                                     apps(split.parts.filter((part) => part.decision.kind !== 'refuse').map((part) => part.entry.connectionId ?? null));
-                                    result = await this.runAppBatch({ writes, botId, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
+                                    result = await this.runAppBatch({ writes, botId, taskKey, callId: toolCall.id, toolName: toolCall.name, args: parsedArgs, parts: split.parts, sessionFrom: this.sessionOwners.ownerOf(botId, parsedArgs) ?? shareable?.serverId, playerId, playerUuid, botClient, spaceName, abortSignal, toolTimeoutSeconds, sentTo: apps, sentGitHub: () => sentGitHub.add(toolCall.id) });
                                     break;
                                 }
                             }
@@ -6767,6 +6797,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 const answer = await this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                     botId: botId!,
                                     callId: toolCall.id,
+                                    ...(taskKey ? { taskKey } : {}),
                                     ...(verdict.heading ? { heading: verdict.heading } : {}),
                                     ...(forOthers ? { forOthers: true } : {}),
                                     ...(runsAs ? { requesterKey: runsAs } : {}),
@@ -7104,6 +7135,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * off. A call where everything runs right away in one App and heading answers exactly as before.
      */
     private async runAppBatch(input: {
+        taskKey?: string;
         writes: AppWrites;
         botId: string;
         callId: string;
@@ -7271,6 +7303,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 answer = await this.callWithSessionFallback(entry, input.toolName, batch, input.playerUuid, input.abortSignal, input.toolTimeoutSeconds, {
                     botId,
                     callId: groups.size === 1 ? input.callId : oneApp ? `${input.callId}:${heading}` : `${input.callId}:${entry.serverId}:${heading}`,
+                    ...(input.taskKey ? { taskKey: input.taskKey } : {}),
                     heading,
                     ...(requester ? { requesterKey: requester } : {}),
                 });

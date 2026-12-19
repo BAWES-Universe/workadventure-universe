@@ -9,7 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
-import { hideSecrets } from './hideSecretsInChat';
+import { hideSecrets, holdsSecret } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
@@ -353,6 +353,11 @@ export class DmReplyService extends BaseBehavior {
      * Returns null when the bot has no AI provider (it stays silent, as it does in a bubble).
      */
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
+        // Do this before queuing a message, putting it in memory or sending it to any model or computer.
+        if (holdsSecret(text)) return Promise.resolve({
+            text: 'That looks like a private key or login detail. Rotate it in the App, then use the secure key form in Apps. Keep keys out of chat.',
+            media: [],
+        });
         const key = `${botId}|${person.matrixUserId}`;
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
@@ -477,7 +482,7 @@ export class DmReplyService extends BaseBehavior {
      * no AI provider or the provider fails; the plain note explains it either way. Not kept in memory.
      */
     async restingLine(config: BotConfiguration, text: string, asker?: string): Promise<string> {
-        if (!config.aiProviderRef || !this.aiService || !text.trim()) return '';
+        if (!config.aiProviderRef || !this.aiService || !text.trim() || holdsSecret(text)) return '';
         const instructions = `${instructionsFor(config)}\n\n${RESTING_PROMPT}`;
         try {
             // A Brick is known before it is asked about someone: the first direct message after a restart can be this line, and

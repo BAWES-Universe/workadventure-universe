@@ -279,6 +279,7 @@ export interface ChatMessage {
     brickOffer?: BrickOffer;
     /** Set on a Brick's offer to connect an App (#2001): while it is the newest message it is a card above the message box. */
     appOffer?: AppOffer;
+    usageRecovery?: import("../Bricks/UsageRecovery").UsageRecovery;
     /**
      * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.

@@ -15,9 +15,9 @@ const http = vi.mocked(axios, true);
 http.isAxiosError.mockImplementation((err: unknown) => (err as { isAxiosError?: boolean })?.isAxiosError === true);
 
 const ORBIT = 'https://orbit.test';
-const base = { id: 'srv-1', botId: 'bot-1', name: 'Tavily', serverUrl: 'https://tavily.example/mcp', authType: 'oauth', enabled: true };
-const TOKEN_A = JSON.stringify({ accessToken: 'a' });
-const TOKEN_B = JSON.stringify({ accessToken: 'b' });
+const base = { id: 'srv-1', botId: 'bot-1', name: 'Tavily', serverUrl: 'https://tavily.example/mcp', authType: 'oauth', enabled: true, orbitLink: true, lookOnly: 'off' };
+const TOKEN_A = 'account-a';
+const TOKEN_B = 'account-b';
 const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } });
 const listed = { data: { jsonrpc: '2.0', id: '1', result: { tools: [tool('search')] } } };
 
@@ -39,8 +39,9 @@ beforeEach(() => {
     vi.stubEnv('BOT_TOOL_SIGNIN_RECHECK_MINUTES', '30');
     vi.stubEnv('BOT_TOOL_NOANSWER_RETRY_MINUTES', '5');
     vi.clearAllMocks();
+    vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
     MCPConnector.clearCache();
-    servers = [{ ...base, authConfig: TOKEN_A }];
+    servers = [{ ...base, authRevision: TOKEN_A }];
     listCalls = 0;
     reports = [];
     listAnswer = () => listed;
@@ -66,15 +67,20 @@ beforeEach(() => {
         }
         return { data: { added: [], changed: [], removed: [] } };
     });
-    http.post.mockImplementation(async (_url: string, body: { method: string }) => {
-        if (body.method === 'initialize') return { data: { jsonrpc: '2.0', id: 'init', result: {} }, headers: {} };
-        if (body.method === 'tools/list') {
+    http.post.mockImplementation(async (_url: string, body: { message: { method: string } }) => {
+        if (body.message.method === 'tools/list') {
             listCalls += 1;
-            const next = listAnswer();
-            if (next instanceof Error || (next as { isAxiosError?: boolean })?.isAxiosError) throw next;
-            return next;
+            try {
+                const next = await listAnswer() as { data: unknown; isAxiosError?: boolean };
+                if (next instanceof Error || next.isAxiosError) throw next;
+                return { data: { status: 200, contentType: 'application/json', body: JSON.stringify(next.data) } };
+            } catch (error) {
+                const status = (error as { response?: { status?: number } }).response?.status;
+                // Orbit reports a failed link separately from a lost connection to Orbit itself.
+                return { data: { status: status ?? 502 } };
+            }
         }
-        throw httpError(401);
+        return { data: { status: 200 } };
     });
 });
 
@@ -124,7 +130,7 @@ describe('a refused sign-in', () => {
 
     it('does not offer tools it had read before the sign-in ran out', async () => {
         expect((await discover()).tools).toHaveLength(1);
-        MCPConnector.noteRefused({ botId: 'bot-1', serverId: 'srv-1', serverName: 'Tavily', authType: 'oauth', authConfig: TOKEN_A }, { adminApiUrl: ORBIT, adminApiToken: 'admin' }, 401);
+        MCPConnector.noteRefused({ botId: 'bot-1', serverId: 'srv-1', serverName: 'Tavily', authType: 'oauth', authRevision: TOKEN_A }, { adminApiUrl: ORBIT, adminApiToken: 'admin' }, 401);
         const again = await discover();
         expect(again.tools).toEqual([]);
         expect(again.issues[0].state).toBe('expired');
@@ -169,7 +175,7 @@ describe('a refused sign-in', () => {
             throw httpError(401);
         };
         await discover();
-        servers = [{ ...base, authConfig: TOKEN_B }];
+        servers = [{ ...base, authRevision: TOKEN_B }];
         listAnswer = () => listed;
         const { tools, issues } = await discover();
         expect(tools).toHaveLength(1);
@@ -185,7 +191,7 @@ describe('a refused sign-in', () => {
         const older = discover();
         await vi.waitFor(() => expect(answers).toHaveLength(1));
         // The sign-in is made again while the first read is still on its way, and that read answers first
-        servers = [{ ...base, authConfig: TOKEN_B }];
+        servers = [{ ...base, authRevision: TOKEN_B }];
         const newer = discover();
         await vi.waitFor(() => expect(answers).toHaveLength(2));
         answers[1]({ data: { jsonrpc: '2.0', id: '1', result: { tools: [tool('new-search')] } } });
@@ -200,7 +206,7 @@ describe('a refused sign-in', () => {
     });
 
     it('carries on from the mark Orbit holds after the bot server restarted, and tells Orbit when the server answers', async () => {
-        servers = [{ ...base, authConfig: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
+        servers = [{ ...base, authRevision: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
         const { tools, issues } = await discover();
         await flush();
         expect(tools).toHaveLength(1);
@@ -209,7 +215,7 @@ describe('a refused sign-in', () => {
     });
 
     it('tells Orbit again at the next read when it did not hear that the server answers', async () => {
-        servers = [{ ...base, authConfig: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
+        servers = [{ ...base, authRevision: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
         let orbitUp = false;
         http.put.mockImplementation(async (url: string, body: Record<string, unknown>) => {
             if (!url.endsWith('/sign-in')) return { data: { added: [], changed: [], removed: [] } };
@@ -229,7 +235,7 @@ describe('a refused sign-in', () => {
     });
 
     it('does not list a server as down from a mark Orbit has not cleared yet, when its tools were just read', async () => {
-        servers = [{ ...base, authConfig: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
+        servers = [{ ...base, authRevision: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
         await discover();
         // Orbit still shows the mark (its `ok` is on the way): the next reply reads it from Orbit's list again
         const { tools, issues } = await discover();
@@ -251,13 +257,13 @@ describe('a refused sign-in', () => {
 
     it('leaves other servers working', async () => {
         servers = [
-            { ...base, authConfig: TOKEN_A },
-            { ...base, id: 'srv-2', name: 'Attio', authType: 'bearer', authConfig: 'k', serverUrl: 'https://attio.example/mcp' },
+            { ...base, authRevision: TOKEN_A },
+            { ...base, id: 'srv-2', name: 'Attio', authType: 'bearer', authRevision: 'k', serverUrl: 'https://attio.example/mcp' },
         ];
-        http.post.mockImplementation(async (url: string, body: { method: string }) => {
-            if (body.method === 'initialize') return { data: { jsonrpc: '2.0', id: 'init', result: {} }, headers: {} };
-            if (url.includes('tavily')) throw httpError(401);
-            return { data: { jsonrpc: '2.0', id: '1', result: { tools: [tool('lookup')] } } };
+        http.post.mockImplementation(async (url: string, body: { message: { method: string } }) => {
+            if (body.message.method !== 'tools/list') return { data: { status: 200 } };
+            if (url.includes('srv-1')) return { data: { status: 401 } };
+            return { data: { status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: '1', result: { tools: [tool('lookup')] } }) } };
         });
         const { tools, issues } = await discover();
         expect(tools.map((t) => t.function.name)).toEqual(['lookup']);
@@ -265,7 +271,7 @@ describe('a refused sign-in', () => {
     });
 
     it('marks the kind of sign-in: a pasted key for a bearer token', async () => {
-        servers = [{ ...base, authType: 'bearer', authConfig: 'k' }];
+        servers = [{ ...base, authType: 'bearer', authRevision: 'k' }];
         listAnswer = () => {
             throw httpError(401);
         };
@@ -316,7 +322,7 @@ describe('a call refused while a reply runs', () => {
             if (body.method === 'initialize') return { data: { jsonrpc: '2.0', id: 'init', result: {} }, headers: {} };
             throw httpError(401);
         });
-        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'oauth', TOKEN_A);
+        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'none');
         expect(result).toMatchObject({ error: 'Sign-in expired. Nothing ran', outcome: 'failed' });
         expect(result).not.toHaveProperty('signInRefused');
         expect(signInRefusalOf(result)).toBe(401);
@@ -329,13 +335,13 @@ describe('a call refused while a reply runs', () => {
             if (body.method === 'initialize') return { data: { jsonrpc: '2.0', id: 'init', result: {} }, headers: {} };
             throw httpError(403);
         });
-        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'oauth', TOKEN_A);
+        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'none');
         expect(result).toMatchObject({ error: 'Sign-in expired. Nothing ran', outcome: 'failed' });
         expect(signInRefusalOf(result)).toBeUndefined();
     });
 
     it('is marked and told to Orbit', async () => {
-        MCPConnector.noteRefused({ botId: 'bot-1', serverId: 'srv-1', serverName: 'Tavily', authType: 'oauth', authConfig: TOKEN_A }, { adminApiUrl: ORBIT, adminApiToken: 'admin' }, 403);
+        MCPConnector.noteRefused({ botId: 'bot-1', serverId: 'srv-1', serverName: 'Tavily', authType: 'oauth', authRevision: TOKEN_A }, { adminApiUrl: ORBIT, adminApiToken: 'admin' }, 403);
         await flush();
         expect(reports).toHaveLength(1);
         expect(reports[0].body).toMatchObject({ state: 'expired', status: 403 });
@@ -356,7 +362,7 @@ describe('Test server and Connect (#1654)', () => {
     });
 
     it('clears the mark and tells Orbit when the server answers', async () => {
-        servers = [{ ...base, authConfig: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
+        servers = [{ ...base, authRevision: TOKEN_A, signInLostAt: '2026-11-05T09:54:00.000Z' }];
         expect(await test()).toMatchObject({ read: true });
         await flush();
         expect(reports.map((r) => r.body.state)).toEqual(['ok']);
@@ -364,7 +370,7 @@ describe('Test server and Connect (#1654)', () => {
 
     it('lets an older Test server read that answers late neither tell Orbit the server answers nor save its list over the newer one', async () => {
         const lostAt = '2026-11-05T09:54:00.000Z';
-        servers = [{ ...base, authConfig: TOKEN_A, signInLostAt: lostAt }];
+        servers = [{ ...base, authRevision: TOKEN_A, signInLostAt: lostAt }];
         const answers: Array<(value: unknown) => void> = [];
         listAnswer = () =>
             new Promise((resolve) => {
@@ -373,7 +379,7 @@ describe('Test server and Connect (#1654)', () => {
         const older = test();
         await vi.waitFor(() => expect(answers).toHaveLength(1));
         // A new sign-in is tested while the first read is still on its way, and answers first
-        servers = [{ ...base, authConfig: TOKEN_B, signInLostAt: lostAt }];
+        servers = [{ ...base, authRevision: TOKEN_B, signInLostAt: lostAt }];
         const newer = test();
         await vi.waitFor(() => expect(answers).toHaveLength(2));
         answers[1]({ data: { jsonrpc: '2.0', id: '1', result: { tools: [tool('new-search')] } } });
@@ -457,6 +463,7 @@ describe('a ready-made App whose link refuses the sign-in (#1819)', () => {
 
 describe('what a failed read says about the server (#1819)', () => {
     it('keeps a refused sign-in at initialize when the server then answers the listing with a 400', async () => {
+        servers = [{ ...base, orbitLink: false, authType: 'none' }];
         http.post.mockImplementation(async (_url: string, body: { method: string }) => {
             if (body.method === 'initialize') throw httpError(401);
             throw httpError(400);
@@ -482,7 +489,7 @@ describe('what a failed read says about the server (#1819)', () => {
             if (body.method === 'initialize') return { data: { jsonrpc: '2.0', id: 'init', result: {} }, headers: {} };
             return { data: { jsonrpc: '2.0', id: '2', result: { content: [{ type: 'text', text: 'ok' }], signInRefused: 401 } }, headers: {} };
         });
-        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'oauth', TOKEN_A);
+        const result = await MCPConnector.executeToolCall('srv-1', base.serverUrl, 'search', {}, 'none');
         expect(signInRefusalOf(result)).toBeUndefined();
     });
 

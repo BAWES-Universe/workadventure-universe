@@ -6,18 +6,18 @@
  * Streamable HTTP transport:
  * - tools/list: POST {jsonrpc, method: "tools/list"} to server URL
  * - tools/call: POST {jsonrpc, method: "tools/call", params: {name, arguments}}
- * - Auth: Bearer token or X-API-Key header
+ * - App authorization and credential handling stay in Orbit
  */
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
 import { batchParts, isBatchTool, type PartOutcome } from './AppActions';
-import { withStructured } from './AppUse';
-import { randomUUID } from 'node:crypto';
+import { orbitBase, validAppUseId, withStructured } from './AppUse';
+import { listedRead, readGrant, restricted, type LookOnly } from './LookOnly';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
-import { decryptApiKey } from '../ai/encryption';
 import { sanitizedError } from '../utils/sanitizedError';
 import { linkExternalAbort } from '../ai/providers/abortUtils';
 import { checkOutboundUrl, guardedLookup } from './outboundGuard';
@@ -46,14 +46,14 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-export interface McpServerConfig {
+export interface McpServerConfig extends LookOnly {
     id: string;
     botId: string;
     name: string;
     serverUrl: string;
     authType: 'none' | 'bearer' | 'api-key' | 'oauth';
-    authConfig?: string; // Decrypted auth value (plaintext at this point)
-    headers?: Record<string, string>; // Extra headers
+    orbitLink?: boolean;
+    authRevision?: string;
     enabled: boolean;
     /** An old server whose tools were never checked: it keeps working in text as it did (#738). */
     notCheckedYet?: boolean;
@@ -122,6 +122,7 @@ export interface McpToolDefinition {
 }
 
 interface CachedTools {
+    authRevision?: string;
     tools: McpToolDefinition[];
     /** Each tool's readable title from tools/list (MCP `title`, or `annotations.title`), by tool name. */
     titles: Record<string, string>;
@@ -132,14 +133,15 @@ interface CachedTools {
 }
 
 /** Where a tool lives, for routing a call to it and for telling whether it is the tool a person confirmed. */
-export interface ToolServerEntry {
+export interface ToolServerEntry extends LookOnly {
+    policyRevision?: number;
     /** The bot this entry was found for, so a call that is refused can tell Orbit whose sign-in it was (#1819). */
     botId?: string;
     serverId: string;
     serverUrl: string;
     authType: string;
-    authConfig?: string;
-    headers?: Record<string, string>;
+    orbitLink?: boolean;
+    authRevision?: string;
     /** The tool server's own readable name for the tool, when it gave one (shown in the steps line). */
     title?: string;
     /** The server's name in Orbit, for a card that says whose account a tool uses (#1656). */
@@ -206,9 +208,7 @@ export function toolTimeoutMs(seconds: number | null | undefined): number | unde
     return clamped * 1000;
 }
 
-// Cache of initialized MCP sessions per (server URL + auth context).
-// Includes auth type/config in the key so bots with different credentials
-// on the same URL don't share sessions.
+// Public session keys have no authentication data. Orbit sessions bind to a nonsecret account revision.
 const SESSION_INIT_TTL = 60 * 60 * 1000; // 1 hour
 interface SessionEntry {
     sessionId?: string;
@@ -218,8 +218,22 @@ interface SessionEntry {
 }
 const mcpSessionInitCache = new Map<string, SessionEntry>();
 
-function sessionCacheKey(serverUrl: string, authType: string, authConfig?: string, playerUuid?: string): string {
-    return `${serverUrl}|${authType}|${authConfig || ''}|${playerUuid || ''}`;
+function sessionCacheKey(serverUrl: string, playerUuid?: string): string {
+    return createHash('sha256').update(JSON.stringify(['public', serverUrl, playerUuid])).digest('hex');
+}
+
+function validRevision(value: unknown): value is string {
+    return typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,200}$/.test(value);
+}
+
+/** Only for old public servers. A legacy secret, query parameter or custom header fails closed. */
+function publicEndpoint(value: string): boolean {
+    try {
+        const url = new URL(value);
+        return !url.username && !url.password && !url.search && !url.hash && ['http:', 'https:'].includes(url.protocol);
+    } catch {
+        return false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -232,47 +246,6 @@ export function unsendableHeader(headers: Record<string, string>): string | null
         if (typeof value === 'string' && /[^\t\x20-\x7e\x80-\xff]/.test(value)) return name;
     }
     return null;
-}
-
-/**
- * Build proper auth headers based on server config.
- */
-function buildAuthHeaders(
-    authType: string,
-    authConfig?: string,
-    extraHeaders?: Record<string, string>
-): Record<string, string> {
-    const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json, text/event-stream',
-    };
-
-    if (authConfig) {
-        if (authType === 'bearer') {
-            headers['Authorization'] = `Bearer ${authConfig}`;
-        } else if (authType === 'api-key') {
-            headers['X-API-Key'] = authConfig;
-        } else if (authType === 'oauth') {
-            // OAuth authConfig is a JSON string with { accessToken, ... }
-            try {
-                const oauthConfig = JSON.parse(authConfig);
-                if (oauthConfig.accessToken) {
-                    headers['Authorization'] = `Bearer ${oauthConfig.accessToken}`;
-                }
-            } catch {
-                console.warn('[MCPConnector] Failed to parse OAuth authConfig JSON');
-            }
-        }
-    }
-
-    // Merge extra headers (overrides any defaults with same key)
-    if (extraHeaders) {
-        for (const [key, value] of Object.entries(extraHeaders)) {
-            headers[key] = value;
-        }
-    }
-
-    return headers;
 }
 
 /**
@@ -571,6 +544,10 @@ async function jsonRpcRequest(...args: Parameters<typeof sendJsonRpc>): Promise<
 
 /** What Orbit needs to send one message to a ready-made App's link for this bot, and for whom. */
 export interface OrbitLink {
+    taskKey?: string;
+    /** Own connections proxy through their grant's link, independent of the quick connect route. */
+    orbitLink?: boolean;
+    authRevision?: string;
     orbitUrl: string;
     botId: string;
     serverId: string;
@@ -606,15 +583,21 @@ const LINK_SESSION_IDLE_CHECK_MS = 15_000;
  */
 async function sendViaOrbit(link: OrbitLink, method: string, params: Record<string, any> | undefined, signal?: AbortSignal, timeoutMs?: number): Promise<JsonRpcOutcome> {
     const serviceToken = process.env.BOT_SERVICE_TOKEN;
-    if (!serviceToken) return NOT_SENT;
+    const base = orbitBase(link.orbitUrl);
+    if (!serviceToken || !base) return NOT_SENT;
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : LINK_TIMEOUT_MS);
-    const key = `orbit-link|${link.botId}|${link.serverId}|${link.requesterKey || (link.forOwner ? 'owner' : '')}`;
+    if (link.orbitLink && (!validRevision(link.authRevision) || (method === 'tools/call' && !validAppUseId(link.callId)))) return NOT_SENT;
+    const path = link.orbitLink
+        ? '/api/bots/' + encodeURIComponent(link.botId) + '/mcp-servers/' + encodeURIComponent(link.serverId) + '/link'
+        : '/api/ready-made/link';
+    const key = JSON.stringify([path, link.botId, link.serverId, link.authRevision, link.requesterKey, link.forOwner]);
     const who = { ...(link.requesterKey ? { requesterKey: link.requesterKey } : {}), ...(link.forOwner ? { forOwner: true } : {}) };
     const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string) => {
         const response = await axios.post(
-            `${link.orbitUrl}/api/ready-made/link`,
-            { botId: link.botId, serverId: link.serverId, ...who, message, ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}) },
+            base + path,
+            { botId: link.botId, serverId: link.serverId, ...who, message, ...(link.orbitLink ? { authRevision: link.authRevision } : {}),
+                ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}), ...(callId && link.taskKey && !link.orbitLink ? { taskKey: link.taskKey } : {}) },
             {
                 headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                 signal,
@@ -690,7 +673,10 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
         if (method === 'tools/call' && (parsed.ambiguous || !validRpcEnvelope(parsed.data) || 'method' in parsed.data || parsed.data.id !== requestId)) return NOT_ANSWERED;
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
+        const type = (answer.contentType || '').split(';')[0].trim().toLowerCase();
+        const supported = type === 'application/json' || (type === 'text/event-stream' && parsed.ambiguous === false);
+        const confirmed = method === 'tools/call' && answer.status === 200 && supported && !parsed.ambiguous && confirmsToolCall(parsed.data, requestId);
+        return { data: parsed.data, confirmed, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
         if (axios.isCancel(error)) return signal?.aborted && !callSubmitted ? NOT_SENT : NOT_ANSWERED;
@@ -703,7 +689,9 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
         // Only Orbit's explicit missing-grant refusal distinguishes a 404 from a lost answer.
         const gone = status === 404 && error.response?.data?.allowed === false && error.response?.data?.reason === 'gone';
-        const refused = status === 403 && error.response?.data?.allowed === false;
+        const refused = status === 403 && (link.orbitLink
+            ? error.response?.data?.code === 'refused'
+            : error.response?.data?.allowed === false);
         return status === 400 || refused || gone ? NOT_SENT : NOT_ANSWERED;
     }
 }
@@ -723,7 +711,9 @@ async function sendJsonRpc(
     link?: OrbitLink,
     requireReceipt = false
 ): Promise<JsonRpcOutcome> {
+    if (authConfig != null || extraHeaders != null) return NOT_SENT;
     if (link) return sendViaOrbit(link, method, params, signal, timeoutMs);
+    if (authType !== 'none' || !publicEndpoint(serverUrl)) return NOT_SENT;
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : REQUEST_TIMEOUT);
     // Checked before every request, DNS included: the name may point somewhere else than when it was saved
@@ -734,15 +724,7 @@ async function sendJsonRpc(
         return { data: null, neverRan: true, retryable: urlCheck.unresolved === true };
     }
 
-    const baseHeaders = buildAuthHeaders(authType, authConfig, extraHeaders);
-
-    // A header with a character above 255 (an em dash pasted into a key) cannot be sent: the request would fail inside the HTTP
-    // client with an error that names nothing. Nothing is sent, and the log says which header it is.
-    const unsendable = unsendableHeader(baseHeaders);
-    if (unsendable) {
-        console.warn(`[MCPConnector] Not sent: the "${unsendable}" header has text that cannot be sent (${method})`);
-        return NOT_SENT;
-    }
+    const baseHeaders: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
 
     // Auto-initialize MCP session (required by MCP Streamable HTTP spec).
     // Some servers (like Linear) tolerate tools/list without initialize,
@@ -757,7 +739,7 @@ async function sendJsonRpc(
     let initRefusal: number | undefined;
     const skipSessionCache = !playerUuid;
     if (method !== 'initialize') {
-        const cachedSession = mcpSessionInitCache.get(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
+        const cachedSession = mcpSessionInitCache.get(sessionCacheKey(serverUrl, playerUuid));
         if (cachedSession && Date.now() < cachedSession.initializedAt + SESSION_INIT_TTL) {
             // Reuse cached session without redundant init
             if (cachedSession.sessionId) {
@@ -816,7 +798,7 @@ async function sendJsonRpc(
                     }
                     // Cache the result so subsequent calls skip init revalidation
                     if (!skipSessionCache) {
-                        mcpSessionInitCache.set(sessionCacheKey(serverUrl, authType, authConfig, playerUuid), {
+                        mcpSessionInitCache.set(sessionCacheKey(serverUrl, playerUuid), {
                             sessionId: newSessionId || undefined,
                             initializedAt: Date.now(),
                         });
@@ -940,7 +922,7 @@ async function sendJsonRpc(
             // after bot respawn — without this, a dead session is retried for up
             // to 1 hour (SESSION_INIT_TTL).
             if (method !== 'initialize') {
-                mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
+                mcpSessionInitCache.delete(sessionCacheKey(serverUrl, playerUuid));
             }
             const neverRan = requestNeverRan(error, sessionId !== undefined, requireReceipt);
             return { data: null, neverRan, retryable: neverRan, ...(typeof status === 'number' ? { status } : {}) };
@@ -998,7 +980,7 @@ export class MCPConnector {
     }
 
     /**
-     * The bot's MCP server configs from the admin API, with their credentials decrypted. Empty when the bot has none; throws
+     * Public server metadata from Orbit. Empty when the bot has none. Throws
      * when Orbit can't be asked (the caller decides what that means).
      */
     private static async loadServers(botId: string, adminApiUrl: string, adminApiToken: string): Promise<McpServerConfig[]> {
@@ -1012,29 +994,29 @@ export class MCPConnector {
                     'Content-Type': 'application/json',
                 },
                 signal: controller.signal,
+                maxRedirects: 0,
             });
             servers = response.data || [];
         } finally {
             clearTimeout(timeoutId);
         }
 
-        // A ready-made App is reached only through Orbit, which holds the key its link needs
-        for (const server of servers) if (server.readyMade === true) server.orbitUrl = adminApiUrl;
-        // Decrypt authConfig for each server (admin API stores it encrypted)
-        for (const server of servers) {
-            if (server.authConfig) {
-                try {
-                    server.authConfig = decryptApiKey(server.authConfig) || undefined;
-                } catch (e) {
-                    console.warn(
-                        `[MCPConnector] Failed to decrypt authConfig for server ${server.name} (${server.id}):`,
-                        e
-                    );
-                    server.authConfig = undefined;
-                }
-            }
+        // Only Orbit has credentials. Never decrypt, cache, or downgrade a secret-bearing response from an older Orbit.
+        const safe: McpServerConfig[] = [];
+        for (const row of servers) {
+            if (!row || typeof row.id !== 'string' || (row.botId && row.botId !== botId)) continue;
+            const raw = row as McpServerConfig & { authConfig?: unknown; headers?: unknown };
+            if (raw.authConfig != null || raw.headers != null) continue;
+            const own = row.orbitLink === true;
+            const hosted = row.readyMade === true;
+            if (own && (hosted || !validRevision(row.authRevision))) continue;
+            if (!own && !hosted && (row.authType !== 'none' || !publicEndpoint(row.serverUrl))) continue;
+            if (row.orbitLink !== undefined && typeof row.orbitLink !== 'boolean') continue;
+            const server = { ...row, botId, orbitUrl: own || hosted ? adminApiUrl : undefined };
+            if (own || hosted) server.serverUrl = 'urn:orbit:app:' + row.id;
+            safe.push({ ...server, ...readGrant(row, own) });
         }
-        return servers;
+        return safe;
     }
 
     /**
@@ -1058,12 +1040,15 @@ export class MCPConnector {
                 'tools/list',
                 cursor ? { cursor } : undefined,
                 server.authType,
-                server.authConfig,
-                server.headers,
                 undefined,
                 undefined,
                 undefined,
-                server.readyMade === true && server.orbitUrl ? { orbitUrl: server.orbitUrl, botId: server.botId, serverId: server.id, forOwner: true } : undefined
+                undefined,
+                undefined,
+                (server.readyMade || server.orbitLink) && server.orbitUrl
+                    ? { orbitUrl: server.orbitUrl, botId: server.botId, serverId: server.id, forOwner: true,
+                        ...(server.orbitLink ? { orbitLink: true, authRevision: server.authRevision } : {}) }
+                    : undefined
             );
             const response = outcome.data;
             if (!response || !response.result || !Array.isArray(response.result.tools)) {
@@ -1171,8 +1156,10 @@ export class MCPConnector {
                 serverId: server.id,
                 serverUrl: server.serverUrl,
                 authType: server.authType,
-                authConfig: server.authConfig,
-                headers: server.headers,
+                ...(server.authRevision ? { authRevision: server.authRevision } : {}),
+                ...(server.policyRevision !== undefined ? { policyRevision: server.policyRevision } : {}),
+                ...(server.orbitLink ? { orbitLink: true, orbitUrl: server.orbitUrl } : {}),
+                ...readGrant(server, server.orbitLink),
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
@@ -1218,6 +1205,7 @@ export class MCPConnector {
         // answered. Servers answer in no fixed order: adding as they came made the App a shared tool name belonged to depend on who was quicker
         const staged = new Map<string, Array<Parameters<typeof addUniqueTool>>>();
         function stageTool(...args: Parameters<typeof addUniqueTool>) {
+            if (restricted(args[1]) && !listedRead(args[1], args[0].function.name)) return;
             const list = staged.get(args[1].id) ?? [];
             list.push(args);
             staged.set(args[1].id, list);
@@ -1236,7 +1224,7 @@ export class MCPConnector {
             }
             const cached = toolListCache.get(cacheKey);
 
-            if (cached && Date.now() < cached.cachedAt + CACHE_TTL) {
+            if (cached && cached.authRevision === server.authRevision && Date.now() < cached.cachedAt + CACHE_TTL) {
                 // A list in the cache was read from a server that answered: a mark taken from Orbit's list while its
                 // `ok` was still on the way is old
                 MCPConnector.health.ok(botId, server.id);
@@ -1275,6 +1263,7 @@ export class MCPConnector {
                     raw,
                     cachedAt: Date.now(),
                     serverId: server.id,
+                    authRevision: server.authRevision,
                 };
                 toolListCache.set(cacheKey, entry);
 
@@ -1369,7 +1358,7 @@ export class MCPConnector {
 
     /** A call came back refused while a reply was running (the sign-in ran out since the list was read): same as at the list. */
     static noteRefused(
-        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'connectionId' | 'readyMade'>,
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authRevision' | 'connectionId' | 'readyMade'>,
         orbit: { adminApiUrl: string; adminApiToken: string },
         status: number
     ): void {
@@ -1377,7 +1366,7 @@ export class MCPConnector {
         toolListCache.delete(`${entry.botId}:${entry.serverId}`);
         this.markFailed(
             entry.botId,
-            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, connectionId: entry.connectionId, readyMade: entry.readyMade },
+            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authRevision: entry.authRevision, connectionId: entry.connectionId, readyMade: entry.readyMade },
             'expired',
             orbit,
             status
@@ -1439,7 +1428,7 @@ export class MCPConnector {
         const raw = read.tools;
         const { tools, titles } = this.toDefinitions(raw);
         const cacheKey = `${botId}:${server.id}`;
-        const entry = { tools, titles, raw, cachedAt: Date.now(), serverId: server.id };
+        const entry = { tools, titles, raw, cachedAt: Date.now(), serverId: server.id, authRevision: server.authRevision };
         toolListCache.set(cacheKey, entry);
         // Orbit did not hear it: the next read goes to the server again and tells Orbit again (this list only: one that replaced it stays)
         void told?.then((ok) => {
@@ -1578,7 +1567,7 @@ export class MCPConnector {
             console.warn(`[MCPConnector] Tool ${toolName} failed`);
             // Orbit's own GitHub link (only a call routed through Orbit's link) says why GitHub said no: the owner's card rides beside the
             // error (permission card, 7 Dec 2026). Any other server's _meta is never read as one
-            const access = link ? readGitHubAccess((response.result._meta as Record<string, unknown> | undefined)?.[GITHUB_ACCESS_META]) : null;
+            const access = link && !link.orbitLink ? readGitHubAccess((response.result._meta as Record<string, unknown> | undefined)?.[GITHUB_ACCESS_META]) : null;
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;

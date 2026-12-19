@@ -14,6 +14,7 @@
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import UsageRecovery from "../../Bricks/UsageRecovery.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
@@ -375,6 +376,11 @@
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
+                    {/if}
+                    {#if message.usageRecovery && !isQuotedMessage && replyDepth === 0 && !$content?.forwarded}
+                        {#key message.id}
+                            <UsageRecovery notice={message.usageRecovery} />
+                        {/key}
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />

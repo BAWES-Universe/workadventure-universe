@@ -26,6 +26,7 @@ describe('what Orbit is sent', () => {
     });
 
     it('sends the call id and the heading, and only what it has', () => {
+        expect(useBody({ callId: 'c1', taskKey: 'run:r1' })).toEqual({ callId: 'c1', taskKey: 'run:r1' });
         expect(useBody({ callId: 'c1', heading: 'makesNew', requesterKey: 'u-1' })).toEqual({ callId: 'c1', heading: 'make', requesterKey: 'u-1' });
         expect(useBody({ callId: 'c1' })).toEqual({ callId: 'c1' });
         expect(useBody({ callId: 'c1', forOwner: true })).toEqual({ callId: 'c1', forOwner: true });
@@ -502,6 +503,51 @@ describe('own connection receipts', () => {
         const [answer] = await call(ai, OWN);
         expect(answer.result).toMatchObject({ outcome: 'uncertain' });
         expect(execute).not.toHaveBeenCalled();
+    });
+});
+
+describe('own Apps behind Orbit', () => {
+    const own = {
+        serverId: 's1', serverUrl: 'urn:orbit:app:s1', authType: 'oauth', fingerprint: 'approved',
+        orbitLink: true, orbitUrl: 'https://orbit.example', authRevision: 'rev1',
+        lookOnly: 'universe' as const, readTools: ['search'],
+    };
+    it('requires a fresh grant before reserving or executing a delayed card', async () => {
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const ai = service(check);
+        ai['toolGate'].permitsDispatch = vi.fn(async () => false);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const result = await ai.runApprovedTool('b1', own, 'search', {}, 'requester', undefined, { heading: 'looksUp', callId: 'old' });
+        expect(result).toMatchObject({ outcome: 'not_sent' });
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('binds the proxy call to the exact authorization, leaving no task key on setup messages and requiring a confirmed result', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const finish = vi.fn(async () => true);
+        const ai = service(check);
+        ai.useAppSettle(finish);
+        ai['toolGate'].permitsDispatch = vi.fn(async () => true);
+        const messages: Array<{ url: string; body: any }> = [];
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            messages.push({ url, body });
+            const payload = { jsonrpc: '2.0', id: body.message.id, result: { content: [{ type: 'text', text: 'ok' }] } };
+            return { data: { status: 200, contentType: 'application/json', body: JSON.stringify(payload) } };
+        });
+        try {
+            await ai.runApprovedTool('b1', own, 'search', {}, 'requester', undefined, { taskKey: 'run:r1', heading: 'looksUp', callId: 'same' });
+            expect(check).toHaveBeenCalledWith('b1', 's1', expect.objectContaining({ taskKey: 'run:r1', callId: 'same' }));
+            expect(messages.map(item => item.body.message.method)).toEqual(['initialize', 'notifications/initialized', 'tools/call']);
+            expect(messages.every(item => item.url === 'https://orbit.example/api/bots/b1/mcp-servers/s1/link' && item.body.authRevision === 'rev1')).toBe(true);
+            expect(messages[0].body).not.toHaveProperty('callId');
+            expect(messages[2].body).toMatchObject({ botId: 'b1', serverId: 's1', callId: 'same' });
+            expect(finish).toHaveBeenCalledWith('b1', 's1', 'same', { ownUse: true, outcome: 'ok' });
+        } finally {
+            vi.unstubAllEnvs();
+            MCPConnector.clearCache();
+        }
     });
 });
 

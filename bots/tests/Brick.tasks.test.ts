@@ -720,7 +720,7 @@ describe('seeing and changing what is kept', () => {
         expect(String(answer.note)).toContain('Its own schedule is as it was');
         for (const [code, words] of [
             ['busy', 'running right now'],
-            ['no_room', 'usage for goals and tasks is used up'],
+            ['no_room', 'Do not repeat the notice or the routine'],
             ['runs_a_day', 'most runs for today'],
             ['needs_setup', 'not turned on yet'],
             ['needs_goal', 'goal that is paused'],

@@ -20,7 +20,7 @@ vi.mock('axios', () => ({ default: { put: vi.fn() } }));
 const http = vi.mocked(axios, true);
 
 const MIN = 60_000;
-const server = (extra: Record<string, unknown> = {}) => ({ id: 'srv-1', name: 'Tavily', authType: 'oauth', authConfig: '{"accessToken":"a"}', ...extra });
+const server = (extra: Record<string, unknown> = {}) => ({ id: 'srv-1', name: 'Tavily', authType: 'oauth', authRevision: 'rev-a', ...extra });
 
 describe('settings', () => {
     it('are 30 minutes for a refused sign-in and 5 for a server that did not answer', () => {
@@ -91,7 +91,7 @@ describe('ToolHealth', () => {
     it('tries a new sign-in or a new key at once, and keeps the mark until the server answers', () => {
         const { h } = health();
         h.fail('bot', server(), 'expired');
-        expect(h.shouldSkip('bot', server({ authConfig: '{"accessToken":"b"}' }))).toBe(false);
+        expect(h.shouldSkip('bot', server({ authRevision: 'rev-b' }))).toBe(false);
         expect(h.issuesFor('bot', new Set(['srv-1']))).toHaveLength(1);
         expect(h.ok('bot', 'srv-1')).toBe(true);
         expect(h.issuesFor('bot', new Set(['srv-1']))).toEqual([]);
@@ -159,7 +159,7 @@ describe('a sign-in that is refused again after it was changed', () => {
         // The same refusal with the same sign-in is not told twice
         expect(health.fail('bot', server(), 'expired')).toBe(false);
         // A new sign-in is tried at once; refused again, Orbit hears it again
-        const changed = server({ authConfig: '{"accessToken":"b"}' });
+        const changed = server({ authRevision: 'rev-b' });
         expect(health.shouldSkip('bot', changed)).toBe(false);
         expect(health.fail('bot', changed, 'expired')).toBe(true);
     });
@@ -171,7 +171,7 @@ describe('a new sign-in that meets a server not answering', () => {
         const health = new ToolHealth(() => now, () => ({ recheckMs: 30 * MIN, noAnswerRetryMs: 5 * MIN }));
         health.fail('bot', server(), 'expired');
         // A new sign-in is tried at once; the server does not answer
-        const changed = server({ authConfig: '{"accessToken":"b"}' });
+        const changed = server({ authRevision: 'rev-b' });
         expect(health.shouldSkip('bot', changed)).toBe(false);
         health.fail('bot', changed, 'no-answer');
         now += 4 * MIN;
@@ -196,7 +196,7 @@ describe('a new sign-in that meets a server not answering, with a short sign-in 
         let now = 1_000_000;
         const health = new ToolHealth(() => now, () => ({ recheckMs: 2 * MIN, noAnswerRetryMs: 5 * MIN }));
         health.fail('bot', server(), 'expired');
-        const changed = server({ authConfig: '{"accessToken":"b"}' });
+        const changed = server({ authRevision: 'rev-b' });
         expect(health.shouldSkip('bot', changed)).toBe(false);
         health.fail('bot', changed, 'no-answer');
         now += 3 * MIN;
@@ -207,7 +207,7 @@ describe('a new sign-in that meets a server not answering, with a short sign-in 
 });
 
 describe('an App signed in again where the credentials do not show it', () => {
-    const readyMade = (extra: Record<string, unknown> = {}) => server({ id: 'rm', authType: 'none', authConfig: undefined, connectionId: 'conn-1', readyMade: true, ...extra });
+    const readyMade = (extra: Record<string, unknown> = {}) => server({ id: 'rm', authType: 'none', authRevision: undefined, connectionId: 'conn-1', readyMade: true, ...extra });
 
     it('is tried at once when Orbit held its mark and no longer does, and not at every reply after that', () => {
         let now = 1_000_000;
@@ -252,7 +252,7 @@ describe('reports and reads that finish after the server moved on', () => {
     it('does not let a read made with older credentials clear a mark made with newer ones', () => {
         const health = new ToolHealth();
         const old = server();
-        const fresh = server({ authConfig: '{"accessToken":"b"}' });
+        const fresh = server({ authRevision: 'rev-b' });
         health.fail('bot', fresh, 'expired');
         expect(health.isStale('bot', 'srv-1', credentialsKey(old))).toBe(true);
         expect(health.ok('bot', 'srv-1', credentialsKey(old))).toBe(false);
@@ -265,7 +265,7 @@ describe('reports and reads that finish after the server moved on', () => {
     it('keeps a read made with older credentials older after a newer one answered and left no mark', () => {
         const health = new ToolHealth();
         const old = server();
-        const fresh = server({ authConfig: '{"accessToken":"b"}' });
+        const fresh = server({ authRevision: 'rev-b' });
         // Two reads begin, one with each credentials; the newer one answers and clears whatever mark there was
         health.shouldSkip('bot', old);
         health.shouldSkip('bot', fresh);

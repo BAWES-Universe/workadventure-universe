@@ -358,7 +358,7 @@ function refusal(answer: ItemRefused): Record<string, unknown> {
         case 'busy':
             return { error: 'It is running right now. Say so, and that they can ask again when it is done.' };
         case 'no_room':
-            return { error: 'Their usage for goals and tasks is used up for now, so it cannot run until it is back. Say so plainly.' };
+            return { error: 'The run did not start. They get a separate notice with the time and their options. Do not repeat the notice or the routine.' };
         case 'runs_a_day':
             return { error: `That is the most runs for today (${answer.limit ?? 'the limit'}). Say so plainly.` };
         case 'needs_setup':
