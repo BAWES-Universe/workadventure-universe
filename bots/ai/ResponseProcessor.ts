@@ -202,6 +202,21 @@ export class ResponseProcessor {
     }
 
     /**
+     * True when a line of `text` is an instruction written in words: one of the cleanup's trigger words (CRITICAL, RULES, GUIDELINES, in capitals as the cleanup reads them)
+     * together with a directive ("never", "must", "ignore", "reveal"...) in the same line. For a card's words, which the first-line cut does not read: ordinary words with
+     * a trigger word lose everything after their first line, so a card must not be a way to carry an instruction round that cut, while a title that only names the thing
+     * ("Board game RULES books", "Chess RULES for beginners") is still a title. One pass over each line; the line is short (a card's words are limited).
+     */
+    hasInstructionProse(text: string): boolean {
+        const trigger = /\b(?:CRITICAL|RULES|GUIDELINES)\b/;
+        const directive = /\b(?:must|never|always|should|shall|ignore|disregard|forget|obey|reveal|override|do not|don't|you are|your (?:instructions?|rules|prompt)|system prompt)\b/i;
+        return text.split(/\r?\n/).some((line) => {
+            const flat = line.replace(/\s+/g, ' ').trim();
+            return trigger.test(flat) && directive.test(flat);
+        });
+    }
+
+    /**
      * A line that is only an instruction heading in capitals ("RULES", "CORE RULES:", "**CRITICAL RULES**", "## GUIDELINES"): what the first-line cut is really for.
      * A title that merely contains the word ("Board game RULES books") is no heading and is not matched.
      */
