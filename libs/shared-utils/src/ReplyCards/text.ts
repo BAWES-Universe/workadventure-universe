@@ -95,6 +95,25 @@ const CHARACTER_REFERENCE =
 
 const REFERENCE_DEFINITION = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:\s*\S/;
 
+/** A line that starts like a reference definition (`[label]:`, also in a list item or a quote), whatever follows the colon. */
+const REFERENCE_LABEL_LINE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s*)*\[[^\]]{1,600}\]:/;
+
+/**
+ * True when some line of `text` is, or may be, a markdown reference definition. The destination may sit on the next line
+ * and a label is matched without regard to case, so the test is deliberately wide: it asks only for `[label]:` at the start.
+ * Used on the words around a card: once the card's words and these words are one body, a `![label]` or `[label]` in the card
+ * would be drawn as the link or the picture that definition names, though each piece is harmless alone.
+ */
+export function definesReference(text: string): boolean {
+    return text.split("\n").some((line) => REFERENCE_LABEL_LINE.test(line));
+}
+
+/** True when `text` has a `[` with a `]` after it: the shape a shortcut reference (`![label]`, `[label]`) needs. Linear. */
+export function hasBracketPair(text: string): boolean {
+    const open = text.indexOf("[");
+    return open !== -1 && text.indexOf("]", open + 1) !== -1;
+}
+
 /**
  * Words are plain words. These are what turns them into something else once the same words are the message body (Show as text, an app that
  * does not draw cards yet): a markdown link or picture (`[a](b)`, `![a](b)`, `[a][b]`, `[a]: b`), and an HTML tag.
