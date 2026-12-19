@@ -7,7 +7,11 @@ const native = (text: string) => Array.from(segmenter.segment(text)).length;
 // The classes follow the Unicode version named in graphemeData.ts. A runtime with an older one disagrees on the characters added since,
 // so the comparisons with the native Segmenter run only where it knows the data's Unicode version
 const nativeKnowsData =
-    native("\u1000\u1039\u1000") === 1 && native("\u{11A3A}a") === 2 && native("\u{16D63}\u{16D67}") === 1;
+    native("\u1000\u1039\u1000") === 1 &&
+    native("\u{11A3A}a") === 2 &&
+    native("\u{16D63}\u{16D67}") === 1 &&
+    // a mark at the end of the data's 0x1ab0-0x1add range, so a runtime that does not know it is not compared
+    native("a\u1ADD") === 1;
 const itNative = it.skipIf(!nativeKnowsData);
 
 describe("graphemeLength counts the same on every runtime (its own Unicode data, not Intl.Segmenter)", () => {

@@ -14,7 +14,7 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
-import { wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { cardWordsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
@@ -822,7 +822,7 @@ export class DmReplyService extends BaseBehavior {
                 // that carries it is dropped, and its words go through the checks with the rest (the person gets words, as for any card that is dropped)
                 const dropLeakingCards = () => {
                     const held = memory.getMemory(botId, playerId);
-                    if (held?.pendingCards && this.responseProcessor.leaksPrompt(wholeReplyOf(held.pendingCards))) {
+                    if (held?.pendingCards && (this.responseProcessor.leaksPrompt(wholeReplyOf(held.pendingCards)) || this.responseProcessor.hasInstructionProse(cardWordsOf(held.pendingCards)))) {
                         console.log('[ReplyCards] card_dropped:prompt_leak');
                         delete held.pendingCards;
                     }
