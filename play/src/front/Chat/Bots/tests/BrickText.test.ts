@@ -179,6 +179,13 @@ describe("the markdown picture renderer", () => {
         expect(brickImageLink("https://shop.example/p.png?w=100&#38;h=200", null, "A lamp")).toContain(
             'href="https://shop.example/p.png?w=100&amp;h=200"'
         );
+        // read as an attribute is read: an old name without its `;` followed by `=` stays as written (`&not=200` is a parameter, not a sign)
+        expect(brickImageLink("https://shop.example/p.png?w=100&not=200", null, "A lamp")).toContain(
+            'href="https://shop.example/p.png?w=100&amp;not=200"'
+        );
+        expect(brickImageLink("https://shop.example/p.png?w=100&amp;not=200&amp;h=1", null, "A lamp")).toContain(
+            'href="https://shop.example/p.png?w=100&amp;not=200&amp;h=1"'
+        );
         expect(brickImageLink("javascript:alert(1)", null, "x")).toBe("x");
         // an entity cannot hide a script address either
         expect(brickImageLink("&#106;avascript:alert(1)", null, "x")).toBe("x");

@@ -77,13 +77,14 @@ function brickPurifier(): Purifier {
 
 /**
  * Character references (`&amp;`, `&#38;`) in an address as markdown gives it: marked leaves them for the browser to read, and an address
- * is read here before the browser sees it. Decoded in an inert textarea (its text is never run and nothing in it loads).
+ * is read here before the browser sees it. They are read the way a browser reads them in an attribute (`&amp;h=200` is `&h=200`, while
+ * `&not=200` stays as written: an old name without its `;` is not read when `=` or a letter follows it), in a page that is never drawn and loads
+ * nothing (DOMParser), so nothing in the address is run or requested.
  */
 function withoutReferences(value: string): string {
     if (!value.includes("&")) return value;
-    const holder = document.createElement("textarea");
-    holder.innerHTML = value;
-    return holder.value;
+    const page = new DOMParser().parseFromString(`<a href="${value.replace(/"/g, "&quot;")}">`, "text/html");
+    return page.querySelector("a")?.getAttribute("href") ?? value;
 }
 
 /** An address a person may be sent to by a tap: a web page, never a script or a data address. */
