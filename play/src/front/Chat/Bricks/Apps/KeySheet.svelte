@@ -4,11 +4,14 @@
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import AppSheet from "./AppSheet.svelte";
+    import KeyTapRequest from "./KeyTapRequest.svelte";
     import {
         afterKeySaved,
+        cancelBlocked,
         isModeChange,
         keyProblemOf,
         parseKeyForm,
+        singleFlight,
         type KeyFormView,
         type KeyProblem,
     } from "./KeyForm";
@@ -76,15 +79,15 @@
         key = "";
     }
 
-    async function send(confirmChange = false, checkNow = false) {
-        // Two taps in the same moment send once: `canSend` is only updated after the tap's own work, so the flag is read here
-        if (busy || !canSend) return;
+    // Two taps in the same moment send once: `canSend` is only updated after the tap's own work, so one send at a time is held here
+    const send = singleFlight(async (confirmChange?: boolean, checkNow?: boolean) => {
+        if (!canSend) return;
         busy = true;
-        checkingNow = checkNow;
+        checkingNow = checkNow === true;
         problem = undefined;
         const typed = key;
         try {
-            const saved = await botApiService.submitKey(formId, typed, confirmChange, checkNow);
+            const saved = await botApiService.submitKey(formId, typed, confirmChange === true, checkNow === true);
             // The key leaves this window the moment it is saved
             clearKey();
             confirming = false;
@@ -99,17 +102,12 @@
                 if (problem === "invalid" || problem === "rejected") clearKey();
             }
         } finally {
-            // eslint-disable-next-line require-atomic-updates -- only this function sets it, and a second tap waits for it (the guard at the top)
             busy = false;
         }
-    }
+    });
 
     // The exact request a tap would send, and where the key goes in it (the key itself is never part of what is shown)
     $: tap = form?.tapCheck ?? null;
-    // One line for the request, then one per header, exactly as they are sent
-    $: tapText = tap
-        ? [`${tap.method} ${tap.url}`, ...tap.headers.map((header) => `${header.name}: ${header.value}`)].join("\n")
-        : "";
     $: tapWhere = tap
         ? tap.keyIn.in === "query"
             ? text.keyTapInQuery({ name: tap.keyIn.name })
@@ -172,14 +170,7 @@
         </form>
         {#if form.check}<p class="ks-note">{text.keyChecked({ check: form.check })}</p>{/if}
         {#if tap}
-            <div class="ks-tap" data-testid="keySheetTap">
-                <p class="ks-note">{text.keyTapIntro({ host: shownHost, where: tapWhere })}</p>
-                <code class="ks-req" dir="ltr" data-testid="keySheetTapRequest">{tapText}</code>
-                {#if tap.body}
-                    <p class="ks-note">{text.keyTapBody()}</p>
-                    <code class="ks-req" dir="ltr" data-testid="keySheetTapBody">{tap.body}</code>
-                {/if}
-            </div>
+            <KeyTapRequest {tap} host={shownHost} where={tapWhere} />
         {/if}
         {#if form.payments}
             <p class="ks-note" data-testid="keySheetPayments">
@@ -200,7 +191,7 @@
             <PageButton tall go testId="keySheetClose" on:click={onClose}>{text.keyClose()}</PageButton>
         {:else}
             <!-- A request that was sent cannot be taken back: closing is not offered while the check runs -->
-            <PageButton tall disabled={busy && checkingNow} testId="keySheetCancel" on:click={onClose}
+            <PageButton tall disabled={cancelBlocked(busy, checkingNow)} testId="keySheetCancel" on:click={onClose}
                 >{text.cancel()}</PageButton
             >
             {#if confirming}
@@ -254,24 +245,6 @@
         margin: 0;
         font-size: 13px;
         color: #ff8a7a;
-    }
-    .ks-tap {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-    }
-    .ks-req {
-        display: block;
-        max-height: 120px;
-        overflow: auto;
-        padding: 8px 10px;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.06);
-        font-size: 12px;
-        line-height: 1.4;
-        color: #fff;
-        overflow-wrap: anywhere;
-        white-space: pre-wrap;
     }
     .ks-fl {
         display: flex;
