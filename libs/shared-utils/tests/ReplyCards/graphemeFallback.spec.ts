@@ -6,7 +6,8 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const native = (text: string) => Array.from(segmenter.segment(text)).length;
 // The classes follow the Unicode version named in graphemeData.ts. A runtime with an older one disagrees on the characters added since,
 // so the comparisons with the native Segmenter run only where it knows the data's Unicode version
-const nativeKnowsData = native("\u1000\u1039\u1000") === 1 && native("\u{11A3A}a") === 2;
+const nativeKnowsData =
+    native("\u1000\u1039\u1000") === 1 && native("\u{11A3A}a") === 2 && native("\u{16D63}\u{16D67}") === 1;
 const itNative = it.skipIf(!nativeKnowsData);
 
 describe("graphemeLength counts the same on every runtime (its own Unicode data, not Intl.Segmenter)", () => {
@@ -46,6 +47,13 @@ describe("graphemeLength counts the same on every runtime (its own Unicode data,
         expect(graphemeLength("\u1100\u1161\u11A8\u11A8")).toBe(1);
         expect(graphemeLength("각\u1161")).toBe(2);
         expect(() => readText("\u1100\u1161".repeat(73), 72)).toThrow("too_long");
+        // The Kirat Rai vowel signs (Unicode 16) follow the same vowel rule as Hangul vowels: a pair is one character
+        expect(graphemeLength("\u{16D63}\u{16D67}")).toBe(1);
+        expect(graphemeLength("a".repeat(71) + "\u{16D63}\u{16D67}")).toBe(72);
+        expect(() => readText("a".repeat(71) + "\u{16D63}\u{16D67}", 72)).not.toThrow();
+        expect(graphemeLength("\u{16D63}\u{16D67} ".repeat(25).trim())).toBe(49);
+        expect(graphemeLength("\u{16D67}\u{16D68}\u{16D69}\u{16D6A}")).toBe(1);
+        expect(graphemeLength("\u{16D40}\u{16D63}")).toBe(2);
         expect(graphemeLength("🇦\u200C🇧".repeat(72))).toBe(73);
         expect(graphemeLength("🇺\u0301🇸")).toBe(2);
         expect(graphemeLength("\u0E01\u0E33".repeat(72))).toBe(72);
@@ -80,7 +88,7 @@ describe("graphemeLength counts the same on every runtime (its own Unicode data,
         expect(() => readText("amazon.com", 72)).not.toThrow();
     });
 
-    itNative("equals the native Segmenter on every range edge of every class, with six probes each", () => {
+    itNative("equals the native Segmenter on every range edge of every class, with a dozen probes each", () => {
         const probes = (c: string) => [
             "a" + c,
             c + "a",
@@ -89,6 +97,12 @@ describe("graphemeLength counts the same on every runtime (its own Unicode data,
             "\u0915" + c + "\u0937",
             "a" + c + "\u0301",
             c + "\u0301",
+            c + "\u1161",
+            c + "\u11A8",
+            "\u1100" + c,
+            "\u1161" + c,
+            "\u11A8" + c,
+            c + c,
         ];
         const edges = new Set<number>();
         for (const list of [
@@ -99,6 +113,9 @@ describe("graphemeLength counts the same on every runtime (its own Unicode data,
             data.PICTOGRAPH,
             data.INDIC_CONSONANT,
             data.INDIC_LINKER,
+            data.HANGUL_L,
+            data.HANGUL_V,
+            data.HANGUL_T,
         ]) {
             for (const cp of list)
                 for (const near of [cp - 1, cp, cp + 1])
@@ -150,6 +167,8 @@ describe("graphemeLength counts the same on every runtime (its own Unicode data,
             "\uFFF0",
             "\u1000",
             "\u1039",
+            "\u{16D63}",
+            "\u{16D67}",
         ];
         // mulberry32: a small generator that does not fall into short cycles
         let seed = 987654321;

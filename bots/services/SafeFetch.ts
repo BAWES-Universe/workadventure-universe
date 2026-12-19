@@ -137,6 +137,8 @@ export class SafeFetcher {
             return new SafeFetchError(reason);
         };
         try {
+            // A caller that stopped while the address was being checked (allowUrl) is not told again by the listener above: ask here, before anything connects
+            if (options.signal?.aborted) throw refuse('timeout');
             let response: Response;
             try {
                 response = await pinnedFetch(

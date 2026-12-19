@@ -251,9 +251,12 @@ export async function runShowCards(args: Record<string, unknown>): Promise<ShowC
     // never here: this only says what to look for. An item with no page has no picture to look for and takes no place (it is counted on its own)
     const wanted: WantedPicture[] = [];
     let withoutLink = 0;
+    // Every item of the reply, whether or not a picture is looked for it (the lookup list stops at the most pictures a reply may carry)
+    let itemCount = 0;
     blocks.segments.forEach((segment, index) => {
         if (segment.card?.kind === 'shortlist') {
             segment.card.items.forEach((entry, item) => {
+                itemCount++;
                 if (!entry.link) withoutLink++;
                 else if (wanted.length < MAX_PICTURES_PER_REPLY) wanted.push({ segment: index, item, title: entry.title, link: entry.link });
             });
@@ -264,7 +267,7 @@ export async function runShowCards(args: Record<string, unknown>): Promise<ShowC
         cards: { body, blocks, wanted, withoutLink },
         report: {
             cards: blocks.segments.filter((segment) => segment.card).length,
-            items: wanted.length + withoutLink,
+            items: itemCount,
             pictures: 0,
             misses: {},
             ms: Date.now() - started,

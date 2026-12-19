@@ -18,15 +18,25 @@ const SSA = "\u0937";
 const VIRAMA = "\u094D";
 const ZWJ = "\u200D";
 const WOMAN = "\u{1F469}";
+const JAMO_V = "\u1161";
+const JAMO_T = "\u11A8";
 const isSurrogate = (cp) => cp >= 0xd800 && cp <= 0xdfff;
-const hangul = (cp) =>
-    (cp >= 0x1100 && cp <= 0x11ff) ||
-    (cp >= 0xa960 && cp <= 0xa97c) ||
-    (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xd7b0 && cp <= 0xd7fb);
+// The Hangul syllable block (LV and LVT) is worked out from the code point, not listed
+const hangulSyllable = (cp) => cp >= 0xac00 && cp <= 0xd7a3;
 const pictograph = /\p{Extended_Pictographic}/u;
 
-const sets = { control: [], prepend: [], extend: [], spacing: [], pictograph: [], consonant: [], linker: [] };
+const sets = {
+    control: [],
+    prepend: [],
+    extend: [],
+    spacing: [],
+    pictograph: [],
+    consonant: [],
+    linker: [],
+    jamoL: [],
+    jamoV: [],
+    jamoT: [],
+};
 const add = (name, cp) => {
     const list = sets[name];
     const last = list[list.length - 1];
@@ -41,7 +51,7 @@ for (let cp = 0; cp <= 0x10ffff; cp++) {
         cp === 0x0a ||
         cp === 0x200d ||
         (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
-        hangul(cp)
+        hangulSyllable(cp)
     )
         continue;
     const c = String.fromCodePoint(cp);
@@ -63,6 +73,13 @@ for (let cp = 0; cp <= 0x10ffff; cp++) {
         continue;
     }
     if (count(KA + VIRAMA + c) === 1) add("consonant", cp);
+    // The syllable parts of the Hangul rules (L, V, T): not only the jamo blocks but any script that Unicode gives that behaviour (the Kirat Rai vowels).
+    // L joins a vowel but not a trailing consonant, V joins both, T joins only a trailing consonant
+    const withV = count(c + JAMO_V) === 1;
+    const withT = count(c + JAMO_T) === 1;
+    if (withV && !withT && count("a" + c) === 2) add("jamoL", cp);
+    else if (withV && withT) add("jamoV", cp);
+    else if (!withV && withT && count(JAMO_V + c) === 1) add("jamoT", cp);
 }
 
 const version = process.versions.unicode;
@@ -83,6 +100,9 @@ const names = {
     pictograph: "PICTOGRAPH (Extended_Pictographic)",
     consonant: "INDIC_CONSONANT (a consonant that a virama joins to the consonant before it)",
     linker: "INDIC_LINKER (the virama that joins two consonants)",
+    jamoL: "HANGUL_L (a leading consonant: joins a vowel after it, not a trailing consonant; not the syllable block)",
+    jamoV: "HANGUL_V (a vowel: joins a vowel or a trailing consonant after it)",
+    jamoT: "HANGUL_T (a trailing consonant: joins only a trailing consonant after it)",
 };
 const exportNames = {
     control: "CONTROL",
@@ -92,6 +112,9 @@ const exportNames = {
     pictograph: "PICTOGRAPH",
     consonant: "INDIC_CONSONANT",
     linker: "INDIC_LINKER",
+    jamoL: "HANGUL_L",
+    jamoV: "HANGUL_V",
+    jamoT: "HANGUL_T",
 };
 for (const [key, label] of Object.entries(names)) {
     lines.push(`/** ${label} */`);

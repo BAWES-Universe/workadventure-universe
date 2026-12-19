@@ -93,6 +93,44 @@ describe('a decoder that is killed keeps its place until it has exited', () => {
         expect(await again).toBe('decode_failed');
     });
 
+    it('gives the child only what is left of the caller\'s time, not a fresh allowance', async () => {
+        const picture = png();
+        const result = reasonOf(makeThumbnail(picture, 'image/png', Date.now() + 1500));
+        await vi.advanceTimersByTimeAsync(1400);
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].killed).toEqual([]);
+        await vi.advanceTimersByTimeAsync(100);
+        // killed at the caller's deadline, long before the five seconds of a fresh allowance
+        expect(spawned[0].killed).toContain('SIGKILL');
+        expect(await result).toBe('decode_failed');
+        spawned[0].emit('exit', null, 'SIGKILL');
+    });
+
+    it('ends the child when the caller\'s run ends, and keeps the place until the child has exited', async () => {
+        const picture = png();
+        const run = new AbortController();
+        const first = Array.from({ length: MAX_CONCURRENT_DECODES }, () => reasonOf(makeThumbnail(picture, 'image/png', undefined, run.signal)));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        run.abort();
+        expect(await Promise.all(first)).toEqual(Array(MAX_CONCURRENT_DECODES).fill('decode_failed'));
+        expect(spawned.every((child) => child.killed.includes('SIGKILL'))).toBe(true);
+        // the places are still taken (no child has exited yet): a new picture finds none free
+        const waiting = reasonOf(makeThumbnail(picture, 'image/png'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES);
+        spawned[0].emit('exit', null, 'SIGKILL');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawned).toHaveLength(MAX_CONCURRENT_DECODES + 1);
+        // a run that already ended starts no child at all
+        spawned[MAX_CONCURRENT_DECODES].emit('exit', 0, null);
+        spawned[MAX_CONCURRENT_DECODES].emit('close', 1, null);
+        expect(await waiting).toBe('decode_failed');
+        const before = spawned.length;
+        expect(await reasonOf(makeThumbnail(picture, 'image/png', undefined, run.signal))).toBe('decode_failed');
+        spawned[before]?.emit('exit', null, 'SIGKILL');
+    });
+
     it('gives the place back when the decoder package cannot be found, so later pictures are not turned away as busy', async () => {
         const picture = png();
         const lookup = decoderSetup.canvasEntry;

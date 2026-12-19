@@ -184,11 +184,16 @@ function textOf(value: unknown): string | undefined {
     return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-function imagesOf(value: unknown): string[] {
-    if (typeof value === 'string') return [value];
-    if (Array.isArray(value)) return value.flatMap(imagesOf);
-    if (value && typeof value === 'object') return imagesOf((value as { url?: unknown }).url);
-    return [];
+/** The deepest nesting of image values that is read (as for the Product nodes), and the most entries read in one list. */
+const IMAGE_DEPTH_LIMIT = 6;
+const IMAGE_LIST_LIMIT = 50;
+/** The image addresses of a Product's `image` value (an address, a list, an object with a `url`), collected into ONE list: a page can nest them as deep as its size allows. */
+function imagesOf(value: unknown, found: string[] = [], depth = 0): string[] {
+    if (depth > IMAGE_DEPTH_LIMIT) return found;
+    if (typeof value === 'string') found.push(value);
+    else if (Array.isArray(value)) for (const entry of value.slice(0, IMAGE_LIST_LIMIT)) imagesOf(entry, found, depth + 1);
+    else if (value && typeof value === 'object') imagesOf((value as { url?: unknown }).url, found, depth + 1);
+    return found;
 }
 
 /** The Product nodes of a schema.org block, wherever they sit (a list, a `@graph`). */
@@ -307,21 +312,24 @@ export class CardPictureFinder {
             }
         }
         const pageSite = siteOf(new URL(page.finalUrl).hostname);
+        // A title that only a Product's name matches (the page's own titles are about something else, a recommended lamp on a chair's page) approves
+        // a picture only when that Product names it: the page's main photo belongs to the page, not to what it lists. That holds for the address
+        // the picture came from after a redirect too (an unlisted photo of the same site is not evidence for the item), so it is part of the evidence
+        const productOnly = !titleIsAbout(title, facts.pageTitles);
         const evidence = (address: URL): PictureMiss | undefined => {
             if (NOT_A_PHOTO.test(address.pathname)) return 'logo_or_banner';
             // Another site's picture counts only when the page names it again as the product's own (schema.org)
             if (siteOf(address.hostname) !== pageSite && !named.has(address.href)) return 'other_site';
+            if (productOnly && !named.has(address.href)) return 'title_mismatch';
             return undefined;
         };
-        // A title that only a Product's name matches (the page's own titles are about something else, a recommended lamp on a chair's page) approves
-        // a picture only when that Product names it: the page's main photo belongs to the page, not to what it lists
-        if (!titleIsAbout(title, facts.pageTitles) && !named.has(image.href)) return { miss: 'title_mismatch' };
+        if (productOnly && !named.has(image.href)) return { miss: 'title_mismatch' };
         const refused = evidence(image);
         if (refused) return { miss: refused };
         if (remaining() <= 0) return { miss: 'budget' };
         // What this item allows an image's redirects to reach: part of what makes two image fetches the same one
         // JSON, so no address (a comma can be in a path) can run into the next one: only equal policies share
-        const policy = JSON.stringify([pageSite, [...named].sort()]);
+        const policy = JSON.stringify([pageSite, [...named].sort(), productOnly]);
         const picture = await run.fetch(image.href, {
             policy,
             maxBytes: PICTURE_MAX_BYTES,
@@ -345,15 +353,18 @@ export class CardPictureFinder {
         }
         if (remaining() <= 0) return { miss: 'budget' };
         // A decode that waited for a place and finds the time spent does not start (it gives the place back)
-        return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline) };
+        return { thumbnail: await makeThumbnail(picture.body, picture.contentType, deadline, run.signal) };
     }
 
     /** One fetch through the server-wide places: none free soon is a `busy` miss (a tile), never a longer wait for the words' sake. */
     private async gatedFetch(url: string, options: SafeFetchOptions): Promise<SafeFetchResult> {
+        // The time of this fetch runs from now: what the wait for a place takes is taken from it, so a place that frees up at the deadline starts nothing
+        const until = Date.now() + options.timeoutMs;
         if (!(await cardFetches.acquire(Math.max(0, Math.min(CARD_FETCH_QUEUE_WAIT_MS, options.timeoutMs))))) throw new SafeFetchError('busy');
         try {
-            if (options.signal?.aborted) throw new SafeFetchError('timeout');
-            return await this.fetcher.fetch(url, options);
+            const timeoutMs = until - Date.now();
+            if (options.signal?.aborted || timeoutMs <= 0) throw new SafeFetchError('timeout');
+            return await this.fetcher.fetch(url, { ...options, timeoutMs });
         } finally {
             cardFetches.release();
         }
@@ -384,6 +395,7 @@ export class CardPictureFinder {
         const timer = setTimeout(end, Math.max(0, budgetMs));
         const shared = new Map<string, Promise<SafeFetchResult>>();
         const run: FetchRun = {
+            signal: cancel.signal,
             fetch: (url, options) => {
                 // The same address asked for as a page and as a picture is two fetches: each has its own accepted types and its own rules for redirects
                 const { policy, ...fetchOptions } = options;
@@ -409,7 +421,9 @@ export class CardPictureFinder {
         const worker = async () => {
             while (next < items.length && !cancel.signal.aborted && Date.now() < deadline) {
                 const index = next++;
-                hand(index, await this.find(items[index], deadline, run));
+                const answer = await this.find(items[index], deadline, run);
+                // An answer that comes after the budget is a `budget` miss (the end of this run hands it over), as the contract above says
+                if (Date.now() < deadline && !cancel.signal.aborted) hand(index, answer);
             }
         };
         try {
@@ -442,4 +456,6 @@ export class CardPictureFinder {
 interface FetchRun {
     /** `policy` names the redirect rules of the caller's `allowUrl`: callers with different rules never share one fetch. */
     fetch(url: string, options: SafeFetchOptions & { policy?: string }): Promise<SafeFetchResult>;
+    /** Ends when the run ends (its budget spent or the caller gave up): the decoder child ends with it. A single item's lookup has none. */
+    signal?: AbortSignal;
 }
