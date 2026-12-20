@@ -24,7 +24,7 @@ vi.mock("../../ChatBack", () => ({ leaveChat }));
 vi.mock("../../Stores/ChatStore", () => ({ bricksPageOpenStore, navChat: { switchToChat } }));
 
 import { appsPageRequest, openAppsPage, takeAppsPageRequest } from "../Apps/OpenApps";
-import { appsSearchStart } from "../Apps/AppsSearch";
+import { appsGroupStart, appsSearchStart } from "../Apps/AppsSearch";
 import { appBrickStart, takeAppBrickStart } from "../Apps/AppLink";
 
 beforeEach(() => {
@@ -32,6 +32,7 @@ beforeEach(() => {
     bricksPageOpenStore.set(false);
     takeAppsPageRequest();
     appsSearchStart.set(undefined);
+    appsGroupStart.set(undefined);
 });
 
 describe("opening the Apps page from a chat", () => {
@@ -42,6 +43,14 @@ describe("opening the Apps page from a chat", () => {
         expect(get(bricksPageOpenStore)).toBe(true);
         expect(get(appsPageRequest)).toBe(true);
         expect(get(appsSearchStart)).toBeUndefined();
+    });
+
+    it("starts on the group the card asked for, trimmed, and on none when it asked for none, as the search word is", () => {
+        openAppsPage({ group: " search " });
+        expect(get(appsGroupStart)).toBe("search");
+        expect(get(appsSearchStart)).toBeUndefined();
+        openAppsPage();
+        expect(get(appsGroupStart)).toBeUndefined();
     });
 
     it("starts Search apps with what the card asked for, trimmed, and with nothing when it asked for nothing", () => {

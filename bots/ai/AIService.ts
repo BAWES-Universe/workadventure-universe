@@ -8,6 +8,7 @@
  * - Usage tracking
  */
 
+import { beginResearch, creditResearch, ownResearch, readyMadeResearch, rememberResearch, researchKind, researchOf, skippedResearch, wasSkipped, type ResearchAttempt, type ResearchStep } from './Research';
 import { createHash } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
@@ -176,6 +177,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
+import { ASK_FOR_MORE_TOOL, OFFER_OWN_SEARCH_TOOL, SHOW_USAGE_TOOL, isUsageTool, runUsageTool, showOwnSearch, usageToolDefinitions } from './UsageTools';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -2916,6 +2918,9 @@ export class AIService {
                                 .filter((tr) => canAnnounce(shownAs(tr)) && showsAsStep(shownAs(tr), toolServerMap.has(shownAs(tr))))
                                 .map((tr) => {
                                     const ended = { ...resultOf(tr.id, tr.result, tr.name), ...(tr.endedAt ? { at: tr.endedAt } : {}) };
+                                    if (wasSkipped(tr.result)) return { ...ended, skipped: true as const };
+                                    const research = channel === 'dm' && !forOthers ? researchOf(tr.result) : undefined;
+                                    if (research) return { ...ended, research };
                                     // In a direct message only the person reads it: a step can open to what it sent (#2061)
                                     if (channel !== 'dm' || forOthers || !toolServerMap.has(tr.name)) return ended;
                                     const shows = stepDetails(pendingToolCalls.find((call) => call.id === tr.id)?.arguments, ended.ok ? tr.result : undefined, false, toolServerMap.get(tr.name)?.serverName);
@@ -4483,6 +4488,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
+        if (channel === 'dm' && botId && this.appToolsOn(botId, botClient, adminApiService)) {
+            tools.push(...usageToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+        }
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
 
@@ -4516,7 +4524,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                // The same for show_usage and ask_for_more, which are only ever in the list when they are offered (the owner, in their own Brick's direct messages)
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || isUsageTool(tool.function?.name ?? '')).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -5007,6 +5016,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const listing = await this.instantFor(botId, playerId, undefined, admin);
             const tool = InstantOffers.toolNamed(listing, name);
             if (!tool) return { success: false, outcome: 'not_sent', error: 'That Instant App is not available right now.', note: 'Nothing ran. Say so in one plain sentence and carry on another way. Do not try it again in this reply.' };
+            const attempt = tool.kind === 'research' ? beginResearch(turn, tool.toolkit) : undefined;
+            if (tool.kind === 'research' && !attempt) return skippedResearch();
             // One task for this turn: its receipt is opened before its first run, and its key goes with every run. A task whose receipt was
             // closed is not used again (a reply written again runs under a task of its own)
             let task = turn.tasks[turn.tasks.length - 1];
@@ -5026,6 +5037,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // Every step landed so far counts, also those of runs that started after this one (this run is not in the list yet)
                 const mixed = mixedTaskNote(mine.ended, ran.ended);
                 if (mixed && typeof ran.result.note === 'string') ran = { ...ran, result: { ...ran.result, note: ran.result.note + mixed } };
+                if (attempt) {
+                    attempt.outcome = ran.stop ? 'unknown' : ran.ended === 'failed' ? 'failed' : ran.ended === 'worked' ? 'worked' : 'unknown';
+                    if (!ran.notSent) rememberResearch(ran.result, creditResearch(researchKind(name) ?? 'search', attempt, opened?.link));
+                }
                 mine.ended.push(ran.ended);
             } finally {
                 mine.running--;
@@ -5047,6 +5062,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // The credit ran out: one card asks how to carry on, whatever "asks which way to go" says, since this is a recovery
                 const asked = await this.askPerson(botId, { question: ran.carryOn.question, choices: ran.carryOn.choices, before: ran.carryOn.before }, playerId, undefined, where.spaceName, true).catch(() => ({ error: 'no card' }));
                 if (asked.error) result = { ...result, note: "Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Usage](#usage), and carry on another way." };
+            }
+            if (ran.ownSearch) {
+                // A search that the credit did not cover: the chat draws the choice (their own search account, or ask for more). It is the owner's chat only,
+                // since Orbit refuses an Instant run to anyone else. Without a chat to put it in, the Brick says so in words.
+                if (memory?.dmRoomId) showOwnSearch(memory.pendingBricks ??= []);
+                else result = { ...result, note: "Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Apps](#apps) for their own search account, and carry on another way." };
             }
             // A run that was not sent (refused) may be asked again in a later turn; one that ran, or may have run, is never asked again in this one
             if (ran.notSent && !ran.stop && memory?.instantCalls?.get(repeatKey) === run) memory.instantCalls.delete(repeatKey);
@@ -6085,7 +6106,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isUsageTool(toolCall.name) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6454,6 +6475,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case SHOW_USAGE_TOOL:
+                    case OFFER_OWN_SEARCH_TOOL:
+                    case ASK_FOR_MORE_TOOL: {
+                        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        result = await runUsageTool(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments, {
+                            admin: adminApiService ?? this.adminApiService, botId, memory, ownerUuid: botId && this.brickOwnerUuids?.get(botId),
+                            direct: channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService),
+                        });
+                        break;
+                    }
+
                     case OFFER_APP_TOOL:
                         result = await this.runAppToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6632,6 +6664,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 break;
                             }
                             if (asksGitHub(toolCall.name, parsedArgs)) sentGitHub.add(toolCall.id);
+                            // A personal search uses the same reservation as a credit-backed search. Never bypass the App's own gate.
+                            const ownSearch = !forOthers && channel === 'dm' && botId && playerId !== undefined && this.ownBricks?.has(botId)
+                                ? ownResearch(toolCall.name, mcpServerConfig) : undefined;
+                            const ownTurn = ownSearch ? this.conversationMemory?.getMemory(botId!, playerId!)?.instantTurn : undefined;
+                            const attempt = ownSearch && ownTurn ? beginResearch(ownTurn, ownSearch.app) : undefined;
+                            if (ownSearch && !attempt) {
+                                release?.();
+                                result = skippedResearch();
+                                break;
+                            }
                             const running = this.callWithSessionFallback(mcpServerConfig, toolCall.name, parsedArgs, playerUuid, abortSignal, toolTimeoutSeconds, {
                                 botId: botId!,
                                 callId: toolCall.id,
@@ -6647,6 +6689,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                             }
                             if (memory && result && typeof result === 'object' && !Array.isArray(result) && (result as { outcome?: unknown }).outcome === 'uncertain') {
                                 (memory.sharedUncertain ??= new Set()).add(repeatKey);
+                            }
+                            if (attempt && ownSearch) {
+                                const outcome = outcomeOf(result);
+                                attempt.outcome = outcome === 'succeeded' ? 'worked' : outcome === 'failed' ? 'failed' : 'unknown';
+                                if (outcome !== 'notSent') rememberResearch(result, { kind: ownSearch.kind, payer: 'own', ...(attempt.fallback ? { fallback: true } : {}) });
                             }
                             // A call that proved it made nothing doesn't count toward the limit
                             if (release && ['failed', 'notSent'].includes(outcomeOf(result))) release();
@@ -7016,6 +7063,26 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     });
             }
         }
+        // A search of the person's own key copy (Orbit switched the Universe-paid one off) takes the same reservation as any other search: another
+        // App only after a confirmed failure, and the steps line says it was a web search, never which App
+        const searches = new Map<AppPart, { attempt: ResearchAttempt; kind: ResearchStep['kind'] }>();
+        const searchTurn = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const turn: InstantTurn = searchTurn ? (searchTurn.instantTurn ??= { tasks: [] }) : { tasks: [] };
+        let heldSearches = 0;
+        for (const part of [...running]) {
+            const found = readyMadeResearch(part.entry, part.slug);
+            if (!found) continue;
+            const attempt = beginResearch(turn, found.app);
+            if (!attempt) {
+                running = running.filter((other) => other !== part);
+                heldSearches += 1;
+                continue;
+            }
+            searches.set(part, { attempt, kind: found.kind });
+        }
+        // Nothing but a search that was already asked for: the call did not happen, and the step says so
+        if (heldSearches > 0 && running.length === 0 && asked.length === 0 && heldBack.length === 0 && notDone.length === 0) return skippedResearch();
+        if (heldSearches > 0) notDone.push(skippedResearch().note);
         // One batch per App and heading, in the order they were asked
         const groups = new Map<string, AppPart[]>();
         for (const part of running) {
@@ -7043,8 +7110,23 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         for (const { group, outcomes } of results) group.forEach((part, at) => outcomeOfPart.set(part, outcomes[at]));
         // The things it made go back to the limit when the call that would have made them proved it made nothing
         for (const [part, outcome] of outcomeOfPart) if (outcome === 'failed' || outcome === 'notSent') releases.get(part)?.();
+        // What a search settled on tells whether another App may follow; a refused or unknown result is never permission to try another
+        for (const [part, { attempt }] of searches) {
+            const outcome = outcomeOfPart.get(part);
+            attempt.outcome = outcome === 'succeeded' ? 'worked' : outcome === 'failed' ? 'failed' : 'unknown';
+        }
+        // The person's own key is the payer. Shown only when the whole call was searches that ran (a mixed batch keeps its ordinary line)
+        const ranSearches = [...searches].filter(([part]) => outcomeOfPart.get(part) !== 'notSent');
+        const searchLine: ResearchStep | undefined =
+            ranSearches.length > 0 && searches.size + heldSearches === input.parts.length
+                ? { kind: ranSearches[0][1].kind, payer: 'own', ...(ranSearches[0][1].attempt.fallback ? { fallback: true as const } : {}) }
+                : undefined;
+        const marked = <T>(value: T): T => {
+            if (searchLine) rememberResearch(value, searchLine);
+            return value;
+        };
         // A tool's own error is no plain failure: some of its actions may have run, so it is told in the summary below, not handed over as "failed"
-        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return results[0].answer;
+        if (asked.length === 0 && heldBack.length === 0 && notDone.length === 0 && results.length === 1 && !toolErrorMayHaveRun(results[0].answer)) return marked(results[0].answer);
         // A card that could not be shown is a part not done, never the whole call failing when other parts ran
         const cardProblem = (value: Record<string, unknown> | undefined) => (value && typeof value.error === 'string' ? value.error : undefined);
         const shownAsks = asked.filter(({ result }) => !cardProblem(result));
@@ -7069,7 +7151,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         ]
             .filter(Boolean)
             .join(' ');
-        return {
+        return marked({
             ...(card ?? {}),
             summary,
             ...(results.length === 1 ? { done: results[0].answer } : results.length > 1 ? { done: results.map(({ answer }) => answer) } : {}),
@@ -7077,7 +7159,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(notDone.length > 0 ? { notDone } : {}),
             // Nothing ran and nothing waits: the call as a whole did not happen
             ...(results.length === 0 && !card ? { error: summary, outcome: 'not_sent' } : {}),
-        };
+        });
     }
 
     /**
@@ -7775,7 +7857,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         calls: ToolCall[],
         announcedIds: Set<string>,
         openIds: Set<string>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, Partial<ToolServerEntry>>
     ): ToolStep[] {
         const fresh = calls.filter((call) => call.id && call.name && !announcedIds.has(call.id));
         for (const call of fresh) {
@@ -7798,11 +7880,25 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /** The calls a reset starts, as the steps line shows them: tool servers' tools and our own work tools (#1545). */
     private stepsOf(
         calls: Array<{ id: string; name: string; arguments?: unknown }>,
-        toolServerMap: Map<string, { title?: string; serverName?: string }>
+        toolServerMap: Map<string, Partial<ToolServerEntry>>
     ): ToolStep[] {
         return calls
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
-            .map((call) => describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName));
+            .map((call) => {
+                const entry = toolServerMap.get(call.name);
+                const lookup = ownResearch(call.name, entry) ?? this.keyedSearchBatch(call, entry);
+                if (lookup || (!entry && isInstantTool(call.name) && researchKind(call.name))) {
+                    return { id: call.id, doing: 'Searching', done: 'Web search', kind: 'search' as const, group: 'research', search: true };
+                }
+                return describeStep(call, entry?.title, entry?.serverName);
+            });
+    }
+
+    /** A batch call of a ready-made App that holds only searches of the two research services: the person's own key copy, which is shown as a web search. */
+    private keyedSearchBatch(call: { name: string; arguments?: unknown }, entry: Partial<ToolServerEntry> | undefined): boolean {
+        if (!entry?.readyMade || !isBatchTool(call.name)) return false;
+        const parts = batchParts(typeof call.arguments === 'string' ? this.safeParseToolArgs(call.arguments) : call.arguments);
+        return !!parts && parts.length > 0 && parts.every((part) => readyMadeResearch(entry, part.slug));
     }
 
     /**

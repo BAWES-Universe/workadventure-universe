@@ -112,6 +112,12 @@
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import { userIsConnected } from "../../../Stores/MenuStore";
+    import { APP_OWNER, ownerSender, type AppOwner } from "../../Bots/AppActivity";
+    import { openUsagePage } from "../../Bricks/OpenUsage";
+    import { myUsageStore, myUsageFailed, refreshMyUsage } from "../../Bricks/UsageStore";
+    import { brickSummarySlots } from "../../Bricks/BrickSummary";
+    import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
@@ -646,6 +652,31 @@
             return false;
         }
     }
+    const privateSender = writable<string | undefined>(undefined);
+    setContext<AppOwner>(APP_OWNER, {
+        sender: privateSender,
+        usage: myUsageStore,
+        failed: myUsageFailed,
+        refresh: refreshMyUsage,
+        open: openUsagePage,
+        useOwn: () => openAppsPage({ group: "search" }),
+    });
+    $: appOwner = ownerSender(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId
+    );
+    $: privateSender.set($appOwner);
+
+    $: summarySlots = brickSummarySlots(
+        matrixRoom?.type === "direct" && $userIsConnected,
+        myChatID,
+        $roomMembers,
+        $myBricksByChatId,
+        $messages
+    );
+
     // The person's own Brick (#1995). While its chat is empty the game shows its hello as its first words, with the
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
@@ -1756,6 +1787,7 @@
                     {@const index = firstDrawnIndex + drawnIndex}
                     {@const place = runs.get(entry.message.id)}
                     {@const isNotice = noticeFlags[index]}
+                    {@const summary = $summarySlots.get(entry.message.id)}
                     {@const afterNotice = index > 0 && noticeFlags[index - 1]}
                     <li
                         class="last:pb-3"
@@ -1858,6 +1890,9 @@
                                     {$LL.chat.session.stopped()}
                                 </div>
                             {/if}
+                        {/if}
+                        {#if summary}
+                            <BrickSummarySlot {summary} />
                         {/if}
                     </li>
                 {/each}

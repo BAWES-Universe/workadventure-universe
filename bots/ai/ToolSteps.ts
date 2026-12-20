@@ -3,6 +3,7 @@
  * message per call. Each step says what the bot does in plain words, about what, and whether it worked. The game draws
  * it from the `universe.steps` field of one direct message that the bot server updates in place.
  */
+import type { ResearchStep } from './Research';
 import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
@@ -23,6 +24,8 @@ export const STEPS_KEY = 'universe.steps';
 
 /** A tool call as the steps line shows it. */
 export interface ToolStep {
+    /** A research call whose full title must stay out of the words. */
+    search?: boolean;
     /** The call's id, so its result finds it. */
     id: string;
     /** While it runs, e.g. "Reading workadventu.re" or "Using Generate music". */
@@ -47,6 +50,8 @@ export interface StepLine {
 
 /** How a call ended. */
 export interface ToolStepResult {
+    skipped?: true;
+    research?: ResearchStep;
     id: string;
     ok: boolean;
     /** A card waits for the person's OK: nothing ran yet, which is not a failure (#2061). */
@@ -69,6 +74,7 @@ export interface ToolStepResult {
 export type StepState = 'running' | 'done' | 'failed' | 'unknown' | 'waiting';
 
 export interface ShownStep {
+    research?: ResearchStep;
     doing: string;
     done: string;
     detail?: string;
@@ -278,7 +284,7 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
  * result only changes the step it belongs to.
  */
 export class ReplySteps {
-    private steps: Array<ToolStep & { state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
+    private steps: Array<ToolStep & { research?: ResearchStep; state: StepState; again?: boolean; note?: string; began: number; ms?: number; shows?: StepLine[] }> = [];
     private state: StepsField['state'] = 'working';
     private endedAt: number | undefined;
     readonly startedAt: number;
@@ -318,11 +324,24 @@ export class ReplySteps {
         for (const result of results) {
             const step = this.steps.find((s) => s.id === result.id && s.state === 'running');
             if (!step) continue;
+            // A concurrent request the server suppressed never ran. It is not another failed App.
+            if (result.skipped) {
+                this.steps = this.steps.filter((other) => other !== step);
+                changed = true;
+                continue;
+            }
             step.state = result.ok || result.noChange ? 'done' : result.waiting ? 'waiting' : result.unknown ? 'unknown' : 'failed';
             step.ms = msBetween(step.began, result.at ?? now);
-            if (result.shows?.length) step.shows = result.shows;
-            if (result.note) step.note = result.note;
-            if (result.done) step.done = result.done;
+            if (result.research) {
+                step.research = result.research;
+                step.doing = 'Searching';
+                step.done = 'Web search';
+                step.detail = undefined;
+                step.kind = 'search';
+            }
+            if (result.shows?.length && !result.research) step.shows = result.shows;
+            if (result.note && !result.research) step.note = result.note;
+            if (result.done && !result.research) step.done = result.done;
             changed = true;
         }
         return changed;
@@ -359,7 +378,8 @@ export class ReplySteps {
             ...(this.endedAt !== undefined && this.state !== 'working' ? { tookMs: msBetween(this.startedAt, this.endedAt) } : {}),
             // Every word a step carries is read through the secret hider once more here, where the field is made: a detail or a line that came from a tool's
             // answer or arguments by any route never shows part of a key, token or login code
-            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows }) => ({
+            steps: this.steps.map(({ doing, done, detail, state, again, note, kind, ms, shows, research }) => ({
+                ...(research ? { research } : {}),
                 doing: hideSecrets(doing),
                 done: hideSecrets(done),
                 ...(detail ? { detail: hideSecrets(detail) } : {}),

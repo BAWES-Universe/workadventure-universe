@@ -356,7 +356,10 @@ describe("the Apps pages (#2001)", () => {
             await settle();
             expect(words(byId("appsInstant"))).toBe("Ready to use");
             const rows = allById("appsInstantRow");
-            expect(rows.map(words)).toEqual(["Instant video Make short videos", "Instant flights"]);
+            expect(rows.map(words)).toEqual([
+                "Instant video Make short videos Use my own account",
+                "Instant flights Use my own account",
+            ]);
             expect(rows[0].querySelector('[data-testid="appsConnect"]')).toBeNull();
             expect(rows[0].tagName).toBe("DIV");
         });
@@ -371,7 +374,7 @@ describe("the Apps pages (#2001)", () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();
             await searchFor("flights");
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
+            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights Use my own account"]);
             expect(words(byId("appsFound"))).toBe("1 App");
             expect(document.body.textContent).not.toMatch(/\$|composio|per use|credit/i);
         });
@@ -402,7 +405,9 @@ describe("the Apps pages (#2001)", () => {
             await click("appsInstantTryAgain");
             warn.mockRestore();
             expect(byId("appsInstantFailed")).toBeNull();
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant video Make short videos Use my own account",
+            ]);
         });
 
         it("says the ready-to-use apps could not be read when a search needs them, and reads them again", async () => {
@@ -424,7 +429,7 @@ describe("the Apps pages (#2001)", () => {
             await click("appsInstantTryAgain");
             warn.mockRestore();
             expect(byId("appsInstantFailed")).toBeNull();
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights"]);
+            expect(allById("appsInstantRow").map(words)).toEqual(["Instant flights Find flights Use my own account"]);
             expect(words(byId("appsFound"))).toBe("1 App");
         });
 
