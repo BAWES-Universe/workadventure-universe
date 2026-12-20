@@ -2,7 +2,13 @@
     import { onMount } from "svelte";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
-    import { goalPauseChoices, goalPausePage, goalPauseRemaining, type GoalPause } from "../../Bots/GoalPause";
+    import {
+        goalPauseChoices,
+        goalPausePage,
+        goalPauseRemaining,
+        goalPauseTypedNote,
+        type GoalPause,
+    } from "../../Bots/GoalPause";
     import { IconCheck } from "@wa-icons";
 
     export let pause: GoalPause;
@@ -100,7 +106,7 @@
             {#if failed}
                 <span role="status">{ar ? "تعذّر الإرسال. حاول مجددًا." : "Couldn’t send. Try again."}</span>
             {:else if less}
-                <span>{ar ? "هذه أمثلة. يمكنك الإجابة بكلماتك أيضًا." : "Examples. Your words work too."}</span>
+                <span>{goalPauseTypedNote(ar)}</span>
             {:else if pause.canRaise}
                 <span>
                     {ar

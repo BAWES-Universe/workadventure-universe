@@ -306,6 +306,8 @@ const RESTING_LINE_REPEAT_MS = 6 * 60 * 60 * 1000;
 const NOTE_TIMES_MAX = 5000;
 /** The field a notice from the outbox carries (its transaction id), so a send whose answer was lost is found in the room before it is sent again (GPT's eighth note G). */
 export const NOTICE_TXN_KEY = 'universe.notice_txn';
+/** On a team answer to a paused check: the reply's id, so a second try finds the message already in the chat instead of sending it again. */
+export const GOAL_ANSWER_KEY = 'universe.goal_answer';
 /** How many of a room's latest messages are read to find a notice already sent. */
 const NOTICE_LOOK_BACK = 50;
 /** A message left with a resting bot is answered when it is back within this long; older ones are dropped. */
@@ -1304,7 +1306,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { pause?: GoalPause; steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { pause?: GoalPause; steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; answerOf?: string }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1322,7 +1324,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.pause ? { [PAUSE_FIELD]: extra.pause } : {}) }, transactionId));
+            // A team answer is looked for in the chat first: Matrix forgets a transaction id after a while (and when it restarts), and a second copy of a private answer must not go out
+            if (extra?.answerOf) {
+                const already = await this.sentWithMark(this.botUserId(botId), room.roomId, GOAL_ANSWER_KEY, extra.answerOf);
+                if (already === null) return { ok: false, reason: 'unsure' };
+                if (already) return { ok: true, eventId: already };
+            }
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.pause ? { [PAUSE_FIELD]: extra.pause } : {}), ...(extra?.answerOf ? { [GOAL_ANSWER_KEY]: extra.answerOf } : {}) }, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
@@ -3318,6 +3326,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Only this Brick's messages count toward the look-back (Opus on 341f2ecd, F2)
             const latest = await this.client.getRecentMessages(botUserId, roomId, NOTICE_LOOK_BACK, { types: ['m.room.message'], senders: [botUserId] });
             const found = (latest ?? []).find((one) => one?.sender === botUserId && one?.content?.[NOTICE_TXN_KEY] === txnId);
+            return typeof found?.event_id === 'string' ? found.event_id : undefined;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The event id of this Brick's own message in the room that carries `key` = `value`; `undefined` when none is among its latest, `null` when the room could not be read (nothing is sent then). */
+    private async sentWithMark(botUserId: string, roomId: string, key: string, value: string): Promise<string | null | undefined> {
+        if (typeof this.client.getRecentMessages !== 'function') return undefined;
+        try {
+            const latest = await this.client.getRecentMessages(botUserId, roomId, NOTICE_LOOK_BACK, { types: ['m.room.message'], senders: [botUserId] });
+            const found = (latest ?? []).find((one) => one?.sender === botUserId && one?.content?.[key] === value);
             return typeof found?.event_id === 'string' ? found.event_id : undefined;
         } catch {
             return null;

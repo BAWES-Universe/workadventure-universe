@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { goalPauseChoices, goalPausePage, goalPauseRemaining, ownGoalPause, readGoalPause } from "./GoalPause";
+import {
+    goalPauseChoices,
+    goalPausePage,
+    goalPauseRemaining,
+    goalPauseTypedNote,
+    ownGoalPause,
+    readGoalPause,
+} from "./GoalPause";
 
 const bot = "@bot_inbox:chat.test";
 const reset = "2026-12-20T03:00:00.000Z";
@@ -61,6 +68,12 @@ describe("A Brick's paused goal", () => {
         expect(goalPauseRemaining(pause, Date.parse(reset) - 10)).toBe(10);
         expect(goalPauseRemaining(pause, Date.parse(reset))).toBe(0);
         expect(goalPauseRemaining(pause, Date.parse(reset) + 100)).toBe(0);
+    });
+
+    it("says only what typing does: the choice's own words, not any words", () => {
+        expect(goalPauseTypedNote(false)).toBe("Tap one, or type its words.");
+        expect(goalPauseTypedNote(true)).toBe("اضغط على أحدها، أو اكتب نصّه.");
+        expect(goalPauseTypedNote(false)).not.toMatch(/your words/i);
     });
 
     it("uses local Orbit paths only on an explicit settings reply and makes receipts inert", () => {

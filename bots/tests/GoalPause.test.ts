@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { answerPause, pauseChoice, pauseField, type PauseApi } from '../server/GoalPause';
+import { answerPause, everyText, pauseChoice, pauseField, type PauseApi } from '../server/GoalPause';
 import { AdminApiService } from '../server/AdminApiService';
-import { BrickRunner, type BrickRunnerApi, type HeldNotice } from '../server/BrickRunner';
+import { BrickRunner, RETRY_AFTER_MS, type BrickRunnerApi, type HeldNotice } from '../server/BrickRunner';
 
 const wait: HeldNotice = {
     itemId: 'item',
@@ -145,8 +145,15 @@ describe('the paused check in its own conversation', () => {
         });
         expect(keepHeldTold).toHaveBeenCalledWith('item', wait.waitId);
         expect(keepGoalReply).not.toHaveBeenCalled();
-        await runner.tick();
-        expect(say).toHaveBeenLastCalledWith('brick', wait.matrixUserId, 'Team reply', 'goal-answer:question');
+        // The answer that could not be sent is left alone for a while, then tried again
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(Date.now() + RETRY_AFTER_MS + 1);
+            await runner.tick();
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(say).toHaveBeenLastCalledWith('brick', wait.matrixUserId, 'Team reply', 'goal-answer:question', { answerOf: 'question' });
         expect(keepGoalReply).toHaveBeenCalledWith(claimed, '$sent');
     });
     it('checks the claim right before sending, sends to the claimed link only, then confirms with the whole claim', async () => {
@@ -154,7 +161,7 @@ describe('the paused check in its own conversation', () => {
         await runner.tick();
         expect(order).toEqual(['check', 'say', 'keep']);
         expect(goalReplyCheck).toHaveBeenCalledWith(claimed);
-        expect(say).toHaveBeenCalledWith('brick', claimed.matrixUserId, 'Team reply', 'goal-answer:question');
+        expect(say).toHaveBeenCalledWith('brick', claimed.matrixUserId, 'Team reply', 'goal-answer:question', { answerOf: 'question' });
         expect(keepGoalReply).toHaveBeenCalledWith(claimed, '$sent');
     });
     it('sends nothing and confirms nothing when Orbit says the claim is no longer the owner’s', async () => {
@@ -202,5 +209,67 @@ describe('the paused check in its own conversation', () => {
         expect(await orbit.keepGoalReply(claimed, '$event')).toBe(false);
         call.mockResolvedValue({ data: {} });
         expect(await orbit.goalReplyCheck(claimed)).toBe(false);
+    });
+
+    function heldRunner(access: unknown) {
+        const keepHeldTold = vi.fn();
+        const pauseAccess = vi.fn(async () => access);
+        const api = { claimDue: async () => ({ runs: [], held: [wait] }), keepHeldTold, pauseAccess } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockResolvedValue({ eventId: '$held' });
+        return { runner: new BrickRunner(api, { say }, { warn: vi.fn() }), keepHeldTold, pauseAccess, say };
+    }
+    it('still tells a person who is no longer the Brick’s owner that their check waits, in plain words without the card', async () => {
+        const { runner, say, keepHeldTold } = heldRunner({ status: 'not_owner' });
+        await runner.tick();
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(say.mock.calls[0][2]).toContain('I’ve paused this check');
+        expect(say.mock.calls[0][4]).toBeUndefined();
+        expect(keepHeldTold).toHaveBeenCalledWith('item', wait.waitId);
+    });
+    it('says nothing, and does not mark it told, when the wait is no longer held', async () => {
+        const { runner, say, keepHeldTold } = heldRunner({ status: 'not_held' });
+        await runner.tick();
+        expect(say).not.toHaveBeenCalled();
+        expect(keepHeldTold).not.toHaveBeenCalled();
+    });
+    it('asks Orbit again for a notice it could not read only after a pause, never on every tick', async () => {
+        vi.useFakeTimers();
+        try {
+            const { runner, say, keepHeldTold, pauseAccess } = heldRunner({ status: 'unreadable' });
+            await runner.tick();
+            await runner.tick();
+            expect(pauseAccess).toHaveBeenCalledTimes(1);
+            expect(say).not.toHaveBeenCalled();
+            expect(keepHeldTold).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(RETRY_AFTER_MS + 1);
+            await runner.tick();
+            expect(pauseAccess).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('leaves a goal answer alone for a while after it could not be sent, not trying it on every tick', async () => {
+        vi.useFakeTimers();
+        try {
+            const { runner, say, goalReplyCheck } = replyRunner();
+            say.mockResolvedValue({ ok: false, reason: 'unsure' });
+            await runner.tick();
+            await runner.tick();
+            expect(goalReplyCheck).toHaveBeenCalledTimes(1);
+            expect(say).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(RETRY_AFTER_MS + 1);
+            await runner.tick();
+            expect(goalReplyCheck).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('says how often a check runs without “1 hours” or decimals', async () => {
+        expect(everyText(60)).toBe('every hour');
+        expect(everyText(480)).toBe('every 8 hours');
+        expect(everyText(1440)).toBe('every 24 hours');
+        expect(everyText(90)).toBe('every 90 minutes');
+        const { reply } = setup();
+        expect((await reply(720, { ...pause, stage: 'less' }))?.text).toContain('I’ll check every 12 hours.');
     });
 });

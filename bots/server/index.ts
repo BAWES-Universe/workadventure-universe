@@ -403,7 +403,8 @@ async function setupMatrix(): Promise<void> {
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
             say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra?.pause ? { pause: extra.pause } : undefined);
+                const forChat = { ...(extra?.pause ? { pause: extra.pause } : {}), ...(extra?.answerOf ? { answerOf: extra.answerOf } : {}) };
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, Object.keys(forChat).length > 0 ? forChat : undefined);
                 return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
             },
         },

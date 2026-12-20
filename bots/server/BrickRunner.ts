@@ -159,8 +159,12 @@ export type TaskOutcome = { kind: 'result'; result: TaskResult } | { kind: 'stop
 export type SpokeAnswer = { ok: true; eventId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' };
 
 /** Says something in a person's own chat with a Brick. */
+/** How long a notice or answer that could not be said (refused for good, or Orbit could not be read) is left alone before the next try. */
+export const RETRY_AFTER_MS = 10 * 60_000;
+const RETRY_NOTES_MAX = 500;
+
 export interface BrickSpeaker {
-    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { pause?: GoalPause; check?: CheckMessage; steps?: { field: StepsField; text: string } }): Promise<SpokeAnswer>;
+    say(brickId: string, matrixUserId: string, text: string, transactionId: string, extra?: { pause?: GoalPause; check?: CheckMessage; steps?: { field: StepsField; text: string }; answerOf?: string }): Promise<SpokeAnswer>;
 }
 
 /** The kinds of run this server can run, asked of Orbit's due list so it never hands out (and burns) what nothing here will try. Without a model, only reminders. */
@@ -346,6 +350,26 @@ export class BrickRunner {
     private activeModelRuns = 0;
     private readonly waitingForSlot: Array<() => void> = [];
 
+    /** What could not be said just now, and when it may be tried again (kept in memory only: a restart tries everything again once). */
+    private readonly leftAlone = new Map<string, number>();
+
+    private backedOff(key: string): boolean {
+        const until = this.leftAlone.get(key);
+        if (until === undefined) return false;
+        if (until > Date.now()) return true;
+        this.leftAlone.delete(key);
+        return false;
+    }
+
+    private backOff(key: string): void {
+        if (this.leftAlone.size >= RETRY_NOTES_MAX) {
+            const now = Date.now();
+            for (const [other, until] of this.leftAlone) if (until <= now) this.leftAlone.delete(other);
+            if (this.leftAlone.size >= RETRY_NOTES_MAX) this.leftAlone.delete(this.leftAlone.keys().next().value!);
+        }
+        this.leftAlone.set(key, Date.now() + RETRY_AFTER_MS);
+    }
+
     constructor(
         private readonly api: BrickRunnerApi,
         private readonly speaker: BrickSpeaker,
@@ -432,15 +456,19 @@ export class BrickRunner {
                 const replies = await this.api.goalReplies().catch(() => []);
                 for (const reply of replies) {
                     if (this.stopped) break;
+                    if (this.backedOff(`reply:${reply.id}`)) continue;
                     try {
                         // Right before sending: the claim must still belong to this owner, this chat link and this lease.
                         if (!(await this.api.goalReplyCheck(reply))) continue;
-                        const spoke = await this.speaker.say(reply.botId, reply.matrixUserId, reply.body, `goal-answer:${reply.id}`);
+                        // `answerOf` lets the chat find this answer already sent (after a crash, or a confirmation Orbit refused) and confirm that one instead of sending a second copy
+                        const spoke = await this.speaker.say(reply.botId, reply.matrixUserId, reply.body, `goal-answer:${reply.id}`, { answerOf: reply.id });
+                        if (!('eventId' in spoke)) this.backOff(`reply:${reply.id}`);
                         // A refused confirmation is not "told": Orbit claims the reply again after the lease.
                         if ('eventId' in spoke && !(await this.api.keepGoalReply(reply, spoke.eventId))) {
                             this.log.warn('[BrickRunner] A goal request answer was sent but not recorded yet');
                         }
                     } catch {
+                        this.backOff(`reply:${reply.id}`);
                         this.log.warn('[BrickRunner] Could not deliver a goal request answer yet');
                     }
                 }
@@ -759,11 +787,23 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
+        const waiting = `held:${notice.itemId}:${notice.waitId}`;
+        if (this.backedOff(waiting)) return;
         const access = await this.api.pauseAccess?.(notice);
-        if (access && access.status !== 'held') return;
-        const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId), {
-            pause: pauseField(notice, access?.canRaiseGoalsShare === true),
-        });
+        if (access?.status === 'unreadable') {
+            // Orbit could not say: asked again later, not on every tick
+            this.backOff(waiting);
+            return;
+        }
+        // The wait ended (`not_held`): nothing to say. Someone who is not the Brick's owner now is still told their check waits, in plain words, without the card that changes it.
+        if (access && access.status !== 'held' && access.status !== 'not_owner') return;
+        const spoke = await this.speaker.say(
+            notice.brickId,
+            notice.matrixUserId,
+            heldText(notice),
+            transactionIdOfHeld(notice.itemId, notice.waitId),
+            access?.status === 'not_owner' ? undefined : { pause: pauseField(notice, access?.status === 'held' && access.canRaiseGoalsShare) }
+        );
         if ('eventId' in spoke) {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
         } else if (spoke.reason !== 'unsure') {

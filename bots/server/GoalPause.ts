@@ -74,6 +74,13 @@ function slowerThan(item: BrickItemView) {
     return Infinity; // Don't turn a workday or one-off task into an around-the-clock job.
 }
 
+/** How often a check runs, said plainly: "every hour", "every 8 hours", and minutes when it is not a whole number of hours. */
+export function everyText(minutes: number): string {
+    if (minutes % 60 !== 0) return `every ${minutes} minutes`;
+    const hours = minutes / 60;
+    return hours === 1 ? 'every hour' : `every ${hours} hours`;
+}
+
 export async function answerPause(
     api: PauseApi,
     brickId: string,
@@ -132,7 +139,7 @@ export async function answerPause(
             answer.item.cadence.minutes !== choice
         )
             return unavailable;
-        return say('changed', `Done. I’ll check every ${choice / 60} hours. Next check on ${clock(answer.item.nextDueAt, answer.item.timeZone)}.`);
+        return say('changed', `Done. I’ll check ${everyText(choice)}. Next check on ${clock(answer.item.nextDueAt, answer.item.timeZone)}.`);
     } catch {
         return unavailable;
     }

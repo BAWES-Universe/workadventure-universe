@@ -72,6 +72,11 @@ export function goalPauseChoices(pause: GoalPause, ar: boolean): string[] {
     ];
 }
 
+/** Under the choices of "How often should I check?": only the choices' own words are understood, so the note says that and no more. */
+export function goalPauseTypedNote(ar: boolean): string {
+    return ar ? "اضغط على أحدها، أو اكتب نصّه." : "Tap one, or type its words.";
+}
+
 /** Destinations are local constants. Never open a URL supplied by a chat event. */
 export function goalPausePage(pause: GoalPause): string | undefined {
     if (pause.stage === "key") return "/admin/you/ai-keys";
