@@ -2,6 +2,7 @@ import type { Readable, Writable } from "svelte/store";
 import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
+import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -253,6 +254,10 @@ export interface ChatMessage {
     voiceReply?: { responseId: string; botSpaceUserId: string };
     /** Set when a bot's direct message carries an artifact it made: drawn as a card the person taps to open. */
     artifact?: ArtifactCard;
+    /** A Brick's message in a direct chat: its text and link card ask no outside site for anything on their own (reply cards, F9). */
+    brickDirect?: boolean;
+    /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
+    replyCards?: ParsedReply;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
