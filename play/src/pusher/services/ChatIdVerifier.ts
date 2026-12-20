@@ -96,10 +96,18 @@ interface VerificationQueue {
     next?: string;
     // The last token the Matrix server answered for.
     lastAnswered?: string;
+    // The chat ID `apply` last saved on this socket. An ID that is already on file is still saved once per socket, so that
+    // Orbit learns this person just proved it (Orbit only sends goal answers to a link a sign-in has stamped).
+    appliedChatId?: string;
 }
 
 // Per socket: at most one check runs at a time, so a browser sending many tokens cannot flood the Matrix server.
 const queues = new WeakMap<ChatIdSocketData, VerificationQueue>();
+
+function rememberApplied(queue: VerificationQueue, token: string, chatId: string): void {
+    queue.appliedChatId = chatId;
+    queue.lastAnswered = token;
+}
 
 /**
  * Checks the Matrix access token a player sent and, when the Matrix server confirms whose it is, makes that the
@@ -131,8 +139,8 @@ export function verifyChatId(
 
     const checkOne = async (token: string): Promise<void> => {
         const chatId = await verifier.getMatrixUserIdForAccessToken(token);
-        if (!chatId || socketData.disconnecting || chatId === socketData.chatID) {
-            // Refused, gone, or already the chat ID we have on file: nothing changes.
+        if (!chatId || socketData.disconnecting || (chatId === socketData.chatID && chatId === queue.appliedChatId)) {
+            // Refused, gone, or already saved and shown on this socket: nothing changes.
             queue.lastAnswered = token;
             return;
         }
@@ -147,7 +155,7 @@ export function verifyChatId(
             socketData.chatID = previousChatId;
             throw e;
         }
-        queue.lastAnswered = token;
+        rememberApplied(queue, token, chatId);
     };
 
     const verification = (async () => {

@@ -140,16 +140,35 @@ describe("verifyChatId", () => {
         expect(apply).not.toHaveBeenCalled();
     });
 
-    it("does not save or broadcast again an ID it already has", async () => {
+    it("saves an ID that is already on file once, so Orbit learns this sign-in proved it", async () => {
         const data = socketData({ chatID: "@alice:matrix.test" });
         const apply = vi.fn(() => Promise.resolve());
-        await verifyChatId(
-            data,
-            "syt_alice",
-            { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") },
-            apply
-        );
-        expect(apply).not.toHaveBeenCalled();
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(1);
+        expect(apply).toHaveBeenCalledWith("@alice:matrix.test");
+        expect(data.chatID).toBe("@alice:matrix.test");
+    });
+
+    it("does not save or broadcast again an ID it already saved on this socket, even for a new token", async () => {
+        const data = socketData({ chatID: "@alice:matrix.test" });
+        const apply = vi.fn(() => Promise.resolve());
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        await verifyChatId(data, "syt_alice", alice, apply);
+        await verifyChatId(data, "syt_alice", alice, apply);
+        await verifyChatId(data, "syt_alice_refreshed", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(1);
+    });
+
+    it("tries again to save an ID already on file when the first save failed", async () => {
+        const data = socketData({ chatID: "@alice:matrix.test" });
+        const apply = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(undefined);
+        const alice = { getMatrixUserIdForAccessToken: () => Promise.resolve("@alice:matrix.test") };
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(data.chatID).toBe("@alice:matrix.test");
+        await verifyChatId(data, "syt_alice", alice, apply);
+        expect(apply).toHaveBeenCalledTimes(2);
     });
 
     it("ignores guests and empty tokens", async () => {
