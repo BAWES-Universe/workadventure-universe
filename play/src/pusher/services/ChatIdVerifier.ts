@@ -89,6 +89,29 @@ export function describeChatIdError(e: unknown): Error {
     return e instanceof Error ? e : new Error(String(e));
 }
 
+/**
+ * Saves a checked chat ID with the admin without ever failing the sign-in: a refusal (for example a 409 because the admin holds that ID
+ * for another account) or an admin that does not answer is logged and sent to the error tracker as message, code and HTTP status only
+ * (the error axios throws carries the request, with the admin token and the proof headers), and the next sign-in tries again.
+ */
+export async function saveCheckedChatId(save: () => Promise<unknown>): Promise<void> {
+    try {
+        await save();
+    } catch (e) {
+        const safeError = describeSaveError(e);
+        console.error("Could not save the checked chat ID", safeError.message);
+        Sentry.captureException(safeError);
+    }
+}
+
+function describeSaveError(e: unknown): Error {
+    if (axios.isAxiosError(e)) {
+        const details = [e.code, e.response?.status && `HTTP ${e.response.status}`].filter(Boolean).join(", ");
+        return new Error(`Admin did not save the chat ID: ${e.message}${details ? ` (${details})` : ""}`);
+    }
+    return e instanceof Error ? new Error(e.message) : new Error(String(e));
+}
+
 type ChatIdSocketData = Pick<SocketData, "isLogged" | "chatID" | "chatIdVerification" | "disconnecting">;
 
 interface VerificationQueue {

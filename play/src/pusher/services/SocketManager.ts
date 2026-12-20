@@ -88,7 +88,13 @@ import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
 import { getPeopleInRooms } from "./PeopleInRooms";
 import { adminService } from "./AdminService";
-import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
+import {
+    chatIdVerifier,
+    saveCheckedChatId,
+    verifyChatId,
+    withoutChatIdUpdate,
+    withoutUncheckedChatId,
+} from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
@@ -1960,10 +1966,7 @@ export class SocketManager implements ZoneEventListener {
         const userData = client.getUserData();
         return verifyChatId(userData, matrixAccessToken, chatIdVerifier, async (chatId) => {
             await Promise.all([
-                adminService.updateChatId(userData.userUuid, chatId, userData.roomId).catch((e) => {
-                    console.error("Could not save the checked chat ID", e);
-                    Sentry.captureException(e);
-                }),
+                saveCheckedChatId(() => adminService.updateChatId(userData.userUuid, chatId, userData.roomId)),
                 // Same message the browser used to send itself: shows the chat ID to the other players.
                 this.handleSetPlayerDetails(client, SetPlayerDetailsMessageTsProto.fromPartial({ chatID: chatId })),
             ]);
