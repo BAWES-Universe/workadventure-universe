@@ -51,6 +51,9 @@ export interface Money {
     availableMicros: number;
     totalMicros: number;
     inProgressMicros: number;
+    /** All holds counted at admission, including those still awaiting settlement, and the amount spent. */
+    heldMicros?: number;
+    spentMicros?: number;
     /** When a monthly credit renews; none for a one-off */
     renewsAt: string | null;
     asked: boolean;
@@ -255,11 +258,21 @@ function parseMoney(value: unknown): Money | null {
     const availableMicros = micros(value.availableMicros);
     const totalMicros = micros(value.totalMicros);
     if (!unavailable && (availableMicros === undefined || totalMicros === undefined)) return null;
+    const heldMicros = micros(value.heldMicros);
+    const spentMicros = micros(value.spentMicros);
+    // An older server reports only live work. Never infer spending by subtracting it.
+    const complete =
+        !unavailable &&
+        heldMicros !== undefined &&
+        spentMicros !== undefined &&
+        availableMicros !== undefined &&
+        spentMicros + heldMicros + availableMicros === totalMicros;
     return {
         kind: value.kind === "oneoff" ? "oneoff" : "monthly",
         availableMicros: availableMicros ?? 0,
         totalMicros: totalMicros ?? 0,
         inProgressMicros: micros(value.inProgressMicros) ?? 0,
+        ...(complete ? { spentMicros, heldMicros } : {}),
         renewsAt: when(value.renewsAt),
         asked: value.asked === true,
         canAskForMore: value.canAskForMore === true,

@@ -251,7 +251,7 @@ describe('what the model is offered', () => {
     it('tells the Brick to say Instant Apps, never a price, and never to offer more credit for something that is not available', () => {
         const note = instantToolsNote();
         expect(note).toMatch(/Instant Apps or Apps, never tools or connectors/);
-        expect(note).toMatch(/Never say a price, an amount, or how much credit is left/);
+        expect(note).toMatch(/use show_usage. Never write a price, amount, or allowance/);
         expect(note).toMatch(/Never say who runs an App for Universe/);
         expect(note).toMatch(/More credit is never the answer to something that is not available/);
         expect(note).toMatch(/never in a loop/);
@@ -358,11 +358,11 @@ describe('research Apps on by default: what the Brick knows about them', () => {
         expect(note).toMatch(/searching the web on Universe's account is not available to your owner right now\. It is not available to them this month\./);
         expect(note).toMatch(/their own free account of a search App on \[Apps\]\(#apps\) has no Universe limit/);
         expect(note).toMatch(/Say that line once in this chat, never again, never as a question, and never with a card/);
-        expect(note).toMatch(/Never offer more credit or a top-up/);
+        expect(note).toMatch(/Never promise more credit or a top-up/);
         expect(note).not.toMatch(/instant_app_|search right away|A card asks them/);
         expect(note).not.toMatch(/\$\d|cents|composio/i);
-        // Spent: it comes back on the 1st when it is monthly
-        expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: '2026-12-01T00:00:00.000Z' } }))).toMatch(/Their monthly credit for it is used up and comes back on the 1st\./);
+        // Keep the actual renewal date on the live card
+        expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: '2026-12-01T00:00:00.000Z' } }))).toMatch(/Their credit for it is used up and renews automatically\./);
         expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: null } }))).toMatch(/Their credit for it is used up\./);
     });
 
@@ -709,7 +709,7 @@ describe('one Instant run', () => {
         expect(ran.carryOn!.choices.map((c) => c.label)).toEqual(['Go on without Instant Apps', 'Keep it for later']);
         expect(String(ran.result.note)).toMatch(/does not cover it/);
         expect(String(ran.result.note)).toMatch(/do not list the choices/);
-        expect(String(ran.result.note)).toMatch(/\[Usage\]\(#usage\)/);
+        expect(String(ran.result.note)).toMatch(/show_usage/);
     });
 
     it('with no renewal and nothing to ask for there is one way only, so no card and the Brick just says it', () => {
