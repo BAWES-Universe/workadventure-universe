@@ -38,6 +38,7 @@ import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
+import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
 
@@ -659,12 +660,7 @@ function refusedByMatrix(error: unknown): boolean {
     const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
     return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
-/**
- * How long a clearing waits, after the last picture request that ended with no answer, before it reads the history to redact: a request still on its way to the
- * homeserver has been taken or dropped by then (a reverse proxy gives up on a request after a minute), so what it made is in the history the clearing reads.
- */
-const PICTURE_SETTLE_MS = 60_000;
-/** Picture requests that ended with no answer, kept per room until their wait is over, and how many rooms are kept (memory only). At either number no new picture event is sent. */
+/** Picture requests under way or ended with no answer, kept per room until their wait is over, and how many rooms are kept (memory only). At either number no new picture event is sent. */
 const UNANSWERED_PICTURES_PER_ROOM = 16;
 const UNANSWERED_PICTURE_ROOMS = 500;
 
@@ -711,13 +707,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** How many times the clearing of a room has begun in this process (never taken back): a pictures event made for words sent before it must not go out after it. */
     private clearEpochs = new Map<string, number>();
     /**
-     * Picture requests whose end brought no answer from Matrix (the budget cut it off, or the network failed): the homeserver may still take one. Per room, by the transaction id
-     * of the request, with the time it ended. Nothing is sent again (a repeated request could make the first copy of the event for a chat that has changed): a clearing of the
-     * room waits until the last of them is a minute old, and the history it then reads holds whatever was taken, to be redacted with the rest. In memory only: a restart forgets them.
+     * Picture requests under way or whose end brought no answer from Matrix (the budget cut it off, or the network failed): the homeserver may still take one. Per room, by the
+     * transaction id of the request: null while it is under way (it holds its place), then the time it ended. Nothing is sent again (a repeated request could make the first copy
+     * of the event for a chat that has changed): a clearing of the room waits until the last of them is a minute old, and the history it then reads holds whatever was taken, to be
+     * redacted with the rest. In memory only; a restart forgets them, so a clearing also waits until this process is a minute old (`bootedAt`).
      */
-    private unansweredPictures = new Map<string, Map<string, number>>();
-    /** Settable for tests: how long a clearing waits after the last unanswered picture request. */
-    private pictureSettleMs = PICTURE_SETTLE_MS;
+    private unansweredPictures = new Map<string, Map<string, number | null>>();
+    /** Settable for tests: how long a clearing waits after the last unanswered picture request (the policy's length when not set). */
+    private pictureSettleMs: number | undefined;
+    /** When this bridge began: a request an earlier process left under way ended no later than this. */
+    private bootedAt = Date.now();
     /** Profile writes started for a Brick and not finished yet, so a purge can wait for them before it clears the profile. */
     private profileWork = new Map<string, Set<Promise<unknown>>>();
     /** Where a room's history was last read to by a purge that ran out of pages, so the next try goes on from there. */
@@ -1865,12 +1864,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         let from: string | undefined = this.purgeCursors.get(roomId);
         let finished = false;
+        const redactedHere = new Set<string>();
         for (let page = 0; page < PURGE_PAGES_MAX; page++) {
             const { events, end } = await this.client.getMessagesPage(userId, roomId, from, PURGE_PAGE_SIZE);
             for (const event of events) {
                 if (event.sender !== userId || !event.event_id || event.unsigned?.redacted_because) continue;
                 if (!ownEventToRedact(event, userId)) continue;
                 await this.client.redactEvent(userId, roomId, event.event_id, `purge-${event.event_id}`, 'Brick deleted');
+                redactedHere.add(event.event_id);
             }
             // No `end` is the oldest page. An empty page with an `end` that moves on is not the end; one that does not move on is a read that stalled
             if (!end) {
@@ -1884,6 +1885,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (!finished) throw new Error('The room history is longer than one purge reads: it goes on next time');
         this.purgeCursors.delete(roomId);
+        // A last look at the newest events right before the Brick leaves: what a request made while a long history was being read (a picture event the homeserver took late) is redacted too
+        const newest = await this.client.getMessagesPage(userId, roomId, undefined, PURGE_PAGE_SIZE);
+        for (const event of newest.events) {
+            if (event.sender !== userId || !event.event_id || event.unsigned?.redacted_because || redactedHere.has(event.event_id)) continue;
+            if (!ownEventToRedact(event, userId)) continue;
+            await this.client.redactEvent(userId, roomId, event.event_id, `purge-${event.event_id}`, 'Brick deleted');
+        }
         // Strict: a link that stays would outlive the Brick, so the purge is not done and the room stays joined for the next try
         await this.deps.rooms?.forgetDmRoom(roomId);
         this.roomBots.delete(roomId);
@@ -1967,68 +1975,94 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /**
      * The pictures event of a reply, sent as the Brick through `say` (nothing goes once a clearing has begun; a clearing waits for a request under way). `guard.still` is asked as
-     * the request starts, `guard.signal` ends the request when its time is up. A request that ends with no answer from Matrix is written down: the homeserver may still take it,
-     * and the clearing of the room waits for that before it reads the history (`waitForUnansweredPictures`). With too many of them written down no new picture event is sent
-     * (the pictures are optional; a record is never dropped to make room).
+     * the request starts, `guard.signal` ends the request when its time is up. The request holds a place in the list of requests that may still be taken before it starts, and keeps
+     * it when it ends with no answer from Matrix: the homeserver may still take it, and the clearing of the room waits for that before it reads the history
+     * (`waitForUnansweredPictures`). With the list full no new picture event is sent (the pictures are optional; a record is never dropped to make room).
      */
     private sendPicturesEvent(botId: string, botUserId: string, roomId: string, content: Record<string, unknown>, guard: { signal: AbortSignal; still: () => boolean }): Promise<string | undefined> {
         return this.say(botId, async () => {
             if (!guard.still()) return undefined;
-            if (!this.mayTrackUnansweredPicture(roomId)) {
+            const txnId = randomUUID();
+            if (!this.reservePicture(roomId, txnId)) {
                 console.log('[ReplyCards] picture_skipped:unanswered_limit');
                 return undefined;
             }
-            const txnId = randomUUID();
             try {
-                return await this.client.sendEvent(botUserId, roomId, CARD_PICTURES_EVENT, content, txnId, guard.signal);
+                const eventId = await this.client.sendEvent(botUserId, roomId, CARD_PICTURES_EVENT, content, txnId, guard.signal);
+                this.releasePicture(roomId, txnId);
+                return eventId;
             } catch (error) {
-                // Matrix said no: nothing was taken. No answer at all (cut off, network): it may still be, so it is written down
-                if (!refusedByMatrix(error)) this.noteUnansweredPicture(roomId, txnId);
+                // Matrix said no: nothing was taken. No answer at all (cut off, network): it may still be, so it stays, with the time it ended
+                if (refusedByMatrix(error)) this.releasePicture(roomId, txnId);
+                else this.endedPicture(roomId, txnId);
                 throw error;
             }
         });
     }
 
-    /** Drops the records of a room whose wait is over (the history read by any clearing from now on holds what they made). */
+    private settleMs(): number {
+        return this.pictureSettleMs ?? pictureSettlePolicy.settleMs;
+    }
+
+    /** Drops the records of a room whose wait is over (the history read by any clearing from now on holds what they made). A request under way is never dropped. */
     private pruneUnansweredPictures(roomId: string, now: number): void {
         const open = this.unansweredPictures.get(roomId);
         if (!open) return;
-        for (const [txnId, endedAt] of [...open]) if (now - endedAt >= this.pictureSettleMs) open.delete(txnId);
+        for (const [txnId, endedAt] of [...open]) if (endedAt !== null && now - endedAt >= this.settleMs()) open.delete(txnId);
         if (open.size === 0) this.unansweredPictures.delete(roomId);
     }
 
-    /** Whether one more request may be written down if it ends with no answer. At a limit it may not, and no picture event is sent: no record is dropped to make room. */
-    private mayTrackUnansweredPicture(roomId: string): boolean {
+    /**
+     * Takes a place for a request before it starts (so requests that overlap cannot pass the limit together). False at a limit: no new picture event is sent, and no record is dropped
+     * to make room.
+     */
+    private reservePicture(roomId: string, txnId: string): boolean {
         const now = Date.now();
         this.pruneUnansweredPictures(roomId, now);
-        const open = this.unansweredPictures.get(roomId);
-        if (open) return open.size < UNANSWERED_PICTURES_PER_ROOM;
-        if (this.unansweredPictures.size < UNANSWERED_PICTURE_ROOMS) return true;
-        for (const other of [...this.unansweredPictures.keys()]) this.pruneUnansweredPictures(other, now);
-        return this.unansweredPictures.size < UNANSWERED_PICTURE_ROOMS;
-    }
-
-    private noteUnansweredPicture(roomId: string, txnId: string): void {
         let open = this.unansweredPictures.get(roomId);
-        if (!open) {
+        if (open) {
+            if (open.size >= UNANSWERED_PICTURES_PER_ROOM) return false;
+        } else {
+            if (this.unansweredPictures.size >= UNANSWERED_PICTURE_ROOMS) {
+                for (const other of [...this.unansweredPictures.keys()]) this.pruneUnansweredPictures(other, now);
+                if (this.unansweredPictures.size >= UNANSWERED_PICTURE_ROOMS) return false;
+            }
             open = new Map();
             this.unansweredPictures.set(roomId, open);
         }
-        open.set(txnId, Date.now());
+        open.set(txnId, null);
+        return true;
+    }
+
+    /** The request was answered, or Matrix refused it: nothing was taken, nothing to wait for. */
+    private releasePicture(roomId: string, txnId: string): void {
+        const open = this.unansweredPictures.get(roomId);
+        if (!open) return;
+        open.delete(txnId);
+        if (open.size === 0) this.unansweredPictures.delete(roomId);
+    }
+
+    /** The request ended with no answer: it stays, with the time it ended. */
+    private endedPicture(roomId: string, txnId: string): void {
+        const open = this.unansweredPictures.get(roomId);
+        if (open?.has(txnId)) open.set(txnId, Date.now());
     }
 
     /**
-     * Before a room's history is read to be redacted: waits until the last picture request of it that ended with no answer is a minute old, then forgets them. Nothing is sent
-     * (a request sent now could make the first copy of the event, for a chat whose members have changed), so this cannot fail and the removal of the words never waits on
-     * pictures: what a late request made is in the history read afterwards, and goes with the rest.
+     * Before a room's history is read to be redacted: waits until the last picture request of it that ended with no answer is a minute old (and until this process is a minute
+     * old: a request an earlier process left under way has no record), then forgets them. Nothing is sent (a request sent now could make the first copy of the event, for a chat
+     * whose members have changed), so this cannot fail and the removal of the words never waits on pictures: what a late request made is in the history read afterwards, and goes
+     * with the rest.
      */
     private async waitForUnansweredPictures(roomId: string): Promise<void> {
         const open = this.unansweredPictures.get(roomId);
-        if (!open) return;
-        const waiting = [...open.keys()];
-        const wait = Math.max(...open.values()) + this.pictureSettleMs - Date.now();
+        const now = Date.now();
+        // A request still under way when the clearing begins counts as ending now
+        const latest = open ? Math.max(0, ...[...open.values()].map((endedAt) => endedAt ?? now)) : 0;
+        const wait = Math.max(latest, this.bootedAt) + this.settleMs() - now;
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-        for (const txnId of waiting) open.delete(txnId);
+        if (!open) return;
+        for (const txnId of [...open.keys()]) if (open.get(txnId) !== null) open.delete(txnId);
         if (open.size === 0 && this.unansweredPictures.get(roomId) === open) this.unansweredPictures.delete(roomId);
     }
 
