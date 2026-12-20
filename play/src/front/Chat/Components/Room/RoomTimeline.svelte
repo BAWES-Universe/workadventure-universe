@@ -652,10 +652,10 @@
     // while it is the newest message. Only a tap or typed words send a message from the person.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
-    // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even
-    // while membership, the owner's Brick list or Matrix history is catching up.
-    $: if (matrixRoom && partnerBotId && (ownBrick || !$myBricksStore) && !$messages.length && !$guestChatCarrying) {
-        void prepareBrickHello(partnerBotId, matrixRoom);
+    // A direct link can bypass BrickChat.reveal. Start the same bounded wait before the first send, even while the other
+    // member, the owner's Brick list or Matrix history is still arriving (a chat can be sendable before its member list is).
+    $: if (matrixRoom && room.type === "direct" && $members && !$messages.length && !$guestChatCarrying) {
+        void prepareBrickHello(matrixRoom);
     }
     // Keep the preview and starters while the server joins or is unavailable. The first Matrix event replaces it.
     $: brickChatEmpty =
@@ -666,7 +666,7 @@
         ($messages.length === 0 || pendingRoom !== undefined) &&
         !$guestChatCarrying;
     // The first time the chat with the person's own Brick is open, the chat they had as a guest is brought into it (#1997)
-    $: if (partner && ownBrick && matrixRoom && !showLoading) bringGuestChatInto(ownBrick.id);
+    $: if (partner && ownBrick && matrixRoom && !showLoading) void bringGuestChatInto(ownBrick.id);
     let shownHello: { key: string; message: ChatMessage } | undefined;
     $: showBrickHello(
         brickChatEmpty && ownBrick && (partner || guestRoom || pendingRoom)

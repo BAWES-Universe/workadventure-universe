@@ -8,6 +8,7 @@ const GUEST = "6f1c2d3e-1111-4222-8333-444455556666";
 const shared = vi.hoisted(() => ({
     saved: null as string | null,
     taken: null as string | null,
+    hello: null as string | null,
     writeFails: false,
     markFails: false,
     steps: undefined as undefined | CarrySteps,
@@ -22,6 +23,10 @@ vi.mock("../../../Connection/LocalUserStore", () => ({
         setGuestBrickChat: (raw: string) => {
             if (!shared.writeFails) shared.saved = raw;
         },
+        getGuestBrickHello: () => shared.hello,
+        setGuestBrickHello: (raw: string) => {
+            shared.hello = raw;
+        },
         getGuestBrickChatTaken: () => shared.taken,
         setGuestBrickChatTaken: (id: string) => {
             if (!shared.markFails) shared.taken = id;
@@ -29,6 +34,7 @@ vi.mock("../../../Connection/LocalUserStore", () => ({
         dropGuestBrickChat: () => {
             shared.saved = null;
             shared.taken = null;
+            shared.hello = null;
         },
     },
 }));
@@ -60,7 +66,7 @@ describe("the chat a guest brought along keeps that Orbit handed it over, even w
         // A fresh page each time: what a page remembers is its own
         vi.resetModules();
         const { bringGuestChatInto } = await import("../GuestBrickStore");
-        bringGuestChatInto("10");
+        void bringGuestChatInto("10");
         return shared.steps as CarrySteps;
     }
 

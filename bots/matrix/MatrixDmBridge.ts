@@ -4,7 +4,7 @@ import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
 import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
-import { readOpening, saveOpening, type OpeningStatus } from './BrickOpening';
+import { readOpening, saveOpening, withdrawOpening, type OpeningStatus } from './BrickOpening';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { BotConfiguration } from '../server/AdminApiService';
@@ -1194,8 +1194,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (!mayChat(access) || access.user?.isGuest || access.user?.uuid !== ownerUuid) return 'unavailable';
             const bot = this.botUserId(botId);
             const alone = () => !this.saysNothing(botId) && this.stillTheirs(roomId, bot, chatId);
-            return await saveOpening(this.client, { bot, roomId, alone }, words, (content, txn) =>
-                this.say(botId, () => this.client.sendMessage(bot, roomId, content, txn))
+            return await saveOpening(
+                this.client,
+                { bot, roomId, alone },
+                words,
+                (content, txn) => this.say(botId, () => this.client.sendMessage(bot, roomId, content, txn)),
+                (eventId, txn) => this.client.redactEvent(bot, roomId, eventId, txn, 'The first message was already there')
             );
         } catch {
             return 'wait';
@@ -1240,6 +1244,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const txnId = createHash('sha256').update(`guest-chat|${botId}|${matrixUserId}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`).digest('hex');
         // Who is in the room is looked at again right before each part goes: someone may have joined since it was looked at
         if (!this.stillTheirs(known.roomId, this.botUserId(botId), matrixUserId)) return 'wait';
+        // The carried chat is the opening. A greeting another device of theirs saved first is taken back here, on the server, so which
+        // opening wins never depends on one device's local history. If it cannot be taken back, nothing is sent and the device asks again.
+        const roomId = known.roomId;
+        const bot = this.botUserId(botId);
+        try {
+            await withdrawOpening(this.client, { bot, roomId, alone: () => this.stillTheirs(roomId, bot, matrixUserId) }, (eventId, txn) =>
+                this.client.redactEvent(bot, roomId, eventId, txn, 'The chat from before signing in comes first')
+            );
+        } catch {
+            return 'wait';
+        }
         // The receipt names the upload for the bot server only; it never goes into the chat
         const carried = lines.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _receipt, ...one }) => one) } : line));
         const content = { msgtype: 'm.text', body, [GUEST_CHAT_KEY]: carried, ...(part ? { [GUEST_CHAT_PART_KEY]: { v: 1, from: part.from, to: part.to, last: part.last } } : {}) };

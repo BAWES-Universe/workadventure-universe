@@ -23,10 +23,11 @@ import { get } from "svelte/store";
 import type { ChatMessage } from "../../ChatConnection";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { MatrixChatRoom } from "../MatrixChatRoom";
+import { startBrickHello } from "../../../Bricks/BrickFirstOpen";
 
 function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sent" }))) {
     const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
-    Object.assign(room, { matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com" } });
+    Object.assign(room, { type: "direct", matrixRoom: { client: { sendMessage }, roomId: "!brick:chat.example.com" } });
     return { room, sendMessage };
 }
 
@@ -50,5 +51,28 @@ describe("a message the chat server confirms (what was written while a Brick's c
     it("tells the caller when the chat server did not take it", async () => {
         const { room } = roomSending(vi.fn(() => Promise.reject(new Error("offline"))));
         await expect(room.sendMessageConfirmed("hi")).rejects.toThrow("offline");
+    });
+
+    it("waits for a Brick's saved first words, so a link sent to its chat can never reach the room first", async () => {
+        const { room, sendMessage } = roomSending();
+        let release: (status: "saved") => void = () => undefined;
+        const opening = startBrickHello(
+            room,
+            "@me:chat",
+            "brick",
+            () =>
+                new Promise<"saved">((resolve) => {
+                    release = resolve;
+                })
+        );
+        const sending = room.sendMessageConfirmed("https://example.com/a/1");
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        expect(sendMessage).not.toHaveBeenCalled();
+        release("saved");
+        await opening;
+        await sending;
+        expect(sendMessage).toHaveBeenCalledTimes(1);
     });
 });

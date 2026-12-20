@@ -117,7 +117,10 @@ export interface GuestChat {
     startedAt: number;
     /** When the last line was said (ms). */
     savedAt: number;
-    /** First words shown on this device. Keep them outside the numbered lines handed over at sign-in. */
+    /**
+     * First words shown on this device. Kept under their own key (`serializeGuestHello`), never in the saved chat: an older build that
+     * rewrites the saved chat with another line would not know this field and would drop it.
+     */
     hello?: { text: string; at: number };
     /** The Brick already said, once in this chat, that something needs an account. */
     saidNeedsAccount: boolean;
@@ -212,7 +215,9 @@ export function parseGuestChat(
     raw: string | null,
     guestId: string | null,
     now: number,
-    keepMs?: number
+    keepMs?: number,
+    /** What the device kept under the greeting's own key. It belongs to one chat only (this guest, this start). */
+    helloRaw?: string | null
 ): GuestChat | undefined {
     if (!raw) return undefined;
     try {
@@ -224,7 +229,7 @@ export function parseGuestChat(
         if (keepMs !== undefined && now - savedAt > keepMs) return undefined;
         const lines = readLines(saved.lines);
         if (lines.length === 0) return undefined;
-        const hello = saved.hello as Partial<GuestChat["hello"]> | undefined;
+        const hello = readGuestHello(helloRaw, owner, startedAt);
         const reached = typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? carriedTo : 0;
         // A chat saved mid-carry by the build before parts kept only where the part on its way ended (`carryingTo`): it is the same
         // part, asked again as it was, so what the bot server has already said is not said twice
@@ -246,14 +251,7 @@ export function parseGuestChat(
             guestId: owner,
             startedAt,
             savedAt,
-            ...(typeof hello?.text === "string" &&
-            hello.text.trim() &&
-            hello.text.length <= REQUEST_LINE_CHARS &&
-            typeof hello.at === "number" &&
-            hello.at > 0 &&
-            hello.at <= startedAt
-                ? { hello: { text: hello.text, at: hello.at } }
-                : {}),
+            ...(hello ? { hello } : {}),
             saidNeedsAccount: saidNeedsAccount === true,
             ...(carryTaken === true ? { carryTaken: true as const } : {}),
             ...(typeof carriedTo === "number" && Number.isInteger(carriedTo) && carriedTo > 0 ? { carriedTo } : {}),
@@ -266,7 +264,42 @@ export function parseGuestChat(
 }
 
 export function serializeGuestChat(chat: GuestChat): string {
-    return JSON.stringify({ v: GUEST_CHAT_VERSION, ...chat });
+    const rest = { ...chat };
+    delete rest.hello;
+    return JSON.stringify({ v: GUEST_CHAT_VERSION, ...rest });
+}
+
+/** The first words of one chat, for their own key. Tied to the guest and the chat's start, so a leftover is never put on another chat. */
+export function serializeGuestHello(chat: GuestChat): string | undefined {
+    return chat.hello
+        ? JSON.stringify({
+              v: 1,
+              guestId: chat.guestId,
+              startedAt: chat.startedAt,
+              text: chat.hello.text,
+              at: chat.hello.at,
+          })
+        : undefined;
+}
+
+function readGuestHello(raw: string | null | undefined, guestId: string, startedAt: number): GuestChat["hello"] {
+    if (!raw) return undefined;
+    try {
+        const saved = JSON.parse(raw) as Record<string, unknown> | null;
+        if (!saved || typeof saved !== "object" || saved.guestId !== guestId || saved.startedAt !== startedAt)
+            return undefined;
+        const { text, at } = saved;
+        return typeof text === "string" &&
+            text.trim() &&
+            text.length <= REQUEST_LINE_CHARS &&
+            typeof at === "number" &&
+            at > 0 &&
+            at <= startedAt
+            ? { text, at }
+            : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** The chat with one more line. A Brick's line that says something needs an account is the one that is remembered as said. */

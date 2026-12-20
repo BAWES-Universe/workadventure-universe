@@ -14,6 +14,7 @@ import {
     parseGuestChat,
     requestMessage,
     serializeGuestChat,
+    serializeGuestHello,
     withLine,
     type GuestAnswer,
     type GuestChat,
@@ -61,6 +62,9 @@ export interface GuestBrickDeps {
     ask: (request: GuestBrickRequest) => Promise<unknown>;
     readSaved: () => string | null;
     save: (raw: string) => void;
+    /** The first words, kept under their own key (see `serializeGuestHello`). */
+    readHello?: () => string | null;
+    saveHello?: (raw: string) => void;
     drop: () => void;
     now: () => number;
     newTurnId: () => string;
@@ -202,7 +206,7 @@ export class GuestBrickChatRoom implements ChatRoom {
         if (this.pendingUpload && !this.stillOwns(this.pendingUpload.owner)) this.pendingUpload = undefined;
         if (!this.chat && guestId !== null) {
             const raw = this.deps.readSaved();
-            this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs);
+            this.chat = parseGuestChat(raw, guestId, now, this.deps.keepMs, this.deps.readHello?.());
             if (this.chat) {
                 this.savedStartedAt = this.chat.startedAt;
                 this.firstWords = undefined;
@@ -258,6 +262,8 @@ export class GuestBrickChatRoom implements ChatRoom {
         // answer never writes the whole of it back
         if (this.savedStartedAt === chat.startedAt && this.deps.readSaved() === null) return;
         this.deps.save(serializeGuestChat(chat));
+        const hello = serializeGuestHello(chat);
+        if (hello) this.deps.saveHello?.(hello);
         // Not written (the device is full or refuses): it is not "written before", so the next line tries again
         if (this.deps.readSaved() === null) return;
         this.savedStartedAt = chat.startedAt;

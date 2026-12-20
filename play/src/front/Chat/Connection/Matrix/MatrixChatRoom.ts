@@ -1089,6 +1089,16 @@ export class MatrixChatRoom
         );
     }
 
+    /**
+     * A Brick's saved first words go in before anything the person sends (a link from "Send to…" included). A deep link can select a
+     * room and send in one turn, so the room's timeline gets one turn to start the opening before this looks for it.
+     */
+    private async waitForBrickOpening(): Promise<void> {
+        if (this.type === "direct") await tick();
+        const hello = pendingBrickHello(this);
+        if (hello) await hello;
+    }
+
     sendMessage(message: string) {
         const hello = pendingBrickHello(this);
         // Snapshot the reply before waiting, so changing rooms cannot attach a later reply target.
@@ -1109,6 +1119,7 @@ export class MatrixChatRoom
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
     async sendMessageConfirmed(message: string): Promise<void> {
+        await this.waitForBrickOpening();
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
         await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: message,
@@ -1131,10 +1142,7 @@ export class MatrixChatRoom
         const onEcho = (event: MatrixEvent) => {
             if (event.getTxnId() === txnId) local = event;
         };
-        // A deep link can select a room and submit the first message in one turn. Let its timeline start the hello.
-        if (this.type === "direct") await tick();
-        const hello = pendingBrickHello(this);
-        if (hello) await hello;
+        await this.waitForBrickOpening();
         this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
         try {
             // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's

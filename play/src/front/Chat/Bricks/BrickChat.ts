@@ -7,7 +7,14 @@ import { LL } from "../../../i18n/i18n-svelte";
 import { gameManager } from "../../Phaser/Game/GameManager";
 import { warningMessageStore } from "../../Stores/ErrorStore";
 import { userIsConnected } from "../../Stores/MenuStore";
-import type { ChatConnectionInterface, ChatRoom, RoomFolder } from "../Connection/ChatConnection";
+import type {
+    ChatConnectionInterface,
+    ChatRoom,
+    ChatRoomMember,
+    ChatRoomMembershipManagement,
+    RoomFolder,
+} from "../Connection/ChatConnection";
+import { botIdFromChatId } from "../Bots/BotChatStatus";
 import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
@@ -15,7 +22,7 @@ import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
 import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID, parseGuestChat } from "./GuestBrick";
 import { startBrickHello } from "./BrickFirstOpen";
-import { openGuestBrickChat } from "./GuestBrickStore";
+import { bringGuestChatInto, openGuestBrickChat } from "./GuestBrickStore";
 import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
 import { PendingBrickChatRoom, type PendingSend } from "./PendingBrickChat";
 
@@ -133,20 +140,42 @@ async function carryTyped(room: ChatRoom, typed: string): Promise<void> {
     });
 }
 
-/** Opening a real, empty DM is the only trigger. The bot checks the account, the room and its history again. */
-export function prepareBrickHello(brickId: string, room: ChatRoom): Promise<void> {
+function membersOf(room: ChatRoom): ChatRoomMember[] | undefined {
+    return "members" in room ? get((room as ChatRoom & ChatRoomMembershipManagement).members) : undefined;
+}
+
+/**
+ * Opening a real, empty DM is the only trigger. The bot checks the account, the room and its history again.
+ * A chat the account's direct-chat list already names can be sendable before the other member has loaded, so the wait starts
+ * here, before anyone is known: it ends when the member list says who the chat is with (a person: nothing to say), or after
+ * the same bounded wait. `brickHint` is the Brick the caller already knows it is opening, used only while the list is empty.
+ */
+export function prepareBrickHello(room: ChatRoom, brickHint?: string): Promise<void> {
     const chatId = localUserStore.getChatId();
     if (!chatId || !get(userIsConnected) || room.type !== "direct" || get(room.messages).length)
         return Promise.resolve();
-    return startBrickHello(room, chatId, brickId, async (signal) => {
+    return startBrickHello(room, chatId, "direct", async (signal) => {
         if (!get(userIsConnected) || chatId !== localUserStore.getChatId()) return "unavailable";
+        // Not every kind of chat lists its members: then only the Brick the caller named can be meant
+        const partner = membersOf(room)?.find((member) => member.id !== chatId);
+        if (!partner && !brickHint) return "wait";
+        const brickId = partner ? botIdFromChatId(partner.id) : brickHint;
+        // Someone who is not a Brick: nothing to say first, and nothing to hold the person's words for
+        if (!brickId) return "existing";
         const bricks = get(myBricksStore);
         if (!bricks || (room.isLoadingMessages && get(room.isLoadingMessages))) return "wait";
         const brick = bricks.find((one) => one.id === brickId);
         if (!brick?.enabled) return "unavailable";
         if (get(room.messages).length) return "existing";
-        // The guest conversation supplies the opening. Never send a second greeting ahead of it.
-        if (brick.isDefault && parseGuestChat(localUserStore.getGuestBrickChat(), null, Date.now())) return "existing";
+        // The guest conversation supplies the opening, and is never followed by a second greeting. It is only "existing" once it
+        // is really in the chat: while the hand-over is undecided the opening stays retryable, and once it is refused (or the chat
+        // is gone) the empty chat asks for its own greeting.
+        if (brick.isDefault && parseGuestChat(localUserStore.getGuestBrickChat(), null, Date.now())) {
+            const outcome = await bringGuestChatInto(brickId);
+            if (outcome === "carried") return "existing";
+            if (outcome === "later") return "wait";
+            if (get(room.messages).length) return "existing";
+        }
         return botApiService.saveBrickHello(brickId, chatId, room.id, signal);
     });
 }
@@ -168,7 +197,7 @@ async function reveal(brickId: string, room: ChatRoom): Promise<void> {
         showRoom(room);
         return;
     }
-    const hello = prepareBrickHello(brickId, room);
+    const hello = prepareBrickHello(room, brickId);
     const result = await pending.handOver({
         send: async (send) => {
             await hello;

@@ -382,7 +382,7 @@ describe("A guest's chat, brought along when they sign in", () => {
     ] as const;
 
     function bridgeWithChat(hasChat: boolean) {
-        const client = { sendMessage: vi.fn(async (..._args: unknown[]) => '$evt'), getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]) };
+        const client = { sendMessage: vi.fn(async (..._args: unknown[]) => '$evt'), getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]), getRecentMessages: vi.fn(async () => []), redactEvent: vi.fn(async () => undefined) };
         const deps: any = {
             getBotConfig: vi.fn(),
             checkAccess: vi.fn(),

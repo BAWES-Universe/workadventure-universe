@@ -9,7 +9,7 @@ vi.mock("../BrickLookPicture", async () => {
     return { brickPicture: () => store.readable(undefined) };
 });
 
-function device(saved: string | null = null) {
+function device(saved: string | null = null, helloKey: string | null = null) {
     const ask = vi.fn<GuestBrickDeps["ask"]>().mockResolvedValue({ kind: "reply", text: "Yes.", needsAccount: false });
     const deps: GuestBrickDeps = {
         ll: readable({ chat: { brick: { guest: { name: () => "Brick" } } } } as TranslationFunctions),
@@ -18,12 +18,17 @@ function device(saved: string | null = null) {
         ask,
         readSaved: () => saved,
         save: (raw) => (saved = raw),
-        drop: () => (saved = null),
+        readHello: () => helloKey,
+        saveHello: (raw) => (helloKey = raw),
+        drop: () => {
+            saved = null;
+            helloKey = null;
+        },
         now: () => 1000,
         keepMs: 500,
         newTurnId: () => "one",
     };
-    return { deps, ask, open: () => new GuestBrickChatRoom(deps) };
+    return { deps, ask, open: () => new GuestBrickChatRoom(deps), hello: () => helloKey };
 }
 
 const words = (room: GuestBrickChatRoom) => get(room.messages).map((message) => get(message.content).body);
@@ -62,4 +67,39 @@ it("never backfills earlier conversations or leaks a pending greeting across gue
     room.sendMessage("Next");
     await vi.waitFor(() => expect(words(room)).toEqual(["Next", "Yes."]));
     expect(ask.mock.calls[0][0].history).toEqual([]);
+});
+
+it("keeps the greeting when an older build rewrites the saved chat with another line, because it is kept under its own key", async () => {
+    const { deps, open, hello } = device();
+    const room = open();
+    room.rememberHello("I can show you around.", new Date(900));
+    room.sendMessage("Can you?");
+    await vi.waitFor(() => expect(words(room)).toEqual(["I can show you around.", "Can you?", "Yes."]));
+    expect(deps.readSaved()).not.toContain("I can show you around.");
+    expect(hello()).toContain("I can show you around.");
+    // The build before this one writes the record again with only the fields it knows
+    const known = [
+        "v",
+        "guestId",
+        "startedAt",
+        "savedAt",
+        "saidNeedsAccount",
+        "lines",
+        "carryTaken",
+        "carriedTo",
+        "carrying",
+    ];
+    const record = JSON.parse(deps.readSaved() ?? "{}") as Record<string, unknown>;
+    const rewritten = Object.fromEntries(Object.entries(record).filter(([key]) => known.includes(key)));
+    const lines = rewritten.lines as unknown[];
+    deps.readSaved = () =>
+        JSON.stringify({ ...rewritten, lines: [...lines, { from: "guest", at: 1000, text: "Thanks" }] });
+    expect(words(open())).toEqual(["I can show you around.", "Can you?", "Yes.", "Thanks"]);
+});
+
+it("never puts a leftover greeting on a different chat", () => {
+    const old = withLine(newGuestChat("first", 800), { from: "guest", at: 850, text: "Previous" });
+    const leftover = JSON.stringify({ v: 1, guestId: "first", startedAt: 700, text: "Old greeting", at: 650 });
+    const { open } = device(serializeGuestChat(old), leftover);
+    expect(words(open())).toEqual(["Previous"]);
 });

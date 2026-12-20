@@ -5,6 +5,10 @@ export const BRICK_HELLO = 'universe.brick_hello';
 export type OpeningStatus = 'saved' | 'existing' | 'wait' | 'unavailable';
 type Reader = Pick<MatrixAppServiceClient, 'getRecentMessages'>;
 type Room = { bot: string; roomId: string; alone: () => boolean };
+const SPOKEN_TYPES = ['m.room.message', 'm.room.encrypted', 'm.sticker', 'm.poll.start'];
+
+/** What a look at the saved opening found: its words, nothing there, or a look that could not be made (never the same as nothing). */
+export type OpeningRead = { words: string | undefined } | { failed: true };
 
 // The room, not the current wording or the device, determines the transaction.
 // The history check still works after the homeserver's transaction cache expires.
@@ -12,13 +16,13 @@ export async function saveOpening(
     client: Reader,
     room: Room,
     words: string,
-    send: (content: Record<string, unknown>, txn: string) => Promise<string | undefined>
+    send: (content: Record<string, unknown>, txn: string) => Promise<string | undefined>,
+    /** Takes the greeting back out of the room (Matrix keeps its place and drops its words). */
+    withdraw: (eventId: string, txn: string) => Promise<void>
 ): Promise<OpeningStatus> {
     if (!words.trim() || !room.alone()) return 'unavailable';
     try {
-        const prior = await client.getRecentMessages(room.bot, room.roomId, 1, {
-            types: ['m.room.message', 'm.room.encrypted', 'm.sticker', 'm.poll.start'],
-        });
+        const prior = await client.getRecentMessages(room.bot, room.roomId, 1, { types: SPOKEN_TYPES });
         if (prior.length) return 'existing';
         if (!room.alone()) return 'unavailable';
         const txn =
@@ -27,17 +31,35 @@ export async function saveOpening(
                 .update(JSON.stringify([room.bot, room.roomId]))
                 .digest('hex');
         const id = await send({ msgtype: 'm.text', body: words, [BRICK_HELLO]: true }, txn);
-        return id ? 'saved' : 'wait';
+        if (!id) return 'wait';
+        // The device stops waiting after a few seconds, so the person's first message can reach the room while this one is on
+        // its way. The history check above cannot see that. Read the room again: a greeting that did not come first is taken
+        // back, so the chat never shows the Brick's hello after the person's words.
+        return (await arrivedLate(client, room, id, txn, withdraw)) ? 'existing' : 'saved';
     } catch {
         // A missed receipt isn't proof the room is empty. The next open can read back the actual event.
         return 'wait';
     }
 }
 
+async function arrivedLate(client: Reader, room: Room, eventId: string, txn: string, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<boolean> {
+    let found: Awaited<ReturnType<Reader['getRecentMessages']>>;
+    try {
+        found = await client.getRecentMessages(room.bot, room.roomId, 20, { types: SPOKEN_TYPES });
+    } catch {
+        // Not provable either way: keep the greeting. The next open reads the real room.
+        return false;
+    }
+    const at = found.findIndex((event) => event.event_id === eventId);
+    if (at <= 0) return false;
+    await withdraw(eventId, `${txn}:late`);
+    return true;
+}
+
 // Take the original event, never a later template or text supplied by the person.
 // A carried chat, a redaction, a message from another member or an edit is not an opening.
-export async function readOpening(client: Reader, room: Room): Promise<string | undefined> {
-    if (!room.alone()) return;
+export async function readOpening(client: Reader, room: Room): Promise<OpeningRead> {
+    if (!room.alone()) return { words: undefined };
     try {
         const messages = await client.getRecentMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
         const first = messages[0];
@@ -52,9 +74,23 @@ export async function readOpening(client: Reader, room: Room): Promise<string | 
             typeof content.body !== 'string' ||
             !content.body.trim()
         )
-            return;
-        return content.body;
+            return { words: undefined };
+        return { words: content.body };
     } catch {
-        return;
+        // A look that could not be made is not an empty room: the caller keeps asking until it knows.
+        return { failed: true };
     }
+}
+
+/**
+ * A chat carried over from the person's time as a guest is the opening, whatever device got here first. If another device of theirs
+ * already saved the greeting, take it back before the carried chat goes in, so the server (not one device's local history) decides.
+ */
+export async function withdrawOpening(client: Reader, room: Room, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<void> {
+    const messages = await client.getRecentMessages(room.bot, room.roomId, 20, { types: ['m.room.message'], senders: [room.bot] });
+    await Promise.all(
+        messages
+            .filter((event) => event.sender === room.bot && event.content?.[BRICK_HELLO] === true)
+            .map((event) => withdraw(event.event_id, `brick-hello-withdrawn:${event.event_id}`))
+    );
 }
