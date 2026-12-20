@@ -79,6 +79,18 @@ describe("a link's preview and a Brick's message (nothing asks the site when the
         expect(card?.getAttribute("rel")).toBe("noopener noreferrer");
         expect(card?.textContent).toContain("track.example");
         expect(card?.querySelector("img")).toBeNull();
+        // A Brick's web card has no "Open here": whether the game may show a page in its window is the page's own answer, which is not asked for
+        expect(target.querySelector('[data-testid="linkPreviewOpenHere"]')).toBeNull();
+    });
+
+    it("keeps Open here on a Brick's video card and App card (they need no answer from the site)", async () => {
+        preview = new LinkPreview({
+            target,
+            props: { body: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", alone: true, brick: true },
+        });
+        await tick();
+        expect(target.querySelector('[data-testid="youtubeLinkPreview"]')).not.toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewOpenHere"]')).not.toBeNull();
     });
 
     it("does not ask for an App's page either (an enabled Google Docs link)", async () => {
