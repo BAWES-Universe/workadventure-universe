@@ -344,3 +344,130 @@ describe('review round 3 (CodeRabbit 6430515678): what Orbit is told never waits
         await runner.idle();
     });
 });
+
+describe('review round 4 (CodeRabbit 6431106648)', () => {
+    const base = {
+        ...chat,
+        itemId: 'check',
+        userId: 'owner',
+        words: 'drink water',
+        late: false,
+        dueAt: new Date(at('09:00')).toISOString(),
+        timeZone: 'Asia/Kuwait',
+        runId: 'run-1',
+        attempt: 1,
+        deliveredEventId: null,
+        deliveredReport: null,
+    };
+    const goal = () => ({ ...base, kind: 'goal', condition: 'It is done', outcome: null, steps: [], statusLine: null, fresh: false } as unknown as DueRun);
+    const asking = { run: async () => ({ kind: 'result', result: { kind: 'ask', ask: 'unsure', message: 'Is it done?', progress: {} } }) };
+
+    it('takes the summary line before Orbit grants the question, and does not wait for the store between the grant and the send (architecture 1)', async () => {
+        const order: string[] = [];
+        let releaseCompleted: () => void = () => undefined;
+        const finish = vi.fn(async () => undefined);
+        const quietHolds = {
+            take: vi.fn(async () => {
+                order.push('take');
+                return { line: 'At 2:10 AM I had to pause checks, so I didn’t wake you. ', finish };
+            }),
+            completed: vi.fn(() => new Promise<void>((resolve) => (releaseCompleted = resolve))),
+            before: vi.fn(),
+        };
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [goal()] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => {
+                order.push('report');
+                return { askPerson: true };
+            }),
+            keepDelivered: vi.fn(async () => true),
+            keepAsked: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn(async () => {
+            order.push('say');
+            return { ok: true, eventId: '$q' };
+        });
+        const runner = new BrickRunner(api, { say } as never, { warn: () => undefined }, asking as never);
+        const ticking = runner.tick();
+        // The store's slow settlement of the item never holds up the question or what Orbit is told after it
+        await vi.waitFor(() => expect(api.keepAsked).toHaveBeenCalled());
+        expect(order).toEqual(['take', 'report', 'say']);
+        releaseCompleted();
+        await ticking;
+    });
+
+    it('gives the summary line back when Orbit does not grant the question', async () => {
+        const finish = vi.fn(async () => undefined);
+        const quietHolds = { take: vi.fn(async () => ({ line: 'A line. ', finish })), completed: vi.fn(async () => undefined), before: vi.fn() };
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [goal()] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => ({ askPerson: false })),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn();
+        const runner = new BrickRunner(api, { say }, { warn: () => undefined }, asking as never);
+        await runner.tick();
+        await runner.idle();
+        expect(say).not.toHaveBeenCalled();
+        expect(finish).toHaveBeenCalledWith(false);
+        expect(finish).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives the summary line back when Orbit does not take the report at all', async () => {
+        const finish = vi.fn(async () => undefined);
+        const quietHolds = { take: vi.fn(async () => ({ line: 'A line. ', finish })), completed: vi.fn(async () => undefined), before: vi.fn() };
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [goal()] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => null),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn();
+        const runner = new BrickRunner(api, { say }, { warn: () => undefined }, asking as never);
+        await runner.tick();
+        await runner.idle();
+        expect(say).not.toHaveBeenCalled();
+        expect(finish).toHaveBeenCalledWith(false);
+        expect(quietHolds.completed).not.toHaveBeenCalled();
+    });
+
+    it('does not say a result of a run that was paused or changed while the summary line was being taken (architecture 2)', async () => {
+        const finish = vi.fn(async () => undefined);
+        const quietHolds = { take: vi.fn(async () => ({ line: 'A line. ', finish })), completed: vi.fn(async () => undefined), before: vi.fn() };
+        const reminder = { ...base, kind: 'reminder' } as unknown as DueRun;
+        // Fine when the run was claimed and before the line was taken, paused afterwards
+        const checkRun = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false });
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [reminder] }),
+            checkRun,
+            report: vi.fn(async () => ({})),
+            keepDelivered: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn();
+        await new BrickRunner(api, { say }, { warn: () => undefined }).tick();
+        expect(say).not.toHaveBeenCalled();
+        expect(api.report).not.toHaveBeenCalled();
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('does not ask again when no line was taken (the recheck is only for a run that took one)', async () => {
+        const quietHolds = { take: vi.fn(async () => undefined), completed: vi.fn(async () => undefined), before: vi.fn() };
+        const reminder = { ...base, kind: 'reminder' } as unknown as DueRun;
+        const checkRun = vi.fn(async () => ({ ok: true }));
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [reminder] }),
+            checkRun,
+            report: vi.fn(async () => ({})),
+            keepDelivered: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockResolvedValue({ ok: true, eventId: '$e' });
+        await new BrickRunner(api, { say }, { warn: () => undefined }).tick();
+        expect(say).toHaveBeenCalledTimes(1);
+        expect(checkRun).toHaveBeenCalledTimes(1);
+    });
+});

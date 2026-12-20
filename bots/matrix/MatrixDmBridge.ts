@@ -3050,18 +3050,30 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await fold.finish(false);
                 fold = undefined;
             }
-            const includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
+            let includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
+            // The line counts in the cards' size limits (the words and the pieces together): when it alone would push a reply's cards out of them, the line
+            // is not added to this message but kept for the next answer (the cards are the answer; the limits themselves are the shared ones, unchanged)
+            let withCards: ReplyCardsToSend | undefined;
+            if (includeFold && reply.cards) {
+                withCards = {
+                    blocks: { ...reply.cards.blocks, segments: [{ text: fold.line }, ...reply.cards.blocks.segments] },
+                    wanted: reply.cards.wanted.map((one) => ({ ...one, segment: one.segment + 1 })),
+                };
+                const without = parseReplyBlocks(reply.text, reply.cards.blocks);
+                const within = parseReplyBlocks(fold.line + reply.text, withCards.blocks);
+                if (without.hasCards && !within.hasCards) {
+                    await fold.finish(false);
+                    fold = undefined;
+                    includeFold = undefined;
+                    withCards = undefined;
+                }
+            }
             // Whether the line is in the words that go: the fixed line of a held-back review answer replaces them
             let foldIn = !!includeFold;
             if (includeFold) {
                 reply.text = fold.line + reply.text;
                 // The cards' pieces make the words to the letter, or no card is drawn: the line goes in as one more piece in front, and the places the pictures are looked for move up by one
-                if (reply.cards) {
-                    reply.cards = {
-                        blocks: { ...reply.cards.blocks, segments: [{ text: fold.line }, ...reply.cards.blocks.segments] },
-                        wanted: reply.cards.wanted.map((one) => ({ ...one, segment: one.segment + 1 })),
-                    };
-                }
+                if (withCards) reply.cards = withCards;
             }
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them

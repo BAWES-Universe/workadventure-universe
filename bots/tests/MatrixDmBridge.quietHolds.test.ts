@@ -166,6 +166,35 @@ describe('held-check notices in a Brick’s direct chat', () => {
         expect(finish).toHaveBeenCalledWith(true);
     });
 
+    it('leaves the summary line for the next answer when it alone would push the cards over their size limit (round 4)', async () => {
+        const bare = JSON.parse(JSON.stringify(lampShortlist)) as ReplyCard;
+        if (bare.kind === 'shortlist') for (const item of bare.items) delete item.picture;
+        const sizeOf = (text: string) => {
+            const built = buildReplyBlocks([{ text }, { card: bare }]);
+            if (!built.ok) throw new Error('fixture does not build');
+            return built.reply;
+        };
+        // Words that fill the body up to 10 bytes under the limit: the line (about 60 bytes) is what would tip it over
+        const limit = 16000;
+        let pad = 'x'.repeat(limit - 10 - Buffer.byteLength(sizeOf('').body));
+        let reply = sizeOf(pad);
+        pad = pad.slice(0, pad.length - (Buffer.byteLength(reply.body) - (limit - 10)));
+        reply = sizeOf(pad);
+        expect(Buffer.byteLength(reply.body)).toBe(limit - 10);
+        expect(parseReplyBlocks(reply.body, reply.blocks).hasCards).toBe(true);
+        const wanted = [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }];
+        deps.reply = vi.fn(async () => ({ text: reply.body, media: [], cards: { blocks: reply.blocks, wanted } }));
+        vi.spyOn(bridge as unknown as { addCardPictures: (...args: unknown[]) => Promise<void> }, 'addCardPictures').mockResolvedValue(undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        const sent = client.sendMessage.mock.calls.map((call: unknown[]) => call[2] as Record<string, unknown>).find((content) => content['universe.blocks']);
+        // The cards still go, without the line; the line is given back, once
+        expect(sent).toBeDefined();
+        expect(String(sent!.body)).not.toContain('pause checks');
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
     /** Someone joins at the homeserver while the answer is being made; the bridge is not told (no join event has reached it). */
     const someoneJoinsUnseen = () => {
         client.getJoinedMembers = vi.fn(async () => [ALICE, BOT_USER, BOB]);
