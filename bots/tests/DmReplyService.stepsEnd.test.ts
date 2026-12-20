@@ -17,6 +17,8 @@ async function service(stream: () => AsyncGenerator<Chunk>, extra: Record<string
     const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
     Object.assign(dm, {
         playerIds: new Map(),
+        // The service is made without its constructor here: the field a repeat's retry reads to see whether it answers an approved action's note
+        activeConversations: new Map(),
         nextPlayerId: -1,
         loadedBots: new Set([BOT]),
         botManager: { getBot: () => null },
