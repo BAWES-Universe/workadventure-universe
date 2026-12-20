@@ -15,6 +15,8 @@ import {
     resetDecoderModeLog,
     DECODER_UID,
     THUMBNAIL_SIDE_PX,
+    dropWorks,
+    resetDropProbe,
 } from '../../services/ImageThumbnail';
 
 type Format = 'png' | 'jpeg' | 'webp';
@@ -258,6 +260,62 @@ describe('a decoder that cannot run as another account', () => {
             cannotDrop.mockRestore();
             log.mockRestore();
         }
+    });
+});
+
+describe('trying the account change before a picture is looked for', () => {
+    it('is false where the change is refused, and the refusal is believed for a minute only', () => {
+        resetDropProbe();
+        const refused = vi.fn(() => false);
+        expect(dropWorks(refused, 1_000)).toBe(false);
+        expect(dropWorks(refused, 30_000)).toBe(false);
+        expect(refused).toHaveBeenCalledTimes(1);
+        const allowed = vi.fn(() => true);
+        expect(dropWorks(allowed, 62_000)).toBe(true);
+        expect(allowed).toHaveBeenCalledTimes(1);
+        resetDropProbe();
+    });
+
+    it('keeps a working change without trying again, and counts a throwing try as refused', () => {
+        resetDropProbe();
+        const allowed = vi.fn(() => true);
+        expect(dropWorks(allowed, 1_000)).toBe(true);
+        expect(dropWorks(allowed, 10_000_000)).toBe(true);
+        expect(allowed).toHaveBeenCalledTimes(1);
+        resetDropProbe();
+        expect(
+            dropWorks(() => {
+                throw new Error('spawn failed');
+            }, 5)
+        ).toBe(false);
+        resetDropProbe();
+    });
+
+    it.skipIf(!canDropRights())('makes the decoder not ready (and the mode drop_refused in the log) where root cannot change account', async () => {
+        const { decoderSetup, decoderReady } = await import('../../services/ImageThumbnail');
+        const { decoderPolicy } = await import('../../services/decoderPolicy');
+        decoderPolicy.sameAccountAllowed = false;
+        resetDropProbe();
+        resetDecoderModeLog();
+        const refused = vi.spyOn(decoderSetup, 'tryDrop').mockReturnValue(false);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        try {
+            expect(decoderReady()).toBe(false);
+            logDecoderModeOnce();
+            expect(log).toHaveBeenCalledWith('[ReplyCards] decoder_mode:drop_refused');
+        } finally {
+            decoderPolicy.sameAccountAllowed = true;
+            refused.mockRestore();
+            log.mockRestore();
+            resetDropProbe();
+            resetDecoderModeLog();
+        }
+    });
+
+    it.skipIf(!canDropRights())('really works here when this server is root with setpriv (the same arguments as the decoder child)', () => {
+        resetDropProbe();
+        expect(dropWorks()).toBe(true);
+        resetDropProbe();
     });
 });
 
