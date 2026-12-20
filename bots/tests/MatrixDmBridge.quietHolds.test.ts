@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { buildReplyBlocks, parseReplyBlocks, type ReplyCard } from '../../libs/shared-utils/src/ReplyCards';
+import { lampShortlist } from '../../libs/shared-utils/src/ReplyCards/fixtures';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
 const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
@@ -135,5 +137,32 @@ describe('held-check notices in a Brick’s direct chat', () => {
         await bridge.onEvent(message('read my file'));
         expect(client.sendText.mock.calls.map((call: unknown[]) => call[2])).toContain(SOMEONE_JOINED_REVIEW_LINE);
         expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('keeps the cards of a reply when the summary line goes in front of the words', async () => {
+        const bare = JSON.parse(JSON.stringify(lampShortlist)) as ReplyCard;
+        if (bare.kind === 'shortlist') for (const item of bare.items) delete item.picture;
+        const built = buildReplyBlocks([{ text: 'Three warm lamps.' }, { card: bare }]);
+        if (!built.ok) throw new Error('fixture does not build');
+        const wanted = [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }];
+        deps.reply = vi.fn(async () => ({ text: built.reply.body, media: [], cards: { blocks: built.reply.blocks, wanted } }));
+        const pictures = vi
+            .spyOn(bridge as unknown as { addCardPictures: (...args: unknown[]) => Promise<void> }, 'addCardPictures')
+            .mockResolvedValue(undefined);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        const sent = client.sendMessage.mock.calls.map((call: unknown[]) => call[2] as Record<string, unknown>).find((content) => content['universe.blocks']);
+        expect(sent).toBeDefined();
+        const body = String(sent!.body);
+        expect(body.startsWith('At 2:10 AM I had to pause checks')).toBe(true);
+        // The same reading the game does: every piece found, a card drawn, nothing dropped
+        const read = parseReplyBlocks(body, sent!['universe.blocks']);
+        expect(read.dropped).toEqual([]);
+        expect(read.hasCards).toBe(true);
+        // The picture for the lamp is looked for at the card's new place
+        expect(pictures).toHaveBeenCalledTimes(1);
+        const cards = pictures.mock.calls[0][8] as { wanted: { segment: number }[] };
+        expect(cards.wanted.map((one) => one.segment)).toEqual([2]);
+        expect(finish).toHaveBeenCalledWith(true);
     });
 });
