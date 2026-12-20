@@ -597,6 +597,106 @@ describe('a Brick card reply on Matrix', () => {
         expect(cardSends()).toHaveLength(1);
     });
 
+    describe('a picture event whose request got no answer, and the clearing of the chat', () => {
+        // The homeserver as a fake: a request is "taken" (its transaction id answers with the event it made) whether or not its answer reaches the bridge
+        const homeserver = (taken: Map<string, string>, behaviour: 'cut_off_but_taken' | 'cut_off' | 'answers') => {
+            client.sendEvent.mockImplementation(
+                (_user: string, _room: string, _type: string, _content: unknown, txn: string, signal?: AbortSignal) =>
+                    new Promise((resolve, reject) => {
+                        if (taken.has(txn)) return resolve(taken.get(txn));
+                        if (behaviour === 'answers') {
+                            taken.set(txn, `$pictures-${taken.size + 1}`);
+                            return resolve(taken.get(txn));
+                        }
+                        if (behaviour === 'cut_off_but_taken') taken.set(txn, `$late-${taken.size + 1}`);
+                        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                    })
+            );
+        };
+        const run = async (behaviour: 'cut_off_but_taken' | 'cut_off' | 'answers') => {
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            client.sendMessage.mockResolvedValue('$words');
+            const taken = new Map<string, string>();
+            homeserver(taken, behaviour);
+            await bridge.onEvent(invite());
+            (bridge as any).cardPicturesBudgetMs = 1_500;
+            const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            try {
+                await bridge.onEvent(message('lamps?'));
+                await vi.waitFor(() => expect(client.sendEvent).toHaveBeenCalled());
+                if (behaviour !== 'answers') {
+                    await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:update_failed')).toBe(true), { timeout: 2_500 });
+                } else {
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                }
+            } finally {
+                log.mockRestore();
+            }
+            return taken;
+        };
+
+        it('is found again by its transaction id and redacted when the chat is cleared, so no picture reference outlives the words', async () => {
+            const taken = await run('cut_off_but_taken');
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            const txn = client.sendEvent.mock.calls[0][4];
+            expect(typeof txn).toBe('string');
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            // The same request again, with the same transaction id: Matrix answers with the event the first one made
+            expect(client.sendEvent).toHaveBeenCalledTimes(2);
+            expect(client.sendEvent.mock.calls[1][4]).toBe(txn);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
+            // Settled: a second clearing asks nothing more
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(client.sendEvent).toHaveBeenCalledTimes(2);
+        });
+
+        it('makes the event and redacts it when the first request was never taken (nothing is left either way)', async () => {
+            const taken = await run('cut_off');
+            const txn = client.sendEvent.mock.calls[0][4];
+            expect(taken.has(txn)).toBe(false);
+            // From now on this homeserver takes requests
+            homeserver(taken, 'answers');
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
+        });
+
+        it('asks nothing again for a request that was answered', async () => {
+            await run('answers');
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent).not.toHaveBeenCalled();
+        });
+
+        it('asks nothing again for a request Matrix refused (a 4xx: nothing was taken)', async () => {
+            found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+            client.sendMessage.mockResolvedValue('$words');
+            client.sendEvent.mockRejectedValue(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
+            await bridge.onEvent(invite());
+            const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+            try {
+                await bridge.onEvent(message('lamps?'));
+                await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:update_failed')).toBe(true));
+            } finally {
+                log.mockRestore();
+            }
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not finish the clearing while the outcome still cannot be learnt: it fails and the next try settles it', async () => {
+            const taken = await run('cut_off_but_taken');
+            const txn = client.sendEvent.mock.calls[0][4];
+            client.sendEvent.mockRejectedValueOnce(new Error('network down'));
+            await expect((bridge as any).purgeRoom(BOT, BOT_USER, ROOM)).rejects.toThrow('network down');
+            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(client.leaveRoom).not.toHaveBeenCalled();
+            homeserver(taken, 'answers');
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
+        });
+    });
+
     it('asks once more whether the chat is theirs as the picture request starts: a join recorded after the last look and before the request stops it', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
