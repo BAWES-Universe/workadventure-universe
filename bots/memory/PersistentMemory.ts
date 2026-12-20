@@ -730,6 +730,19 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * The saved greeting is no longer (or newly) owed. The snapshot kept for this person follows, or the next restore of the memory
+     * would copy the old answer back and the look-up would repeat on every turn.
+     */
+    setHelloOwed(botId: string, playerId: number, owed: boolean): void {
+        super.setHelloOwed(botId, playerId, owed);
+        const memory = this.getMemory(botId, playerId);
+        const snapshot = memory ? this.loadedMemoriesByUuid.get(`${botId}_${memory.userUuid}`) : undefined;
+        if (!snapshot) return;
+        if (owed) snapshot.relationship.helloOwed = true;
+        else delete snapshot.relationship.helloOwed;
+    }
+
+    /**
      * Set UUID tracking info for a user (called by behaviors when user joins)
      * This allows memory saves to include userUuid and isGuest
      * NOW ALSO: Restores memory if it was loaded for this userUuid (lazy restoration)

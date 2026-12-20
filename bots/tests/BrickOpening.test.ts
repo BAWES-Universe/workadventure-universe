@@ -55,7 +55,7 @@ function setup() {
     );
     const open = (id = roomId, owner = 'one') => bridge.saveBrickHello('berry', alice, id, words, owner);
     const carry = (carryId = 'guest-one') => bridge.carryGuestChat('berry', alice, carryId, [{ from: 'guest', text: 'Hello?', at: 1 }]);
-    return { client, deps, open, carry };
+    return { client, deps, open, carry, bridge };
 }
 
 describe('the first event in a Brick chat', () => {
@@ -147,19 +147,53 @@ describe('the first event in a Brick chat', () => {
         client.redactEvent.mockRejectedValue(new Error('429'));
         expect(await open()).toBe('wait');
     });
-    it('takes a saved greeting back before a carried guest chat goes in, on the server, and sends nothing if it cannot', async () => {
-        const { client, bridgeCarry } = (() => {
-            const made = setup();
-            return { client: made.client, bridgeCarry: made.carry };
-        })();
+    it('takes a saved greeting back once the carried guest chat is in, and asks again when it cannot', async () => {
+        const { client, carry } = setup();
         client.getRecentMessages.mockResolvedValue([first]);
-        expect(await bridgeCarry()).toBe('sent');
+        expect(await carry()).toBe('sent');
         expect(client.redactEvent).toHaveBeenCalledWith(bot, roomId, '$open', 'brick-hello-withdrawn:$open', expect.any(String));
-        expect(client.redactEvent.mock.invocationCallOrder[0]).toBeLessThan(client.sendMessage.mock.invocationCallOrder[0]);
+        // The carried words are in before anything is taken back, so a failure never leaves the room with no opening
+        expect(client.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(client.redactEvent.mock.invocationCallOrder[0]);
         client.sendMessage.mockClear();
         client.redactEvent.mockRejectedValue(new Error('429'));
-        expect(await bridgeCarry('another')).toBe('wait');
+        const txns: string[] = [];
+        client.sendMessage.mockImplementation(async (...args: unknown[]) => {
+            txns.push(String(args[3]));
+            return '$carried';
+        });
+        expect(await carry('another')).toBe('wait');
+        expect(await carry('another')).toBe('wait');
+        // The same part goes under the same transaction id each time, so a retry sends nothing twice
+        expect(new Set(txns).size).toBe(1);
+    });
+    it('does not carry a chat into a room someone joined while the lookups were out, and does not call that sent', async () => {
+        const { client, bridge, carry } = setup();
+        await carry('warm');
+        client.sendMessage.mockClear();
+        // A third person joins after the room was looked at and before the words are written (the write waits its turn)
+        vi.spyOn(bridge as unknown as { profileWriting: (botId: string, send: () => Promise<unknown>) => Promise<unknown> }, 'profileWriting').mockImplementation(
+            async (_botId, send) => {
+                (bridge as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers.get(roomId)?.add('@third:matrix.test');
+                return send();
+            }
+        );
+        expect(await carry('private')).toBe('wait');
         expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+    it('does not call a carried part sent when a purge or clearing stopped the write', async () => {
+        const { client, bridge, carry } = setup();
+        await carry('warm');
+        client.sendMessage.mockClear();
+        (bridge as unknown as { purgedBots: Set<string> }).purgedBots.add('berry');
+        expect(await carry('during purge')).toBe('wait');
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+    it('changes nothing in a room someone else joined', async () => {
+        const { client } = setup();
+        const withdraw = vi.fn().mockResolvedValue(undefined);
+        client.getRecentMessages.mockResolvedValue([first]);
+        await withdrawOpening(client, { ...room, alone: () => false }, withdraw);
+        expect(withdraw).not.toHaveBeenCalled();
     });
     it('only withdraws this Brick’s own greeting', async () => {
         const { client } = setup();

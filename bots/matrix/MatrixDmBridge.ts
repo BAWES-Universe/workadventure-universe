@@ -1292,10 +1292,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const txnId = createHash('sha256').update(`guest-chat|${botId}|${matrixUserId}|${carryId}${part ? `|${part.from}-${part.to}` : ''}`).digest('hex');
         // Who is in the room is looked at again right before each part goes: someone may have joined since it was looked at
         if (!this.stillTheirs(known.roomId, this.botUserId(botId), matrixUserId)) return 'wait';
-        // The carried chat is the opening. A greeting another device of theirs saved first is taken back here, on the server, so which
-        // opening wins never depends on one device's local history. If it cannot be taken back, nothing is sent and the device asks again.
         const roomId = known.roomId;
         const bot = this.botUserId(botId);
+        // The receipt names the upload for the bot server only; it never goes into the chat
+        const carried = lines.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _receipt, ...one }) => one) } : line));
+        const content = { msgtype: 'm.text', body, [GUEST_CHAT_KEY]: carried, ...(part ? { [GUEST_CHAT_PART_KEY]: { v: 1, from: part.from, to: part.to, last: part.last } } : {}) };
+        // Said only if the room is still theirs alone at the moment it goes (a third person may have joined while the lookups were out),
+        // and only counted as said if it was written: a clearing or purge that began meanwhile says nothing, and the device keeps its copy.
+        let written = false;
+        await this.say(botId, async () => {
+            if (!this.stillTheirs(roomId, bot, matrixUserId)) return;
+            await this.client.sendMessage(bot, roomId, content, txnId);
+            written = true;
+        });
+        if (!written) return 'wait';
+        // The carried chat is the opening, whichever device got here first. A greeting that was saved before it is taken back now, on the
+        // server, after the carried words are safely in (so nothing waits on this read, and a failure never leaves the room with no opening).
+        // A greeting that commits after this read finds the carried words ahead of it and takes itself back (`saveOpening`). If this cannot
+        // be done the part is not acknowledged: the device asks again, and the same transaction id sends nothing twice.
         try {
             await withdrawOpening(this.client, { bot, roomId, alone: () => this.stillTheirs(roomId, bot, matrixUserId) }, (eventId, txn) =>
                 this.client.redactEvent(bot, roomId, eventId, txn, 'The chat from before signing in comes first')
@@ -1303,10 +1317,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
         } catch {
             return 'wait';
         }
-        // The receipt names the upload for the bot server only; it never goes into the chat
-        const carried = lines.map((line) => (line.media ? { ...line, media: line.media.map(({ receipt: _receipt, ...one }) => one) } : line));
-        const content = { msgtype: 'm.text', body, [GUEST_CHAT_KEY]: carried, ...(part ? { [GUEST_CHAT_PART_KEY]: { v: 1, from: part.from, to: part.to, last: part.last } } : {}) };
-        await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), known.roomId!, content, txnId));
         return 'sent';
     }
 

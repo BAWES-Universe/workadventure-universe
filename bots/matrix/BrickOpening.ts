@@ -88,6 +88,8 @@ export async function readOpening(client: Reader, room: Room): Promise<OpeningRe
  */
 export async function withdrawOpening(client: Reader, room: Room, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<void> {
     const messages = await client.getRecentMessages(room.bot, room.roomId, 20, { types: ['m.room.message'], senders: [room.bot] });
+    // A room someone joined is not a place to change anything for this person
+    if (!room.alone()) return;
     await Promise.all(
         messages
             .filter((event) => event.sender === room.bot && event.content?.[BRICK_HELLO] === true)
