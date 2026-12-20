@@ -28,7 +28,7 @@ import {
     type ReplyPiece,
 } from '../../libs/shared-utils/src/ReplyCards';
 import { CardPictureFinder, linkKey, type PictureMiss, type PictureResult } from '../services/CardPictures';
-import type { Thumbnail } from '../services/ImageThumbnail';
+import { decoderReady, logDecoderModeOnce, type Thumbnail } from '../services/ImageThumbnail';
 
 /**
  * The built-in tool's name. It is namespaced (`universe_`) on purpose: an App's own tool called `show_cards` is a different tool and stays
@@ -503,6 +503,12 @@ export async function addPictures(
     const timer = setTimeout(() => stop.abort(), budget);
     try {
         if (wanted.length === 0) return { report };
+        // A server that cannot decode a picture safely looks for none: no outside site is asked for a picture that could only stay a tile
+        if (!decoderReady()) {
+            logDecoderModeOnce();
+            report.misses.decoder_unavailable = wanted.length;
+            return { report };
+        }
         const finder = deps.finder ?? new CardPictureFinder();
         // Finding gets all the budget but the share kept for storing; a picture found is stored while the others are still being looked for
         const deadline = started + budget;
