@@ -43,6 +43,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
+import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -86,6 +87,16 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
     const entry = servers.get(name);
     if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
     return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+}
+
+/**
+ * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
+ * added (their mail, files or chat, a search App of their own) is never one, whatever its tools are called: it may carry the person's own sign-in,
+ * and a name says nothing about whose data it reads.
+ */
+export function seesTheWebWith(name: string, listing: InstantListing | null): boolean {
+    if (name === READ_WEB_PAGE_TOOL) return true;
+    return InstantOffers.toolNamed(listing, name)?.kind === 'research';
 }
 
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
@@ -1433,6 +1444,8 @@ export class AIService {
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
+        // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
+        if (isRetry && memory) delete memory.pendingCards;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
@@ -1570,7 +1583,10 @@ export class AIService {
             };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
+            // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
+            const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            if (heldAttempt) delete heldAttempt.pendingCards;
+            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -1618,6 +1634,9 @@ export class AIService {
         yield { content: '', done: false, reset: true, toolNames: [] };
         // What the first answer was made from is what this one is made from too: someone who walks up meanwhile is not sent it
         const second: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
+        // The cards of the superseded attempt are dropped with it, so the retry may show its own (show_cards refuses a second set)
+        const superseded = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (superseded) delete superseded.pendingCards;
         for await (const chunk of this.heldForGroup(attempt(nothingSavedRetryMessage(message, said), true, second), second, abortSignal)) {
             if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             if (chunk.done) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
@@ -2303,7 +2322,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -2909,6 +2928,8 @@ export class AIService {
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
                             this.noteMadeMedia(pendingToolCalls, toolResults);
+                            // The addresses the Brick's own web lookups showed it (for the pictures of a card: only those are opened)
+                            this.noteSeenLinks(botId, playerId, toolResults, instantListing);
                             // The steps line marks each shown call done or failed before the bot carries on (#1545). Each call by the name it
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
@@ -2986,6 +3007,7 @@ export class AIService {
                             // If the generator is cancelled before autoSendMedia runs
                             // (user leaves mid-turn), the URLs are already persisted
                             // and will be delivered by flushPendingMedia on re-entry.
+                            // A card result of the built-in tool carries no media to send (its name is ours, so an App's own tool of any other name is never taken for it)
                             this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
                             // Before the auto-send below replaces results that carried media with a short note
                             const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia);
@@ -4459,6 +4481,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
+        // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
+        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
+
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
         if ((botClient || channel === 'dm') && botId && asking?.signedIn && this.approvals?.asksQuestions) {
@@ -4514,9 +4539,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 );
                 // An Instant App's name is ours (`instant_app_<slug>`): when a tool server has a tool of that very name, the Instant App is the one
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
+                // The same for universe_show_cards when it is offered (it was added above only in a Brick's direct message): this namespaced name is reserved
+                // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -5226,6 +5253,30 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             return Promise.race([admin.reviewAppSteps(botId, userId, app, steps), stopped]);
         };
         return reviewAppSteps(results, appOf, counts, ask, () => !!abortSignal?.aborted);
+    }
+
+    /**
+     * Keeps the web addresses that this turn's web lookups of the Brick's own (reading a page, a research App Orbit marks as one) answered. Anything else (an App or a tool
+     * server for the person's own accounts: mail, chat, files) is not one: its addresses were made for the person, and are never opened for a picture.
+     */
+    private noteSeenLinks(botId: string | undefined, playerId: number | undefined, toolResults: Array<{ name: string; result?: unknown }>, listing: InstantListing | null): void {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return;
+        for (const tr of toolResults) {
+            if (!seesTheWebWith(tr.name, listing)) continue;
+            let text: string;
+            try {
+                text = JSON.stringify(tr.result ?? '') ?? '';
+            } catch {
+                continue;
+            }
+            linksIn(text, (memory.linksSeen ??= new Set<string>()));
+        }
+    }
+
+    /** Reply cards are for a Brick's chat only (agreed rule): a bot that is not a live Brick never gets the tool, whatever else lets it chat in a direct message. */
+    private cardsAllowedFor(botId?: string): boolean {
+        return !!botId && this.ownBricks.has(botId);
     }
 
     /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
@@ -6085,7 +6136,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6515,6 +6566,21 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
+                    case SHOW_CARDS_TOOL:
+                        // A reply cut off at its length cap can end inside a card's link, and the cut arguments are mended before they are read: a card
+                        // that may hold a shortened link is never shown
+                        if (replyCutOff) {
+                            result = { success: false, error: 'That reply was cut off before the card was complete, so no card was shown. Answer in words instead.' };
+                            break;
+                        }
+                        result = await this.showCards(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            botId,
+                            playerId,
+                            validToolCalls.length === 1
+                        );
+                        break;
+
                     case ASK_PERSON_TOOL:
                         result = await this.askPerson(
                             botId,
@@ -6747,6 +6813,31 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /** What the model is told when the gate did not let a tool run: the line the person can be told as it is. */
     private toolNotRun(verdict: Extract<GateDecision, { kind: 'refuse' }>): { error: string } {
         return { error: `${verdict.line} This was not done, and it cannot be done another way. Tell the person.` };
+    }
+
+    /**
+     * The model answers with words and cards (reply cards). The reply is the body the cards were built with, said as it is: the result
+     * carries it as the line everyone reads, so the turn ends there with no second model call. The cards wait in the turn's memory until
+     * the reply is sent. Never throws; a reply that cannot be cards is told to the model, which answers in words.
+     */
+    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean): Promise<Record<string, unknown>> {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return { success: false, error: 'Cards cannot be shown here. Answer in words.' };
+        // What the model needs from another call of this round (an App's answer, a file) is lost when the turn ends with the cards
+        if (!alone)
+            return {
+                success: false,
+                error: 'Call universe_show_cards alone, as your last step. Answer in words, or call it again by itself.',
+            };
+        if (memory.pendingCards)
+            return {
+                success: false,
+                error: 'Cards were already shown in this reply. Write nothing more.',
+            };
+        const outcome = await runShowCards(args, memory.linksSeen);
+        console.log(reportLine(outcome.report));
+        if (outcome.cards) memory.pendingCards = outcome.cards;
+        return outcome.result;
     }
 
     /**
@@ -7262,8 +7353,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         for (const tr of toolResults) {
             // Skip results from media tools and built-in tools — they don't produce URLs to extract
-            if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name)) {
+            if (
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                (isArtifactTool(tr.name) && artifactsEnabled()) ||
+                isFileTool(tr.name) ||
+                isMemoryTool(tr.name) ||
+                isTaskTool(tr.name) ||
+                isShowCardsTool(tr.name)
+            ) {
                 continue;
             }
 
@@ -7339,8 +7436,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         for (const tr of toolResults) {
             // Skip results from our own media tools (they already handled sending)
-            if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name)) {
+            if (
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                (isArtifactTool(tr.name) && artifactsEnabled()) ||
+                isFileTool(tr.name) ||
+                isMemoryTool(tr.name) ||
+                isTaskTool(tr.name) ||
+                isShowCardsTool(tr.name)
+            ) {
                 continue;
             }
 
