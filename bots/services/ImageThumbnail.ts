@@ -14,7 +14,7 @@
  * for the whole server (the others wait a short time, then the picture is a tile); whatever it does, the server only ever sees "refused".
  */
 import { decoderPolicy } from './decoderPolicy';
-import { spawn, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { MAX_PICTURE_SIDE_PX } from '../../libs/shared-utils/src/ReplyCards/limits';
@@ -115,8 +115,13 @@ const SETPRIV = '/usr/bin/setpriv';
 /** The unprivileged account the child runs as (`nobody`): not the bot server's own, so it can read none of the server's private files. */
 export const DECODER_UID = 65534;
 
+/** The arguments that give the child its new account: `nobody`, no extra groups, no way to gain rights back. One place, so the try and the real start cannot differ. */
+function dropArgs(command: string[]): string[] {
+    return [`--reuid=${DECODER_UID}`, `--regid=${DECODER_UID}`, '--clear-groups', '--no-new-privs', '--', ...command];
+}
+
 /** How the decoder child runs, for the one line the server logs about it. */
-export type DecoderMode = 'nobody_via_setpriv' | 'same_user_not_root' | 'same_user_no_setpriv';
+export type DecoderMode = 'nobody_via_setpriv' | 'same_user_not_root' | 'same_user_no_setpriv' | 'drop_refused';
 
 /** Which way the decoder child will run: as `nobody` when this process is root and `setpriv` is there, otherwise as the server's own account (and why). */
 export function decoderMode(
@@ -140,13 +145,48 @@ export function canDropRights(): boolean {
     return decoderMode() === 'nobody_via_setpriv';
 }
 
+/** How long a failed try of the account change is believed (a runtime that refuses it today may allow it after a redeploy; a working one is kept). */
+const DROP_PROBE_FAILED_TTL_MS = 60_000;
+const DROP_PROBE_TIMEOUT_MS = 3_000;
+let dropProbe: { works: boolean; at: number } | null = null;
+/** For tests: forget the answer. */
+export function resetDropProbe(): void {
+    dropProbe = null;
+}
+/** Runs the same account change the decoder child gets, on a program that does nothing; true only if it ended cleanly. */
+function tryDroppedStart(): boolean {
+    const result = spawnSync(SETPRIV, dropArgs([process.execPath, '-e', '0']), { env: {}, stdio: 'ignore', timeout: DROP_PROBE_TIMEOUT_MS });
+    return !result.error && result.status === 0;
+}
+/**
+ * Whether the account change really works here (a runtime can start the server as root and still refuse the change, or `nobody` may be unable to
+ * run node): tried once with a harmless program and remembered, so a picture is not looked for at a site where the decode could never run.
+ */
+export function dropWorks(attempt: () => boolean = () => decoderSetup.tryDrop(), now: number = Date.now()): boolean {
+    if (dropProbe && (dropProbe.works || now - dropProbe.at < DROP_PROBE_FAILED_TTL_MS)) return dropProbe.works;
+    let works = false;
+    try {
+        works = attempt();
+    } catch {
+        works = false;
+    }
+    dropProbe = { works, at: now };
+    return works;
+}
+
+/** The mode, with the account change tried where it would be used: a runtime that starts as root but refuses the change is `drop_refused`. */
+function decoderModeTried(): DecoderMode {
+    const mode = decoderMode();
+    return mode === 'nobody_via_setpriv' && !dropWorks() ? 'drop_refused' : mode;
+}
+
 let modeLogged = false;
 /** For tests: say the mode again. */
 export function resetDecoderModeLog(): void {
     modeLogged = false;
 }
 /** Says once, in one line, how the decoder runs (a reason code, nothing else), so a deployment where it is the server's own account is seen. */
-export function logDecoderModeOnce(mode: DecoderMode = decoderMode()): void {
+export function logDecoderModeOnce(mode: DecoderMode = decoderModeTried()): void {
     if (modeLogged) return;
     modeLogged = true;
     console.log(`[ReplyCards] decoder_mode:${mode}`);
@@ -167,7 +207,7 @@ export function spawnDecoder(
 ): ChildProcessByStdio<Writable, Readable, null> {
     const options: SpawnOptionsWithStdioTuple<StdioPipe, StdioPipe, 'ignore'> = { stdio: ['pipe', 'pipe', 'ignore'], env: {} };
     const run = prlimit ? [prlimit, `--cpu=${DECODE_CPU_SECONDS}`, `--as=${DECODE_MEMORY_BYTES}`, '--', process.execPath, ...args] : [process.execPath, ...args];
-    const command = dropRights ? [SETPRIV, `--reuid=${DECODER_UID}`, `--regid=${DECODER_UID}`, '--clear-groups', '--no-new-privs', '--', ...run] : run;
+    const command = dropRights ? [SETPRIV, ...dropArgs(run)] : run;
     return spawn(command[0], command.slice(1), options);
 }
 
@@ -204,7 +244,7 @@ process.stdin.on('end', async () => {
 `;
 
 /** Where the decoder package is found: a property so that a test can make the lookup fail. */
-export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas'), canDrop: (): boolean => canDropRights() };
+export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas'), canDrop: (): boolean => canDropRights() && dropWorks(), tryDrop: tryDroppedStart };
 
 /**
  * Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is
