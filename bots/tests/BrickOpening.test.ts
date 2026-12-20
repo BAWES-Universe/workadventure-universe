@@ -59,16 +59,20 @@ function setup() {
             getDmRoomOf: async () => roomId,
             rememberDmRoom: vi.fn().mockResolvedValue(undefined),
             rememberDmRoomOf: vi.fn().mockResolvedValue(undefined),
+            // The shared store every bot server uses for where a carried part went
+            rememberCarriedIn: vi.fn(async (key: string, room: string, phase: string) => void kept.set(key, { roomId: room, phase })),
+            getCarriedIn: vi.fn(async (key: string) => kept.get(key) ?? null),
+            forgetCarriedIn: vi.fn(async (key: string) => void kept.delete(key)),
         },
     };
-    const bridge = new MatrixDmBridge(
-        { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' },
-        client as never,
-        deps as never
-    );
+    const kept = new Map<string, { roomId: string; phase: string }>();
+    const serverConfig = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' };
+    const bridge = new MatrixDmBridge(serverConfig, client as never, deps as never);
+    /** Another bot server (or this one after a restart): nothing in its memory, the same shared store */
+    const anotherServer = () => new MatrixDmBridge(serverConfig, client as never, deps as never);
     const open = (id = roomId, owner = 'one') => bridge.saveBrickHello('berry', alice, id, words, owner);
     const carry = (carryId = 'guest-one') => bridge.carryGuestChat('berry', alice, carryId, [{ from: 'guest', text: 'Hello?', at: 1 }]);
-    return { client, deps, open, carry, bridge, history };
+    return { client, deps, open, carry, bridge, history, kept, anotherServer };
 }
 
 describe('the first event in a Brick chat', () => {
@@ -247,7 +251,73 @@ describe('the first event in a Brick chat', () => {
         expect(client.sendMessage).toHaveBeenCalledTimes(1);
         expect(client.redactEvent).toHaveBeenLastCalledWith(bot, roomId, '$open', 'brick-hello-withdrawn:$open', expect.any(String));
         // Done: it is not remembered any more
-        expect((bridge as unknown as { carriedIn: Map<string, string> }).carriedIn.size).toBe(0);
+        expect((bridge as unknown as { carriedIn: Map<string, unknown> }).carriedIn.size).toBe(0);
+    });
+    it('another bot server, or this one after a restart, finishes in the room the part went to and writes nothing to a replacement chat', async () => {
+        const { client, deps, carry, history, kept, anotherServer } = setup();
+        history.push(first);
+        client.redactEvent.mockRejectedValueOnce(new Error('429'));
+        expect(await carry()).toBe('wait');
+        expect([...kept.values()]).toEqual([{ roomId, phase: 'written' }]);
+        client.sendMessage.mockClear();
+        const other = '!replacement:matrix.test';
+        deps.rooms.getDmRoomOf = async () => other;
+        const restarted = anotherServer();
+        (restarted as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers.set(other, new Set([bot, alice]));
+        expect(await restarted.carryGuestChat('berry', alice, 'guest-one', [{ from: 'guest', text: 'Hello?', at: 1 }])).toBe('sent');
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(client.redactEvent).toHaveBeenLastCalledWith(bot, roomId, '$open', 'brick-hello-withdrawn:$open', expect.any(String));
+        expect(kept.size).toBe(0);
+    });
+    it('a part that may not have gone yet is written again to the room it was going to, never to a replacement chat', async () => {
+        const { client, deps, carry, kept, anotherServer } = setup();
+        // The first server wrote the room down, then was gone before the part was confirmed
+        client.sendMessage.mockRejectedValueOnce(new Error('connection lost'));
+        await carry().catch(() => undefined);
+        expect([...kept.values()]).toEqual([{ roomId, phase: 'sending' }]);
+        client.sendMessage.mockClear();
+        const other = '!replacement:matrix.test';
+        deps.rooms.getDmRoomOf = async () => other;
+        const restarted = anotherServer();
+        (restarted as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers.set(other, new Set([bot, alice]));
+        expect(await restarted.carryGuestChat('berry', alice, 'guest-one', [{ from: 'guest', text: 'Hello?', at: 1 }])).toBe('sent');
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage.mock.calls[0][1]).toBe(roomId);
+    });
+    it('a part accepted in a chat that is closed now is done, and is not moved to another chat', async () => {
+        const { client, carry, history, kept, bridge, anotherServer } = setup();
+        history.push(first);
+        client.redactEvent.mockRejectedValueOnce(new Error('429'));
+        expect(await carry()).toBe('wait');
+        client.sendMessage.mockClear();
+        client.getJoinedMembers.mockResolvedValue([bot]);
+        void bridge;
+        expect(await anotherServer().carryGuestChat('berry', alice, 'guest-one', [{ from: 'guest', text: 'Hello?', at: 1 }])).toBe('sent');
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(kept.size).toBe(0);
+    });
+    it('waits when the shared store cannot say where a part went, and never writes it blind', async () => {
+        const { client, deps, carry } = setup();
+        deps.rooms.getCarriedIn.mockRejectedValueOnce(new Error('store down'));
+        expect(await carry()).toBe('wait');
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        deps.rooms.rememberCarriedIn.mockRejectedValueOnce(new Error('store down'));
+        expect(await carry('other')).toBe('wait');
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+    it('keeps the greeting when the person’s message reaches the room while the greeting is being looked up', async () => {
+        const { client, history } = setup();
+        history.push(first);
+        const withdraw = vi.fn().mockResolvedValue(undefined);
+        const real = client.getOldestMessages.getMockImplementation()!;
+        // The person's words arrive just as the look for the greeting answers
+        client.getOldestMessages.mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+            const found = await real(...args);
+            history.push({ ...first, event_id: '$theirs', sender: alice, content: { msgtype: 'm.text', body: 'hi' } });
+            return found;
+        });
+        await withdrawOpening(client, room, withdraw);
+        expect(withdraw).not.toHaveBeenCalled();
     });
     it('another server restores the original words before the person’s starter once, without generating an answer', async () => {
         const service = Object.create(DmReplyService.prototype) as DmReplyService;
@@ -301,7 +371,7 @@ describe('the first event in a Brick chat', () => {
         const record = () => memory.getMemory('berry', service.playerIdFor(alice));
         expect(record()?.conversationHistory.map((m) => m.sender)).toEqual(['person', 'bot']);
         expect(record()?.relationship.totalConversations).toBe(1);
-        expect(memory.helloOwed('berry', service.playerIdFor(alice))).toBe(true);
+        expect(memory.helloOwedIn('berry', service.playerIdFor(alice), roomId)).toBe(true);
         (await starter('Show me ideas again'))?.keep?.('$reply2');
         expect(record()?.conversationHistory.slice(0, 3).map((m) => [m.sender, m.message])).toEqual([
             ['bot', words],
@@ -310,7 +380,8 @@ describe('the first event in a Brick chat', () => {
         ]);
         expect(record()?.conversationHistory.filter((m) => m.message === words)).toHaveLength(1);
         expect(record()?.relationship.totalConversations).toBe(1);
-        expect(memory.helloOwed('berry', service.playerIdFor(alice))).toBe(false);
+        expect(memory.helloOwedIn('berry', service.playerIdFor(alice), roomId)).toBe(false);
+        expect(memory.openingSettled('berry', service.playerIdFor(alice), roomId)).toBe(true);
         await starter('And one more');
         expect(savedHello).toHaveBeenCalledTimes(2);
     });
@@ -332,6 +403,40 @@ describe('the first event in a Brick chat', () => {
         (await service.reply('berry', person, 'Show me ideas', [], { roomId, starter: STARTER_IDEAS, savedHello }))?.keep?.('$r');
         await service.reply('berry', person, 'Again', [], { roomId, starter: STARTER_IDEAS, savedHello });
         expect(savedHello).toHaveBeenCalledTimes(1);
-        expect(memory.helloOwed('berry', service.playerIdFor(alice))).toBe(false);
+        expect(memory.openingSettled('berry', service.playerIdFor(alice), roomId)).toBe(true);
+    });
+    it('a replacement chat has a greeting of its own: its look neither settles the closed chat’s nor is skipped because of its talk', async () => {
+        const service = Object.create(DmReplyService.prototype) as DmReplyService;
+        const memory = new ConversationMemory();
+        Object.assign(service, {
+            queues: new Map(),
+            waiting: new Map(),
+            playerIds: new Map(),
+            nextPlayerId: -1,
+            loadedBots: new Set(['berry']),
+            botManager: { getBot: () => null },
+            getBotConfig: async () => config,
+            aiService: { generateBotResponseStream: vi.fn() },
+            conversationMemory: memory,
+        });
+        const other = '!replacement:matrix.test';
+        const old = vi.fn().mockResolvedValueOnce({ failed: true }).mockResolvedValue({ words });
+        const replacement = vi.fn().mockResolvedValue({ words: 'A fresh start in the new chat.' });
+        const id = service.playerIdFor(alice);
+        // The first chat: its look fails, so it is still owed when the person closes it
+        (await service.reply('berry', person, 'Show me ideas', [], { roomId, starter: STARTER_IDEAS, savedHello: old }))?.keep?.('$r1');
+        expect(memory.helloOwedIn('berry', id, roomId)).toBe(true);
+        // The new chat, with the old one's talk in memory: its own greeting is looked up and goes in after that talk, before the person's words
+        (await service.reply('berry', person, 'Back again', [], { roomId: other, starter: STARTER_IDEAS, savedHello: replacement }))?.keep?.('$r2');
+        expect(replacement).toHaveBeenCalledTimes(1);
+        const lines = memory.getMemory('berry', id)?.conversationHistory.map((m) => m.message) ?? [];
+        expect(lines.indexOf('A fresh start in the new chat.')).toBeGreaterThan(lines.indexOf('Show me ideas'));
+        expect(lines.indexOf('A fresh start in the new chat.')).toBeLessThan(lines.indexOf('Back again'));
+        // The closed chat's debt is neither paid by that nor cleared by it, and the new chat is settled
+        expect(memory.helloOwedIn('berry', id, roomId)).toBe(true);
+        expect(memory.openingSettled('berry', id, roomId)).toBe(false);
+        expect(memory.openingSettled('berry', id, other)).toBe(true);
+        await service.reply('berry', person, 'More', [], { roomId: other, starter: STARTER_IDEAS, savedHello: replacement });
+        expect(replacement).toHaveBeenCalledTimes(1);
     });
 });

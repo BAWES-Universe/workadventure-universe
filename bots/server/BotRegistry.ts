@@ -313,6 +313,41 @@ export class BotRegistry {
     }
 
     /**
+     * Where a part of a carried guest chat was (or is being) written, kept for a week so a retry that reaches another bot server, or one that
+     * comes after a restart, finishes in that same room and never writes the part into a chat the person opened since. `phase`: `sending` (the
+     * write may or may not have happened: a retry writes it again under the same transaction id) or `written`. Strict: throws while a store that
+     * was in use is down, so the part is not written without this being written down. Without any shared store the bridge keeps it in memory only.
+     */
+    async rememberCarriedIn(key: string, roomId: string, phase: 'sending' | 'written'): Promise<void> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return;
+        }
+        await this.redis.set(`bots:matrix:carried-in:${key}`, `${phase}|${roomId}`, { PX: 7 * 24 * 60 * 60 * 1000 });
+    }
+
+    /** The room a part was written to and how far it got, or null when nothing is kept. Throws while a store that was in use is down: "none" would be a guess. */
+    async getCarriedIn(key: string): Promise<{ roomId: string; phase: 'sending' | 'written' } | null> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return null;
+        }
+        const kept = await this.redis.get(`bots:matrix:carried-in:${key}`);
+        const cut = kept?.indexOf('|') ?? -1;
+        if (!kept || cut < 0) return null;
+        const phase = kept.slice(0, cut);
+        return phase === 'sending' || phase === 'written' ? { roomId: kept.slice(cut + 1), phase } : null;
+    }
+
+    async forgetCarriedIn(key: string): Promise<void> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return;
+        }
+        await this.redis.del(`bots:matrix:carried-in:${key}`);
+    }
+
+    /**
      * One device at a time makes the direct chat of a bot and a person (game #1995), across every bot server: true for
      * the first to ask, false for anyone who asks while that claim lasts. Null without Redis, and the caller keeps its
      * own in-process claim. Throws while a Redis that was in use is down: another server may hold the claim, so the

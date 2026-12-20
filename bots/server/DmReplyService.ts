@@ -525,12 +525,15 @@ export class DmReplyService extends BaseBehavior {
         await this.ensureMemoriesLoaded(botId);
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
-        // Opening the chat never calls this service. On the first real turn, restore the exact saved greeting as
+        // Opening the chat never calls this service. On the first real turn of a chat, restore the exact saved greeting as
         // the Brick's own prior message. This also works if another bot server handled the open, or after a restart.
-        // A look-up that failed is not "no greeting": it is asked again on the next turn (and the greeting goes in before
+        // What is read, and what that settles, concerns THIS chat (room) only: a person who closed a chat and opened another with the
+        // Brick keeps their ordinary memory, but the new chat's greeting is its own, and a look at the new one never settles the old one's.
+        // A look-up that failed is not "no greeting": it is asked again on the next turn of that chat (and the greeting goes in before
         // the person's first words, never after them) until Matrix answers.
-        const dmLines = memory.getMemory(botId, playerId)?.conversationHistory?.filter((line) => line.spaceName === DM_SPACE_NAME) ?? [];
-        if (config.brick && !person.isGuest && hooks.savedHello && (dmLines.length === 0 || memory.helloOwed(botId, playerId))) {
+        const chatId = hooks.roomId;
+        if (config.brick && !person.isGuest && hooks.savedHello && chatId && !memory.openingSettled(botId, playerId, chatId)) {
+            const hadTalk = (memory.getMemory(botId, playerId)?.conversationHistory?.some((line) => line.spaceName === DM_SPACE_NAME) ?? false) && !memory.helloOwedIn(botId, playerId, chatId);
             const read = await hooks.savedHello();
             const found = 'failed' in read ? undefined : read.words;
             // A conversation starts BEFORE the greeting goes in: lines raise "last met", and a conversation that was never counted
@@ -539,10 +542,10 @@ export class DmReplyService extends BaseBehavior {
                 memory.startConversation(botId, playerId);
             }
             if (found) {
-                memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME);
+                memory.restoreOpening(botId, playerId, found, DM_SPACE_NAME, hadTalk);
                 if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) withUuid.setUserUuid?.(botId, playerId, person.uuid, true);
             }
-            memory.setHelloOwed(botId, playerId, 'failed' in read);
+            memory.setOpening(botId, playerId, chatId, 'failed' in read ? 'owed' : 'settled');
         }
         // "See what I can do" under a Brick's hello (#1995): fixed words, so no model is asked and nothing is counted. Both
         // lines are remembered like any others, so the bot knows what it offered when the person picks one or asks on.

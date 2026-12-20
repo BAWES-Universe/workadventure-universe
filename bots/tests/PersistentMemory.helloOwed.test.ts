@@ -8,6 +8,7 @@ import { PersistentMemory } from '../memory/PersistentMemory';
 const BOT = 'brick-1';
 const UUID = 'owner-uuid';
 const DM = -1;
+const ROOM = '!room:matrix.test';
 
 describe('PersistentMemory: the greeting a chat still owes', () => {
     let memory: PersistentMemory;
@@ -27,7 +28,7 @@ describe('PersistentMemory: the greeting a chat still owes', () => {
         const before = new PersistentMemory({ adminApiUrl: 'http://orbit.local', immediateSaveEnabled: false });
         before.setUserUuid(BOT, DM, UUID, true);
         before.addMessage(BOT, DM, 'hello there', 'person', 'matrix-dm');
-        before.setHelloOwed(BOT, DM, true);
+        before.setOpening(BOT, DM, ROOM, 'owed');
         const saved = before.getMemory(BOT, DM);
         (memory as unknown as { loadedMemoriesByUuid: Map<string, unknown> }).loadedMemoriesByUuid.set(`${BOT}_${UUID}`, structuredClone(saved));
     }
@@ -35,24 +36,27 @@ describe('PersistentMemory: the greeting a chat still owes', () => {
     it('still owes it after a restart, and stops owing it once it was answered, for every later turn', () => {
         restartedWithAnOwedGreeting();
         memory.setUserUuid(BOT, DM, UUID, true);
-        expect(memory.helloOwed(BOT, DM)).toBe(true);
+        expect(memory.helloOwedIn(BOT, DM, ROOM)).toBe(true);
         // The look-up now succeeds: cleared
-        memory.setHelloOwed(BOT, DM, false);
-        expect(memory.helloOwed(BOT, DM)).toBe(false);
+        memory.setOpening(BOT, DM, ROOM, 'settled');
+        expect(memory.helloOwedIn(BOT, DM, ROOM)).toBe(false);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
         // Every turn sets the person again; the old snapshot must not bring the debt back
         for (let turn = 0; turn < 3; turn++) {
             vi.advanceTimersByTime(1000);
             memory.setUserUuid(BOT, DM, UUID, true);
-            expect(memory.helloOwed(BOT, DM)).toBe(false);
+            expect(memory.helloOwedIn(BOT, DM, ROOM)).toBe(false);
+            expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
         }
     });
 
     it('owes it again only when a later look-up fails', () => {
         restartedWithAnOwedGreeting();
         memory.setUserUuid(BOT, DM, UUID, true);
-        memory.setHelloOwed(BOT, DM, false);
-        memory.setHelloOwed(BOT, DM, true);
+        memory.setOpening(BOT, DM, ROOM, 'settled');
+        memory.setOpening(BOT, DM, '!other:matrix.test', 'owed');
         memory.setUserUuid(BOT, DM, UUID, true);
-        expect(memory.helloOwed(BOT, DM)).toBe(true);
+        expect(memory.helloOwedIn(BOT, DM, '!other:matrix.test')).toBe(true);
+        expect(memory.openingSettled(BOT, DM, ROOM)).toBe(true);
     });
 });

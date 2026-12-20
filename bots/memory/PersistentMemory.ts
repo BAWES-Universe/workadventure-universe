@@ -730,16 +730,19 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
-     * The saved greeting is no longer (or newly) owed. The snapshot kept for this person follows, or the next restore of the memory
+     * What a look at a chat's saved greeting came to. The snapshot kept for this person follows, or the next restore of the memory
      * would copy the old answer back and the look-up would repeat on every turn.
      */
-    setHelloOwed(botId: string, playerId: number, owed: boolean): void {
-        super.setHelloOwed(botId, playerId, owed);
+    setOpening(botId: string, playerId: number, roomId: string, state: 'settled' | 'owed'): void {
+        super.setOpening(botId, playerId, roomId, state);
         const memory = this.getMemory(botId, playerId);
         const snapshot = memory ? this.loadedMemoriesByUuid.get(`${botId}_${memory.userUuid}`) : undefined;
-        if (!snapshot) return;
-        if (owed) snapshot.relationship.helloOwed = true;
-        else delete snapshot.relationship.helloOwed;
+        if (!memory || !snapshot) return;
+        const { openingRooms, helloOwedRoom } = memory.relationship;
+        if (openingRooms) snapshot.relationship.openingRooms = [...openingRooms];
+        else delete snapshot.relationship.openingRooms;
+        if (helloOwedRoom) snapshot.relationship.helloOwedRoom = helloOwedRoom;
+        else delete snapshot.relationship.helloOwedRoom;
     }
 
     /**

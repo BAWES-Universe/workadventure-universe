@@ -92,14 +92,13 @@ export async function readOpening(client: FirstReader, room: Room): Promise<Open
  * opening to replace: the chat is theirs, and the greeting stays where it was said.
  */
 export async function withdrawOpening(client: FirstReader, room: Room, withdraw: (eventId: string, txn: string) => Promise<void>): Promise<void> {
+    const messages = await client.getOldestMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
+    const greetings = messages.filter((event) => event.sender === room.bot && event.content?.[BRICK_HELLO] === true);
+    if (!greetings.length) return;
+    // Asked AFTER the greeting was found: the person's words may have reached the room while that look was out
     const written = await client.getOldestMessages(room.bot, room.roomId, 1, { types: SPOKEN_TYPES, not_senders: [room.bot] });
     if (written.length) return;
-    const messages = await client.getOldestMessages(room.bot, room.roomId, 8, { types: ['m.room.message'], senders: [room.bot] });
     // A room someone joined is not a place to change anything for this person
     if (!room.alone()) return;
-    await Promise.all(
-        messages
-            .filter((event) => event.sender === room.bot && event.content?.[BRICK_HELLO] === true)
-            .map((event) => withdraw(event.event_id, `brick-hello-withdrawn:${event.event_id}`))
-    );
+    await Promise.all(greetings.map((event) => withdraw(event.event_id, `brick-hello-withdrawn:${event.event_id}`)));
 }
