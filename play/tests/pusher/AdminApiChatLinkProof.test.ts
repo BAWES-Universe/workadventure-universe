@@ -20,7 +20,7 @@ vi.mock("../../src/pusher/services/JWTTokenManager", () => ({ jwtTokenManager: {
 vi.mock("../../src/pusher/services/IceServersService", () => ({ iceServersService: {} }));
 
 import { adminApi } from "../../src/pusher/services/AdminApi";
-import { chatLinkProofHeaders } from "../../src/pusher/services/ChatLinkProof";
+import { chatLinkProofHeaders, chatLinkProofWarning } from "../../src/pusher/services/ChatLinkProof";
 
 // 32 characters, the shortest secret that counts
 const SECRET = "ssssssss0123456789abcdefghijklmn";
@@ -38,6 +38,24 @@ describe("chatLinkProofHeaders", () => {
         expect(chatLinkProofHeaders(undefined, "u", "@a:b", 1)).toEqual({});
         expect(chatLinkProofHeaders("", "u", "@a:b", 1)).toEqual({});
         expect(chatLinkProofHeaders(SECRET.slice(1), "u", "@a:b", 1)).toEqual({});
+    });
+});
+
+describe("chatLinkProofWarning", () => {
+    it("warns once at start-up when the admin is used and the secret is missing or too short, without saying the secret", () => {
+        const unset = chatLinkProofWarning(undefined, "http://admin.test");
+        expect(unset).toContain("CHAT_LINK_PROOF_SECRET");
+        expect(unset).toContain("goal-answer delivery will wait");
+        const short = chatLinkProofWarning("too-short-secret", "http://admin.test");
+        expect(short).toContain("shorter than 32");
+        expect(short).not.toContain("too-short-secret");
+        expect(chatLinkProofWarning("", "http://admin.test")).toBeDefined();
+    });
+
+    it("stays quiet with a long enough secret, or when there is no admin to send it to", () => {
+        expect(chatLinkProofWarning(SECRET, "http://admin.test")).toBeUndefined();
+        expect(chatLinkProofWarning(undefined, undefined)).toBeUndefined();
+        expect(chatLinkProofWarning("short", "")).toBeUndefined();
     });
 });
 

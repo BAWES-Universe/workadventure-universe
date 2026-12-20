@@ -20,7 +20,10 @@ import {
     ENABLE_OPENAPI_ENDPOINT,
     PROMETHEUS_PORT,
     GRPC_MAX_MESSAGE_SIZE,
+    ADMIN_API_URL,
+    CHAT_LINK_PROOF_SECRET,
 } from "./enums/EnvironmentVariable";
+import { chatLinkProofWarning } from "./services/ChatLinkProof";
 import { PingController } from "./controllers/PingController";
 import { CompanionListController } from "./controllers/CompanionListController";
 import { FrontController } from "./controllers/FrontController";
@@ -44,6 +47,9 @@ class App {
     constructor() {
         this.websocketApp = uWebsockets.App();
         this.app = express();
+
+        const chatLinkWarning = chatLinkProofWarning(CHAT_LINK_PROOF_SECRET, ADMIN_API_URL);
+        if (chatLinkWarning) console.warn(chatLinkWarning);
 
         // Trust proxy to correctly detect HTTPS behind reverse proxy
         this.app.set("trust proxy", true);
