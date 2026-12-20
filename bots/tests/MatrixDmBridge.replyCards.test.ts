@@ -597,29 +597,44 @@ describe('a Brick card reply on Matrix', () => {
         expect(cardSends()).toHaveLength(1);
     });
 
-    describe('a picture event whose request got no answer, and the clearing of the chat', () => {
-        // The homeserver as a fake: a request is "taken" (its transaction id answers with the event it made) whether or not its answer reaches the bridge
-        const homeserver = (taken: Map<string, string>, behaviour: 'cut_off_but_taken' | 'cut_off' | 'answers') => {
+    describe('a picture request that got no answer, and the clearing of the chat', () => {
+        // The homeserver as a fake: a request cut off by the budget may still be taken, and then lands in the room's history a little later
+        const LATE_MS = 120;
+        const homeserver = (committed: Set<string>, behaviour: 'cut_off_but_taken' | 'cut_off' | 'answers') => {
             client.sendEvent.mockImplementation(
-                (_user: string, _room: string, _type: string, _content: unknown, txn: string, signal?: AbortSignal) =>
+                (_user: string, _room: string, _type: string, _content: unknown, _txn: string, signal?: AbortSignal) =>
                     new Promise((resolve, reject) => {
-                        if (taken.has(txn)) return resolve(taken.get(txn));
                         if (behaviour === 'answers') {
-                            taken.set(txn, `$pictures-${taken.size + 1}`);
-                            return resolve(taken.get(txn));
+                            committed.add('$pictures-answered');
+                            return resolve('$pictures-answered');
                         }
-                        if (behaviour === 'cut_off_but_taken') taken.set(txn, `$late-${taken.size + 1}`);
-                        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                        signal?.addEventListener(
+                            'abort',
+                            () => {
+                                if (behaviour === 'cut_off_but_taken') setTimeout(() => committed.add('$late-pictures'), LATE_MS);
+                                reject(new Error('aborted'));
+                            },
+                            { once: true }
+                        );
                     })
             );
+            // The room's history, newest first: the Brick's words and whatever the homeserver has taken so far
+            client.getMessagesPage.mockImplementation(async () => ({
+                events: [
+                    ...[...committed].map((id) => ({ event_id: id, sender: BOT_USER, type: 'app.universe.card_pictures', content: {} })),
+                    { event_id: '$words', sender: BOT_USER, type: 'm.room.message', content: { body: 'words' } },
+                ],
+                end: undefined,
+            }));
         };
         const run = async (behaviour: 'cut_off_but_taken' | 'cut_off' | 'answers') => {
             found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
             client.sendMessage.mockResolvedValue('$words');
-            const taken = new Map<string, string>();
-            homeserver(taken, behaviour);
+            const committed = new Set<string>();
+            homeserver(committed, behaviour);
             await bridge.onEvent(invite());
             (bridge as any).cardPicturesBudgetMs = 1_500;
+            (bridge as any).pictureSettleMs = 400;
             const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
             try {
                 await bridge.onEvent(message('lamps?'));
@@ -632,47 +647,51 @@ describe('a Brick card reply on Matrix', () => {
             } finally {
                 log.mockRestore();
             }
-            return taken;
+            return committed;
         };
 
-        it('is found again by its transaction id and redacted when the chat is cleared, so no picture reference outlives the words', async () => {
-            const taken = await run('cut_off_but_taken');
+        it('waits for the request before it reads the history, so what the request made late is redacted with the words (nothing is sent again)', async () => {
+            await run('cut_off_but_taken');
             expect(client.sendEvent).toHaveBeenCalledTimes(1);
-            const txn = client.sendEvent.mock.calls[0][4];
-            expect(typeof txn).toBe('string');
+            const started = Date.now();
             await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
-            // The same request again, with the same transaction id: Matrix answers with the event the first one made
-            expect(client.sendEvent).toHaveBeenCalledTimes(2);
-            expect(client.sendEvent.mock.calls[1][4]).toBe(txn);
-            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
-            // Settled: a second clearing asks nothing more
-            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
-            expect(client.sendEvent).toHaveBeenCalledTimes(2);
+            // The wait was kept (the request ended well under 400 ms ago) and the history read after it holds the late event
+            expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$late-pictures', 'purge-$late-pictures', 'Brick deleted');
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$words', 'purge-$words', 'Brick deleted');
+            expect(client.leaveRoom).toHaveBeenCalled();
         });
 
-        it('makes the event and redacts it when the first request was never taken (nothing is left either way)', async () => {
-            const taken = await run('cut_off');
-            const txn = client.sendEvent.mock.calls[0][4];
-            expect(taken.has(txn)).toBe(false);
-            // From now on this homeserver takes requests
-            homeserver(taken, 'answers');
+        it('sends no event while the chat is cleared when the request was never taken: the words go and the Brick leaves', async () => {
+            await run('cut_off');
             await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
-            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
+            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$words', 'purge-$words', 'Brick deleted');
+            expect(client.leaveRoom).toHaveBeenCalled();
+            // Forgotten after the wait: a second clearing does not wait again
+            const started = Date.now();
+            await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(Date.now() - started).toBeLessThan(200);
         });
 
-        it('asks nothing again for a request that was answered', async () => {
+        it('waits for nothing and sends nothing for a request that was answered', async () => {
             await run('answers');
-            expect(client.sendEvent).toHaveBeenCalledTimes(1);
+            (bridge as any).pictureSettleMs = 5_000;
+            const started = Date.now();
             await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(Date.now() - started).toBeLessThan(1_000);
             expect(client.sendEvent).toHaveBeenCalledTimes(1);
-            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$pictures-answered', 'purge-$pictures-answered', 'Brick deleted');
         });
 
-        it('asks nothing again for a request Matrix refused (a 4xx: nothing was taken)', async () => {
+        it('waits for nothing for a request Matrix refused (a 4xx: nothing was taken)', async () => {
             found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
             client.sendMessage.mockResolvedValue('$words');
             client.sendEvent.mockRejectedValue(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
             await bridge.onEvent(invite());
+            (bridge as any).pictureSettleMs = 5_000;
             const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
             try {
                 await bridge.onEvent(message('lamps?'));
@@ -680,20 +699,68 @@ describe('a Brick card reply on Matrix', () => {
             } finally {
                 log.mockRestore();
             }
+            expect((bridge as any).unansweredPictures.size).toBe(0);
+            const started = Date.now();
             await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
+            expect(Date.now() - started).toBeLessThan(1_000);
             expect(client.sendEvent).toHaveBeenCalledTimes(1);
         });
 
-        it('does not finish the clearing while the outcome still cannot be learnt: it fails and the next try settles it', async () => {
-            const taken = await run('cut_off_but_taken');
-            const txn = client.sendEvent.mock.calls[0][4];
-            client.sendEvent.mockRejectedValueOnce(new Error('network down'));
-            await expect((bridge as any).purgeRoom(BOT, BOT_USER, ROOM)).rejects.toThrow('network down');
-            expect(client.redactEvent).not.toHaveBeenCalled();
-            expect(client.leaveRoom).not.toHaveBeenCalled();
-            homeserver(taken, 'answers');
+        it('removes the words even when the history read fails once: the wait is not asked for again by the next try', async () => {
+            await run('cut_off');
+            const page = client.getMessagesPage.getMockImplementation()!;
+            client.getMessagesPage.mockRejectedValueOnce(new Error('down'));
+            await expect((bridge as any).purgeRoom(BOT, BOT_USER, ROOM)).rejects.toThrow('down');
+            client.getMessagesPage.mockImplementation(page);
+            const started = Date.now();
             await (bridge as any).purgeRoom(BOT, BOT_USER, ROOM);
-            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, taken.get(txn), `purge-${taken.get(txn)}`, 'Brick deleted');
+            expect(Date.now() - started).toBeLessThan(200);
+            expect(client.redactEvent).toHaveBeenCalledWith(BOT_USER, ROOM, '$words', 'purge-$words', 'Brick deleted');
+        });
+
+        describe('the written-down requests are never dropped to admit another', () => {
+            const skipped = (lines: string[]) => lines.includes('[ReplyCards] picture_skipped:unanswered_limit');
+            const tryOne = async () => {
+                found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+                client.sendMessage.mockResolvedValue('$words');
+                await bridge.onEvent(invite());
+                const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+                try {
+                    await bridge.onEvent(message('lamps?'));
+                    await new Promise((resolve) => setTimeout(resolve, 400));
+                    return log.mock.calls.map((call) => String(call[0]));
+                } finally {
+                    log.mockRestore();
+                }
+            };
+
+            it('with sixteen open in the room no picture event is sent, and all sixteen stay', async () => {
+                for (let i = 0; i < 16; i++) (bridge as any).noteUnansweredPicture(ROOM, `txn-${i}`);
+                const lines = await tryOne();
+                expect(skipped(lines)).toBe(true);
+                expect(client.sendEvent).not.toHaveBeenCalled();
+                expect([...(bridge as any).unansweredPictures.get(ROOM).keys()]).toEqual(Array.from({ length: 16 }, (_, i) => `txn-${i}`));
+            });
+
+            it('with 500 rooms open no picture event is sent for another room, and none is forgotten', async () => {
+                for (let i = 0; i < 500; i++) (bridge as any).noteUnansweredPicture(`!other${i}:matrix.test`, 'txn');
+                const lines = await tryOne();
+                expect(skipped(lines)).toBe(true);
+                expect(client.sendEvent).not.toHaveBeenCalled();
+                expect((bridge as any).unansweredPictures.size).toBe(500);
+                expect((bridge as any).unansweredPictures.has('!other0:matrix.test')).toBe(true);
+            });
+
+            it('requests whose wait is over are forgotten, and the picture event goes', async () => {
+                (bridge as any).pictureSettleMs = 50;
+                for (let i = 0; i < 16; i++) (bridge as any).noteUnansweredPicture(ROOM, `txn-${i}`);
+                for (let i = 0; i < 499; i++) (bridge as any).noteUnansweredPicture(`!other${i}:matrix.test`, 'txn');
+                await new Promise((resolve) => setTimeout(resolve, 80));
+                const lines = await tryOne();
+                expect(skipped(lines)).toBe(false);
+                expect(client.sendEvent).toHaveBeenCalledTimes(1);
+                expect((bridge as any).unansweredPictures.has(ROOM)).toBe(false);
+            });
         });
     });
 
