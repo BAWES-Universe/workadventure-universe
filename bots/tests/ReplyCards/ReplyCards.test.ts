@@ -691,7 +691,7 @@ describe('the pictures event (addPictures)', () => {
         const { decoderPolicy } = await import('../../services/decoderPolicy');
         const { cards, sent } = await sentReply();
         decoderPolicy.sameAccountAllowed = false;
-        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockReturnValue(false);
+        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockResolvedValue(false);
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         const finder = finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]);
         const store = vi.fn(async () => 'mxc://matrix.test/one');
@@ -705,6 +705,39 @@ describe('the pictures event (addPictures)', () => {
             decoderPolicy.sameAccountAllowed = true;
             cannotDrop.mockRestore();
             log.mockRestore();
+        }
+    });
+
+    it('does not wait past its budget for the try of the account change: no site is asked, the miss is the budget', async () => {
+        const { decoderSetup, canDropRights, resetDropProbe } = await import('../../services/ImageThumbnail');
+        if (!canDropRights()) return;
+        const { decoderPolicy } = await import('../../services/decoderPolicy');
+        const { cards, sent } = await sentReply();
+        decoderPolicy.sameAccountAllowed = false;
+        resetDropProbe();
+        // A try that never answers (its own child is not killed here: the test ends it)
+        let end: (works: boolean) => void = () => undefined;
+        const hangs = vi.spyOn(decoderSetup, 'tryDrop').mockImplementation(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    end = resolve;
+                })
+        );
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const finder = finderAnswering([{ thumbnail: thumb }, { thumbnail: thumb }]);
+        const store = vi.fn(async () => 'mxc://matrix.test/one');
+        try {
+            const outcome = await addPictures(sent, cards.wanted, { finder, store, budgetMs: 60 });
+            expect(outcome.pictures).toBeUndefined();
+            expect(outcome.report.misses).toEqual({ budget: cards.wanted.length });
+            expect(finder.findEach).not.toHaveBeenCalled();
+            expect(store).not.toHaveBeenCalled();
+        } finally {
+            decoderPolicy.sameAccountAllowed = true;
+            end(true);
+            hangs.mockRestore();
+            log.mockRestore();
+            resetDropProbe();
         }
     });
 

@@ -14,7 +14,7 @@
  * for the whole server (the others wait a short time, then the picture is a tile); whatever it does, the server only ever sees "refused".
  */
 import { decoderPolicy } from './decoderPolicy';
-import { spawn, spawnSync, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
+import { spawn, type ChildProcessByStdio, type SpawnOptionsWithStdioTuple, type StdioPipe } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { MAX_PICTURE_SIDE_PX } from '../../libs/shared-utils/src/ReplyCards/limits';
@@ -134,10 +134,11 @@ export function decoderMode(
 
 /**
  * Whether a picture can be decoded at all here (the same test the decode makes): asked BEFORE a picture is looked for, so no outside site is
- * contacted for a picture that could only stay a tile.
+ * contacted for a picture that could only stay a tile. The account change is tried by a child process the server does not wait for on its
+ * event loop; the answer is kept, and a caller whose signal ends first gets "not ready" for itself (nothing is kept from that).
  */
-export function decoderReady(): boolean {
-    return decoderPolicy.sameAccountAllowed || decoderSetup.canDrop();
+export async function decoderReady(signal?: AbortSignal): Promise<boolean> {
+    return decoderPolicy.sameAccountAllowed || (await decoderSetup.canDrop(signal));
 }
 
 /** Whether the decoder child can be run as another account: this process is root and `setpriv` is there. */
@@ -149,35 +150,74 @@ export function canDropRights(): boolean {
 const DROP_PROBE_FAILED_TTL_MS = 60_000;
 const DROP_PROBE_TIMEOUT_MS = 3_000;
 let dropProbe: { works: boolean; at: number } | null = null;
+let dropProbing: Promise<boolean> | null = null;
 /** For tests: forget the answer. */
 export function resetDropProbe(): void {
     dropProbe = null;
+    dropProbing = null;
 }
-/** Runs the same account change the decoder child gets, on a program that does nothing; true only if it ended cleanly. */
-function tryDroppedStart(): boolean {
-    const result = spawnSync(SETPRIV, dropArgs([process.execPath, '-e', '0']), { env: {}, stdio: 'ignore', timeout: DROP_PROBE_TIMEOUT_MS });
-    return !result.error && result.status === 0;
+/** The kept answer of the account change, or undefined where there is none (never tried, or a failed try is old). */
+export function dropCached(now: number = Date.now()): boolean | undefined {
+    if (dropProbe && (dropProbe.works || now - dropProbe.at < DROP_PROBE_FAILED_TTL_MS)) return dropProbe.works;
+    return undefined;
+}
+/** Runs the same account change the decoder child gets, on a program that does nothing, WITHOUT holding the event loop; true only if it ended cleanly. */
+function tryDroppedStart(): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+        try {
+            const child = spawn(SETPRIV, dropArgs([process.execPath, '-e', '0']), { env: {}, stdio: 'ignore', timeout: DROP_PROBE_TIMEOUT_MS });
+            child.once('error', () => resolve(false));
+            child.once('exit', (code) => resolve(code === 0));
+        } catch {
+            resolve(false);
+        }
+    });
 }
 /**
  * Whether the account change really works here (a runtime can start the server as root and still refuse the change, or `nobody` may be unable to
- * run node): tried once with a harmless program and remembered, so a picture is not looked for at a site where the decode could never run.
+ * run node): tried once with a harmless program, one try for all who ask at the same time, and remembered, so a picture is not looked for at a
+ * site where the decode could never run. The try runs in a child process: nothing here stops the server's other work while it runs. A caller whose
+ * signal ends before the answer gets false for itself.
  */
-export function dropWorks(attempt: () => boolean = () => decoderSetup.tryDrop(), now: number = Date.now()): boolean {
-    if (dropProbe && (dropProbe.works || now - dropProbe.at < DROP_PROBE_FAILED_TTL_MS)) return dropProbe.works;
-    let works = false;
-    try {
-        works = attempt();
-    } catch {
-        works = false;
+export async function dropWorks(signal?: AbortSignal, attempt: () => Promise<boolean> = () => decoderSetup.tryDrop(), now: number = Date.now()): Promise<boolean> {
+    const cached = dropCached(now);
+    if (cached !== undefined) return cached;
+    if (signal?.aborted) return false;
+    if (!dropProbing) {
+        const probing: Promise<boolean> = (async () => {
+            let works = false;
+            try {
+                works = await attempt();
+            } catch {
+                works = false;
+            }
+            dropProbe = { works, at: Date.now() };
+            return works;
+        })().finally(() => {
+            if (dropProbing === probing) dropProbing = null;
+        });
+        dropProbing = probing;
     }
-    dropProbe = { works, at: now };
-    return works;
+    const answer = dropProbing;
+    if (!signal) return answer;
+    let onAbort: (() => void) | undefined;
+    try {
+        return await Promise.race([
+            answer,
+            new Promise<boolean>((resolve) => {
+                onAbort = () => resolve(false);
+                signal.addEventListener('abort', onAbort, { once: true });
+            }),
+        ]);
+    } finally {
+        if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
 }
 
-/** The mode, with the account change tried where it would be used: a runtime that starts as root but refuses the change is `drop_refused`. */
+/** The mode, with the kept answer of the account change: a runtime that starts as root but refuses the change is `drop_refused`. */
 function decoderModeTried(): DecoderMode {
     const mode = decoderMode();
-    return mode === 'nobody_via_setpriv' && !dropWorks() ? 'drop_refused' : mode;
+    return mode === 'nobody_via_setpriv' && dropCached() === false ? 'drop_refused' : mode;
 }
 
 let modeLogged = false;
@@ -244,7 +284,11 @@ process.stdin.on('end', async () => {
 `;
 
 /** Where the decoder package is found: a property so that a test can make the lookup fail. */
-export const decoderSetup = { canvasEntry: (): string => require.resolve('@napi-rs/canvas'), canDrop: (): boolean => canDropRights() && dropWorks(), tryDrop: tryDroppedStart };
+export const decoderSetup = {
+    canvasEntry: (): string => require.resolve('@napi-rs/canvas'),
+    canDrop: async (signal?: AbortSignal): Promise<boolean> => canDropRights() && (await dropWorks(signal)),
+    tryDrop: tryDroppedStart,
+};
 
 /**
  * Decodes and redraws in a child process. Anything but a clean answer (a crash, a signal, a hang, too much output) is
@@ -425,9 +469,9 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
     }
     // The native decoder reads a file nobody we know has made: it runs only as another account than the server's own (its files, its keys). Where
     // that cannot be (not root, no setpriv) the picture stays a tile
-    if (!decoderReady()) {
+    if (!(await decoderReady(signal))) {
         logDecoderModeOnce();
-        throw new PictureRefused('decoder_unavailable');
+        throw new PictureRefused(signal?.aborted ? 'budget' : 'decoder_unavailable');
     }
     // One set of places for the whole server: a picture that finds none free soon is a tile, not a wait for the words
     const wait = deadline === undefined ? DECODE_QUEUE_WAIT_MS : Math.min(DECODE_QUEUE_WAIT_MS, deadline - Date.now());

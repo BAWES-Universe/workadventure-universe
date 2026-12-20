@@ -504,9 +504,9 @@ export async function addPictures(
     try {
         if (wanted.length === 0) return { report };
         // A server that cannot decode a picture safely looks for none: no outside site is asked for a picture that could only stay a tile
-        if (!decoderReady()) {
+        if (!(await decoderReady(stop.signal))) {
             logDecoderModeOnce();
-            report.misses.decoder_unavailable = wanted.length;
+            report.misses[stop.signal.aborted ? 'budget' : 'decoder_unavailable'] = wanted.length;
             return { report };
         }
         const finder = deps.finder ?? new CardPictureFinder();
