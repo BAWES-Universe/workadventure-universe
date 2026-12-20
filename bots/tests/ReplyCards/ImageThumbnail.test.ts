@@ -15,6 +15,7 @@ import {
     resetDecoderModeLog,
     DECODER_UID,
     THUMBNAIL_SIDE_PX,
+    dropCached,
     dropWorks,
     resetDropProbe,
 } from '../../services/ImageThumbnail';
@@ -249,7 +250,7 @@ describe('a decoder that cannot run as another account', () => {
         const { decoderPolicy } = await import('../../services/decoderPolicy');
         decoderPolicy.sameAccountAllowed = false;
         const lookup = vi.spyOn(decoderSetup, 'canvasEntry');
-        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockReturnValue(false);
+        const cannotDrop = vi.spyOn(decoderSetup, 'canDrop').mockResolvedValue(false);
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         try {
             expect(await reasonOf(makeThumbnail(picture(600, 400), 'image/png'))).toBe('decoder_unavailable');
@@ -264,30 +265,64 @@ describe('a decoder that cannot run as another account', () => {
 });
 
 describe('trying the account change before a picture is looked for', () => {
-    it('is false where the change is refused, and the refusal is believed for a minute only', () => {
+    it('is false where the change is refused, and the refusal is believed for a minute only', async () => {
         resetDropProbe();
-        const refused = vi.fn(() => false);
-        expect(dropWorks(refused, 1_000)).toBe(false);
-        expect(dropWorks(refused, 30_000)).toBe(false);
+        const refused = vi.fn(async () => false);
+        expect(await dropWorks(undefined, refused, 1_000)).toBe(false);
+        expect(dropCached(Date.now())).toBe(false);
+        expect(await dropWorks(undefined, refused, Date.now())).toBe(false);
         expect(refused).toHaveBeenCalledTimes(1);
-        const allowed = vi.fn(() => true);
-        expect(dropWorks(allowed, 62_000)).toBe(true);
-        expect(allowed).toHaveBeenCalledTimes(1);
+        // A minute later the refusal is not believed any more: the change is tried again
+        expect(dropCached(Date.now() + 61_000)).toBeUndefined();
         resetDropProbe();
     });
 
-    it('keeps a working change without trying again, and counts a throwing try as refused', () => {
+    it('keeps a working change without trying again, and counts a throwing or rejected try as refused', async () => {
         resetDropProbe();
-        const allowed = vi.fn(() => true);
-        expect(dropWorks(allowed, 1_000)).toBe(true);
-        expect(dropWorks(allowed, 10_000_000)).toBe(true);
+        const allowed = vi.fn(async () => true);
+        expect(await dropWorks(undefined, allowed)).toBe(true);
+        expect(await dropWorks(undefined, allowed)).toBe(true);
+        expect(dropCached(Date.now() + 10_000_000)).toBe(true);
         expect(allowed).toHaveBeenCalledTimes(1);
         resetDropProbe();
         expect(
-            dropWorks(() => {
+            await dropWorks(undefined, async () => {
                 throw new Error('spawn failed');
-            }, 5)
+            })
         ).toBe(false);
+        resetDropProbe();
+    });
+
+    it('does not hold the event loop while the change is tried, shares one try between askers, and lets a caller whose signal ends go on', async () => {
+        resetDropProbe();
+        let finish: (works: boolean) => void = () => undefined;
+        const slow = vi.fn(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        let timerFired = false;
+        const timer = setTimeout(() => {
+            timerFired = true;
+        }, 10);
+        const first = dropWorks(undefined, slow);
+        const second = dropWorks(undefined, slow);
+        // Nothing waits on the loop: a timer set before the call still fires while the try is not answered
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(timerFired).toBe(true);
+        expect(slow).toHaveBeenCalledTimes(1);
+        // A caller whose own signal ends is told "no" for itself, at once; the try goes on
+        const stopped = new AbortController();
+        const third = dropWorks(stopped.signal, slow);
+        stopped.abort();
+        expect(await third).toBe(false);
+        finish(true);
+        expect(await first).toBe(true);
+        expect(await second).toBe(true);
+        // What the try found was kept although the third caller left
+        expect(dropCached()).toBe(true);
+        clearTimeout(timer);
         resetDropProbe();
     });
 
@@ -297,10 +332,10 @@ describe('trying the account change before a picture is looked for', () => {
         decoderPolicy.sameAccountAllowed = false;
         resetDropProbe();
         resetDecoderModeLog();
-        const refused = vi.spyOn(decoderSetup, 'tryDrop').mockReturnValue(false);
+        const refused = vi.spyOn(decoderSetup, 'tryDrop').mockResolvedValue(false);
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         try {
-            expect(decoderReady()).toBe(false);
+            expect(await decoderReady()).toBe(false);
             logDecoderModeOnce();
             expect(log).toHaveBeenCalledWith('[ReplyCards] decoder_mode:drop_refused');
         } finally {
@@ -312,9 +347,21 @@ describe('trying the account change before a picture is looked for', () => {
         }
     });
 
-    it.skipIf(!canDropRights())('really works here when this server is root with setpriv (the same arguments as the decoder child)', () => {
+    it.skipIf(!canDropRights())('runs the real try in a child: a timer set before it fires while the child is still running', async () => {
+        const { decoderSetup } = await import('../../services/ImageThumbnail');
+        let fired = false;
+        const timer = setTimeout(() => {
+            fired = true;
+        }, 1);
+        const works = await decoderSetup.tryDrop();
+        clearTimeout(timer);
+        expect(works).toBe(true);
+        expect(fired).toBe(true);
+    });
+
+    it.skipIf(!canDropRights())('really works here when this server is root with setpriv (the same arguments as the decoder child)', async () => {
         resetDropProbe();
-        expect(dropWorks()).toBe(true);
+        expect(await dropWorks()).toBe(true);
         resetDropProbe();
     });
 });
