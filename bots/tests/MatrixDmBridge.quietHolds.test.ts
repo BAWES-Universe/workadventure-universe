@@ -165,4 +165,57 @@ describe('held-check notices in a Brick’s direct chat', () => {
         expect(cards.wanted.map((one) => one.segment)).toEqual([2]);
         expect(finish).toHaveBeenCalledWith(true);
     });
+
+    /** Someone joins at the homeserver while the answer is being made; the bridge is not told (no join event has reached it). */
+    const someoneJoinsUnseen = () => {
+        client.getJoinedMembers = vi.fn(async () => [ALICE, BOT_USER, BOB]);
+    };
+
+    it('does not put the summary line into a room the homeserver says someone has joined, though the bridge has not heard of it yet (architecture A)', async () => {
+        deps.reply = vi.fn(async () => {
+            someoneJoinsUnseen();
+            return { text: 'Hello Alice!', media: [] };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        const said = client.sendText.mock.calls.map((call: unknown[]) => call[2]).join('\n');
+        expect(said).toContain('Hello Alice!');
+        expect(said).not.toContain('pause checks');
+        expect(finish).toHaveBeenCalledTimes(1);
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('leaves the summary for the next answer when the room cannot be read just now (architecture A)', async () => {
+        deps.reply = vi.fn(async () => {
+            client.getJoinedMembers = vi.fn(async () => Promise.reject(new Error('homeserver unreachable')));
+            return { text: 'Hello Alice!', media: [] };
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        expect(client.sendText.mock.calls.map((call: unknown[]) => call[2]).join('\n')).not.toContain('pause checks');
+        expect(finish).toHaveBeenCalledWith(false);
+    });
+
+    it('does not say the usage or the next time into a room someone has just joined (architecture A)', async () => {
+        deps.heldQuestion = vi.fn(async () => {
+            someoneJoinsUnseen();
+            return 'My checks used up their share of Universe AI. I’ll try again at 5:49 PM.';
+        });
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('why didn’t it run?'));
+        const sent = [...client.sendMessage.mock.calls, ...client.sendText.mock.calls].map((call: unknown[]) => JSON.stringify(call[2]));
+        expect(sent.join('\n')).not.toContain('share of Universe AI');
+    });
+
+    it('keeps the proof that the person was answered before it settles the summary line (architecture C)', async () => {
+        const order: string[] = [];
+        finish.mockImplementationOnce(async () => void order.push('finish'));
+        const hooks = { paid: vi.fn(async () => undefined), answered: vi.fn(async () => void order.push('answered')), durable: true };
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'), hooks);
+        expect(order).toEqual(['answered', 'finish']);
+    });
 });

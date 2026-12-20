@@ -1,7 +1,7 @@
 /**
  * Review round on game #2343 (CodeRabbit 6429463404): each test below fails without the fix it names.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HeldStore, QuietHolds } from '../server/QuietHolds';
 import { BrickRunner, type BrickRunnerApi, type DueRun, type HeldNotice } from '../server/BrickRunner';
 
@@ -22,7 +22,7 @@ const run = (time: string, extra: Partial<DueRun> = {}) =>
     ({ ...chat, itemId: 'check', kind: 'watch', dueAt: new Date(at(time)).toISOString(), ...extra } as DueRun);
 
 /** One shared store (the Redis of every worker), a clock the test moves, and a switch that takes the store away. */
-function world(start: number) {
+function world(start: number, systemClock = false) {
     let now = start;
     let down = false;
     const db = new Map<string, string>();
@@ -38,12 +38,7 @@ function world(start: number) {
         }),
     };
     return {
-        worker: () =>
-            new QuietHolds(
-                new HeldStore(() => redis),
-                async () => 'Asia/Kuwait',
-                () => now
-            ),
+        worker: () => new QuietHolds(new HeldStore(() => redis), async () => 'Asia/Kuwait', systemClock ? () => Date.now() : () => now),
         set: (time: number) => {
             now = time;
         },
@@ -198,5 +193,78 @@ describe('changes the store did not take (finding 5)', () => {
         // Its minute is over, so the lease would let another sender take the same line again
         w.set(at('09:04'));
         expect(await q.take(chat)).toBeUndefined();
+    });
+});
+
+describe('review round 2 (CodeRabbit 6429983800)', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('keeps every reset the store did not take, however many there are (finding 1)', async () => {
+        const w = world(at('12:30'));
+        const q = w.worker();
+        const items = Array.from({ length: 60 }, (_, index) => 'item-' + index);
+        for (const itemId of items) expect(await q.before(notice('12:00', itemId))).toBe('say');
+        w.down(true);
+        for (const itemId of items) await q.completed(run('12:05', { itemId }));
+        w.down(false);
+        // The first reset is the oldest of sixty: it must still be made before this newer wait of the same item is judged
+        expect(await q.before(notice('13:00', 'item-0'))).toBe('say');
+        expect(await q.before(notice('13:00', 'item-59'))).toBe('say');
+    });
+
+    it('keeps a marker until 31 idle days after the last visit, not after the last time the visit was written (finding 2)', async () => {
+        const w = world(at('12:00'));
+        const q = w.worker();
+        expect(await q.before(notice('12:00'))).toBe('say');
+        // A visit 50 minutes later is not written (once an hour at most), but it is the last visit
+        w.set(at('12:50'));
+        expect(await q.before({ ...notice('12:00'), waitId: new Date(at('12:50')).toISOString() })).toBe('quiet');
+        // 31 days less 20 minutes after that visit: still counted
+        w.set(at('12:30', 31));
+        expect(await q.before({ ...notice('12:00'), waitId: new Date(at('12:30', 31)).toISOString() })).toBe('quiet');
+    });
+
+    it('renews the lease while the send goes on, and lets go of a holder that never comes back (finding 3)', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(at('02:10'));
+        const w = world(0, true);
+        const q = w.worker();
+        await q.before(notice('02:10'));
+        vi.setSystemTime(at('09:02'));
+        const leased = await q.take(chat);
+        expect(leased).toBeDefined();
+        // A send that stalls for two and a half minutes: nobody else may take the same summary meanwhile
+        await vi.advanceTimersByTimeAsync(150000);
+        expect(await w.worker().take(chat)).toBeUndefined();
+        await leased!.finish(true);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(await w.worker().take(chat)).toBeUndefined();
+    });
+
+    it('stops renewing for a holder that never settles', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(at('02:10'));
+        const w = world(0, true);
+        const q = w.worker();
+        await q.before(notice('02:10'));
+        vi.setSystemTime(at('09:02'));
+        expect(await q.take(chat)).toBeDefined();
+        await vi.advanceTimersByTimeAsync(12 * 60000);
+        expect(vi.getTimerCount()).toBe(0);
+        expect((await w.worker().take(chat))?.line).toContain('2:10 AM');
+    });
+
+    it('sends the notices as before on a server that was never given a shared store (architecture B)', async () => {
+        const noStore = (expected: boolean) =>
+            new QuietHolds(
+                new HeldStore(() => null),
+                async () => 'Asia/Kuwait',
+                () => at('02:10'),
+                () => expected
+            );
+        expect(await noStore(false).before(notice('02:10'))).toBe('say');
+        expect(await noStore(false).take(chat, 'brick-run:1')).toBeUndefined();
+        // A store that was meant to be there and is down is an outage: the notice waits for it
+        expect(await noStore(true).before(notice('02:10'))).toBe('retry');
     });
 });

@@ -11,6 +11,13 @@ type Fold = { grouped?: boolean; zone: string; at: number; lease?: string; until
 type State = { seen: Record<string, Seen>; fold?: Fold; next?: Fold; tried?: string[] };
 type Store = { update<T>(key: string, change: (state: State) => T): Promise<T> };
 const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+// How long a sender may hold the summary before another can take it; the holder renews it while its send is still going (a send can outlast any fixed minute).
+const LEASE_MS = 60000;
+const HOLD_MAX_MS = 600000;
+// A marker's visit time is written at most this often, and a marker is pruned only this much later than 31 idle days.
+const TOUCH_EVERY_MS = 3600000;
+const IDLE_MS = 31 * 86400000;
+type Owed = { change: (state: State) => void; rank: number };
 const key = (chat: Chat) => 'bots:held:' + digest(chat.brickId, chat.matrixUserId!);
 
 // Only delivery metadata, scoped to one direct chat. A concurrent worker retries with the winning state.
@@ -43,25 +50,33 @@ export function quietAt(at: number, zone: string): boolean {
 
 // A parked line can enrich a real reply or result. It never causes a message or a check of its own.
 export class QuietHolds {
-    // Changes the store did not take (it was down or slow) and that must still happen: a finished run's reset, a sent summary's retirement. Each is applied,
-    // in order, inside the next update of the same chat, so a newer wait is never judged against a marker that should be gone already.
-    private owed = new Map<string, ((state: State) => void)[]>();
+    // Changes the store did not take (it was down or slow) and that must still happen: a finished run's reset, a sent summary's retirement. Each is applied
+    // inside the next update of the same chat, so a newer wait is never judged against a marker that should be gone already. One entry per thing owed (the
+    // latest reset of an item, the retirement of one lease), so the list is as long as the chat has items and sends, and nothing in it is ever dropped.
+    private owed = new Map<string, Map<string, Owed>>();
     // Transactions a line was asked for while the store could not record it: a retry in this process must not attach one to a message that may already be out.
     private unrecorded = new Set<string>();
 
-    constructor(private store: Store, private ownerZone: (brickId: string, userId: string) => Promise<string | null>, private now = Date.now) {}
+    /** `storeExpected`: whether a shared store was ever meant for this server. Without one the notices go the way they did before this existed. */
+    constructor(
+        private store: Store,
+        private ownerZone: (brickId: string, userId: string) => Promise<string | null>,
+        private now = Date.now,
+        private storeExpected: () => boolean = () => true
+    ) {}
 
-    /** `owe`: when the store does not take the change, it is kept and made with the next update of this chat. */
-    private async edit<T>(chat: Chat, change: (state: State) => T, owe = false): Promise<T | undefined> {
+    /** `owe`: when the store does not take the change, it is kept under this name and made with the next update of this chat (a higher `rank` replaces a lower one). */
+    private async edit<T>(chat: Chat, change: (state: State) => T, owe?: { id: string; rank?: number }): Promise<T | undefined> {
         if (!chat.matrixUserId) return;
         const id = key(chat);
-        const owing = [...(this.owed.get(id) ?? [])];
+        const kept = this.owed.get(id);
+        const owing = kept ? [...kept.entries()] : [];
         let timer: ReturnType<typeof setTimeout> | undefined;
         let done: { value: T } | undefined;
         try {
             done = await Promise.race([
                 this.store.update(id, (state) => {
-                    for (const earlier of owing) earlier(state);
+                    for (const [, earlier] of owing) earlier.change(state);
                     return { value: change(state) };
                 }),
                 new Promise<undefined>((resolve) => {
@@ -73,9 +88,15 @@ export class QuietHolds {
         } finally {
             if (timer) clearTimeout(timer);
         }
-        const rest = (this.owed.get(id) ?? []).filter((one) => !(done && owing.includes(one)));
-        if (!done && owe) rest.push(change as (state: State) => void);
-        if (rest.length) this.owed.set(id, rest.slice(-50));
+        const left = this.owed.get(id) ?? new Map<string, Owed>();
+        if (done) {
+            for (const [name, one] of owing) if (left.get(name) === one) left.delete(name);
+        } else if (owe) {
+            const rank = owe.rank ?? 0;
+            const prior = left.get(owe.id);
+            if (!prior || prior.rank <= rank) left.set(owe.id, { change: change as (state: State) => void, rank });
+        }
+        if (left.size) this.owed.set(id, left);
         else this.owed.delete(id);
         return done?.value;
     }
@@ -86,17 +107,20 @@ export class QuietHolds {
         const group = /^(held|back)\.(.+)$/.exec(n.waitId);
         // The grouped format is enabled by Step 11's typed parser. Never classify an unknown product as a goal.
         if (group ? !n.product : !Number.isFinite(Date.parse(n.waitId))) return 'say';
+        // A server that was never meant to have a shared store sends its notices as it always did: waiting for a store that will never come would hold them for good
+        if (!this.storeExpected()) return 'say';
         const zone = (await this.ownerZone(n.brickId, n.userId).catch(() => null)) || n.timeZone;
         if (!zone) return 'retry';
         const now = this.now();
         const item = digest(group ? 'group' : 'item', group?.[2] ?? n.itemId);
         const decision = await this.edit(n, (state) => {
-            // A marker goes after 31 days nobody visited it, not 31 days after its pause began: a pause that goes on keeps being counted
+            // A marker goes after 31 days nobody visited it, not 31 days after its pause began: a pause that goes on keeps being counted. The visit time is written
+            // at most once an hour, so it can be that much older than the last visit: the marker waits that hour longer
             for (const [id, prior] of Object.entries(state.seen)) {
-                if ((prior.touched ?? prior.at) < now - 31 * 86400000) delete state.seen[id];
+                if ((prior.touched ?? prior.at) < now - IDLE_MS - TOUCH_EVERY_MS) delete state.seen[id];
             }
             const seen = state.seen[item];
-            if (seen && now - (seen.touched ?? seen.at) >= 3600000) seen.touched = now;
+            if (seen && now - (seen.touched ?? seen.at) >= TOUCH_EVERY_MS) seen.touched = now;
             if (group && seen?.quiet) return 'quiet';
             if (!group && seen && (seen.quiet || seen.wait !== n.waitId)) return 'quiet';
             const start = group ? now : Date.parse(n.waitId);
@@ -120,7 +144,7 @@ export class QuietHolds {
                 const old = state.seen[item];
                 if (old && old.at <= Date.parse(run.dueAt)) delete state.seen[item];
             },
-            true
+            { id: 'reset:' + item, rank: Date.parse(run.dueAt) }
         );
     }
 
@@ -132,6 +156,7 @@ export class QuietHolds {
         const lease = randomUUID(),
             now = this.now();
         const tag = transactionId ? digest('transaction', transactionId) : undefined;
+        if (!this.storeExpected()) return;
         if (tag && this.unrecorded.has(tag)) return;
         const taken = await this.edit(chat, (state): { line?: string } => {
             if (tag) {
@@ -144,7 +169,7 @@ export class QuietHolds {
             if (!pending || (pending.until ?? 0) > now || quietAt(now, pending.zone)) return {};
             const at = new Intl.DateTimeFormat('en-US', { timeZone: pending.zone, hour: 'numeric', minute: '2-digit' }).format(pending.at);
             pending.lease = lease;
-            pending.until = now + 60000;
+            pending.until = now + LEASE_MS;
             // What came in before this snapshot is in its words; only what comes after is kept apart
             delete state.next;
             // A grouped wait has no original hold timestamp. Do not use the poll time as if it did.
@@ -157,10 +182,21 @@ export class QuietHolds {
         }
         const line = taken?.line;
         if (!line) return;
+        // A send can take longer than the lease. The holder renews it while the send goes on, so no other sender can take the same summary meanwhile; a holder that
+        // never comes back (its process is gone) stops renewing and the lease runs out. A holder that never settles is let go of after ten minutes.
+        const started = this.now();
+        const beat = setInterval(() => {
+            if (this.now() - started > HOLD_MAX_MS) return clearInterval(beat);
+            void this.edit(chat, (state) => {
+                if (state.fold?.lease === lease) state.fold.until = this.now() + LEASE_MS;
+            });
+        }, LEASE_MS / 3);
+        beat.unref?.();
         return {
             line,
-            finish: (sent: boolean) =>
-                this.edit(
+            finish: (sent: boolean) => {
+                clearInterval(beat);
+                return this.edit(
                     chat,
                     (state) => {
                         if (state.fold?.lease !== lease) return;
@@ -175,8 +211,9 @@ export class QuietHolds {
                             delete state.fold.until;
                         }
                     },
-                    true
-                ),
+                    { id: 'finish:' + lease }
+                );
+            },
         };
     }
 }

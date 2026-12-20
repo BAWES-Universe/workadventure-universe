@@ -325,10 +325,16 @@ async function setupMatrix(): Promise<void> {
             void (await (matrixBridge ? matrixBridge.sendAsBrick(botId, sendIt) : sendIt()));
         },
     };
-    const quietHolds = new QuietHolds(new HeldStore(() => botRegistry.evidenceClient()), async (brick, owner) => {
-        const settings = await adminApiService.brickItemSettings(brick, owner);
-        return settings.ok ? settings.timeZone : null;
-    });
+    const quietHolds = new QuietHolds(
+        new HeldStore(() => botRegistry.evidenceClient()),
+        async (brick, owner) => {
+            const settings = await adminApiService.brickItemSettings(brick, owner);
+            return settings.ok ? settings.timeZone : null;
+        },
+        Date.now,
+        // A server that was never given a shared store sends its notices as before, without a summary line; one that has a store that is down waits for it
+        () => botRegistry.sharedStoreExpected()
+    );
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),

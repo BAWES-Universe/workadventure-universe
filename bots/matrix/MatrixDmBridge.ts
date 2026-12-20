@@ -2915,12 +2915,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const reason = await this.deps.heldQuestion(botId, user.uuid, text);
                 if (reason) {
                     if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
-                    const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
-                    // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
-                    // A send that was suppressed (no id) proves nothing.
-                    if (sent) await hooks?.answered?.(sent);
-                    answered = !!sent;
-                    return;
+                    // What the bridge knows of the room can be behind a member who has just joined: the usage and the next time are said only when the homeserver says the room is still the
+                    // two of them. When that cannot be read, they are not said, and the person gets the ordinary answer below.
+                    if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true) {
+                        const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
+                        // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
+                        // A send that was suppressed (no id) proves nothing.
+                        if (sent) await hooks?.answered?.(sent);
+                        answered = !!sent;
+                        return;
+                    }
                 }
             }
             paidBegun = true;
@@ -3037,9 +3041,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return;
             }
             // Take a single overnight line only for a real answer in this same direct chat.
-            const fold = config.brick && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender)
+            let fold = config.brick && reply.text && this.stillTheirs(event.room_id, botUserId, event.sender)
                 ? await this.deps.quietHolds?.take({ brickId: botId, matrixUserId: event.sender })
                 : undefined;
+            // The line tells when the checks were paused: only into a room the homeserver says is still the two of them (what the bridge knows can be behind a member who has just joined).
+            // When that cannot be read, the line stays for the next answer.
+            if (fold && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) {
+                await fold.finish(false);
+                fold = undefined;
+            }
             const includeFold = fold && this.stillTheirs(event.room_id, botUserId, event.sender);
             // Whether the line is in the words that go: the fixed line of a held-back review answer replaces them
             let foldIn = !!includeFold;
@@ -3126,23 +3136,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 } else if (reply.text) {
                     wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
                 }
+                // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
+                // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
+                // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
+                if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+                // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
+                // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
+                // no item wants one
+                if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+                    void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
+                }
+                // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
+                // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
+                if (wordsEvent) await hooks?.answered?.(wordsEvent);
             } finally {
-                // The summary line is given back whether the words went, failed or were suppressed (left leased, it would be out of reach for a minute); it is retired only when it went with the words
+                // Given back (or retired) only after the proof that the person was answered is kept: a worker stopped while the store settles it must not leave a delivered answer unlinked
                 await fold?.finish(foldIn && !!wordsEvent);
             }
-            // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
-            // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
-            // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
-            if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
-            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
-            // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
-            // no item wants one
-            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
-                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
-            }
-            // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
-            // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
-            if (wordsEvent) await hooks?.answered?.(wordsEvent);
             // The receipts of this reply's notes to the Universe team rode on that event: Orbit is told once, so it keeps them (a note whose
             // receipt never got out, the send suppressed or failed, is withdrawn by Orbit after 15 minutes, like Take it back)
             if (wordsEvent && reportsHere.length > 0) void reply.reportsDelivered?.();
