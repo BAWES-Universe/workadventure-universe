@@ -12,12 +12,12 @@ const ME = "@me:matrix.test";
 const BRICK = "@bot_b1:matrix.test";
 const ALICE = "@alice:matrix.test";
 
-function fakeEvent(sender: string): MatrixEvent {
+function fakeEvent(sender: string, extra: Record<string, unknown> = {}): MatrixEvent {
     return {
         getId: () => "$event",
         getDate: () => new Date(0),
         getSender: () => sender,
-        getOriginalContent: () => ({ msgtype: "m.text", body: "hi" }),
+        getOriginalContent: () => ({ msgtype: "m.text", body: "hi", ...extra }),
         getUnsigned: () => ({}),
         isDecryptionFailure: () => false,
         isRedacted: () => false,
@@ -51,5 +51,14 @@ describe("MatrixChatMessage brickDirect (reply cards F9)", () => {
 
     it("is true for the quoted copy of a Brick's message in a direct chat", () => {
         expect(new MatrixChatMessage(fakeEvent(BRICK), room, true, true).brickDirect).toBe(true);
+    });
+
+    it("is true for the words a tap on a Brick's card sent as the person (they carry the card's text), in a direct chat only", () => {
+        const pick = { "universe.card_pick": { v: 1, event: "$card", card: 1, item: 0 } };
+        expect(new MatrixChatMessage(fakeEvent(ME, pick), room, false, true).brickDirect).toBe(true);
+        expect(new MatrixChatMessage(fakeEvent(ME, pick), room, false, false).brickDirect).toBe(false);
+        expect(new MatrixChatMessage(fakeEvent(ME, { "universe.other": 1 }), room, false, true).brickDirect).toBe(
+            false
+        );
     });
 });

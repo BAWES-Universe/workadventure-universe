@@ -1,4 +1,9 @@
-import { parseReplyBlocks, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import {
+    applyCardPictures,
+    parseReplyBlocks,
+    REPLY_BLOCKS_FIELD,
+    type ParsedReply,
+} from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /** What the game knows about the event besides its content: a card drawn from a changed or removed message is never safe. */
@@ -43,4 +48,25 @@ export function readReplyBlocks(
     if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
     const read = parseReplyBlocks(content.body, content[REPLY_BLOCKS_FIELD]);
     return read.hasCards ? read : undefined;
+}
+
+/**
+ * The pictures of a Brick's reply. After its reply went out with letter tiles (the words never wait for pictures), the Brick sends ONE event of its own
+ * that points at the words and carries only picture references: it has no words, so the reply is never edited and nothing shows as changed. The
+ * pictures count only when that event comes from the very sender of the words, the words are a Brick's own direct reply that is still as it was sent
+ * (not edited, not removed), and `applyCardPictures` (the rule the bot server applies too) accepts them: only pictures added to shortlist items that
+ * had none. Anything else is ignored and the tiles stay.
+ *
+ * Returns the cards of the reply with the pictures, or undefined when the update is not exactly that.
+ */
+export function readCardPictures(
+    sender: string | null | undefined,
+    updateSender: string | null | undefined,
+    original: Record<string, unknown>,
+    update: unknown,
+    state: Omit<ReplyEventState, "edited">
+): ParsedReply | undefined {
+    if (!sender || updateSender !== sender) return undefined;
+    if (!readReplyBlocks(sender, original, { ...state, edited: false })) return undefined;
+    return applyCardPictures(original.body, original[REPLY_BLOCKS_FIELD], update);
 }

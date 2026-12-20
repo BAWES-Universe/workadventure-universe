@@ -105,12 +105,15 @@ const TEXTS = [
     '<svg><image href="https://pictures.example/s.png"/></svg><link rel="stylesheet" href="https://pictures.example/s.css">',
     "Reference style: ![shot][1]\n\n[1]: https://pictures.example/ref.png",
     "A normal link https://shop.example/lamp and bare shop.example/a",
+    // The words a tap on a card sends as the person (drawn quietly too, because they carry the card's text)
+    "I prefer the Lamp https://tracker.example/p.png from Shop www.tracker.example/x.png and tracker.example/y.png.",
 ];
 const LINKS = [
     "https://shop.example/lamp", // a web card with a picture
     "https://www.youtube.com/watch?v=dQw4w9WgXcQ", // a video card (thumbnail, title)
     "https://pictures.example/cat.png", // a picture link
     "https://static.klipy.com/ii/abc/cat.gif", // a GIF
+    "https://tracker.example/p.png", // the picture link of a tap's words
 ];
 
 async function drawn(brick: boolean): Promise<string> {

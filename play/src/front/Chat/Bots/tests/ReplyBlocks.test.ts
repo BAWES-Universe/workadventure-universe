@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
+import { buildCardPictures, buildReplyBlocks } from "@workadventure/shared-utils/src/ReplyCards";
 import { lampShortlist } from "@workadventure/shared-utils/src/ReplyCards/fixtures";
-import { readReplyBlocks } from "../ReplyBlocks";
+import { readCardPictures, readReplyBlocks } from "../ReplyBlocks";
 
 const BOT_CHAT_ID = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.bawes.net";
 const PERSON = "@alice:matrix.bawes.net";
@@ -86,5 +86,71 @@ describe("readReplyBlocks", () => {
         expect(
             readReplyBlocks(BOT_CHAT_ID, content({ "universe.blocks": { v: 2, segments: [] } }), FRESH)
         ).toBeUndefined();
+    });
+});
+
+describe("readCardPictures", () => {
+    const bareCard = JSON.parse(JSON.stringify(lampShortlist)) as typeof lampShortlist;
+    if (bareCard.kind === "shortlist") for (const item of bareCard.items) delete item.picture;
+    const first = buildReplyBlocks([{ text: "Three warm lamps." }, { card: bareCard }]);
+    if (!first.ok) throw new Error("fixture does not build");
+    const firstReply = first.reply;
+    const original = { msgtype: "m.text", body: firstReply.body, "universe.blocks": firstReply.blocks };
+    const entry = (item: number, media = "mxc://matrix.test/abc") => ({
+        segment: 1,
+        item,
+        picture: { source: "page" as const, media },
+    });
+    const update = (...entries: ReturnType<typeof entry>[]) => buildCardPictures("$words", entries);
+    const state = { redacted: false, direct: true, homeserver: "matrix.bawes.net" };
+
+    it("adds the pictures the Brick's own pictures event names, to items that had none", () => {
+        const read = readCardPictures(
+            BOT_CHAT_ID,
+            BOT_CHAT_ID,
+            original,
+            update(entry(0), entry(2, "mxc://matrix.test/two")),
+            state
+        );
+        const card = read?.segments.find((segment) => segment.card)?.card;
+        expect(card?.kind === "shortlist" && card.items.map((item) => item.picture?.media)).toEqual([
+            "mxc://matrix.test/abc",
+            undefined,
+            "mxc://matrix.test/two",
+        ]);
+    });
+
+    it("refuses an event from anyone but the sender of the words, and a words message that is not a Brick's own direct reply", () => {
+        expect(readCardPictures(BOT_CHAT_ID, PERSON, original, update(entry(0)), state)).toBeUndefined();
+        expect(readCardPictures(BOT_CHAT_ID, undefined, original, update(entry(0)), state)).toBeUndefined();
+        expect(readCardPictures(BOT_CHAT_ID, `${BOT_CHAT_ID}x`, original, update(entry(0)), state)).toBeUndefined();
+        expect(readCardPictures(PERSON, PERSON, original, update(entry(0)), state)).toBeUndefined();
+        expect(
+            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, update(entry(0)), { ...state, direct: false })
+        ).toBeUndefined();
+        expect(
+            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, update(entry(0)), { ...state, redacted: true })
+        ).toBeUndefined();
+        expect(
+            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, { ...original, msgtype: "m.notice" }, update(entry(0)), state)
+        ).toBeUndefined();
+    });
+
+    it("refuses anything that is more than adding pictures: a word, a link, a replaced picture, a place that does not exist, a picture from outside", () => {
+        // Words in the event itself make it another event (nothing may ride along with the pictures)
+        const withWords = { ...update(entry(0)), body: "other words" };
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, withWords, state)).toBeUndefined();
+        // Words or links cannot be carried inside an entry: an extra key refuses the event
+        const link = { v: 1, pictures: [{ ...entry(0), link: "https://evil.example/x" }] };
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, link, state)).toBeUndefined();
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, update(entry(7)), state)).toBeUndefined();
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, update(entry(0), entry(0)), state)).toBeUndefined();
+        expect(
+            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, update(entry(0, "https://evil.example/p.png")), state)
+        ).toBeUndefined();
+        expect(
+            readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, { v: 2, pictures: [entry(0)] }, state)
+        ).toBeUndefined();
+        expect(readCardPictures(BOT_CHAT_ID, BOT_CHAT_ID, original, undefined, state)).toBeUndefined();
     });
 });
