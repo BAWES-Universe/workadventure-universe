@@ -2887,6 +2887,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let stepsEventId: string | undefined;
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
+        let settling: Promise<unknown> | undefined;
         try {
             const pointedArtifactIds = await this.repliedArtifactIds(botUserId, event);
             // A send put together here leaves the parked place only now. When it is not there any more, the wait has answered it already: nothing more is answered here
@@ -2914,10 +2915,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (config.brick && !user.isGuest && !catchUp && !attachments.length && this.deps.heldQuestion && this.stillTheirs(event.room_id, botUserId, event.sender)) {
                 const reason = await this.deps.heldQuestion(botId, user.uuid, text);
                 if (reason) {
-                    if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
-                    // What the bridge knows of the room can be behind a member who has just joined: the usage and the next time are said only when the homeserver says the room is still the
-                    // two of them. When that cannot be read, they are not said, and the person gets the ordinary answer below.
-                    if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true) {
+                    // The usage and the next time are said only into a room that is still the two of them, by what the bridge knows and then by what the homeserver says now (the bridge can be
+                    // behind a member who has just joined). In any other case they are not said, and the person gets the ordinary answer below, with all its checks.
+                    if (this.stillTheirs(event.room_id, botUserId, event.sender) && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true) {
                         const sent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reason }, `held-question:${event.event_id}`);
                         // The proof that the person was answered, as for any other answer: without the link a server that takes the event over after the paid fence tells the person it was not answered.
                         // A send that was suppressed (no id) proves nothing.
@@ -3150,8 +3150,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
                 if (wordsEvent) await hooks?.answered?.(wordsEvent);
             } finally {
-                // Given back (or retired) only after the proof that the person was answered is kept: a worker stopped while the store settles it must not leave a delivered answer unlinked
-                await fold?.finish(foldIn && !!wordsEvent);
+                // Settled in the shared store only after the proof that the person was answered is kept, and without holding up what Orbit is told or the parts that follow: it is
+                // waited for at the very end, so a worker stopped while the store answers has already linked the reply and confirmed its notes
+                settling = fold?.finish(foldIn && !!wordsEvent);
             }
             // The receipts of this reply's notes to the Universe team rode on that event: Orbit is told once, so it keeps them (a note whose
             // receipt never got out, the send suppressed or failed, is withdrawn by Orbit after 15 minutes, like Take it back)
@@ -3335,6 +3336,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             console.error(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}:`, error?.message ?? error);
             await couldNotAnswer(config);
         } finally {
+            await settling;
             clearTimeout(typingTimer);
             clearInterval(typingRefresh);
             typingTimer = undefined;

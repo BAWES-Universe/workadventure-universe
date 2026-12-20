@@ -218,4 +218,32 @@ describe('held-check notices in a Brick’s direct chat', () => {
         await bridge.onEvent(message('hello'), hooks);
         expect(order).toEqual(['answered', 'finish']);
     });
+
+    it('confirms the notes to the Universe team before the summary line is settled (architecture 1)', async () => {
+        let release: () => void = () => undefined;
+        finish.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+        const reportsDelivered = vi.fn();
+        const note = { kind: 'report', id: 'n1', key: 'k1', noteKind: 'idea', area: 'chat', title: 'A note', failure: undefined, retried: false, sentAt: 1 };
+        deps.reply = vi.fn(async () => ({ text: 'Hello Alice!', media: [], bricks: [note], reportsDelivered }));
+        await bridge.onEvent(invite());
+        const done = bridge.onEvent(message('hello'));
+        await vi.waitFor(() => expect(reportsDelivered).toHaveBeenCalled());
+        expect(finish).toHaveBeenCalledWith(true);
+        release();
+        await done;
+    });
+
+    it('still gives the ordinary answer when the room changes during the held-check lookup (architecture 3)', async () => {
+        deps.heldQuestion = vi.fn(async () => {
+            // A join reaches the bridge while Orbit is being asked
+            (bridge as unknown as { roomMembers: Map<string, Set<string>> }).roomMembers.get(ROOM)?.add(BOB);
+            return 'My checks used up their share of Universe AI. I’ll try again at 5:49 PM.';
+        });
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('why didn’t it run?'));
+        const sent = [...client.sendMessage.mock.calls, ...client.sendText.mock.calls].map((call: unknown[]) => JSON.stringify(call[2]));
+        expect(sent.join('\n')).not.toContain('share of Universe AI');
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+    });
 });

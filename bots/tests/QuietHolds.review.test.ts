@@ -268,3 +268,79 @@ describe('review round 2 (CodeRabbit 6429983800)', () => {
         expect(await noStore(true).before(notice('02:10'))).toBe('retry');
     });
 });
+
+describe('review round 3 (CodeRabbit 6430515678): what Orbit is told never waits on the store', () => {
+    /** A summary line whose settlement in the store stays open until the test lets it go. */
+    function slowSettlement() {
+        let release: () => void = () => undefined;
+        const finish = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+        const quietHolds = {
+            take: vi.fn(async () => ({ line: 'At 2:10 AM I had to pause checks, so I didn’t wake you. ', finish })),
+            completed: vi.fn(async () => undefined),
+            before: vi.fn(),
+        };
+        return { quietHolds, finish, release: () => release() };
+    }
+    const base = {
+        ...chat,
+        itemId: 'check',
+        userId: 'owner',
+        words: 'drink water',
+        late: false,
+        dueAt: new Date(at('09:00')).toISOString(),
+        timeZone: 'Asia/Kuwait',
+        runId: 'run-1',
+        attempt: 1,
+        deliveredEventId: null,
+        deliveredReport: null,
+    };
+
+    it('tells Orbit that a reminder went out while its summary line is still being settled (architecture 2)', async () => {
+        const { quietHolds, finish, release } = slowSettlement();
+        const reminder = { ...base, kind: 'reminder' } as unknown as DueRun;
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [reminder] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => ({})),
+            keepDelivered: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockResolvedValue({ ok: true, eventId: '$e' });
+        const ticking = new BrickRunner(api, { say }, { warn: () => undefined }).tick();
+        await vi.waitFor(() => expect(api.report).toHaveBeenCalled());
+        expect(api.keepDelivered).toHaveBeenCalledWith('run-1', '$e');
+        expect(finish).toHaveBeenCalledWith(true);
+        // The round still waits for the settlement before it ends
+        let ended = false;
+        void ticking.then(() => (ended = true));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ended).toBe(false);
+        release();
+        await ticking;
+    });
+
+    it('tells Orbit that a goal question went out while its summary line is still being settled (architecture 2)', async () => {
+        const { quietHolds, finish, release } = slowSettlement();
+        const goal = { ...base, kind: 'goal', condition: 'It is done', outcome: null, steps: [], statusLine: null, fresh: false } as unknown as DueRun;
+        const api = {
+            quietHolds,
+            claimDue: async () => ({ held: [], runs: [goal] }),
+            checkRun: async () => ({ ok: true }),
+            report: vi.fn(async () => ({ askPerson: true })),
+            keepDelivered: vi.fn(async () => true),
+            keepAsked: vi.fn(async () => true),
+        } as unknown as BrickRunnerApi;
+        const say = vi.fn().mockResolvedValue({ ok: true, eventId: '$q' });
+        const model = { run: async () => ({ kind: 'result', result: { kind: 'ask', ask: 'unsure', message: 'Is it done?', progress: {} } }) };
+        const runner = new BrickRunner(api, { say }, { warn: () => undefined }, model as never);
+        await runner.tick();
+        await vi.waitFor(() => expect(api.keepAsked).toHaveBeenCalled());
+        expect(finish).toHaveBeenCalledWith(true);
+        let ended = false;
+        void runner.idle().then(() => (ended = true));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(ended).toBe(false);
+        release();
+        await runner.idle();
+    });
+});

@@ -340,6 +340,8 @@ export class BrickRunner {
      */
     private readonly receipts = new Map<string, PendingReceipt>();
     private readonly modelRuns = new Set<Promise<void>>();
+    // Summary lines being settled in the shared store (see `settle`)
+    private readonly settling = new Set<Promise<void>>();
     private activeModelRuns = 0;
     private readonly waitingForSlot: Array<() => void> = [];
 
@@ -434,6 +436,7 @@ export class BrickRunner {
             }
             return handled;
         } finally {
+            await this.settled();
             this.running = false;
         }
     }
@@ -468,15 +471,18 @@ export class BrickRunner {
         const fold = await this.api.quietHolds?.take(run, transactionId);
         if (fold) text = fold.line + text;
         const check = checkMessage(run, report?.raised, names);
-        let spoke: SpokeAnswer | undefined;
+        let spoke: SpokeAnswer;
         try {
             spoke = check
                 ? await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId, { check })
                 : await this.speaker.say(run.brickId, run.matrixUserId, text, transactionId);
-        } finally {
-            // Given back whether the send answered or threw: a summary line left leased is out of reach for a minute
-            await fold?.finish(!!spoke && 'eventId' in spoke);
+        } catch (error) {
+            // Given back when the send threw: a summary line left leased is out of reach for a minute
+            await fold?.finish(false);
+            throw error;
         }
+        // Settled in the shared store while Orbit is told what happened: the receipt and the report never wait for it
+        this.settle(fold, 'eventId' in spoke);
         if ('eventId' in spoke) {
             await this.api.quietHolds?.completed(run);
             // Right after the send and before the report; a crash between the two leaves the same transaction id to say it again as one message
@@ -526,6 +532,7 @@ export class BrickRunner {
             } catch (error) {
                 this.log.warn(`[BrickRunner] A run (${run.runId}) did not finish:`, error instanceof Error ? error.message : error);
             } finally {
+                await this.settled();
                 this.releaseSlot();
                 this.inFlight.delete(run.runId);
             }
@@ -658,14 +665,16 @@ export class BrickRunner {
         const fold = await this.api.quietHolds?.take(run, transactionIdOfRun(run.runId));
         const question = (fold?.line ?? '') + askedText(result.message);
         const check = checkMessage(run, result.records?.raised, result.names);
-        let spoke: SpokeAnswer | undefined;
+        let spoke: SpokeAnswer;
         try {
             spoke = check
                 ? await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId), { check })
                 : await this.speaker.say(run.brickId, run.matrixUserId, question, transactionIdOfRun(run.runId));
-        } finally {
-            await fold?.finish(!!spoke && 'eventId' in spoke);
+        } catch (error) {
+            await fold?.finish(false);
+            throw error;
         }
+        this.settle(fold, 'eventId' in spoke);
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;
@@ -682,6 +691,26 @@ export class BrickRunner {
             this.receipts.delete(run.runId);
         }
         if (!(await this.api.keepAsked?.(run.runId))) this.log.warn(`[BrickRunner] Orbit did not keep that the goal of run ${run.runId} asked; it is asked again by the next check that asks`);
+    }
+
+    /**
+     * Settles a summary line in the shared store without holding up what Orbit is told after the message went out: the settlement is started now and waited for
+     * at the end of the round (`settled`). It never throws; a change the store does not take is kept by it and made with its next update of the chat.
+     */
+    private settle(fold: { finish(sent: boolean): Promise<unknown> } | undefined, sent: boolean): void {
+        const pending = fold?.finish(sent);
+        if (!pending) return;
+        const tracked = pending.then(
+            () => undefined,
+            () => undefined
+        );
+        this.settling.add(tracked);
+        void tracked.then(() => this.settling.delete(tracked));
+    }
+
+    /** Waits for the summary lines that are being settled. */
+    private async settled(): Promise<void> {
+        while (this.settling.size > 0) await Promise.all([...this.settling]);
     }
 
     private keepReceipt(runId: string, receipt: PendingReceipt): void {
